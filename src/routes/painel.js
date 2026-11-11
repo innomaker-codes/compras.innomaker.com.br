@@ -1,0 +1,267 @@
+// Painel de pendências, sino de avisos, busca única, consulta de produtos, indicadores,
+// fila de e-mails e exportações para Excel (CSV).
+import { Router } from 'express';
+import { exigir, pode } from '../lib/auth.js';
+import { mutacao } from '../lib/mutacao.js';
+import { obterBanco } from '../db/index.js';
+import { texto, id, erro } from '../lib/http.js';
+import { CUSTOS_SQL } from '../lib/regras.js';
+import { SALDO_SQL } from '../lib/estoque.js';
+import { SELECT_ITENS } from './pedidos.js';
+import { processarFilaEmails } from '../lib/email.js';
+
+export const rotasPainel = Router();
+
+// ---------------- Pendências (início e números do menu) ----------------
+rotasPainel.get('/painel', async (req, res) => {
+  const db = await obterBanco();
+  const u = req.user;
+  const n = async (sql, params = []) => Number((await db.query(sql, params)).rows[0].n);
+  const p = {
+    aprovacoes: await n(`select count(*)::int as n from pedido_itens i join centros_custo c on c.id = i.centro_id
+        where (i.estado in ('AGUARDANDO_NECESSIDADE', 'AGUARDANDO_GESTOR') and c.gerente_id = $1)
+           or (i.estado in ('AGUARDANDO_DIRETOR_NECESSIDADE', 'AGUARDANDO_DIRETOR') and c.diretor_id = $1)`, [u.id])
+      + await n(`select count(*)::int as n from fechamentos f join centros_custo c on c.id = f.centro_id
+        where (f.estado = 'AGUARDANDO_GERENTE' and c.gerente_id = $1) or (f.estado = 'AGUARDANDO_DIRETOR' and c.diretor_id = $1)`, [u.id]),
+    correcoes: await n(`select count(*)::int as n from pedido_itens i join pedidos p on p.id = i.pedido_id
+        where p.solicitante_id = $1 and i.estado in ('CORRECAO_SOLICITACAO', 'RASCUNHO')`, [u.id]),
+    inspecoes: await n(`select count(*)::int as n from inspecoes where estado = 'PENDENTE' and inspetor_id = $1`, [u.id]),
+    notificacoes: await n('select count(*)::int as n from notificacoes where usuario_id = $1 and not lida', [u.id]),
+  };
+  if (pode(u, 'suprimentos')) {
+    p.para_cotar = await n(`select count(*)::int as n from pedido_itens where estado in ('NAO_ENVIADO', 'NOVA_COTACAO')`);
+    p.comprar = await n(`select count(*)::int as n from pedido_itens i where i.estado = 'APROVADO'
+        and not exists (select 1 from compras co where co.item_id = i.id and co.situacao <> 'CANCELADO')`);
+    p.atrasadas = await n(`select count(*)::int as n from compras where situacao in ('COMPRADO', 'EM_TRANSPORTE', 'PARCIAL')
+        and previsao_entrega < current_date`);
+    p.inspecoes_todas = await n(`select count(*)::int as n from inspecoes where estado = 'PENDENTE'`);
+  }
+  if (pode(u, 'financeiro')) {
+    p.a_pagar = await n(`select count(*)::int as n from compras where quem_paga = 'EMPRESA' and situacao <> 'CANCELADO' and pago_em is null`);
+    p.reembolsos_aprovar = await n(`select count(*)::int as n from reembolsos where estado = 'AGUARDANDO_APROVACAO'`);
+    p.reembolsos_pagar = await n(`select count(*)::int as n from reembolsos where estado = 'APROVADO'`);
+  }
+  if (u.adm) p.emails_erro = await n(`select count(*)::int as n from fila_emails where estado = 'ERRO'`);
+  // Papéis que dependem de cadastro (não de área): aprovador e quem pode pedir reembolso.
+  const papeis = (await db.query(
+    `select bool_or(gerente_id = $1 or diretor_id = $1) as aprova,
+            bool_or(tipo = 'PROJETO' and (gerente_id = $1 or diretor_id = $1 or responsavel_id = $1)) as edita_lista,
+            bool_or(tipo = 'PROJETO' and (gerente_id = $1 or diretor_id = $1)) as pede_reembolso
+       from centros_custo where ativo`, [u.id],
+  )).rows[0];
+  res.json({ pendencias: p, papeis: { aprova: Boolean(papeis.aprova), edita_lista: Boolean(papeis.edita_lista), pede_reembolso: Boolean(papeis.pede_reembolso) || u.adm } });
+});
+
+// ---------------- Sino ----------------
+rotasPainel.get('/notificacoes', async (req, res) => {
+  const db = await obterBanco();
+  res.json((await db.query('select * from notificacoes where usuario_id = $1 order by id desc limit 50', [req.user.id])).rows);
+});
+
+rotasPainel.post('/notificacoes/lidas', mutacao(async ({ q, user }) => {
+  await q.query('update notificacoes set lida = true where usuario_id = $1 and not lida', [user.id]);
+  return { corpo: { ok: true } };
+}));
+
+// ---------------- Busca única ----------------
+rotasPainel.get('/busca', async (req, res) => {
+  const db = await obterBanco();
+  const termo = texto(req.query.q, 'Busca', { max: 100 });
+  if (termo.length < 2) return res.json([]);
+  const like = `%${termo.toLowerCase()}%`;
+  const u = req.user;
+  const out = [];
+  const pedidos = await db.query(
+    `select distinct p.id, p.codigo, c.codigo as centro_codigo, c.nome as centro_nome, p.solicitante_id
+       from pedidos p join centros_custo c on c.id = p.centro_id left join pedido_itens i on i.pedido_id = p.id
+      where (lower(p.codigo) like $1 or lower(i.nome) like $1)
+        and ($2 or p.solicitante_id = $3 or $3 in (c.gerente_id, c.diretor_id, coalesce(c.responsavel_id, 0)))
+      order by p.id desc limit 10`, [like, pode(u, 'suprimentos', 'consulta', 'financeiro', 'estoque'), u.id],
+  );
+  pedidos.rows.forEach((p) => out.push({ tipo: 'Pedido', titulo: p.codigo, sub: p.centro_codigo || p.centro_nome, link: `pedido?id=${p.id}` }));
+  const mats = await db.query(
+    `select m.id, m.codigo, m.nome, m.centro_id from materiais m where lower(m.codigo) like $1 or lower(m.nome) like $1 order by m.codigo limit 10`, [like],
+  );
+  mats.rows.forEach((m) => out.push({ tipo: 'Material', titulo: m.codigo, sub: m.nome, link: `projeto?id=${m.centro_id}&material=${m.id}` }));
+  const forn = await db.query(
+    `select id, nome, documento from fornecedores where lower(nome) like $1 or lower(razao_social) like $1 or documento like $2 order by nome limit 8`,
+    [like, `%${termo.replace(/\D/g, '') || '§'}%`],
+  );
+  forn.rows.forEach((f) => out.push({ tipo: 'Fornecedor', titulo: f.nome, sub: f.documento, link: `fornecedores?q=${encodeURIComponent(f.nome)}` }));
+  if (pode(u, 'estoque', 'suprimentos', 'consulta')) {
+    const est = await db.query(
+      `select id, codigo, nome, serie from estoque_itens where lower(codigo) like $1 or lower(nome) like $1 or lower(serie) like $1 order by codigo limit 10`, [like],
+    );
+    est.rows.forEach((e) => out.push({ tipo: 'Estoque', titulo: e.codigo, sub: `${e.nome}${e.serie ? ` · série ${e.serie}` : ''}`, link: `estoque-item?id=${e.id}` }));
+  }
+  const reemb = await db.query(
+    `select id, codigo from reembolsos where lower(codigo) like $1 and ($2 or solicitante_id = $3 or favorecido_id = $3) order by id desc limit 5`,
+    [like, pode(u, 'financeiro'), u.id],
+  );
+  reemb.rows.forEach((r) => out.push({ tipo: 'Reembolso', titulo: r.codigo, sub: '', link: `reembolsos?id=${r.id}` }));
+  res.json(out);
+});
+
+// ---------------- Consulta: todos os produtos ----------------
+async function consultaItens(db, query) {
+  const params = [];
+  const where = [];
+  const mes = (campo, valor) => {
+    if (!/^\d{4}-\d{2}$/.test(valor || '')) return;
+    params.push(valor);
+    where.push(`to_char(${campo}, 'YYYY-MM') = $${params.length}`);
+  };
+  mes('p.criado_em', query.mes_solicitacao);
+  mes('co.data_compra', query.mes_compra);
+  mes('co.pago_em', query.mes_pagamento);
+  if (query.centro_id) {
+    params.push(id(query.centro_id, 'Centro'));
+    where.push(`i.centro_id = $${params.length}`);
+  }
+  if (query.estado) {
+    params.push(texto(query.estado, 'Estado', { max: 40 }));
+    where.push(`i.estado = $${params.length}`);
+  }
+  const r = await db.query(`${SELECT_ITENS} ${where.length ? `where ${where.join(' and ')}` : ''} order by i.id desc limit 2000`, params);
+  return r.rows;
+}
+
+rotasPainel.get('/consulta/itens', exigir('consulta', 'suprimentos', 'financeiro'), async (req, res) => {
+  const db = await obterBanco();
+  res.json(await consultaItens(db, req.query));
+});
+
+// ---------------- Indicadores (ADM) ----------------
+rotasPainel.get('/indicadores', exigir('adm'), async (_req, res) => {
+  const db = await obterBanco();
+  const [porEstado, tempos, gastoMes, porCentro, fornecedores, aprovadores, atrasos] = await Promise.all([
+    db.query(`select estado, count(*)::int as n from pedido_itens group by 1 order by 2 desc`),
+    // Tempo médio (horas) entre uma decisão e a anterior do mesmo item, por etapa.
+    db.query(`select etapa, round(avg(horas)::numeric, 1) as horas, count(*)::int as n from (
+                select d.etapa, extract(epoch from d.data - lag(d.data) over (partition by d.entidade_id order by d.id)) / 3600 as horas
+                  from decisoes d where d.entidade = 'item') x
+               where horas is not null and etapa in ('NECESSIDADE_GERENTE', 'NECESSIDADE_DIRETOR', 'COTACAO', 'COMERCIAL_GERENTE', 'COMERCIAL_DIRETOR', 'COMPRA')
+               group by 1`),
+    db.query(`with custos as (${CUSTOS_SQL}) select to_char(data, 'YYYY-MM') as mes, sum(valor) as valor from custos
+               where data >= (current_date - interval '12 months') group by 1 order by 1`),
+    db.query(`with custos as (${CUSTOS_SQL}) select coalesce(c.codigo || ' ' || c.nome, c.nome) as nome, sum(x.valor) as valor
+                from custos x join centros_custo c on c.id = x.centro_id group by 1 order by 2 desc limit 15`),
+    db.query(`select coalesce(f.nome, co.fornecedor_nome) as nome, count(*)::int as compras, sum(co.valor_total) as valor
+                from compras co left join fornecedores f on f.id = co.fornecedor_id where co.situacao <> 'CANCELADO'
+               group by 1 order by 3 desc limit 10`),
+    db.query(`select u.nome, count(*)::int as pendentes, min(i.aguardando_desde) as mais_antiga
+                from pedido_itens i join centros_custo c on c.id = i.centro_id
+                join usuarios u on u.id = case when i.estado in ('AGUARDANDO_NECESSIDADE', 'AGUARDANDO_GESTOR') then c.gerente_id else c.diretor_id end
+               where i.estado in ('AGUARDANDO_NECESSIDADE', 'AGUARDANDO_GESTOR', 'AGUARDANDO_DIRETOR_NECESSIDADE', 'AGUARDANDO_DIRETOR')
+               group by 1 order by 2 desc`),
+    db.query(`select count(*)::int as n from compras where situacao in ('COMPRADO', 'EM_TRANSPORTE', 'PARCIAL') and previsao_entrega < current_date`),
+  ]);
+  res.json({
+    por_estado: porEstado.rows,
+    tempos: tempos.rows,
+    gasto_mes: gastoMes.rows,
+    por_centro: porCentro.rows,
+    fornecedores: fornecedores.rows,
+    aprovadores: aprovadores.rows,
+    atrasadas: atrasos.rows[0].n,
+  });
+});
+
+// ---------------- Fila de e-mails (ADM) ----------------
+rotasPainel.get('/emails', exigir('adm'), async (req, res) => {
+  const db = await obterBanco();
+  const estado = ['PENDENTE', 'ENVIADO', 'ERRO', 'SIMULADO'].includes(req.query.estado) ? req.query.estado : null;
+  res.json((await db.query(
+    `select id, para, assunto, estado, tentativas, erro, criado_em, enviado_em from fila_emails
+      ${estado ? 'where estado = $1' : ''} order by id desc limit 300`, estado ? [estado] : [],
+  )).rows);
+});
+
+rotasPainel.get('/emails/:id', exigir('adm'), async (req, res) => {
+  const db = await obterBanco();
+  const m = (await db.query('select * from fila_emails where id = $1', [id(req.params.id)])).rows[0];
+  if (!m) throw erro(404, 'E-mail não encontrado.');
+  res.json(m);
+});
+
+rotasPainel.post('/emails/:id/reenviar', exigir('adm'), mutacao(async ({ q, auditar, avisar }, req) => {
+  const m = (await q.query('select * from fila_emails where id = $1', [id(req.params.id)])).rows[0];
+  if (!m) throw erro(404, 'E-mail não encontrado.');
+  if (m.estado !== 'ERRO') throw erro(400, 'Só e-mails com erro podem ser reenviados.');
+  await q.query(`update fila_emails set estado = 'PENDENTE', tentativas = 0, proxima_tentativa = now() where id = $1`, [m.id]);
+  await auditar('email', m.id, 'E-mail reenviado', null, { rotulo: m.assunto, para: m.para });
+  avisar('email', m.id);
+  setTimeout(processarFilaEmails, 50);
+  return { corpo: { ok: true } };
+}));
+
+// ---------------- Exportação (Excel) ----------------
+// Texto que começa com =, +, - ou @ ganha um apóstrofo para o Excel não tratar como fórmula.
+function celula(v) {
+  if (v == null) return '';
+  let s = v instanceof Date ? v.toISOString() : String(v);
+  if (typeof v === 'number') s = String(v).replace('.', ',');
+  else if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+  return /[;"\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
+function csv(colunas, linhas) {
+  const cab = colunas.map((c) => celula(c[0])).join(';');
+  const corpo = linhas.map((l) => colunas.map((c) => celula(typeof c[1] === 'function' ? c[1](l) : l[c[1]])).join(';'));
+  return `﻿${[cab, ...corpo].join('\r\n')}\r\n`;
+}
+
+const EXPORTS = {
+  consulta: {
+    areas: ['consulta', 'suprimentos', 'financeiro'],
+    async dados(db, query) { return consultaItens(db, query); },
+    colunas: [['Pedido', 'pedido_codigo'], ['Centro de custo', (l) => l.centro_codigo || l.centro_nome], ['Material', 'material_codigo'],
+      ['Produto', 'nome'], ['Categoria', 'categoria'], ['Quantidade', (l) => Number(l.quantidade)], ['Unidade', 'unidade'], ['Tipo', 'tipo'],
+      ['Situação', 'estado'], ['Solicitante', 'solicitante_nome'], ['Fornecedor', (l) => l.compra_fornecedor || l.cotacao_fornecedor],
+      ['Valor cotado', (l) => (l.cotacao_total == null ? '' : Number(l.cotacao_total))], ['Valor comprado', (l) => (l.compra_valor == null ? '' : Number(l.compra_valor))],
+      ['Compra', 'compra_situacao'], ['Data da compra', 'data_compra'], ['Previsão', 'previsao_entrega'], ['Pago em', 'pago_em']],
+  },
+  estoque: {
+    areas: ['estoque', 'suprimentos', 'consulta'],
+    async dados(db) {
+      return (await db.query(`select e.*, ${SALDO_SQL} as saldo, l.nome as local_nome, c.codigo as centro_codigo, c.nome as centro_nome
+        from estoque_itens e left join locais l on l.id = e.local_id left join centros_custo c on c.id = e.centro_id order by e.codigo`)).rows;
+    },
+    colunas: [['ID', 'codigo'], ['Nome', 'nome'], ['Classificação', 'prefixo'], ['Categoria', 'categoria'], ['Série', 'serie'],
+      ['Saldo', (l) => Number(l.saldo)], ['Unidade', 'unidade'], ['Local', 'local_nome'], ['Projeto', (l) => l.centro_codigo || l.centro_nome],
+      ['Valor unitário', (l) => Number(l.unitario)], ['Origem', 'origem']],
+  },
+  materiais: {
+    areas: null,
+    async dados(db, query) {
+      return (await db.query(`select m.*, (m.quantidade * m.preco + m.frete) as total from materiais m where m.centro_id = $1 order by m.lista, m.codigo`,
+        [id(query.centro_id, 'Projeto')])).rows;
+    },
+    colunas: [['ID', 'codigo'], ['Lista', (l) => (l.lista === 'PREVISTA' ? 'Prevista' : 'Não prevista')], ['Importação', 'importacao'],
+      ['Categoria', 'categoria'], ['Nome', 'nome'], ['Descrição', 'descricao'], ['Subproduto', 'subproduto'], ['Quantidade', (l) => Number(l.quantidade)],
+      ['Unidade', 'unidade'], ['Preço', (l) => Number(l.preco)], ['Frete', (l) => Number(l.frete)], ['Total', (l) => Number(l.total)],
+      ['Prioridade', 'prioridade'], ['Link', 'link'], ['Observações', 'observacoes'], ['Situação', (l) => (l.ativo ? 'Ativo' : 'Cancelado')]],
+  },
+  reembolsos: {
+    areas: ['financeiro'],
+    async dados(db) {
+      return (await db.query(`select r.codigo, r.estado, c.codigo as centro_codigo, c.nome as centro_nome, s.nome as solicitante, f.nome as favorecido,
+          d.data, d.descricao, d.categoria, d.valor from reembolso_despesas d join reembolsos r on r.id = d.reembolso_id
+          join centros_custo c on c.id = r.centro_id join usuarios s on s.id = r.solicitante_id join usuarios f on f.id = r.favorecido_id
+         order by r.id, d.id`)).rows;
+    },
+    colunas: [['Reembolso', 'codigo'], ['Situação', 'estado'], ['Centro de custo', (l) => l.centro_codigo || l.centro_nome], ['Solicitante', 'solicitante'],
+      ['Favorecido', 'favorecido'], ['Data', 'data'], ['Despesa', 'descricao'], ['Categoria', 'categoria'], ['Valor', (l) => Number(l.valor)]],
+  },
+};
+
+rotasPainel.get('/exportar/:tipo', async (req, res) => {
+  const def = EXPORTS[req.params.tipo];
+  if (!def) throw erro(404, 'Exportação não encontrada.');
+  if (def.areas && !pode(req.user, ...def.areas)) throw erro(403, 'Você não tem permissão para esta exportação.');
+  const db = await obterBanco();
+  const linhas = await def.dados(db, req.query);
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="${req.params.tipo}-${new Date().toISOString().slice(0, 10)}.csv"`);
+  res.send(csv(def.colunas, linhas));
+});

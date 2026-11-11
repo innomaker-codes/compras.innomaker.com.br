@@ -1,0 +1,446 @@
+// Execução das compras: comprar, acompanhar, cancelar ou recotar, devoluções do fornecedor,
+// recebimento e inspeção (que leva o item aprovado ao estoque).
+import { Router } from 'express';
+import { exigir, pode } from '../lib/auth.js';
+import { mutacao, atualizarComVersao, buscarOu404 } from '../lib/mutacao.js';
+import { obterBanco } from '../db/index.js';
+import {
+  texto, textoLongo, id, idOpcional, bool, motivo, versao, opcao, decimal, dataISO, erro, hojeISO,
+} from '../lib/http.js';
+import { proximo, pad } from '../lib/codigos.js';
+import { idsComArea } from '../lib/avisos.js';
+import { centroOu404, registrarDecisao, conferirQuantidade } from '../lib/regras.js';
+import { criarItensEstoque, manutencaoDe } from '../lib/estoque.js';
+import { SELECT_ITENS, avisarItens, anexar } from './pedidos.js';
+
+export const rotasCompras = Router();
+
+const fmt = (v) => `R$ ${Number(v || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const FORMAS = ['PIX', 'BOLETO', 'CARTAO', 'TRANSFERENCIA', 'DINHEIRO'];
+
+const SELECT_COMPRAS = `
+  select co.*, i.nome, i.categoria, i.unidade, i.pedido_id, i.centro_id, i.tipo, i.estado as item_estado,
+         p.codigo as pedido_codigo, p.data_desejada, p.solicitante_id, s.nome as solicitante_nome,
+         c.codigo as centro_codigo, c.nome as centro_nome, coalesce(f.nome, co.fornecedor_nome) as fornecedor,
+         fu.nome as funcionario_nome,
+         (select coalesce(sum(r.quantidade), 0) from recebimentos r where r.compra_id = co.id) as recebido,
+         (select coalesce(sum(ins.reprovada), 0) from inspecoes ins join recebimentos r on r.id = ins.recebimento_id
+           where r.compra_id = co.id and ins.estado = 'CONCLUIDA') as reprovado,
+         (select coalesce(sum(valor), 0) from pagamentos pg where pg.compra_id = co.id and not pg.anulado) as pago,
+         (select coalesce(sum(valor), 0) from devolucoes_fornecedor d where d.compra_id = co.id) as devolvido,
+         (select array_agg(distinct d.tipo) from documentos d where d.entidade = 'compra' and d.entidade_id = co.id and d.ativo) as documentos
+    from compras co
+    join pedido_itens i on i.id = co.item_id
+    join pedidos p on p.id = i.pedido_id
+    join usuarios s on s.id = p.solicitante_id
+    join centros_custo c on c.id = i.centro_id
+    left join fornecedores f on f.id = co.fornecedor_id
+    left join usuarios fu on fu.id = co.funcionario_id`;
+
+// ---------------- Comprar ----------------
+rotasCompras.get('/comprar', exigir('suprimentos'), async (_req, res) => {
+  const db = await obterBanco();
+  const r = await db.query(`${SELECT_ITENS} where i.estado = 'APROVADO' and co.id is null order by p.data_desejada nulls last, i.pedido_id, i.seq`);
+  res.json(r.rows);
+});
+
+rotasCompras.get('/compras', exigir('suprimentos', 'consulta', 'financeiro'), async (req, res) => {
+  const db = await obterBanco();
+  const aba = req.query.aba || 'andamento';
+  const filtros = {
+    andamento: `co.situacao not in ('ENTREGUE', 'CANCELADO')`,
+    entregues: `co.situacao = 'ENTREGUE'`,
+    canceladas: `co.situacao = 'CANCELADO'`,
+    todas: 'true',
+  };
+  if (!filtros[aba]) throw erro(400, 'Aba inválida.');
+  const r = await db.query(`${SELECT_COMPRAS} where ${filtros[aba]} order by co.previsao_entrega nulls last, co.id desc limit 500`);
+  res.json(r.rows);
+});
+
+rotasCompras.get('/calendario', exigir('suprimentos', 'consulta'), async (req, res) => {
+  const db = await obterBanco();
+  const mes = /^\d{4}-\d{2}$/.test(req.query.mes || '') ? req.query.mes : hojeISO().slice(0, 7);
+  const r = await db.query(`
+    select 'ENTREGA' as tipo, co.previsao_entrega as data, i.nome, p.codigo as pedido_codigo, p.id as pedido_id, co.situacao,
+           coalesce(f.nome, co.fornecedor_nome) as fornecedor
+      from compras co join pedido_itens i on i.id = co.item_id join pedidos p on p.id = i.pedido_id
+      left join fornecedores f on f.id = co.fornecedor_id
+     where co.situacao not in ('CANCELADO') and to_char(co.previsao_entrega, 'YYYY-MM') = $1
+    union all
+    select 'DESEJADA', p.data_desejada, i.nome, p.codigo, p.id, i.estado, ''
+      from pedido_itens i join pedidos p on p.id = i.pedido_id
+     where i.estado not in ('RECUSADO', 'CANCELADO') and to_char(p.data_desejada, 'YYYY-MM') = $1
+       and not exists (select 1 from compras co where co.item_id = i.id and co.situacao = 'ENTREGUE')
+     order by 2, 1`, [mes]);
+  res.json({ mes, eventos: r.rows });
+});
+
+rotasCompras.post('/compras', exigir('suprimentos'), mutacao(async ({ q, user, auditar, avisar, notificar }, req) => {
+  const it = await buscarOu404(q, 'pedido_itens', id(req.body.item_id, 'Item'));
+  // Compra só de item aprovado pelo Diretor, com uma única cotação escolhida.
+  if (it.estado !== 'APROVADO') throw erro(400, 'Só itens aprovados pelo Diretor podem ser comprados.');
+  if ((await q.query(`select 1 from compras where item_id = $1 and situacao <> 'CANCELADO'`, [it.id])).rows[0]) {
+    throw erro(409, 'Este item já tem uma compra registrada.');
+  }
+  const cot = (await q.query('select * from cotacoes where item_id = $1 and escolhida and ativo', [it.id])).rows[0];
+  if (!cot) throw erro(400, 'O item não tem proposta escolhida.');
+  const valorAprovado = Math.round((Number(cot.unitario) * Number(it.quantidade) + Number(cot.frete) - Number(cot.desconto)) * 100) / 100;
+  const quemPaga = opcao(req.body.quem_paga, ['EMPRESA', 'FUNCIONARIO'], 'Quem paga');
+  const funcionarioId = quemPaga === 'FUNCIONARIO' ? id(req.body.funcionario_id, 'Funcionário que pagou') : null;
+  if (funcionarioId) {
+    const fu = (await q.query('select ativo from usuarios where id = $1', [funcionarioId])).rows[0];
+    if (!fu?.ativo) throw erro(400, 'Funcionário não encontrado ou desativado.');
+  }
+  const d = {
+    valor_total: decimal(req.body.valor_total, 'Valor total pago'),
+    forma_pagamento: opcao(req.body.forma_pagamento, FORMAS, 'Forma de pagamento'),
+    numero_pedido_fornecedor: texto(req.body.numero_pedido_fornecedor, 'Nº do pedido no fornecedor', { max: 80 }),
+    data_compra: dataISO(req.body.data_compra || hojeISO(), 'Data da compra'),
+    previsao_entrega: dataISO(req.body.previsao_entrega, 'Previsão de entrega', { obrigatorio: false }),
+    observacoes: textoLongo(req.body.observacoes, 'Observações', { max: 1000 }),
+  };
+  const co = (await q.query(
+    `insert into compras (item_id, cotacao_id, fornecedor_id, fornecedor_nome, quem_paga, funcionario_id, quantidade, valor_total,
+       valor_aprovado, forma_pagamento, numero_pedido_fornecedor, data_compra, previsao_entrega, observacoes, criado_por)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) returning *`,
+    [it.id, cot.id, cot.fornecedor_id, cot.fornecedor_nome, quemPaga, funcionarioId, it.quantidade, d.valor_total, valorAprovado,
+      d.forma_pagamento, d.numero_pedido_fornecedor, d.data_compra, d.previsao_entrega, d.observacoes, user.id],
+  )).rows[0];
+  await anexar(q, req.body.anexos, 'compra', co.id, user.id);
+  const centro = await centroOu404(q, it.centro_id);
+  const pedido = await buscarOu404(q, 'pedidos', it.pedido_id);
+  await registrarDecisao(q, { entidade: 'item', entidadeId: it.id, etapa: 'COMPRA', resultado: 'COMPRADO', usuarioId: user.id });
+  await auditar('compra', co.id, 'Compra registrada', null, {
+    rotulo: `${pedido.codigo} ${it.nome}`, fornecedor: cot.fornecedor_nome, valor: d.valor_total, quem_paga: quemPaga,
+  });
+
+  // Aumento de valor avisa Gerente e Diretor.
+  if (d.valor_total > valorAprovado + 0.009) {
+    await notificar([centro.gerente_id, centro.diretor_id], {
+      titulo: `${pedido.codigo}: compra acima do valor aprovado`,
+      texto: `${it.nome}: aprovado ${fmt(valorAprovado)}, comprado por ${fmt(d.valor_total)}.`,
+      link: `pedido?id=${pedido.id}`,
+    });
+  }
+  // Atraso: previsão depois da data desejada.
+  if (pedido.data_desejada && d.previsao_entrega && d.previsao_entrega > pedido.data_desejada) {
+    await notificar([pedido.solicitante_id], {
+      titulo: `${pedido.codigo}: entrega prevista depois da data desejada`,
+      texto: `${it.nome}: previsão ${d.previsao_entrega.split('-').reverse().join('/')}.`,
+      link: `pedido?id=${pedido.id}`,
+    });
+  } else {
+    await notificar([pedido.solicitante_id], { titulo: `${pedido.codigo}: item comprado`, texto: it.nome, link: `pedido?id=${pedido.id}`, email: false });
+  }
+  // Compra paga por funcionário gera o reembolso vinculado, uma única vez.
+  if (quemPaga === 'FUNCIONARIO') {
+    const codigo = `REE-${pad(await proximo(q, 'ree'), 4)}`;
+    const r = (await q.query(
+      `insert into reembolsos (codigo, centro_id, solicitante_id, favorecido_id, compra_id, estado, observacoes)
+       values ($1, $2, $3, $4, $5, 'AGUARDANDO_APROVACAO', $6) returning *`,
+      [codigo, it.centro_id, user.id, funcionarioId, co.id, `Gerado pela compra de ${it.nome} (${pedido.codigo}).`],
+    )).rows[0];
+    await q.query(
+      'insert into reembolso_despesas (reembolso_id, data, descricao, categoria, valor) values ($1, $2, $3, $4, $5)',
+      [r.id, d.data_compra, `${it.nome} (${pedido.codigo})`, it.categoria, d.valor_total],
+    );
+    await auditar('reembolso', r.id, 'Reembolso gerado pela compra', null, { rotulo: codigo, valor: d.valor_total });
+    await notificar([...await idsComArea(q, 'financeiro'), funcionarioId], {
+      titulo: `${codigo}: reembolso de compra paga por funcionário`, texto: `${it.nome}, ${fmt(d.valor_total)}.`, link: 'reembolsos',
+    });
+    avisar('reembolso', r.id);
+  }
+  avisar('compra', co.id);
+  avisar('pedido', pedido.id);
+  return { status: 201, corpo: co };
+}));
+
+rotasCompras.put('/compras/:id/acompanhamento', exigir('suprimentos'), mutacao(async ({ q, auditar, avisar, notificar }, req) => {
+  const co = await buscarOu404(q, 'compras', id(req.params.id));
+  if (['CANCELADO', 'ENTREGUE'].includes(co.situacao)) throw erro(400, 'Compra encerrada.');
+  const dados = {
+    previsao_entrega: dataISO(req.body.previsao_entrega, 'Previsão de entrega', { obrigatorio: false }),
+    rastreio: texto(req.body.rastreio, 'Código de rastreio', { max: 120 }),
+    transportadora: texto(req.body.transportadora, 'Transporte', { max: 120 }),
+    numero_pedido_fornecedor: texto(req.body.numero_pedido_fornecedor, 'Nº do pedido no fornecedor', { max: 80 }),
+    observacoes: textoLongo(req.body.observacoes, 'Observações', { max: 1000 }),
+  };
+  if (co.situacao === 'COMPRADO' && bool(req.body.em_transporte)) dados.situacao = 'EM_TRANSPORTE';
+  const novo = await atualizarComVersao(q, 'compras', co.id, versao(req.body.versao), dados);
+  const it = await buscarOu404(q, 'pedido_itens', co.item_id);
+  const pedido = await buscarOu404(q, 'pedidos', it.pedido_id);
+  await auditar('compra', co.id, 'Acompanhamento atualizado', { ...co, rotulo: `${pedido.codigo} ${it.nome}` }, novo);
+  if (dados.previsao_entrega && dados.previsao_entrega !== co.previsao_entrega && pedido.data_desejada && dados.previsao_entrega > pedido.data_desejada) {
+    await notificar([pedido.solicitante_id], {
+      titulo: `${pedido.codigo}: entrega prevista depois da data desejada`,
+      texto: `${it.nome}: nova previsão ${dados.previsao_entrega.split('-').reverse().join('/')}.`,
+      link: `pedido?id=${pedido.id}`,
+    });
+  }
+  avisar('compra', co.id);
+  avisar('pedido', pedido.id);
+  return { corpo: novo };
+}));
+
+async function conferirCancelavel(q, co) {
+  if (co.situacao === 'CANCELADO') throw erro(400, 'Compra já cancelada.');
+  const r = (await q.query(
+    `select (select count(*)::int from recebimentos where compra_id = $1) as recebidos,
+            (select coalesce(sum(valor), 0) from pagamentos where compra_id = $1 and not anulado) as pago,
+            (select coalesce(sum(valor), 0) from devolucoes_fornecedor where compra_id = $1) as devolvido`, [co.id],
+  )).rows[0];
+  if (r.recebidos) throw erro(400, 'Já houve recebimento desta compra. Trate as unidades pela inspeção.');
+  if (Number(r.pago) > Number(r.devolvido) + 0.009) throw erro(400, 'Esta compra tem pagamento registrado. Registre antes a devolução do valor pelo fornecedor.');
+  const re = (await q.query(`select * from reembolsos where compra_id = $1`, [co.id])).rows[0];
+  if (re && re.estado === 'PAGO') throw erro(400, `O reembolso ${re.codigo} desta compra já foi pago. Registre antes a devolução do valor pelo fornecedor.`);
+  return re;
+}
+
+async function cancelarCompra(ctx, co, m, acao) {
+  const { q, user, auditar } = ctx;
+  const re = await conferirCancelavel(q, co);
+  if (re && ['AGUARDANDO_APROVACAO', 'APROVADO'].includes(re.estado)) {
+    await q.query(`update reembolsos set estado = 'CANCELADO', atualizado_em = now(), versao = versao + 1 where id = $1`, [re.id]);
+    await auditar('reembolso', re.id, 'Reembolso cancelado com a compra', { estado: re.estado, rotulo: re.codigo }, { estado: 'CANCELADO' }, m);
+  }
+  const novo = (await q.query(
+    `update compras set situacao = 'CANCELADO', atualizado_em = now(), versao = versao + 1 where id = $1 returning *`, [co.id],
+  )).rows[0];
+  const it = await buscarOu404(q, 'pedido_itens', co.item_id);
+  await registrarDecisao(q, { entidade: 'item', entidadeId: it.id, etapa: 'COMPRA', resultado: acao, motivo: m, usuarioId: user.id });
+  await auditar('compra', co.id, acao === 'RECOTACAO' ? 'Compra cancelada para comprar em outro fornecedor' : 'Compra cancelada',
+    { situacao: co.situacao, rotulo: it.nome }, { situacao: 'CANCELADO' }, m);
+  return { novo, it };
+}
+
+rotasCompras.post('/compras/:id/cancelar', exigir('suprimentos'), mutacao(async (ctx, req) => {
+  const co = await buscarOu404(ctx.q, 'compras', id(req.params.id));
+  if (co.versao !== versao(req.body.versao)) throw erro(409, 'Outra pessoa alterou esta compra. A tela foi atualizada.');
+  const m = motivo(req.body.motivo);
+  const { novo, it } = await cancelarCompra(ctx, co, m, 'CANCELADA');
+  // O item continua aprovado e pode ser comprado de novo.
+  ctx.avisar('compra', co.id);
+  ctx.avisar('pedido', it.pedido_id);
+  return { corpo: novo };
+}));
+
+// Compra em outro fornecedor: cancela esta compra e devolve o item para nova cotação, que passa de novo pela aprovação comercial.
+rotasCompras.post('/compras/:id/recotar', exigir('suprimentos'), mutacao(async (ctx, req) => {
+  const co = await buscarOu404(ctx.q, 'compras', id(req.params.id));
+  if (co.versao !== versao(req.body.versao)) throw erro(409, 'Outra pessoa alterou esta compra. A tela foi atualizada.');
+  const m = motivo(req.body.motivo);
+  const { novo, it } = await cancelarCompra(ctx, co, m, 'RECOTACAO');
+  await ctx.q.query('update cotacoes set escolhida = false, atualizado_em = now() where item_id = $1 and escolhida', [it.id]);
+  const itemNovo = (await ctx.q.query(
+    `update pedido_itens set estado = 'NOVA_COTACAO', aguardando_desde = now(), lembretes = 0, atualizado_em = now(), versao = versao + 1
+      where id = $1 returning *`, [it.id],
+  )).rows[0];
+  await avisarItens(ctx, [itemNovo]);
+  ctx.avisar('compra', co.id);
+  ctx.avisar('pedido', it.pedido_id);
+  return { corpo: novo };
+}));
+
+// Devolução de valor pelo fornecedor: reduz o valor devido (e o custo do projeto).
+rotasCompras.post('/compras/:id/devolucoes', exigir('suprimentos', 'financeiro'), mutacao(async ({ q, user, auditar, avisar }, req) => {
+  const co = await buscarOu404(q, 'compras', id(req.params.id));
+  const valor = decimal(req.body.valor, 'Valor devolvido', { min: 0.01 });
+  const ja = (await q.query('select coalesce(sum(valor), 0) as v from devolucoes_fornecedor where compra_id = $1', [co.id])).rows[0].v;
+  if (valor + Number(ja) > Number(co.valor_total) + 0.009) throw erro(400, `A devolução passa do valor da compra (${fmt(co.valor_total)}).`);
+  const m = motivo(req.body.motivo);
+  const data = dataISO(req.body.data || hojeISO(), 'Data');
+  const dv = (await q.query(
+    'insert into devolucoes_fornecedor (compra_id, valor, data, motivo, registrado_por) values ($1, $2, $3, $4, $5) returning *',
+    [co.id, valor, data, m, user.id],
+  )).rows[0];
+  await auditar('compra', co.id, 'Devolução do fornecedor registrada', null, { rotulo: `Compra ${co.id}`, valor, data }, m);
+  avisar('compra', co.id);
+  return { status: 201, corpo: dv };
+}));
+
+rotasCompras.post('/compras/:id/documentos', exigir('suprimentos', 'financeiro'), mutacao(async ({ q, user, auditar, avisar }, req) => {
+  const co = await buscarOu404(q, 'compras', id(req.params.id));
+  await anexar(q, req.body.anexos, 'compra', co.id, user.id);
+  await auditar('compra', co.id, 'Documento anexado à compra', null, { rotulo: `Compra ${co.id}`, anexos: (req.body.anexos || []).length });
+  avisar('compra', co.id);
+  return { corpo: { ok: true } };
+}));
+
+// ---------------- Recebimento ----------------
+export async function atualizarSituacaoCompra(q, compraId) {
+  const r = (await q.query(
+    `select co.situacao, co.quantidade - co.quantidade_cancelada as esperado,
+            (select coalesce(sum(quantidade), 0) from recebimentos where compra_id = co.id) as recebido,
+            (select coalesce(sum(ins.reprovada), 0) from inspecoes ins join recebimentos re on re.id = ins.recebimento_id
+              where re.compra_id = co.id and ins.estado = 'CONCLUIDA') as reprovado,
+            (select count(*)::int from inspecoes ins join recebimentos re on re.id = ins.recebimento_id
+              where re.compra_id = co.id and ins.estado = 'PENDENTE') as pendentes
+       from compras co where co.id = $1`, [compraId],
+  )).rows[0];
+  if (r.situacao === 'CANCELADO') return r.situacao;
+  let situacao = r.situacao;
+  const aceitos = Number(r.recebido) - Number(r.reprovado);
+  if (r.pendentes > 0) situacao = 'AGUARDANDO_INSPECAO';
+  else if (aceitos >= Number(r.esperado) - 0.0005) situacao = 'ENTREGUE';
+  else if (Number(r.recebido) > 0) situacao = 'PARCIAL';
+  if (situacao !== r.situacao) {
+    await q.query('update compras set situacao = $2, atualizado_em = now(), versao = versao + 1 where id = $1', [compraId, situacao]);
+  }
+  return situacao;
+}
+
+rotasCompras.post('/compras/:id/recebimentos', exigir('suprimentos', 'estoque'), mutacao(async ({ q, user, auditar, avisar, notificar }, req) => {
+  const co = await buscarOu404(q, 'compras', id(req.params.id));
+  if (co.situacao === 'CANCELADO') throw erro(400, 'Compra cancelada.');
+  const it = await buscarOu404(q, 'pedido_itens', co.item_id);
+  const quantidade = decimal(req.body.quantidade, 'Quantidade recebida', { min: 0.001, casas: 3 });
+  await conferirQuantidade(q, it.unidade, quantidade);
+  const r = (await q.query(
+    `select co.quantidade - co.quantidade_cancelada
+            - ((select coalesce(sum(quantidade), 0) from recebimentos where compra_id = co.id)
+               - (select coalesce(sum(ins.reprovada), 0) from inspecoes ins join recebimentos re on re.id = ins.recebimento_id
+                   where re.compra_id = co.id and ins.estado = 'CONCLUIDA')) as saldo
+       from compras co where co.id = $1`, [co.id],
+  )).rows[0];
+  // Recebimento não passa do saldo comprado.
+  if (quantidade > Number(r.saldo) + 0.0005) throw erro(400, `Recebimento acima do saldo da compra. Falta receber ${Number(r.saldo)} ${it.unidade}.`);
+  const inspetorId = idOpcional(req.body.inspetor_id, 'Inspetor') || user.id;
+  const insp = (await q.query('select nome, ativo from usuarios where id = $1', [inspetorId])).rows[0];
+  if (!insp?.ativo) throw erro(400, 'Inspetor não encontrado ou desativado.');
+  const dispensa = (await q.query(`select valor from configuracoes where chave = 'inspecao_dispensa_categorias'`)).rows[0]?.valor || [];
+  const dispensada = dispensa.includes(it.categoria);
+  const rec = (await q.query(
+    'insert into recebimentos (compra_id, quantidade, data, observacoes, registrado_por) values ($1, $2, $3, $4, $5) returning *',
+    [co.id, quantidade, dataISO(req.body.data || hojeISO(), 'Data da chegada'), textoLongo(req.body.observacoes, 'Observações', { max: 1000 }), user.id],
+  )).rows[0];
+  const ins = (await q.query(
+    'insert into inspecoes (recebimento_id, inspetor_id, dispensada) values ($1, $2, $3) returning *', [rec.id, inspetorId, dispensada],
+  )).rows[0];
+  const situacao = await atualizarSituacaoCompra(q, co.id);
+  const pedido = await buscarOu404(q, 'pedidos', it.pedido_id);
+  await auditar('compra', co.id, 'Chegada registrada', { situacao: co.situacao, rotulo: `${pedido.codigo} ${it.nome}` },
+    { situacao, quantidade, inspetor: insp.nome, dispensada });
+  if (inspetorId !== user.id) {
+    await notificar([inspetorId], { titulo: `Inspeção atribuída: ${it.nome}`, texto: `${pedido.codigo}, ${quantidade} ${it.unidade}.`, link: 'inspecoes' });
+  }
+  await notificar([pedido.solicitante_id], { titulo: `${pedido.codigo}: chegada registrada`, texto: `${it.nome}, ${quantidade} ${it.unidade}.`, link: `pedido?id=${pedido.id}`, email: false });
+  avisar('compra', co.id);
+  avisar('inspecao', ins.id);
+  avisar('pedido', pedido.id);
+  return { status: 201, corpo: { recebimento: rec, inspecao: ins } };
+}));
+
+// ---------------- Inspeção ----------------
+rotasCompras.get('/inspecoes', async (req, res) => {
+  const db = await obterBanco();
+  const todas = pode(req.user, 'suprimentos', 'estoque');
+  const params = [req.query.aba === 'concluidas' ? 'CONCLUIDA' : 'PENDENTE'];
+  let filtro = '';
+  if (!todas || req.query.minhas === '1') {
+    params.push(req.user.id);
+    filtro = `and ins.inspetor_id = $${params.length}`;
+  }
+  const r = await db.query(`
+    select ins.*, r.quantidade, r.data as data_chegada, r.compra_id, i.nome, i.categoria, i.unidade, i.descricao, i.centro_id,
+           p.codigo as pedido_codigo, p.id as pedido_id, c.codigo as centro_codigo, c.nome as centro_nome, c.tipo as centro_tipo,
+           u.nome as inspetor_nome, coalesce(f.nome, co.fornecedor_nome) as fornecedor,
+           (select count(*)::int from estoque_itens e where e.inspecao_id = ins.id) as itens_estoque
+      from inspecoes ins join recebimentos r on r.id = ins.recebimento_id join compras co on co.id = r.compra_id
+      join pedido_itens i on i.id = co.item_id join pedidos p on p.id = i.pedido_id join centros_custo c on c.id = i.centro_id
+      left join usuarios u on u.id = ins.inspetor_id left join fornecedores f on f.id = co.fornecedor_id
+     where ins.estado = $1 ${filtro}
+     order by ins.id desc limit 300`, params);
+  res.json(r.rows);
+});
+
+rotasCompras.post('/inspecoes/:id/concluir', mutacao(async (ctx, req) => {
+  const { q, user, auditar, avisar, notificar } = ctx;
+  const ins = await buscarOu404(q, 'inspecoes', id(req.params.id));
+  if (ins.estado !== 'PENDENTE') throw erro(409, 'Esta inspeção já foi concluída.');
+  if (ins.inspetor_id !== user.id && !pode(user, 'suprimentos', 'estoque')) throw erro(403, 'Esta inspeção está atribuída a outra pessoa.');
+  if (ins.versao !== versao(req.body.versao)) throw erro(409, 'Outra pessoa alterou esta inspeção. A tela foi atualizada.');
+  const rec = await buscarOu404(q, 'recebimentos', ins.recebimento_id);
+  const co = await buscarOu404(q, 'compras', rec.compra_id);
+  const it = await buscarOu404(q, 'pedido_itens', co.item_id);
+  const pedido = await buscarOu404(q, 'pedidos', it.pedido_id);
+  const aprovada = decimal(req.body.aprovada, 'Quantidade aprovada', { min: 0, casas: 3 });
+  const reprovada = Math.round((Number(rec.quantidade) - aprovada) * 1000) / 1000;
+  if (reprovada < 0) throw erro(400, `A quantidade aprovada passa do que chegou (${Number(rec.quantidade)}).`);
+  await conferirQuantidade(q, it.unidade, aprovada);
+  if (ins.dispensada && reprovada > 0) throw erro(400, 'Categoria dispensada de inspeção: dê entrada em toda a quantidade.');
+  const tratativa = reprovada > 0 ? opcao(req.body.tratativa, ['TROCA', 'DEVOLUCAO', 'RECOTACAO'], 'Tratativa das unidades com defeito') : null;
+  const observacoes = textoLongo(req.body.observacoes, 'Observações', { max: 1000 });
+  if (reprovada > 0 && observacoes.length < 5) throw erro(400, 'Descreva o defeito nas observações.');
+
+  let criados = [];
+  let semSerie = 0;
+  if (aprovada > 0) {
+    const prefixo = opcao(req.body.classificacao, ['ATI', 'TEC', 'CON'], 'Classificação');
+    const localId = id(req.body.local_id, 'Local de estoque');
+    const local = (await q.query('select ativo from locais where id = $1', [localId])).rows[0];
+    if (!local?.ativo) throw erro(400, 'Local de estoque inválido ou desativado.');
+    let centroDestino = idOpcional(req.body.centro_destino_id, 'Projeto de destino');
+    if (centroDestino) await centroOu404(q, centroDestino);
+    ({ criados, semSerie } = await criarItensEstoque(q, {
+      prefixo,
+      manutencao: manutencaoDe(prefixo, bool(req.body.manutencao)),
+      nome: texto(req.body.nome_estoque || it.nome, 'Nome no estoque', { max: 160, obrigatorio: true }),
+      descricao: it.descricao,
+      categoria: it.categoria,
+      unidade: it.unidade,
+      quantidade: aprovada,
+      series: req.body.series,
+      local_id: localId,
+      centro_id: centroDestino,
+      centro_origem_id: it.centro_id,
+      inspecao_id: ins.id,
+      unitario: Math.round((Number(co.valor_total) / Number(co.quantidade)) * 100) / 100,
+      origem: 'COMPRA',
+      data: hojeISO(),
+      usuarioId: user.id,
+    }));
+  }
+  const novo = (await q.query(
+    `update inspecoes set estado = 'CONCLUIDA', aprovada = $2, reprovada = $3, tratativa = $4, observacoes = $5,
+       concluida_por = $6, concluida_em = now(), atualizado_em = now(), versao = versao + 1
+      where id = $1 and estado = 'PENDENTE' and versao = $7 returning *`,
+    [ins.id, aprovada, reprovada, tratativa, observacoes, user.id, ins.versao],
+  )).rows[0];
+  if (!novo) throw erro(409, 'Outra pessoa concluiu esta inspeção ao mesmo tempo. A tela foi atualizada.');
+
+  // Tratativa das unidades com defeito.
+  if (tratativa === 'DEVOLUCAO' || tratativa === 'RECOTACAO') {
+    await q.query('update compras set quantidade_cancelada = quantidade_cancelada + $2, atualizado_em = now(), versao = versao + 1 where id = $1', [co.id, reprovada]);
+  }
+  if (tratativa === 'RECOTACAO') {
+    const seq = (await q.query('select coalesce(max(seq), 0) + 1 as n from pedido_itens where pedido_id = $1', [pedido.id])).rows[0].n;
+    const clone = (await q.query(
+      `insert into pedido_itens (pedido_id, seq, item_origem_id, centro_id, tipo, motivo_acima, categoria, nome, descricao, unidade,
+         quantidade, preco_estimado, link_referencia, estado)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 'NOVA_COTACAO') returning *`,
+      [pedido.id, seq, it.id, it.centro_id, it.tipo, it.motivo_acima, it.categoria, it.nome,
+        `Reposição de ${reprovada} ${it.unidade} reprovada(s) na inspeção. ${it.descricao}`.trim(), it.unidade, reprovada, it.preco_estimado, it.link_referencia],
+    )).rows[0];
+    await registrarDecisao(q, { entidade: 'item', entidadeId: clone.id, etapa: 'INSPECAO', resultado: 'RECOTACAO', motivo: observacoes, usuarioId: user.id });
+    await avisarItens(ctx, [clone]);
+  }
+  const situacao = await atualizarSituacaoCompra(q, co.id);
+  await auditar('inspecao', ins.id, 'Inspeção concluída', { estado: 'PENDENTE', rotulo: `${pedido.codigo} ${it.nome}` },
+    { estado: 'CONCLUIDA', aprovada, reprovada, tratativa, estoque: criados.map((c) => c.codigo) }, observacoes);
+  if (reprovada > 0) {
+    await notificar([...await idsComArea(q, 'suprimentos'), pedido.solicitante_id], {
+      titulo: `${pedido.codigo}: ${reprovada} ${it.unidade} reprovada(s) na inspeção`,
+      texto: `${it.nome}. Tratativa: ${{ TROCA: 'troca', DEVOLUCAO: 'devolução', RECOTACAO: 'nova cotação' }[tratativa]}. ${observacoes}`,
+      link: `pedido?id=${pedido.id}`,
+    });
+  }
+  if (situacao === 'ENTREGUE') {
+    await notificar([pedido.solicitante_id], { titulo: `${pedido.codigo}: item entregue`, texto: it.nome, link: `pedido?id=${pedido.id}` });
+  }
+  avisar('inspecao', ins.id);
+  avisar('compra', co.id);
+  avisar('estoque', 0);
+  avisar('pedido', pedido.id);
+  return { corpo: { inspecao: novo, estoque: criados, sem_serie: semSerie } };
+}));

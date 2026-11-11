@@ -13,6 +13,20 @@ export const config = {
   emailsAdm: lista(env.ADMIN_EMAILS),
   segredoProxy: env.PROXY_SHARED_SECRET || '',
   emailPadraoDev: (env.DEV_EMAIL || '').toLowerCase(),
+  // Endereço público do site, usado nos links dos e-mails.
+  urlBase: (env.URL_BASE || `http://localhost:${env.PORT || 3000}`).replace(/\/+$/, ''),
+  // Pasta dos anexos (comprovantes, notas fiscais). Fica fora da pasta public.
+  pastaAnexos: env.ANEXOS_DIR || './data/anexos',
+  // E-mail por SMTP (Gmail com senha de app). Sem SMTP_HOST, os e-mails ficam só registrados (modo simulado).
+  smtp: {
+    host: env.SMTP_HOST || '',
+    porta: Number(env.SMTP_PORT || 465),
+    usuario: env.SMTP_USER || '',
+    senha: env.SMTP_PASS || '',
+    remetente: env.SMTP_FROM || env.SMTP_USER || '',
+  },
+  // Rotinas agendadas (fila de e-mails, lembretes). Desligadas nos testes automáticos.
+  rotinas: env.ROTINAS !== 'off',
   banco: {
     driver: env.DB_DRIVER || (env.DATABASE_URL ? 'postgres' : 'pglite'),
     url: env.DATABASE_URL || '',

@@ -1,6 +1,6 @@
 // Administração: acessos das pessoas, configurações gerais, auditoria e histórico de registros.
 import { Router } from 'express';
-import { exigir, IDS_AREAS } from '../lib/auth.js';
+import { exigir, pode, IDS_AREAS } from '../lib/auth.js';
 import { mutacao, atualizarComVersao, buscarOu404 } from '../lib/mutacao.js';
 import { obterBanco } from '../db/index.js';
 import { texto, id, inteiro, bool, email, motivo, versao, erro } from '../lib/http.js';
@@ -84,7 +84,8 @@ export const CONFIGS = {
   lembrete_intervalo_dias: { rotulo: 'Dias úteis entre lembretes de aprovação', ajuda: 'Tempo parado antes de reenviar o e-mail ao aprovador.', tipo: 'inteiro', min: 1, max: 15 },
   lembrete_maximo: { rotulo: 'Máximo de lembretes por aprovação', ajuda: 'Depois disso, o responsável e o ADM são avisados.', tipo: 'inteiro', min: 1, max: 20 },
   lembrete_hora: { rotulo: 'Hora do envio dos lembretes', ajuda: 'Hora do dia, de 0 a 23, horário de Brasília.', tipo: 'inteiro', min: 0, max: 23 },
-  inspecao_dispensa_categorias: { rotulo: 'Categorias sem inspeção', ajuda: 'Itens destas categorias vão direto para o estoque ao registrar a chegada.', tipo: 'categorias' },
+  inspecao_dispensa_categorias: { rotulo: 'Categorias sem inspeção', ajuda: 'Itens destas categorias vão direto para a entrada no estoque, sem aprovar ou reprovar unidades.', tipo: 'categorias' },
+  pendencias_semanais: { rotulo: 'Enviar pendências da semana', ajuda: 'Toda segunda-feira, às 9h, cada pessoa recebe o resumo do que depende dela.', tipo: 'bool' },
 };
 
 export const rotasConfig = Router();
@@ -156,15 +157,19 @@ rotasAuditoria.get('/', exigir('adm'), async (req, res) => {
   res.json(r.rows);
 });
 
-const HISTORICO_PUBLICO = new Set(['centro_custo', 'local', 'fornecedor', 'lista']);
-const HISTORICO_ADM = new Set(['usuario', 'configuracao']);
+const HISTORICO_PUBLICO = new Set(['centro_custo', 'local', 'fornecedor', 'lista', 'material', 'fechamento', 'pedido', 'item', 'estoque']);
+const HISTORICO_RESTRITO = {
+  usuario: ['adm'], configuracao: ['adm'], email: ['adm'],
+  compra: ['suprimentos', 'financeiro', 'consulta'], inspecao: ['suprimentos', 'estoque'],
+  reembolso: ['financeiro'], voucher: ['financeiro'],
+};
 
 export const rotasHistorico = Router();
 
 rotasHistorico.get('/:entidade/:id', async (req, res) => {
   const { entidade } = req.params;
-  if (!HISTORICO_PUBLICO.has(entidade) && !HISTORICO_ADM.has(entidade)) throw erro(404, 'Histórico não encontrado.');
-  if (HISTORICO_ADM.has(entidade) && !req.user.adm) throw erro(403, 'Você não tem permissão para ver este histórico.');
+  if (!HISTORICO_PUBLICO.has(entidade) && !HISTORICO_RESTRITO[entidade]) throw erro(404, 'Histórico não encontrado.');
+  if (HISTORICO_RESTRITO[entidade] && !pode(req.user, ...HISTORICO_RESTRITO[entidade])) throw erro(403, 'Você não tem permissão para ver este histórico.');
   const db = await obterBanco();
   const r = await db.query(
     'select * from auditoria where entidade = $1 and entidade_id = $2 order by id desc limit 200',

@@ -1,4 +1,4 @@
-// Cadastros simples: locais de estoque e listas (categorias, unidades, canais de compra).
+// Cadastros simples: locais de estoque e listas (categorias e unidades).
 import { Router } from 'express';
 import { exigir } from '../lib/auth.js';
 import { mutacao, atualizarComVersao, buscarOu404 } from '../lib/mutacao.js';
@@ -56,7 +56,23 @@ rotasLocais.post('/:id/situacao', exigir('estoque'), mutacao(async ({ q, auditar
 // ---------------- Listas ----------------
 // Ler: todos. Alterar: ADM.
 export const rotasListas = Router();
-const TIPOS = ['CATEGORIA', 'UNIDADE', 'CANAL'];
+const TIPOS = ['CATEGORIA', 'UNIDADE'];
+
+// Sigla da categoria: 3 letras maiúsculas, vai no ID do material (PRJ-023-ELE-NAC-001).
+function lerExtras(tipo, body, atual = {}) {
+  if (tipo === 'CATEGORIA') {
+    const sigla = texto(body.sigla ?? atual.sigla, 'Sigla', { max: 3, obrigatorio: true }).toUpperCase();
+    if (!/^[A-Z]{3}$/.test(sigla)) throw erro(400, 'A sigla da categoria tem 3 letras, sem acento (ex.: ELE).');
+    return { sigla };
+  }
+  return { fracionavel: bool(body.fracionavel ?? atual.fracionavel) };
+}
+
+async function siglaDuplicada(q, sigla, idAtual = 0) {
+  if (!sigla) return;
+  const r = (await q.query(`select valor from listas where tipo = 'CATEGORIA' and sigla = $1 and id <> $2`, [sigla, idAtual])).rows[0];
+  if (r) throw erro(409, `A sigla ${sigla} já é da categoria "${r.valor}".`);
+}
 
 rotasListas.get('/', async (req, res) => {
   const db = await obterBanco();
@@ -79,7 +95,12 @@ rotasListas.post('/', exigir('adm'), mutacao(async ({ q, auditar, avisar }, req)
   const valor = texto(req.body.valor, 'Valor', { max: 60, obrigatorio: true });
   const ordem = inteiro(req.body.ordem ?? 0, 'Ordem', { min: 0, max: 9999 });
   await itemDuplicado(q, tipo, valor);
-  const novo = (await q.query('insert into listas (tipo, valor, ordem) values ($1, $2, $3) returning *', [tipo, valor, ordem])).rows[0];
+  const extras = lerExtras(tipo, req.body);
+  await siglaDuplicada(q, extras.sigla);
+  const novo = (await q.query(
+    'insert into listas (tipo, valor, ordem, sigla, fracionavel) values ($1, $2, $3, $4, $5) returning *',
+    [tipo, valor, ordem, extras.sigla || '', extras.fracionavel || false],
+  )).rows[0];
   await auditar('lista', novo.id, 'Item de lista criado', null, novo);
   avisar('lista', novo.id);
   return { status: 201, corpo: novo };
@@ -92,7 +113,9 @@ rotasListas.put('/:id', exigir('adm'), mutacao(async ({ q, auditar, avisar }, re
   const ordem = inteiro(req.body.ordem ?? atual.ordem, 'Ordem', { min: 0, max: 9999 });
   const m = motivo(req.body.motivo);
   await itemDuplicado(q, atual.tipo, valor, itemId);
-  const novo = await atualizarComVersao(q, 'listas', itemId, versao(req.body.versao), { valor, ordem });
+  const extras = lerExtras(atual.tipo, req.body, atual);
+  await siglaDuplicada(q, extras.sigla, itemId);
+  const novo = await atualizarComVersao(q, 'listas', itemId, versao(req.body.versao), { valor, ordem, ...extras });
   await auditar('lista', itemId, 'Item de lista alterado', atual, novo, m);
   avisar('lista', itemId);
   return { corpo: novo };

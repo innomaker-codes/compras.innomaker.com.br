@@ -7,7 +7,9 @@
 import crypto from 'node:crypto';
 import { obterBanco } from '../db/index.js';
 import { erro } from './http.js';
-import { emitir } from './realtime.js';
+import { emitir, emitirPara } from './realtime.js';
+import { notificar } from './avisos.js';
+import { acordarFilaEmails } from './email.js';
 
 const IGNORAR_NA_AUDITORIA = new Set(['atualizado_em', 'versao', 'criado_em']);
 
@@ -20,6 +22,7 @@ export function mutacao(handler) {
       .digest('hex');
     const db = await obterBanco();
     const eventos = [];
+    const avisados = [];
 
     const saida = await db.tx(async (q) => {
       const anterior = (await q.query('select usuario_id, hash, status, resposta from operacoes where id = $1', [opId])).rows[0];
@@ -35,6 +38,7 @@ export function mutacao(handler) {
         auditar: (entidade, entidadeId, acao, antes, depois, motivoTxt = '') =>
           auditar(q, req.user, entidade, entidadeId, acao, antes, depois, motivoTxt),
         avisar: (entidade, entidadeId) => eventos.push({ entidade, id: entidadeId }),
+        notificar: async (ids, msg) => { avisados.push(...await notificar(q, ids, { excetoId: req.user.id, ...msg })); },
       };
       const r = (await handler(ctx, req)) || {};
       const status = r.status || 200;
@@ -46,7 +50,11 @@ export function mutacao(handler) {
       return { status, corpo };
     });
 
-    if (!saida.repetida) eventos.forEach((e) => emitir('mudou', e));
+    if (!saida.repetida) {
+      eventos.forEach((e) => emitir('mudou', e));
+      new Set(avisados).forEach((u) => emitirPara(u, 'notificacao', {}));
+      if (avisados.length) acordarFilaEmails();
+    }
     res.status(saida.status).json(saida.corpo);
   };
 }
@@ -54,7 +62,7 @@ export function mutacao(handler) {
 function rotuloDe(o) {
   if (!o) return '';
   if (o.codigo && o.nome) return `${o.codigo} ${o.nome}`;
-  return String(o.nome || o.valor || o.canal || o.email || o.rotulo || '');
+  return String(o.nome || o.valor || o.email || o.rotulo || '');
 }
 
 export async function auditar(q, user, entidade, entidadeId, acao, antes, depois, motivoTxt = '') {

@@ -8,6 +8,8 @@ process.env.AUTH_MODE = 'dev';
 process.env.PGLITE_DIR = 'memory://';
 process.env.DB_DRIVER = 'pglite';
 process.env.ADMIN_EMAILS = 'rebecacarvalho.innomaker@gmail.com';
+process.env.ROTINAS = 'off';
+process.env.ANEXOS_DIR = './data/anexos-teste';
 
 const { criarServidor } = await import('../src/server.js');
 const { semear } = await import('../src/db/seed.js');
@@ -95,9 +97,9 @@ test('não desativa quem ainda aprova em centros de custo', async () => {
 });
 
 test('CNPJ inválido é recusado e CNPJ repetido também', async () => {
-  const a = await chamar(ADM, 'POST', '/api/fornecedores', { nome: 'X', documento: '11.222.333/0001-82', canal_principal: { canal: 'Amazon' } });
+  const a = await chamar(ADM, 'POST', '/api/fornecedores', { nome: 'X', documento: '11.222.333/0001-82' });
   assert.equal(a.status, 400);
-  const b = await chamar(ADM, 'POST', '/api/fornecedores', { nome: 'Y', documento: '11.222.333/0001-81', canal_principal: { canal: 'Amazon' } });
+  const b = await chamar(ADM, 'POST', '/api/fornecedores', { nome: 'Y', documento: '11.222.333/0001-81' });
   assert.equal(b.status, 409);
 });
 

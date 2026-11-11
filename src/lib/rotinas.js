@@ -1,0 +1,134 @@
+// Rotinas agendadas (conferidas a cada minuto, horário de Brasília):
+//  - fila de e-mails: a cada minuto;
+//  - lembretes de aprovação parada: uma vez por dia, na hora configurada;
+//  - pendências da semana: segunda-feira, 9h;
+//  - limpeza de operações antigas (proteção contra envio duplicado): de madrugada.
+// A tabela "rotinas" guarda a última execução, então reiniciar o servidor não repete nada.
+import { obterBanco } from '../db/index.js';
+import { processarFilaEmails } from './email.js';
+import { notificar } from './avisos.js';
+import { emitirPara } from './realtime.js';
+
+const agoraBrasilia = () => new Date(Date.now() - 3 * 3600 * 1000);
+const diaBrasilia = () => agoraBrasilia().toISOString().slice(0, 10);
+
+function diasUteisDesde(data) {
+  const ini = new Date(data);
+  const fim = new Date();
+  let n = 0;
+  const d = new Date(Date.UTC(ini.getUTCFullYear(), ini.getUTCMonth(), ini.getUTCDate()));
+  d.setUTCDate(d.getUTCDate() + 1);
+  while (d <= fim) {
+    const s = d.getUTCDay();
+    if (s !== 0 && s !== 6) n++;
+    d.setUTCDate(d.getUTCDate() + 1);
+  }
+  return n;
+}
+
+async function jaRodouHoje(db, nome) {
+  const r = (await db.query('select ultima_execucao from rotinas where nome = $1', [nome])).rows[0];
+  if (r && new Date(new Date(r.ultima_execucao).getTime() - 3 * 3600 * 1000).toISOString().slice(0, 10) === diaBrasilia()) return true;
+  await db.query(
+    `insert into rotinas (nome, ultima_execucao) values ($1, now()) on conflict (nome) do update set ultima_execucao = now()`, [nome],
+  );
+  return false;
+}
+
+async function config(db, chave, padrao) {
+  const r = (await db.query('select valor from configuracoes where chave = $1', [chave])).rows[0];
+  return r ? r.valor : padrao;
+}
+
+export async function enviarLembretes() {
+  const db = await obterBanco();
+  const intervalo = Number(await config(db, 'lembrete_intervalo_dias', 2));
+  const maximo = Number(await config(db, 'lembrete_maximo', 5));
+  const avisados = new Set();
+  await db.tx(async (q) => {
+    const adms = (await q.query(`select id from usuarios where ativo and 'adm' = any(permissoes)`)).rows.map((r) => r.id);
+    const itens = (await q.query(`
+      select i.id, i.nome, i.estado, i.aguardando_desde, i.lembretes, p.codigo, p.solicitante_id, c.gerente_id, c.diretor_id, c.responsavel_id
+        from pedido_itens i join pedidos p on p.id = i.pedido_id join centros_custo c on c.id = i.centro_id
+       where i.estado in ('AGUARDANDO_NECESSIDADE', 'AGUARDANDO_GESTOR', 'AGUARDANDO_DIRETOR_NECESSIDADE', 'AGUARDANDO_DIRETOR')`)).rows
+      .map((x) => ({ ...x, tabela: 'pedido_itens', aprovador: ['AGUARDANDO_NECESSIDADE', 'AGUARDANDO_GESTOR'].includes(x.estado) ? x.gerente_id : x.diretor_id, dono: x.solicitante_id }));
+    const fechs = (await q.query(`
+      select f.id, 'Lista prevista' as nome, f.estado, f.aguardando_desde, f.lembretes, c.codigo, f.enviado_por, c.gerente_id, c.diretor_id, c.responsavel_id
+        from fechamentos f join centros_custo c on c.id = f.centro_id
+       where f.estado in ('AGUARDANDO_GERENTE', 'AGUARDANDO_DIRETOR')`)).rows
+      .map((x) => ({ ...x, tabela: 'fechamentos', aprovador: x.estado === 'AGUARDANDO_GERENTE' ? x.gerente_id : x.diretor_id, dono: x.responsavel_id || x.enviado_por }));
+    for (const x of [...itens, ...fechs]) {
+      const dias = diasUteisDesde(x.aguardando_desde);
+      if (dias < intervalo * (x.lembretes + 1)) continue;
+      if (x.lembretes < maximo) {
+        const ids = await notificar(q, [x.aprovador], {
+          titulo: `Lembrete: ${x.codigo} ${x.nome} aguarda sua aprovação há ${dias} dias úteis`, link: 'aprovacoes',
+        });
+        ids.forEach((i) => avisados.add(i));
+      } else if (x.lembretes === maximo) {
+        const ids = await notificar(q, [x.dono, x.responsavel_id, ...adms], {
+          titulo: `Aprovação parada: ${x.codigo} ${x.nome} há ${dias} dias úteis, depois de ${maximo} lembretes`, link: 'aprovacoes',
+        });
+        ids.forEach((i) => avisados.add(i));
+      } else {
+        continue;
+      }
+      await q.query(`update ${x.tabela} set lembretes = lembretes + 1 where id = $1`, [x.id]);
+    }
+  });
+  avisados.forEach((u) => emitirPara(u, 'notificacao', {}));
+}
+
+export async function enviarPendenciasSemana() {
+  const db = await obterBanco();
+  if (!(await config(db, 'pendencias_semanais', true))) return;
+  await db.tx(async (q) => {
+    const aprovadores = (await q.query(`
+      select u.id, count(*)::int as n from pedido_itens i join centros_custo c on c.id = i.centro_id
+        join usuarios u on u.id = case when i.estado in ('AGUARDANDO_NECESSIDADE', 'AGUARDANDO_GESTOR') then c.gerente_id else c.diretor_id end
+       where i.estado in ('AGUARDANDO_NECESSIDADE', 'AGUARDANDO_GESTOR', 'AGUARDANDO_DIRETOR_NECESSIDADE', 'AGUARDANDO_DIRETOR')
+       group by u.id`)).rows;
+    for (const a of aprovadores) await notificar(q, [a.id], { titulo: `Pendências da semana: ${a.n} itens aguardam sua aprovação`, link: 'aprovacoes' });
+    const solic = (await q.query(`
+      select p.solicitante_id as id, count(*)::int as n from pedido_itens i join pedidos p on p.id = i.pedido_id
+       where i.estado = 'CORRECAO_SOLICITACAO' group by 1`)).rows;
+    for (const s of solic) await notificar(q, [s.id], { titulo: `Pendências da semana: ${s.n} itens devolvidos para você corrigir`, link: 'minhas' });
+    const sup = (await q.query(`select
+        (select count(*)::int from pedido_itens where estado in ('NAO_ENVIADO', 'NOVA_COTACAO')) as cotar,
+        (select count(*)::int from pedido_itens i where estado = 'APROVADO' and not exists (select 1 from compras co where co.item_id = i.id and co.situacao <> 'CANCELADO')) as comprar,
+        (select count(*)::int from compras where situacao in ('COMPRADO', 'EM_TRANSPORTE', 'PARCIAL') and previsao_entrega < current_date) as atrasadas`)).rows[0];
+    if (sup.cotar + sup.comprar + sup.atrasadas > 0) {
+      const ids = (await q.query(`select id from usuarios where ativo and ('suprimentos' = any(permissoes) or 'adm' = any(permissoes))`)).rows.map((r) => r.id);
+      await notificar(q, ids, {
+        titulo: `Pendências da semana em Suprimentos: ${sup.cotar} para cotar, ${sup.comprar} para comprar, ${sup.atrasadas} entregas atrasadas`,
+        link: 'cotacoes',
+      });
+    }
+  });
+}
+
+async function limpar() {
+  const db = await obterBanco();
+  await db.query(`delete from operacoes where criado_em < now() - interval '30 days'`);
+}
+
+async function tique() {
+  try {
+    await processarFilaEmails();
+    const db = await obterBanco();
+    const agora = agoraBrasilia();
+    const hora = agora.getUTCHours();
+    const horaLembrete = Number(await config(db, 'lembrete_hora', 8));
+    if (hora >= horaLembrete && !(await jaRodouHoje(db, 'lembretes'))) await enviarLembretes();
+    if (agora.getUTCDay() === 1 && hora >= 9 && !(await jaRodouHoje(db, 'pendencias_semana'))) await enviarPendenciasSemana();
+    if (hora >= 3 && !(await jaRodouHoje(db, 'limpeza'))) await limpar();
+    await processarFilaEmails();
+  } catch (e) {
+    console.error('[rotinas]', e.message);
+  }
+}
+
+export function iniciarRotinas() {
+  setTimeout(tique, 5000);
+  return setInterval(tique, 60 * 1000);
+}

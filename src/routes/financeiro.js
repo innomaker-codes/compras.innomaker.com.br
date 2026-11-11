@@ -1,0 +1,349 @@
+// Módulo Financeiro: pagamentos de compras, reembolsos e vouchers por projeto.
+// Pagamento só com comprovante. Quem pediu ou vai receber um reembolso não o aprova nem o paga.
+import { Router } from 'express';
+import { exigir, pode } from '../lib/auth.js';
+import { mutacao, atualizarComVersao, buscarOu404 } from '../lib/mutacao.js';
+import { obterBanco } from '../db/index.js';
+import {
+  texto, textoLongo, id, idOpcional, motivo, versao, opcao, decimal, dataISO, erro, hojeISO,
+} from '../lib/http.js';
+import { proximo, pad } from '../lib/codigos.js';
+import { idsComArea } from '../lib/avisos.js';
+import { centroOu404, registrarDecisao, conferirCategoria, CUSTOS_SQL } from '../lib/regras.js';
+
+export const rotasFinanceiro = Router();
+
+const fmt = (v) => `R$ ${Number(v || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const FORMAS = ['PIX', 'BOLETO', 'CARTAO', 'TRANSFERENCIA', 'DINHEIRO'];
+
+async function documentoLivre(q, docId, userId, tipos, rotulo) {
+  const d = (await q.query('select * from documentos where id = $1', [docId])).rows[0];
+  if (!d || d.enviado_por !== userId || d.entidade) throw erro(400, `${rotulo}: anexo inválido ou já usado. Envie o arquivo de novo.`);
+  if (tipos && !tipos.includes(d.tipo)) throw erro(400, `${rotulo}: tipo de documento incorreto.`);
+  return d;
+}
+
+// ---------------- Pagamentos de compras ----------------
+rotasFinanceiro.get('/financeiro/compras', exigir('financeiro'), async (req, res) => {
+  const db = await obterBanco();
+  const pagas = req.query.aba === 'pagas';
+  const r = await db.query(`
+    select co.*, i.nome, i.categoria, p.codigo as pedido_codigo, p.id as pedido_id, c.codigo as centro_codigo, c.nome as centro_nome,
+           coalesce(f.nome, co.fornecedor_nome) as fornecedor, f.documento as fornecedor_documento,
+           (select coalesce(sum(valor), 0) from pagamentos pg where pg.compra_id = co.id and not pg.anulado) as pago,
+           (select coalesce(sum(valor), 0) from devolucoes_fornecedor d where d.compra_id = co.id) as devolvido,
+           (select json_agg(json_build_object('id', d.id, 'nome', d.nome, 'tipo', d.tipo)) from documentos d
+             where d.entidade = 'compra' and d.entidade_id = co.id and d.ativo) as documentos,
+           (select json_agg(json_build_object('id', pg.id, 'valor', pg.valor, 'data', pg.data, 'forma', pg.forma, 'anulado', pg.anulado,
+                    'comprovante_id', pg.comprovante_id, 'versao', pg.versao) order by pg.id)
+              from pagamentos pg where pg.compra_id = co.id) as pagamentos
+      from compras co join pedido_itens i on i.id = co.item_id join pedidos p on p.id = i.pedido_id
+      join centros_custo c on c.id = i.centro_id left join fornecedores f on f.id = co.fornecedor_id
+     where co.quem_paga = 'EMPRESA' and co.situacao <> 'CANCELADO' and ${pagas ? 'co.pago_em is not null' : 'co.pago_em is null'}
+     order by co.data_compra, co.id limit 500`);
+  res.json(r.rows);
+});
+
+rotasFinanceiro.post('/compras/:id/pagamentos', exigir('financeiro'), mutacao(async ({ q, user, auditar, avisar, notificar }, req) => {
+  const co = await buscarOu404(q, 'compras', id(req.params.id));
+  if (co.situacao === 'CANCELADO') throw erro(400, 'Compra cancelada.');
+  if (co.quem_paga !== 'EMPRESA') throw erro(400, 'Compra paga por funcionário: o pagamento é feito pelo reembolso.');
+  if (co.pago_em) throw erro(409, 'Esta compra já está paga.');
+  const forma = opcao(req.body.forma || co.forma_pagamento, FORMAS, 'Forma de pagamento');
+  const valor = decimal(req.body.valor, 'Valor pago', { min: 0.01 });
+  const data = dataISO(req.body.data || hojeISO(), 'Data do pagamento');
+  const comprovante = await documentoLivre(q, id(req.body.comprovante_id, 'Comprovante'), user.id, ['COMPROVANTE'], 'Comprovante');
+  const docs = (await q.query(`select tipo from documentos where entidade = 'compra' and entidade_id = $1 and ativo`, [co.id])).rows.map((d) => d.tipo);
+  const exigeNfe = (await q.query(`select valor from configuracoes where chave = 'exigir_nfe_para_pagar'`)).rows[0]?.valor;
+  if (exigeNfe && !docs.includes('NFE')) throw erro(400, 'Anexe a nota fiscal (NFe) à compra antes de registrar o pagamento.');
+  if (forma === 'BOLETO' && !docs.includes('BOLETO')) throw erro(400, 'Pagamento por boleto exige o documento de cobrança (boleto) anexado à compra.');
+  const devido = (await q.query(
+    `select co.valor_total - coalesce((select sum(valor) from devolucoes_fornecedor where compra_id = co.id), 0)
+            - coalesce((select sum(valor) from pagamentos where compra_id = co.id and not anulado), 0) as devido
+       from compras co where co.id = $1`, [co.id],
+  )).rows[0].devido;
+  if (valor > Number(devido) + 0.009) throw erro(400, `O valor passa do devido (${fmt(devido)}).`);
+  const pg = (await q.query(
+    `insert into pagamentos (compra_id, valor, data, forma, comprovante_id, registrado_por) values ($1, $2, $3, $4, $5, $6) returning *`,
+    [co.id, valor, data, forma, comprovante.id, user.id],
+  )).rows[0];
+  await q.query(`update documentos set entidade = 'pagamento', entidade_id = $2 where id = $1`, [comprovante.id, pg.id]);
+  const quitado = valor >= Number(devido) - 0.009;
+  if (quitado) await q.query('update compras set pago_em = $2, atualizado_em = now(), versao = versao + 1 where id = $1', [co.id, data]);
+  const it = await buscarOu404(q, 'pedido_itens', co.item_id);
+  const pedido = await buscarOu404(q, 'pedidos', it.pedido_id);
+  await auditar('compra', co.id, quitado ? 'Pagamento registrado (quitada)' : 'Pagamento parcial registrado', null,
+    { rotulo: `${pedido.codigo} ${it.nome}`, valor, data, forma });
+  await notificar(await idsComArea(q, 'suprimentos'), { titulo: `${pedido.codigo}: pagamento registrado`, texto: `${it.nome}, ${fmt(valor)}.`, link: 'acompanhamento', email: false });
+  avisar('compra', co.id);
+  avisar('pagamento', pg.id);
+  return { status: 201, corpo: pg };
+}));
+
+rotasFinanceiro.post('/pagamentos/:id/anular', exigir('financeiro'), mutacao(async ({ q, auditar, avisar }, req) => {
+  const pg = await buscarOu404(q, 'pagamentos', id(req.params.id));
+  if (pg.anulado) throw erro(400, 'Pagamento já anulado.');
+  const m = motivo(req.body.motivo);
+  const novo = await atualizarComVersao(q, 'pagamentos', pg.id, versao(req.body.versao), { anulado: true, motivo_anulacao: m });
+  if (pg.compra_id) {
+    await q.query('update compras set pago_em = null, atualizado_em = now(), versao = versao + 1 where id = $1', [pg.compra_id]);
+    await auditar('compra', pg.compra_id, 'Pagamento anulado', { rotulo: `Compra ${pg.compra_id}`, valor: Number(pg.valor) }, { anulado: true }, m);
+    avisar('compra', pg.compra_id);
+  } else {
+    const r = await buscarOu404(q, 'reembolsos', pg.reembolso_id);
+    if (r.estado === 'PAGO') await q.query(`update reembolsos set estado = 'APROVADO', atualizado_em = now(), versao = versao + 1 where id = $1`, [r.id]);
+    await auditar('reembolso', r.id, 'Pagamento anulado', { rotulo: r.codigo, valor: Number(pg.valor), estado: r.estado }, { anulado: true, estado: 'APROVADO' }, m);
+    avisar('reembolso', r.id);
+  }
+  avisar('pagamento', pg.id);
+  return { corpo: novo };
+}));
+
+// ---------------- Reembolsos ----------------
+const SELECT_REEMBOLSOS = `
+  select r.*, c.codigo as centro_codigo, c.nome as centro_nome, s.nome as solicitante_nome, f.nome as favorecido_nome,
+         (select coalesce(sum(valor), 0) from reembolso_despesas d where d.reembolso_id = r.id) as total,
+         (select coalesce(sum(valor), 0) from devolucoes_fornecedor d where d.compra_id = r.compra_id) as devolvido,
+         (select coalesce(sum(valor), 0) from pagamentos pg where pg.reembolso_id = r.id and not pg.anulado) as pago
+    from reembolsos r join centros_custo c on c.id = r.centro_id
+    join usuarios s on s.id = r.solicitante_id join usuarios f on f.id = r.favorecido_id`;
+
+// Quem pode pedir: Gerente ou Diretor de projeto ativo (para o próprio centro) e o ADM.
+async function centrosParaReembolso(q, user) {
+  const r = await q.query(
+    `select id, codigo, nome, tipo from centros_custo where ativo
+       and ($1 or ((gerente_id = $2 or diretor_id = $2) and exists (
+             select 1 from centros_custo p where p.tipo = 'PROJETO' and p.ativo and (p.gerente_id = $2 or p.diretor_id = $2))))
+     order by tipo desc, codigo nulls last, nome`, [user.adm, user.id],
+  );
+  return r.rows;
+}
+
+rotasFinanceiro.get('/reembolsos/opcoes', async (req, res) => {
+  const db = await obterBanco();
+  res.json({ centros: await centrosParaReembolso(db, req.user) });
+});
+
+rotasFinanceiro.get('/reembolsos', async (req, res) => {
+  const db = await obterBanco();
+  const aba = req.query.aba || 'meus';
+  const fin = pode(req.user, 'financeiro');
+  const filtros = {
+    meus: `(r.solicitante_id = $1 or r.favorecido_id = $1)`,
+    a_aprovar: `r.estado = 'AGUARDANDO_APROVACAO'`,
+    a_pagar: `r.estado = 'APROVADO'`,
+    pagos: `r.estado = 'PAGO'`,
+    encerrados: `r.estado in ('RECUSADO', 'CANCELADO')`,
+  };
+  if (!filtros[aba]) throw erro(400, 'Aba inválida.');
+  if (aba !== 'meus' && !fin) throw erro(403, 'Você não tem permissão para ver todos os reembolsos.');
+  const r = await db.query(`${SELECT_REEMBOLSOS} where ${filtros[aba]} order by r.id desc limit 500`, aba === 'meus' ? [req.user.id] : []);
+  res.json(r.rows);
+});
+
+rotasFinanceiro.get('/reembolsos/:id', async (req, res) => {
+  const db = await obterBanco();
+  const r = (await db.query(`${SELECT_REEMBOLSOS} where r.id = $1`, [id(req.params.id)])).rows[0];
+  if (!r) throw erro(404, 'Reembolso não encontrado.');
+  if (!pode(req.user, 'financeiro') && ![r.solicitante_id, r.favorecido_id].includes(req.user.id)) throw erro(403, 'Você não tem acesso a este reembolso.');
+  r.despesas = (await db.query(
+    `select d.*, doc.nome as documento_nome from reembolso_despesas d left join documentos doc on doc.id = d.documento_id
+      where d.reembolso_id = $1 order by d.data, d.id`, [r.id],
+  )).rows;
+  r.pagamentos = (await db.query('select * from pagamentos where reembolso_id = $1 order by id', [r.id])).rows;
+  r.decisoes = (await db.query(
+    `select d.*, u.nome as usuario_nome from decisoes d left join usuarios u on u.id = d.usuario_id
+      where d.entidade = 'reembolso' and d.entidade_id = $1 order by d.id`, [r.id],
+  )).rows;
+  res.json(r);
+});
+
+rotasFinanceiro.post('/reembolsos', mutacao(async ({ q, user, auditar, avisar, notificar }, req) => {
+  const centroId = id(req.body.centro_id, 'Centro de custo');
+  const permitidos = await centrosParaReembolso(q, user);
+  if (!permitidos.some((c) => c.id === centroId)) {
+    throw erro(403, 'Reembolsos são pedidos pelo Gerente ou Diretor de um projeto ativo, para um centro de custo em que aprovam, ou pelo ADM.');
+  }
+  const favorecidoId = idOpcional(req.body.favorecido_id, 'Favorecido') || user.id;
+  const fav = (await q.query('select ativo from usuarios where id = $1', [favorecidoId])).rows[0];
+  if (!fav?.ativo) throw erro(400, 'Favorecido não encontrado ou desativado.');
+  const despesas = req.body.despesas;
+  if (!Array.isArray(despesas) || !despesas.length) throw erro(400, 'Inclua ao menos uma despesa.');
+  if (despesas.length > 50) throw erro(400, 'Despesas demais num reembolso só.');
+  const lidas = [];
+  for (const [n, d] of despesas.entries()) {
+    const categoria = texto(d.categoria, `Categoria da despesa ${n + 1}`, { max: 60, obrigatorio: true });
+    await conferirCategoria(q, categoria);
+    const docId = id(d.documento_id, `Comprovante da despesa ${n + 1}`);
+    await documentoLivre(q, docId, user.id, null, `Comprovante da despesa ${n + 1}`);
+    lidas.push({
+      data: dataISO(d.data, `Data da despesa ${n + 1}`),
+      descricao: texto(d.descricao, `Descrição da despesa ${n + 1}`, { max: 200, obrigatorio: true }),
+      categoria,
+      valor: decimal(d.valor, `Valor da despesa ${n + 1}`, { min: 0.01 }),
+      documento_id: docId,
+    });
+  }
+  const codigo = `REE-${pad(await proximo(q, 'ree'), 4)}`;
+  const r = (await q.query(
+    `insert into reembolsos (codigo, centro_id, solicitante_id, favorecido_id, estado, observacoes)
+     values ($1, $2, $3, $4, 'AGUARDANDO_APROVACAO', $5) returning *`,
+    [codigo, centroId, user.id, favorecidoId, textoLongo(req.body.observacoes, 'Observações', { max: 1000 })],
+  )).rows[0];
+  for (const d of lidas) {
+    const desp = (await q.query(
+      'insert into reembolso_despesas (reembolso_id, data, descricao, categoria, valor, documento_id) values ($1, $2, $3, $4, $5, $6) returning id',
+      [r.id, d.data, d.descricao, d.categoria, d.valor, d.documento_id],
+    )).rows[0];
+    await q.query(`update documentos set entidade = 'despesa', entidade_id = $2 where id = $1`, [d.documento_id, desp.id]);
+  }
+  const total = lidas.reduce((s, d) => s + d.valor, 0);
+  await registrarDecisao(q, { entidade: 'reembolso', entidadeId: r.id, etapa: 'ENVIO', resultado: 'ENVIADO', usuarioId: user.id });
+  await auditar('reembolso', r.id, 'Reembolso pedido', null, { rotulo: codigo, total, despesas: lidas.length });
+  await notificar([...await idsComArea(q, 'financeiro'), favorecidoId], { titulo: `${codigo}: reembolso aguarda aprovação`, texto: fmt(total), link: 'reembolsos' });
+  avisar('reembolso', r.id);
+  return { status: 201, corpo: r };
+}));
+
+function conferirSemConflito(user, r, acao) {
+  if ([r.solicitante_id, r.favorecido_id].includes(user.id)) {
+    throw erro(403, `Quem pediu ou vai receber um reembolso não pode ${acao}.`);
+  }
+}
+
+rotasFinanceiro.post('/reembolsos/:id/decisao', exigir('financeiro'), mutacao(async ({ q, user, auditar, avisar, notificar }, req) => {
+  const r = await buscarOu404(q, 'reembolsos', id(req.params.id));
+  conferirSemConflito(user, r, 'aprová-lo');
+  if (r.estado !== 'AGUARDANDO_APROVACAO') throw erro(409, 'Este reembolso não está aguardando aprovação.');
+  const resultado = opcao(req.body.resultado, ['APROVADO', 'RECUSADO'], 'Decisão');
+  const m = resultado === 'RECUSADO' ? motivo(req.body.motivo) : texto(req.body.motivo, 'Comentário', { max: 500 });
+  const novo = await atualizarComVersao(q, 'reembolsos', r.id, versao(req.body.versao), { estado: resultado });
+  await registrarDecisao(q, { entidade: 'reembolso', entidadeId: r.id, etapa: 'FINANCEIRO', resultado, motivo: m, usuarioId: user.id });
+  await auditar('reembolso', r.id, resultado === 'APROVADO' ? 'Reembolso aprovado' : 'Reembolso recusado', { estado: r.estado, rotulo: r.codigo }, { estado: resultado }, m);
+  await notificar([r.solicitante_id, r.favorecido_id], {
+    titulo: `${r.codigo}: reembolso ${resultado === 'APROVADO' ? 'aprovado' : 'recusado'}`, texto: m ? `Motivo: ${m}` : '', link: 'reembolsos',
+  });
+  avisar('reembolso', r.id);
+  return { corpo: novo };
+}));
+
+rotasFinanceiro.post('/reembolsos/:id/pagamentos', exigir('financeiro'), mutacao(async ({ q, user, auditar, avisar, notificar }, req) => {
+  const r = await buscarOu404(q, 'reembolsos', id(req.params.id));
+  conferirSemConflito(user, r, 'registrar o pagamento dele');
+  if (r.estado !== 'APROVADO') throw erro(409, 'Só reembolsos aprovados podem ser pagos.');
+  if (r.versao !== versao(req.body.versao)) throw erro(409, 'Outra pessoa alterou este reembolso. A tela foi atualizada.');
+  const comprovante = await documentoLivre(q, id(req.body.comprovante_id, 'Comprovante'), user.id, ['COMPROVANTE'], 'Comprovante');
+  // Devolução do fornecedor reduz o valor devido.
+  const devido = (await q.query(
+    `select (select coalesce(sum(valor), 0) from reembolso_despesas where reembolso_id = $1)
+          - coalesce((select sum(valor) from devolucoes_fornecedor where compra_id = $2), 0)
+          - (select coalesce(sum(valor), 0) from pagamentos where reembolso_id = $1 and not anulado) as devido`, [r.id, r.compra_id],
+  )).rows[0].devido;
+  const valor = decimal(req.body.valor ?? devido, 'Valor pago', { min: 0.01 });
+  if (valor > Number(devido) + 0.009) throw erro(400, `O valor passa do devido (${fmt(devido)}).`);
+  const pg = (await q.query(
+    `insert into pagamentos (reembolso_id, valor, data, forma, comprovante_id, registrado_por) values ($1, $2, $3, $4, $5, $6) returning *`,
+    [r.id, valor, dataISO(req.body.data || hojeISO(), 'Data'), opcao(req.body.forma || 'PIX', FORMAS, 'Forma'), comprovante.id, user.id],
+  )).rows[0];
+  await q.query(`update documentos set entidade = 'pagamento', entidade_id = $2 where id = $1`, [comprovante.id, pg.id]);
+  const quitado = valor >= Number(devido) - 0.009;
+  if (quitado) await q.query(`update reembolsos set estado = 'PAGO', atualizado_em = now(), versao = versao + 1 where id = $1`, [r.id]);
+  else await q.query('update reembolsos set atualizado_em = now(), versao = versao + 1 where id = $1', [r.id]);
+  await registrarDecisao(q, { entidade: 'reembolso', entidadeId: r.id, etapa: 'PAGAMENTO', resultado: quitado ? 'PAGO' : 'PAGO_PARCIAL', usuarioId: user.id });
+  await auditar('reembolso', r.id, quitado ? 'Reembolso pago' : 'Pagamento parcial do reembolso', { estado: r.estado, rotulo: r.codigo }, { estado: quitado ? 'PAGO' : r.estado, valor });
+  // Comprovante segue junto com o aviso (o anexo fica no sistema, o e-mail traz o link).
+  await notificar([r.solicitante_id, r.favorecido_id], { titulo: `${r.codigo}: pagamento de ${fmt(valor)} registrado`, texto: 'O comprovante está no reembolso, no sistema.', link: 'reembolsos' });
+  avisar('reembolso', r.id);
+  return { status: 201, corpo: pg };
+}));
+
+rotasFinanceiro.post('/reembolsos/:id/cancelar', mutacao(async ({ q, user, auditar, avisar }, req) => {
+  const r = await buscarOu404(q, 'reembolsos', id(req.params.id));
+  if (r.solicitante_id !== user.id && !user.adm) throw erro(403, 'Só quem pediu pode cancelar o reembolso.');
+  if (r.compra_id) throw erro(400, 'Reembolso de compra é cancelado junto com a compra, em Acompanhamento.');
+  if (r.estado !== 'AGUARDANDO_APROVACAO') throw erro(400, 'Só reembolsos aguardando aprovação podem ser cancelados.');
+  const m = motivo(req.body.motivo);
+  const novo = await atualizarComVersao(q, 'reembolsos', r.id, versao(req.body.versao), { estado: 'CANCELADO' });
+  await registrarDecisao(q, { entidade: 'reembolso', entidadeId: r.id, etapa: 'CANCELAMENTO', resultado: 'CANCELADO', motivo: m, usuarioId: user.id });
+  await auditar('reembolso', r.id, 'Reembolso cancelado', { estado: r.estado, rotulo: r.codigo }, { estado: 'CANCELADO' }, m);
+  avisar('reembolso', r.id);
+  return { corpo: novo };
+}));
+
+// ---------------- Vouchers ----------------
+// Saldo = saldo inicial + créditos mensais acumulados (cada mês usa a vigência daquele mês) − custos do projeto.
+rotasFinanceiro.get('/vouchers', exigir('financeiro'), async (_req, res) => {
+  const db = await obterBanco();
+  const r = await db.query(`
+    with custos as (${CUSTOS_SQL}),
+    meses as (
+      select v.centro_id, generate_series(date_trunc('month', v.inicio), date_trunc('month', now()), interval '1 month')::date as mes
+        from vouchers v
+    ),
+    creditos as (
+      select m.centro_id, sum(coalesce((select vg.credito_mensal from voucher_vigencias vg
+                where vg.centro_id = m.centro_id and vg.inicio <= m.mes order by vg.inicio desc limit 1), 0)) as credito
+        from meses m group by 1
+    )
+    select c.id as centro_id, c.codigo, c.nome, c.ativo, v.saldo_inicial, v.inicio, v.versao,
+           coalesce(cr.credito, 0) as creditos,
+           (select coalesce(sum(valor), 0) from custos where custos.centro_id = c.id and (v.inicio is null or custos.data >= v.inicio)) as gasto,
+           (select vg.credito_mensal from voucher_vigencias vg where vg.centro_id = c.id and vg.inicio <= current_date order by vg.inicio desc limit 1) as credito_atual,
+           (select json_agg(json_build_object('inicio', vg.inicio, 'credito_mensal', vg.credito_mensal) order by vg.inicio)
+              from voucher_vigencias vg where vg.centro_id = c.id) as vigencias
+      from centros_custo c left join vouchers v on v.centro_id = c.id left join creditos cr on cr.centro_id = c.id
+     where c.tipo = 'PROJETO'
+     order by c.ativo desc, c.codigo`);
+  res.json(r.rows.map((x) => ({
+    ...x,
+    saldo: x.inicio == null ? null : Math.round((Number(x.saldo_inicial) + Number(x.creditos) - Number(x.gasto)) * 100) / 100,
+  })));
+});
+
+const primeiroDoMes = (s) => `${s.slice(0, 7)}-01`;
+
+rotasFinanceiro.put('/vouchers/:centroId', exigir('financeiro'), mutacao(async ({ q, user, auditar, avisar }, req) => {
+  const centro = await centroOu404(q, id(req.params.centroId));
+  if (centro.tipo !== 'PROJETO') throw erro(400, 'Voucher existe só para projetos.');
+  const saldoInicial = decimal(req.body.saldo_inicial, 'Saldo inicial', { min: -999999999 });
+  const inicio = primeiroDoMes(dataISO(req.body.inicio, 'Início'));
+  const m = motivo(req.body.motivo);
+  const atual = (await q.query('select * from vouchers where centro_id = $1', [centro.id])).rows[0];
+  let novo;
+  if (!atual) {
+    const credito = decimal(req.body.credito_mensal ?? 0, 'Crédito mensal');
+    novo = (await q.query('insert into vouchers (centro_id, saldo_inicial, inicio) values ($1, $2, $3) returning *', [centro.id, saldoInicial, inicio])).rows[0];
+    await q.query('insert into voucher_vigencias (centro_id, inicio, credito_mensal, criado_por) values ($1, $2, $3, $4)', [centro.id, inicio, credito, user.id]);
+  } else {
+    const r = await q.query(
+      `update vouchers set saldo_inicial = $2, inicio = $3, atualizado_em = now(), versao = versao + 1
+        where centro_id = $1 and versao = $4 returning *`, [centro.id, saldoInicial, inicio, versao(req.body.versao)],
+    );
+    if (!r.rows[0]) throw erro(409, 'Outra pessoa alterou este voucher. A tela foi atualizada.');
+    novo = r.rows[0];
+  }
+  await auditar('voucher', centro.id, atual ? 'Voucher alterado' : 'Voucher criado',
+    atual ? { saldo_inicial: Number(atual.saldo_inicial), inicio: atual.inicio, rotulo: centro.codigo } : null,
+    { saldo_inicial: saldoInicial, inicio, rotulo: centro.codigo }, m);
+  avisar('voucher', centro.id);
+  return { corpo: novo };
+}));
+
+// Nova vigência de crédito mensal: vale do mês informado em diante, nunca para meses passados.
+rotasFinanceiro.post('/vouchers/:centroId/vigencias', exigir('financeiro'), mutacao(async ({ q, user, auditar, avisar }, req) => {
+  const centro = await centroOu404(q, id(req.params.centroId));
+  const v = (await q.query('select * from vouchers where centro_id = $1', [centro.id])).rows[0];
+  if (!v) throw erro(400, 'Cadastre o voucher do projeto antes.');
+  const inicio = primeiroDoMes(dataISO(req.body.inicio, 'A partir de'));
+  if (inicio < primeiroDoMes(hojeISO())) throw erro(400, 'Uma nova vigência vale do mês atual em diante; o passado não é reescrito.');
+  const credito = decimal(req.body.credito_mensal, 'Crédito mensal');
+  const m = motivo(req.body.motivo);
+  await q.query(
+    `insert into voucher_vigencias (centro_id, inicio, credito_mensal, criado_por) values ($1, $2, $3, $4)
+     on conflict (centro_id, inicio) do update set credito_mensal = excluded.credito_mensal, criado_por = excluded.criado_por, criado_em = now()`,
+    [centro.id, inicio, credito, user.id],
+  );
+  await auditar('voucher', centro.id, 'Nova vigência de crédito mensal', null, { rotulo: centro.codigo, inicio, credito_mensal: credito }, m);
+  avisar('voucher', centro.id);
+  return { status: 201, corpo: { inicio, credito_mensal: credito } };
+}));

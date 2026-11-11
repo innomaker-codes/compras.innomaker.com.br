@@ -109,3 +109,40 @@ function cnpjValido(c) {
   };
   return dv(12) === Number(c[12]) && dv(13) === Number(c[13]);
 }
+
+// Número decimal (aceita "1.234,56" e "1234.56"). Arredonda para "casas" decimais.
+export function decimal(valor, campo, { min = 0, max = 999999999, obrigatorio = true, casas = 2 } = {}) {
+  if (valor === '' || valor == null) {
+    if (!obrigatorio) return null;
+    throw erro(400, `Preencha o campo "${campo}".`);
+  }
+  let s = String(valor).trim().replace(/\s|R\$/g, '');
+  if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.');
+  const n = Number(s);
+  if (!Number.isFinite(n)) throw erro(400, `"${campo}" deve ser um número.`);
+  const f = 10 ** casas;
+  const r = Math.round(n * f) / f;
+  if (r < min || r > max) throw erro(400, `"${campo}" deve ficar entre ${min} e ${max}.`);
+  return r;
+}
+
+// Data no formato AAAA-MM-DD.
+export function dataISO(valor, campo, { obrigatorio = true } = {}) {
+  const s = String(valor ?? '').trim();
+  if (!s) {
+    if (!obrigatorio) return null;
+    throw erro(400, `Preencha o campo "${campo}".`);
+  }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s) || Number.isNaN(Date.parse(`${s}T00:00:00Z`))) {
+    throw erro(400, `"${campo}" deve ser uma data válida.`);
+  }
+  return s;
+}
+
+export const hojeISO = () => new Date(Date.now() - 3 * 3600 * 1000).toISOString().slice(0, 10);
+
+export function listaIds(valor, campo) {
+  if (!Array.isArray(valor) || !valor.length) throw erro(400, `Escolha ao menos um item em "${campo}".`);
+  if (valor.length > 500) throw erro(400, `Itens demais em "${campo}".`);
+  return [...new Set(valor.map((v) => id(v, campo)))];
+}

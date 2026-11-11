@@ -16,6 +16,14 @@ import { rotasCentros } from './routes/centros.js';
 import { rotasLocais, rotasListas } from './routes/simples.js';
 import { rotasFornecedores } from './routes/fornecedores.js';
 import { rotasUsuarios, rotasConfig, rotasAuditoria, rotasHistorico } from './routes/adm.js';
+import { rotasMateriais } from './routes/materiais.js';
+import { rotasPedidos } from './routes/pedidos.js';
+import { rotasCompras } from './routes/compras.js';
+import { rotasFinanceiro } from './routes/financeiro.js';
+import { rotasEstoque } from './routes/estoque.js';
+import { rotasDocumentos } from './routes/documentos.js';
+import { rotasPainel } from './routes/painel.js';
+import { iniciarRotinas } from './lib/rotinas.js';
 
 const raiz = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -49,6 +57,8 @@ export async function criarServidor() {
     message: { erro: 'Muitas requisições em pouco tempo. Aguarde um minuto.' },
   }));
 
+  // Anexos chegam em base64 dentro do JSON (até 10 MB de arquivo).
+  app.use('/api/documentos', express.json({ limit: '15mb' }));
   app.use(express.json({ limit: '1mb' }));
 
   // Gravações só por JSON e vindas do próprio site (impede que outro site faça ações em nome da pessoa).
@@ -86,6 +96,13 @@ export async function criarServidor() {
   api.use('/configuracoes', rotasConfig);
   api.use('/auditoria', rotasAuditoria);
   api.use('/historico', rotasHistorico);
+  api.use(rotasMateriais);
+  api.use(rotasPedidos);
+  api.use(rotasCompras);
+  api.use(rotasFinanceiro);
+  api.use(rotasEstoque);
+  api.use(rotasDocumentos);
+  api.use(rotasPainel);
   api.use((_req, res) => res.status(404).json({ erro: 'Rota não encontrada.' }));
   app.use('/api', api);
 
@@ -111,6 +128,7 @@ export async function iniciar() {
     console.log(`Banco: ${config.banco.driver}${config.banco.driver === 'pglite' ? ` (${config.banco.pastaPglite})` : ''}`);
     if (modoDev) console.log('Modo de TESTE: a pessoa é escolhida no topo da tela (sem Authelia).');
   });
+  if (config.rotinas) iniciarRotinas();
   const encerrar = async () => {
     server.close();
     try { await (await obterBanco()).fechar(); } catch { /* já fechado */ }

@@ -4,6 +4,11 @@
 import fs from 'node:fs';
 import { config } from '../config.js';
 
+// numeric vira número e date fica como texto AAAA-MM-DD (sem conversão de fuso).
+const NUMERIC = 1700;
+const DATE = 1082;
+const parseNumeric = (v) => (v == null ? v : Number(v));
+
 let banco;
 
 export async function obterBanco() {
@@ -17,10 +22,10 @@ async function abrirPglite() {
   const pasta = config.banco.pastaPglite;
   let pg;
   if (pasta === 'memory://') {
-    pg = new PGlite();
+    pg = new PGlite({ parsers: { [NUMERIC]: parseNumeric, [DATE]: (v) => v } });
   } else {
     fs.mkdirSync(pasta, { recursive: true });
-    pg = new PGlite(pasta);
+    pg = new PGlite(pasta, { parsers: { [NUMERIC]: parseNumeric, [DATE]: (v) => v } });
   }
   await pg.waitReady;
   const embrulhar = (alvo) => ({
@@ -38,6 +43,8 @@ async function abrirPglite() {
 async function abrirPostgres() {
   const { default: pgmod } = await import('pg');
   if (!config.banco.url) throw new Error('DATABASE_URL não informado.');
+  pgmod.types.setTypeParser(NUMERIC, parseNumeric);
+  pgmod.types.setTypeParser(DATE, (v) => v);
   const pool = new pgmod.Pool({ connectionString: config.banco.url, max: 10 });
   const embrulhar = (alvo) => ({
     query: (sql, params = []) => alvo.query(sql, params),

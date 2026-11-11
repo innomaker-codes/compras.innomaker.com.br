@@ -1,0 +1,71 @@
+// Regras do estoque usadas pela inspeção (compra) e pela chegada avulsa.
+// Item passível de manutenção vira uma linha por unidade, com ID e série próprios;
+// sem manutenção, uma linha só com a quantidade. O saldo é sempre a soma das movimentações.
+import { erro, texto } from './http.js';
+import { proximo, codigoCurto, pad } from './codigos.js';
+
+export const CLASSIFICACOES = {
+  ATI: 'Ativo / Bem Permanente',
+  TEC: 'Componente / Equipamento Técnico',
+  CON: 'Consumível / Uso e Consumo',
+};
+
+export const SALDO_SQL = `(select coalesce(sum(case when mv.tipo = 'BAIXA' then -mv.quantidade else mv.quantidade end), 0)
+                             from estoque_movimentos mv where mv.item_id = e.id)`;
+
+export async function saldoItem(q, itemId) {
+  const r = await q.query(
+    `select coalesce(sum(case when tipo = 'BAIXA' then -quantidade else quantidade end), 0) as saldo
+       from estoque_movimentos where item_id = $1`, [itemId],
+  );
+  return Number(r.rows[0].saldo);
+}
+
+// Define se as unidades viram linhas próprias: TEC sempre, CON nunca, ATI conforme informado.
+export function manutencaoDe(prefixo, informado) {
+  if (prefixo === 'TEC') return true;
+  if (prefixo === 'CON') return false;
+  return Boolean(informado);
+}
+
+export function lerSeries(lista, quantidade) {
+  const series = Array.isArray(lista) ? lista : [];
+  const out = [];
+  for (let i = 0; i < quantidade; i++) out.push(texto(series[i], `Série da unidade ${i + 1}`, { max: 80 }));
+  const preenchidas = out.filter(Boolean).map((s) => s.toLowerCase());
+  const repetida = preenchidas.find((s, i) => preenchidas.indexOf(s) !== i);
+  if (repetida) throw erro(400, `O número de série "${repetida}" foi informado duas vezes.`);
+  return out;
+}
+
+export async function criarItensEstoque(q, d) {
+  const manutencao = manutencaoDe(d.prefixo, d.manutencao);
+  if (manutencao && !Number.isInteger(d.quantidade)) throw erro(400, 'Item com manutenção entra por unidade: a quantidade deve ser inteira.');
+  if (manutencao && d.quantidade > 200) throw erro(400, 'No máximo 200 unidades por entrada de item com manutenção.');
+  const series = manutencao ? lerSeries(d.series, d.quantidade) : [];
+  for (const s of series.filter(Boolean)) {
+    const dup = (await q.query('select codigo from estoque_itens where lower(serie) = lower($1)', [s])).rows[0];
+    if (dup) throw erro(409, `O número de série "${s}" já pertence ao item ${dup.codigo}. Uma série nunca se repete.`);
+  }
+  const curto = codigoCurto(d.nome);
+  const linhas = manutencao ? series.map((serie) => ({ quantidade: 1, serie })) : [{ quantidade: d.quantidade, serie: '' }];
+  const criados = [];
+  for (const l of linhas) {
+    const seq = await proximo(q, `est:${d.prefixo}:${curto}`);
+    const codigo = `${d.prefixo}-${curto}-${pad(seq, 4)}`;
+    const item = (await q.query(
+      `insert into estoque_itens (codigo, prefixo, curto, seq, nome, descricao, categoria, unidade, manutencao, serie, local_id,
+         centro_id, centro_origem_id, inspecao_id, unitario, origem, observacoes, criado_por)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18) returning *`,
+      [codigo, d.prefixo, curto, seq, d.nome, d.descricao || '', d.categoria || '', d.unidade || 'un', manutencao, l.serie,
+        d.local_id, d.centro_id || null, d.centro_origem_id || null, d.inspecao_id || null, d.unitario || 0, d.origem,
+        d.observacoes || '', d.usuarioId],
+    )).rows[0];
+    await q.query(
+      `insert into estoque_movimentos (item_id, tipo, quantidade, data, observacao, usuario_id) values ($1, 'ENTRADA', $2, $3, $4, $5)`,
+      [item.id, l.quantidade, d.data, d.origem === 'COMPRA' ? 'Entrada após inspeção' : 'Chegada avulsa', d.usuarioId],
+    );
+    criados.push(item);
+  }
+  return { criados, semSerie: manutencao ? series.filter((s) => !s).length : 0 };
+}

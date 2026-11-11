@@ -1,0 +1,90 @@
+// Anexos: comprovantes, notas fiscais, boletos e propostas.
+// O arquivo vai para uma pasta do servidor (fora da pasta pública). O tipo real é conferido
+// pelos primeiros bytes, não pela extensão. O download só sai para quem pode ver o registro.
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { Router } from 'express';
+import { pode } from '../lib/auth.js';
+import { config } from '../config.js';
+import { mutacao } from '../lib/mutacao.js';
+import { obterBanco } from '../db/index.js';
+import { texto, id, opcao, erro } from '../lib/http.js';
+
+export const rotasDocumentos = Router();
+
+const MAX = 10 * 1024 * 1024;
+const TIPOS = ['NFE', 'COMPROVANTE', 'BOLETO', 'PROPOSTA', 'FOTO', 'OUTRO'];
+
+function tipoReal(buf) {
+  if (buf.subarray(0, 5).toString('latin1') === '%PDF-') return { mime: 'application/pdf', ext: 'pdf' };
+  if (buf[0] === 0x89 && buf.subarray(1, 4).toString('latin1') === 'PNG') return { mime: 'image/png', ext: 'png' };
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return { mime: 'image/jpeg', ext: 'jpg' };
+  if (buf.subarray(0, 4).toString('latin1') === 'RIFF' && buf.subarray(8, 12).toString('latin1') === 'WEBP') return { mime: 'image/webp', ext: 'webp' };
+  const inicio = buf.subarray(0, 200).toString('utf8').replace(/^﻿/, '').trimStart();
+  if (inicio.startsWith('<?xml') || inicio.startsWith('<nfeProc') || inicio.startsWith('<NFe')) return { mime: 'application/xml', ext: 'xml' };
+  return null;
+}
+
+rotasDocumentos.post('/documentos', mutacao(async ({ q, user }, req) => {
+  const tipo = opcao(req.body.tipo, TIPOS, 'Tipo de documento');
+  const nome = texto(req.body.nome, 'Nome do arquivo', { max: 200, obrigatorio: true }).replace(/[\\/:*?"<>|]/g, '_');
+  const b64 = String(req.body.conteudo || '');
+  if (!b64) throw erro(400, 'Arquivo vazio.');
+  const buf = Buffer.from(b64, 'base64');
+  if (!buf.length) throw erro(400, 'Arquivo vazio.');
+  if (buf.length > MAX) throw erro(413, 'Arquivo maior que 10 MB.');
+  const real = tipoReal(buf);
+  if (!real) throw erro(400, 'Tipo de arquivo não aceito. Envie PDF, imagem (JPG, PNG, WEBP) ou XML da nota fiscal.');
+  const sha = crypto.createHash('sha256').update(buf).digest('hex');
+  const hoje = new Date().toISOString().slice(0, 7);
+  const pasta = path.resolve(config.pastaAnexos, hoje);
+  fs.mkdirSync(pasta, { recursive: true });
+  const arquivo = `${crypto.randomUUID()}.${real.ext}`;
+  fs.writeFileSync(path.join(pasta, arquivo), buf);
+  const doc = (await q.query(
+    `insert into documentos (tipo, nome, mime, tamanho, caminho, sha256, enviado_por)
+     values ($1, $2, $3, $4, $5, $6, $7) returning id, tipo, nome, mime, tamanho`,
+    [tipo, nome, real.mime, buf.length, `${hoje}/${arquivo}`, sha, user.id],
+  )).rows[0];
+  return { status: 201, corpo: doc };
+}));
+
+// Confere se a pessoa pode ver o registro ao qual o anexo pertence.
+async function podeBaixar(db, user, d) {
+  if (user.adm || d.enviado_por === user.id) return true;
+  if (!d.entidade) return false;
+  if (['compra', 'cotacao'].includes(d.entidade)) {
+    if (pode(user, 'suprimentos', 'financeiro', 'consulta')) return true;
+    const sql = d.entidade === 'compra'
+      ? 'select p.solicitante_id, c.gerente_id, c.diretor_id from compras co join pedido_itens i on i.id = co.item_id join pedidos p on p.id = i.pedido_id join centros_custo c on c.id = i.centro_id where co.id = $1'
+      : 'select p.solicitante_id, c.gerente_id, c.diretor_id from cotacoes ct join pedido_itens i on i.id = ct.item_id join pedidos p on p.id = i.pedido_id join centros_custo c on c.id = i.centro_id where ct.id = $1';
+    const r = (await db.query(sql, [d.entidade_id])).rows[0];
+    return Boolean(r && [r.solicitante_id, r.gerente_id, r.diretor_id].includes(user.id));
+  }
+  if (d.entidade === 'despesa' || d.entidade === 'pagamento') {
+    if (pode(user, 'financeiro')) return true;
+    const sql = d.entidade === 'despesa'
+      ? 'select r.solicitante_id, r.favorecido_id from reembolso_despesas x join reembolsos r on r.id = x.reembolso_id where x.id = $1'
+      : 'select r.solicitante_id, r.favorecido_id from pagamentos pg join reembolsos r on r.id = pg.reembolso_id where pg.id = $1';
+    const r = (await db.query(sql, [d.entidade_id])).rows[0];
+    if (!r && d.entidade === 'pagamento') return pode(user, 'suprimentos');
+    return Boolean(r && [r.solicitante_id, r.favorecido_id].includes(user.id));
+  }
+  return false;
+}
+
+rotasDocumentos.get('/documentos/:id', async (req, res) => {
+  const db = await obterBanco();
+  const d = (await db.query('select * from documentos where id = $1 and ativo', [id(req.params.id)])).rows[0];
+  if (!d) throw erro(404, 'Anexo não encontrado.');
+  if (!(await podeBaixar(db, req.user, d))) throw erro(403, 'Você não tem acesso a este anexo.');
+  const base = path.resolve(config.pastaAnexos);
+  const caminho = path.resolve(base, d.caminho);
+  if (!caminho.startsWith(base + path.sep) || !fs.existsSync(caminho)) throw erro(404, 'Arquivo não encontrado no servidor.');
+  res.setHeader('Content-Type', d.mime);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  const inline = d.mime.startsWith('image/') || d.mime === 'application/pdf';
+  res.setHeader('Content-Disposition', `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(d.nome)}`);
+  fs.createReadStream(caminho).pipe(res);
+});

@@ -1,0 +1,98 @@
+// Regras de negócio usadas por mais de um módulo.
+import { erro } from './http.js';
+
+export const ESTADOS_ITEM = {
+  RASCUNHO: 'Rascunho',
+  AGUARDANDO_NECESSIDADE: 'Aguardando necessidade (Gerente)',
+  AGUARDANDO_DIRETOR_NECESSIDADE: 'Aguardando necessidade (Diretor)',
+  CORRECAO_SOLICITACAO: 'Devolvido ao solicitante',
+  NAO_ENVIADO: 'Em cotação',
+  NOVA_COTACAO: 'Nova cotação',
+  AGUARDANDO_GESTOR: 'Cotação com o Gerente',
+  AGUARDANDO_DIRETOR: 'Cotação com o Diretor',
+  APROVADO: 'Aprovado para compra',
+  RECUSADO: 'Recusado',
+  CANCELADO: 'Cancelado',
+};
+
+// Quem decide em cada estado e qual é o próximo passo ao aprovar.
+export const ETAPAS_ITEM = {
+  AGUARDANDO_NECESSIDADE: { etapa: 'NECESSIDADE_GERENTE', papel: 'gerente', comercial: false },
+  AGUARDANDO_DIRETOR_NECESSIDADE: { etapa: 'NECESSIDADE_DIRETOR', papel: 'diretor', comercial: false, proximo: 'NAO_ENVIADO' },
+  AGUARDANDO_GESTOR: { etapa: 'COMERCIAL_GERENTE', papel: 'gerente', comercial: true, proximo: 'AGUARDANDO_DIRETOR' },
+  AGUARDANDO_DIRETOR: { etapa: 'COMERCIAL_DIRETOR', papel: 'diretor', comercial: true, proximo: 'APROVADO' },
+};
+export const ESTADOS_APROVACAO = Object.keys(ETAPAS_ITEM);
+export const ESTADOS_FINAIS = ['RECUSADO', 'CANCELADO'];
+
+export async function centroOu404(q, centroId) {
+  const c = (await q.query('select * from centros_custo where id = $1', [centroId])).rows[0];
+  if (!c) throw erro(404, 'Centro de custo não encontrado.');
+  return c;
+}
+
+export async function projetoOu404(q, centroId) {
+  const c = await centroOu404(q, centroId);
+  if (c.tipo !== 'PROJETO') throw erro(400, 'A lista de materiais existe só para projetos.');
+  return c;
+}
+
+// Pode editar a lista de materiais: responsável, Gerente ou Diretor do projeto, ou ADM.
+export const editaLista = (user, c) => user.adm || [c.gerente_id, c.diretor_id, c.responsavel_id].includes(user.id);
+
+// Situação da lista prevista: ABERTA (em edição), EM_APROVACAO ou APROVADA.
+export async function situacaoLista(q, centroId) {
+  const vigente = (await q.query(
+    `select * from fechamentos where centro_id = $1 and estado in ('AGUARDANDO_GERENTE', 'AGUARDANDO_DIRETOR', 'APROVADO')`,
+    [centroId],
+  )).rows[0] || null;
+  let estado = 'ABERTA';
+  if (vigente) estado = vigente.estado === 'APROVADO' ? 'APROVADA' : 'EM_APROVACAO';
+  return { estado, vigente };
+}
+
+export async function registrarDecisao(q, { entidade, entidadeId, etapa, resultado, motivo = '', destino = '', usuarioId }) {
+  await q.query(
+    `insert into decisoes (entidade, entidade_id, etapa, resultado, motivo, destino, usuario_id)
+     values ($1, $2, $3, $4, $5, $6, $7)`,
+    [entidade, entidadeId, etapa, resultado, motivo, destino, usuarioId],
+  );
+}
+
+export function idAprovador(centro, papel) {
+  return papel === 'diretor' ? centro.diretor_id : centro.gerente_id;
+}
+
+// Custos realizados por centro de custo: compras, reembolsos pagos (sem compra vinculada,
+// para não contar duas vezes) e material retirado do estoque para o centro (quando não foi
+// comprado pelo próprio centro).
+export const CUSTOS_SQL = `
+  select i.centro_id, c.data_compra as data, i.categoria, i.tipo as origem,
+         (c.valor_total - coalesce((select sum(d.valor) from devolucoes_fornecedor d where d.compra_id = c.id), 0))::numeric as valor
+    from compras c join pedido_itens i on i.id = c.item_id
+   where c.situacao <> 'CANCELADO'
+  union all
+  select r.centro_id, d.data, d.categoria, 'REEMBOLSO', d.valor
+    from reembolso_despesas d join reembolsos r on r.id = d.reembolso_id
+   where r.estado = 'PAGO' and r.compra_id is null
+  union all
+  select m.centro_id, m.data, e.categoria, 'ESTOQUE',
+         (case when m.tipo = 'BAIXA' then 1 else -1 end * m.quantidade * e.unitario)::numeric
+    from estoque_movimentos m join estoque_itens e on e.id = m.item_id
+   where m.tipo in ('BAIXA', 'ESTORNO') and m.centro_id is not null
+     and m.centro_id is distinct from e.centro_origem_id`;
+
+// Unidade contável exige quantidade inteira.
+export async function conferirQuantidade(q, unidade, quantidade) {
+  const u = (await q.query(`select fracionavel from listas where tipo = 'UNIDADE' and valor = $1`, [unidade])).rows[0];
+  if (!u) throw erro(400, `Unidade desconhecida: ${unidade}. Escolha uma da lista.`);
+  if (!u.fracionavel && !Number.isInteger(quantidade)) {
+    throw erro(400, `A unidade "${unidade}" é contável: informe uma quantidade inteira.`);
+  }
+}
+
+export async function conferirCategoria(q, categoria) {
+  const c = (await q.query(`select sigla from listas where tipo = 'CATEGORIA' and ativo and valor = $1`, [categoria])).rows[0];
+  if (!c) throw erro(400, `Categoria desconhecida: ${categoria}. Escolha uma da lista.`);
+  return c.sigla || 'OUT';
+}
