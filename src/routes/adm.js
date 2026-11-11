@@ -1,0 +1,174 @@
+// Administração: acessos das pessoas, configurações gerais, auditoria e histórico de registros.
+import { Router } from 'express';
+import { exigir, IDS_AREAS } from '../lib/auth.js';
+import { mutacao, atualizarComVersao, buscarOu404 } from '../lib/mutacao.js';
+import { obterBanco } from '../db/index.js';
+import { texto, id, inteiro, bool, email, motivo, versao, erro } from '../lib/http.js';
+
+// ---------------- Acessos ----------------
+export const rotasUsuarios = Router();
+
+// Lista curta de pessoas ativas, para escolher Gerente, Diretor, responsável etc.
+rotasUsuarios.get('/opcoes', async (_req, res) => {
+  const db = await obterBanco();
+  res.json((await db.query('select id, nome, email from usuarios where ativo order by nome')).rows);
+});
+
+rotasUsuarios.get('/', exigir('adm'), async (_req, res) => {
+  const db = await obterBanco();
+  const r = await db.query(`
+    select u.*,
+      (select string_agg(coalesce(c.codigo, c.nome), ', ' order by c.tipo desc, coalesce(c.codigo, c.nome)) from centros_custo c
+        where c.ativo and (c.gerente_id = u.id or c.diretor_id = u.id)) as aprova_em
+    from usuarios u order by u.ativo desc, u.nome`);
+  res.json(r.rows);
+});
+
+function lerPermissoes(lista) {
+  if (!Array.isArray(lista)) throw erro(400, 'Permissões inválidas.');
+  const set = new Set(lista);
+  for (const p of set) if (!IDS_AREAS.includes(p)) throw erro(400, `Permissão desconhecida: ${p}.`);
+  return IDS_AREAS.filter((a) => set.has(a));
+}
+
+// Pré-cadastro: permite escolher a pessoa como Gerente/Diretor antes do primeiro acesso dela.
+rotasUsuarios.post('/', exigir('adm'), mutacao(async ({ q, auditar, avisar }, req) => {
+  const e = email(req.body.email, 'E-mail', { obrigatorio: true });
+  const nome = texto(req.body.nome, 'Nome', { max: 120, obrigatorio: true });
+  const permissoes = lerPermissoes(req.body.permissoes ?? ['solicitacao', 'minhas']);
+  const existe = (await q.query('select nome from usuarios where lower(email) = $1', [e])).rows[0];
+  if (existe) throw erro(409, `Este e-mail já está cadastrado (${existe.nome}).`);
+  const novo = (await q.query(
+    'insert into usuarios (email, nome, permissoes) values ($1, $2, $3) returning *', [e, nome, permissoes],
+  )).rows[0];
+  await auditar('usuario', novo.id, 'Pessoa pré-cadastrada', null, novo);
+  avisar('usuario', novo.id);
+  return { status: 201, corpo: novo };
+}));
+
+rotasUsuarios.put('/:id', exigir('adm'), mutacao(async ({ q, auditar, avisar }, req) => {
+  const usuarioId = id(req.params.id);
+  const atual = await buscarOu404(q, 'usuarios', usuarioId);
+  const permissoes = lerPermissoes(req.body.permissoes);
+  const ativo = bool(req.body.ativo);
+  const nome = texto(req.body.nome ?? atual.nome, 'Nome', { max: 120, obrigatorio: true });
+  const m = motivo(req.body.motivo);
+
+  const perdeAdm = atual.ativo && atual.permissoes.includes('adm') && (!ativo || !permissoes.includes('adm'));
+  if (perdeAdm) {
+    const outros = (await q.query(
+      `select count(*)::int as n from usuarios where ativo and 'adm' = any(permissoes) and id <> $1`, [usuarioId],
+    )).rows[0].n;
+    if (!outros) throw erro(400, 'Não é possível remover o último administrador ativo.');
+  }
+  if (atual.ativo && !ativo) {
+    const aprova = (await q.query(
+      `select coalesce(codigo, nome) as nome from centros_custo where ativo and (gerente_id = $1 or diretor_id = $1) order by nome`,
+      [usuarioId],
+    )).rows.map((r) => r.nome);
+    if (aprova.length) {
+      throw erro(400, `Esta pessoa aprova em ${aprova.join(', ')}. Troque o responsável nesses centros de custo antes de desativar.`);
+    }
+  }
+  const novo = await atualizarComVersao(q, 'usuarios', usuarioId, versao(req.body.versao), { nome, permissoes, ativo });
+  await auditar('usuario', usuarioId, 'Acesso alterado', atual, novo, m);
+  avisar('usuario', usuarioId);
+  return { corpo: novo };
+}));
+
+// ---------------- Configurações ----------------
+export const CONFIGS = {
+  email_suprimentos: { rotulo: 'E-mail de Suprimentos', ajuda: 'Recebe os avisos de itens liberados para cotação.', tipo: 'email' },
+  margem_dias_prazo: { rotulo: 'Margem de dias no prazo de compra', ajuda: 'Dias de folga subtraídos da data desejada para calcular a data limite de compra.', tipo: 'inteiro', min: 0, max: 30 },
+  exigir_nfe_para_pagar: { rotulo: 'Exigir nota fiscal antes de registrar pagamento', ajuda: 'Quando ligado, o Financeiro só registra pagamento de compra com a NFe anexada.', tipo: 'bool' },
+  lembrete_intervalo_dias: { rotulo: 'Dias úteis entre lembretes de aprovação', ajuda: 'Tempo parado antes de reenviar o e-mail ao aprovador.', tipo: 'inteiro', min: 1, max: 15 },
+  lembrete_maximo: { rotulo: 'Máximo de lembretes por aprovação', ajuda: 'Depois disso, o responsável e o ADM são avisados.', tipo: 'inteiro', min: 1, max: 20 },
+  lembrete_hora: { rotulo: 'Hora do envio dos lembretes', ajuda: 'Hora do dia, de 0 a 23, horário de Brasília.', tipo: 'inteiro', min: 0, max: 23 },
+  inspecao_dispensa_categorias: { rotulo: 'Categorias sem inspeção', ajuda: 'Itens destas categorias vão direto para o estoque ao registrar a chegada.', tipo: 'categorias' },
+};
+
+export const rotasConfig = Router();
+
+rotasConfig.get('/', exigir('adm'), async (_req, res) => {
+  const db = await obterBanco();
+  const valores = Object.fromEntries((await db.query(
+    `select c.chave, c.valor, c.atualizado_em, u.nome as atualizado_por_nome
+       from configuracoes c left join usuarios u on u.id = c.atualizado_por`,
+  )).rows.map((r) => [r.chave, r]));
+  res.json(Object.entries(CONFIGS).map(([chave, meta]) => ({ chave, ...meta, ...valores[chave] })));
+});
+
+async function validarConfig(q, meta, valor) {
+  if (meta.tipo === 'bool') return bool(valor);
+  if (meta.tipo === 'inteiro') return inteiro(valor, meta.rotulo, { min: meta.min, max: meta.max });
+  if (meta.tipo === 'email') return email(valor, meta.rotulo);
+  if (meta.tipo === 'categorias') {
+    if (!Array.isArray(valor)) throw erro(400, 'Lista de categorias inválida.');
+    const ativas = (await q.query(`select valor from listas where tipo = 'CATEGORIA' and ativo`)).rows.map((r) => r.valor);
+    for (const v of valor) if (!ativas.includes(v)) throw erro(400, `Categoria desconhecida: ${v}.`);
+    return [...new Set(valor)];
+  }
+  throw erro(400, 'Tipo de configuração desconhecido.');
+}
+
+rotasConfig.put('/:chave', exigir('adm'), mutacao(async ({ q, user, auditar, avisar }, req) => {
+  const chave = req.params.chave;
+  const meta = CONFIGS[chave];
+  if (!meta) throw erro(404, 'Configuração não encontrada.');
+  const m = motivo(req.body.motivo);
+  const valor = await validarConfig(q, meta, req.body.valor);
+  const antes = (await q.query('select valor from configuracoes where chave = $1', [chave])).rows[0];
+  await q.query(
+    `insert into configuracoes (chave, valor, atualizado_em, atualizado_por) values ($1, $2, now(), $3)
+     on conflict (chave) do update set valor = excluded.valor, atualizado_em = now(), atualizado_por = excluded.atualizado_por`,
+    [chave, JSON.stringify(valor), user.id],
+  );
+  await auditar('configuracao', chave, 'Configuração alterada', { rotulo: meta.rotulo, valor: antes?.valor ?? null }, { rotulo: meta.rotulo, valor }, m);
+  avisar('configuracao', chave);
+  return { corpo: { chave, valor } };
+}));
+
+// ---------------- Auditoria e histórico ----------------
+export const rotasAuditoria = Router();
+
+rotasAuditoria.get('/', exigir('adm'), async (req, res) => {
+  const db = await obterBanco();
+  const params = [];
+  const where = [];
+  if (req.query.entidade) {
+    params.push(texto(req.query.entidade, 'Entidade', { max: 40 }));
+    where.push(`entidade = $${params.length}`);
+  }
+  const busca = texto(req.query.q, 'Busca', { max: 100 }).toLowerCase();
+  if (busca) {
+    params.push(`%${busca}%`);
+    where.push(`(lower(usuario_nome) like $${params.length} or lower(usuario_email) like $${params.length} or lower(acao) like $${params.length} or lower(motivo) like $${params.length} or lower(rotulo) like $${params.length})`);
+  }
+  if (req.query.antes_de) {
+    params.push(id(req.query.antes_de));
+    where.push(`id < $${params.length}`);
+  }
+  const limite = inteiro(req.query.limite ?? 100, 'Limite', { min: 1, max: 500 });
+  const r = await db.query(
+    `select * from auditoria ${where.length ? `where ${where.join(' and ')}` : ''} order by id desc limit ${limite}`,
+    params,
+  );
+  res.json(r.rows);
+});
+
+const HISTORICO_PUBLICO = new Set(['centro_custo', 'local', 'fornecedor', 'lista']);
+const HISTORICO_ADM = new Set(['usuario', 'configuracao']);
+
+export const rotasHistorico = Router();
+
+rotasHistorico.get('/:entidade/:id', async (req, res) => {
+  const { entidade } = req.params;
+  if (!HISTORICO_PUBLICO.has(entidade) && !HISTORICO_ADM.has(entidade)) throw erro(404, 'Histórico não encontrado.');
+  if (HISTORICO_ADM.has(entidade) && !req.user.adm) throw erro(403, 'Você não tem permissão para ver este histórico.');
+  const db = await obterBanco();
+  const r = await db.query(
+    'select * from auditoria where entidade = $1 and entidade_id = $2 order by id desc limit 200',
+    [entidade, texto(req.params.id, 'Registro', { max: 100, obrigatorio: true })],
+  );
+  res.json(r.rows);
+});

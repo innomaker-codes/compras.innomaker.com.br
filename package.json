@@ -1,0 +1,26 @@
+{
+  "name": "compras-innomaker",
+  "version": "0.1.0",
+  "description": "Sistema Integrado Innomaker: Lista de Materiais, Compras e Estoque",
+  "private": true,
+  "type": "module",
+  "main": "src/server.js",
+  "engines": { "node": ">=22.12" },
+  "scripts": {
+    "setup": "node scripts/setup.js",
+    "migrate": "node --env-file-if-exists=.env src/db/migrate.js",
+    "seed": "node --env-file-if-exists=.env src/db/seed.js",
+    "dev": "node --watch --env-file-if-exists=.env src/server.js",
+    "start": "node src/server.js",
+    "test": "node --test test/api.test.js"
+  },
+  "dependencies": {
+    "@electric-sql/pglite": "0.5.12",
+    "cookie-parser": "1.4.7",
+    "express": "5.3.0",
+    "express-rate-limit": "8.7.1",
+    "helmet": "8.3.0",
+    "pg": "8.23.1",
+    "socket.io": "4.8.4"
+  }
+}

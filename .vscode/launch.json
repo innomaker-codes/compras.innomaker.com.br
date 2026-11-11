@@ -1,0 +1,22 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "type": "node",
+      "request": "launch",
+      "name": "Rodar o sistema (teste)",
+      "program": "${workspaceFolder}/src/server.js",
+      "envFile": "${workspaceFolder}/.env",
+      "console": "integratedTerminal",
+      "skipFiles": ["<node_internals>/**"]
+    },
+    {
+      "type": "node",
+      "request": "launch",
+      "name": "Rodar os testes automáticos",
+      "program": "${workspaceFolder}/test/api.test.js",
+      "runtimeArgs": ["--test"],
+      "console": "integratedTerminal"
+    }
+  ]
+}

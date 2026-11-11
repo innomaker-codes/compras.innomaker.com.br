@@ -1,0 +1,110 @@
+// Cadastros simples: locais de estoque e listas (categorias, unidades, canais de compra).
+import { Router } from 'express';
+import { exigir } from '../lib/auth.js';
+import { mutacao, atualizarComVersao, buscarOu404 } from '../lib/mutacao.js';
+import { obterBanco } from '../db/index.js';
+import { texto, id, inteiro, bool, motivo, versao, opcao, erro } from '../lib/http.js';
+
+// ---------------- Locais ----------------
+// Ler: todos. Alterar: Estoque ou ADM.
+export const rotasLocais = Router();
+
+rotasLocais.get('/', async (_req, res) => {
+  const db = await obterBanco();
+  res.json((await db.query('select * from locais order by ativo desc, nome')).rows);
+});
+
+async function localDuplicado(q, nome, idAtual = 0) {
+  const r = (await q.query('select nome from locais where lower(nome) = lower($1) and id <> $2', [nome, idAtual])).rows[0];
+  if (r) throw erro(409, `Já existe um local chamado "${r.nome}".`);
+}
+
+rotasLocais.post('/', exigir('estoque'), mutacao(async ({ q, auditar, avisar }, req) => {
+  const nome = texto(req.body.nome, 'Nome', { max: 100, obrigatorio: true });
+  const descricao = texto(req.body.descricao, 'Descrição', { max: 300 });
+  await localDuplicado(q, nome);
+  const novo = (await q.query('insert into locais (nome, descricao) values ($1, $2) returning *', [nome, descricao])).rows[0];
+  await auditar('local', novo.id, 'Local criado', null, novo);
+  avisar('local', novo.id);
+  return { status: 201, corpo: novo };
+}));
+
+rotasLocais.put('/:id', exigir('estoque'), mutacao(async ({ q, auditar, avisar }, req) => {
+  const localId = id(req.params.id);
+  const atual = await buscarOu404(q, 'locais', localId);
+  const nome = texto(req.body.nome, 'Nome', { max: 100, obrigatorio: true });
+  const descricao = texto(req.body.descricao, 'Descrição', { max: 300 });
+  const m = motivo(req.body.motivo);
+  await localDuplicado(q, nome, localId);
+  const novo = await atualizarComVersao(q, 'locais', localId, versao(req.body.versao), { nome, descricao });
+  await auditar('local', localId, 'Local alterado', atual, novo, m);
+  avisar('local', localId);
+  return { corpo: novo };
+}));
+
+rotasLocais.post('/:id/situacao', exigir('estoque'), mutacao(async ({ q, auditar, avisar }, req) => {
+  const localId = id(req.params.id);
+  const atual = await buscarOu404(q, 'locais', localId);
+  const ativo = bool(req.body.ativo);
+  const m = motivo(req.body.motivo);
+  const novo = await atualizarComVersao(q, 'locais', localId, versao(req.body.versao), { ativo });
+  await auditar('local', localId, ativo ? 'Local reativado' : 'Local desativado', atual, novo, m);
+  avisar('local', localId);
+  return { corpo: novo };
+}));
+
+// ---------------- Listas ----------------
+// Ler: todos. Alterar: ADM.
+export const rotasListas = Router();
+const TIPOS = ['CATEGORIA', 'UNIDADE', 'CANAL'];
+
+rotasListas.get('/', async (req, res) => {
+  const db = await obterBanco();
+  const params = [];
+  let where = '';
+  if (req.query.tipo) {
+    params.push(opcao(req.query.tipo, TIPOS, 'Tipo'));
+    where = 'where tipo = $1';
+  }
+  res.json((await db.query(`select * from listas ${where} order by tipo, ativo desc, ordem, valor`, params)).rows);
+});
+
+async function itemDuplicado(q, tipo, valor, idAtual = 0) {
+  const r = (await q.query('select valor from listas where tipo = $1 and lower(valor) = lower($2) and id <> $3', [tipo, valor, idAtual])).rows[0];
+  if (r) throw erro(409, `"${r.valor}" já está nesta lista.`);
+}
+
+rotasListas.post('/', exigir('adm'), mutacao(async ({ q, auditar, avisar }, req) => {
+  const tipo = opcao(req.body.tipo, TIPOS, 'Tipo');
+  const valor = texto(req.body.valor, 'Valor', { max: 60, obrigatorio: true });
+  const ordem = inteiro(req.body.ordem ?? 0, 'Ordem', { min: 0, max: 9999 });
+  await itemDuplicado(q, tipo, valor);
+  const novo = (await q.query('insert into listas (tipo, valor, ordem) values ($1, $2, $3) returning *', [tipo, valor, ordem])).rows[0];
+  await auditar('lista', novo.id, 'Item de lista criado', null, novo);
+  avisar('lista', novo.id);
+  return { status: 201, corpo: novo };
+}));
+
+rotasListas.put('/:id', exigir('adm'), mutacao(async ({ q, auditar, avisar }, req) => {
+  const itemId = id(req.params.id);
+  const atual = await buscarOu404(q, 'listas', itemId);
+  const valor = texto(req.body.valor, 'Valor', { max: 60, obrigatorio: true });
+  const ordem = inteiro(req.body.ordem ?? atual.ordem, 'Ordem', { min: 0, max: 9999 });
+  const m = motivo(req.body.motivo);
+  await itemDuplicado(q, atual.tipo, valor, itemId);
+  const novo = await atualizarComVersao(q, 'listas', itemId, versao(req.body.versao), { valor, ordem });
+  await auditar('lista', itemId, 'Item de lista alterado', atual, novo, m);
+  avisar('lista', itemId);
+  return { corpo: novo };
+}));
+
+rotasListas.post('/:id/situacao', exigir('adm'), mutacao(async ({ q, auditar, avisar }, req) => {
+  const itemId = id(req.params.id);
+  const atual = await buscarOu404(q, 'listas', itemId);
+  const ativo = bool(req.body.ativo);
+  const m = motivo(req.body.motivo);
+  const novo = await atualizarComVersao(q, 'listas', itemId, versao(req.body.versao), { ativo });
+  await auditar('lista', itemId, ativo ? 'Item de lista reativado' : 'Item de lista desativado', atual, novo, m);
+  avisar('lista', itemId);
+  return { corpo: novo };
+}));

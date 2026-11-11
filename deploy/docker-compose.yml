@@ -1,0 +1,35 @@
+# Sistema no servidor: app + PostgreSQL.
+# O Authelia e o lldap já existem e NÃO estão aqui.
+# O app só escuta em 127.0.0.1:3000: só o proxy da própria máquina chega até ele.
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: compras
+      POSTGRES_USER: compras
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?defina POSTGRES_PASSWORD no .env.producao}
+    volumes:
+      - dados-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U compras -d compras"]
+      interval: 10s
+      retries: 10
+
+  app:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    restart: unless-stopped
+    env_file: .env.producao
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - anexos:/app/data/anexos
+
+volumes:
+  dados-postgres:
+  anexos:

@@ -1,0 +1,6 @@
+# Trecho para quem administra o Authelia: liberar o novo endereço.
+# Fica dentro de access_control.rules, na configuração do Authelia.
+access_control:
+  rules:
+    - domain: compras.innomaker.com.br
+      policy: one_factor   # ou two_factor, se quiserem exigir o código do celular

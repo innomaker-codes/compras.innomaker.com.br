@@ -1,0 +1,10 @@
+# Caddy + Authelia já existente. Ajuste "authelia:9091" para o endereço do Authelia de vocês.
+compras.innomaker.com.br {
+	forward_auth authelia:9091 {
+		uri /api/authz/forward-auth
+		copy_headers Remote-User Remote-Groups Remote-Email Remote-Name
+	}
+	reverse_proxy 127.0.0.1:3000 {
+		header_up X-Proxy-Secret {env.PROXY_SHARED_SECRET}
+	}
+}

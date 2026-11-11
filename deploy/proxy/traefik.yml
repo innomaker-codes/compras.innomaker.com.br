@@ -1,0 +1,28 @@
+# Traefik (configuração dinâmica em arquivo) + Authelia já existente.
+http:
+  middlewares:
+    authelia:
+      forwardAuth:
+        address: "http://authelia:9091/api/authz/forward-auth"
+        trustForwardHeader: true
+        authResponseHeaders:
+          - Remote-User
+          - Remote-Groups
+          - Remote-Email
+          - Remote-Name
+    segredo-compras:
+      headers:
+        customRequestHeaders:
+          X-Proxy-Secret: "COLE_AQUI_O_PROXY_SHARED_SECRET"
+  routers:
+    compras:
+      rule: "Host(`compras.innomaker.com.br`)"
+      entryPoints: [websecure]
+      middlewares: [authelia, segredo-compras]
+      service: compras
+      tls: {}
+  services:
+    compras:
+      loadBalancer:
+        servers:
+          - url: "http://127.0.0.1:3000"
