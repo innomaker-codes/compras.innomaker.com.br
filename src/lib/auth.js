@@ -148,7 +148,10 @@ async function consultarAuthelia(headers) {
     // mandar para o login de novo faria a tela ficar indo e voltando.
     console.error(`[login] Authelia negou o acesso a ${destino.href} (403). Confira as regras de acesso (access_control) do Authelia.`);
     valor = { negado: true };
-  } else if (r.status !== 401 && r.status !== 302) {
+  } else if (r.status === 401 || r.status === 302) {
+    // Com cookie e mesmo assim sem sessão: se repetir logo depois do login, a tela ficaria indo e voltando.
+    console.error(`[login] Authelia respondeu ${r.status} para um cookie de sessão (sessão expirada ou cookie não vale para ${destino.host}).`);
+  } else {
     console.error(`[login] Authelia respondeu ${r.status} em ${config.authelia.urlInterna + config.authelia.caminho}.`);
   }
   cacheAuthelia.set(chave, { exp: Date.now() + (valor && !valor.negado ? TTL_OK_MS : TTL_OUTROS_MS), valor });

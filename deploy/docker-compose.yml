@@ -36,6 +36,11 @@ services:
     depends_on:
       db:
         condition: service_healthy
+    # Igual ao vagas e ao SAC: o DNS interno do servidor (Pi-hole) resolve auth.innomaker.com.br
+    # pela rede local. Sem isso, o container não alcança o Authelia e o login falha.
+    dns:
+      - ${DNS_INTERNO:-192.168.0.201}
+      - 1.1.1.1
     ports:
       - "127.0.0.1:${PORTA_LOCAL:-3080}:3000"
     volumes:
