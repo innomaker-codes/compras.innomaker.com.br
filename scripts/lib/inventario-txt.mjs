@@ -66,6 +66,8 @@ export function blocosInventario(linhas) {
     if (!atual) continue;
     const idIdx = atual.tipo === 'lava' ? 0 : 1;
     if (!cel[idIdx]) continue;
+    // Na planilha de estoque, linha sem produto é título ou anotação solta, não item.
+    if (atual.tipo !== 'lava' && !cel[atual.cabecalho.indexOf('Produto')]) continue;
     const obj = {};
     atual.cabecalho.forEach((c, i) => { if (c && !(c in obj)) obj[c] = cel[i] ?? ''; });
     // Colunas de mesmo nome ("Tipo" aparece duas vezes): a segunda vira "Tipo 2".
