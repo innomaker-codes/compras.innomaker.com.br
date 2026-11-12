@@ -126,6 +126,7 @@ docs/                  decisões do projeto
 
 - Sem senha no sistema: o Authelia identifica a pessoa.
 - Permissão conferida no servidor em toda ação.
+- RLS no banco (migração 007): cada requisição roda com o papel limitado `compras_app` e a identidade da pessoa; notificações, fila de e-mails, anexos e cadastros têm políticas próprias. Testes em `test/rls.test.js`.
 - Gravações só aceitas do próprio site (bloqueia ações disparadas por outro site).
 - Limite de requisições por minuto, cabeçalhos de segurança e política de conteúdo restrita.
 - Toda gravação com transação, auditoria e proteção contra envio duplicado.

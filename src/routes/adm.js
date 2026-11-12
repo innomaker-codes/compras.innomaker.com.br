@@ -4,6 +4,7 @@ import { exigir, pode, IDS_AREAS, permissoesEfetivas, GRUPOS_CONHECIDOS } from '
 import { modoDev, config } from '../config.js';
 import { mutacao, atualizarComVersao, buscarOu404 } from '../lib/mutacao.js';
 import { obterBanco } from '../db/index.js';
+import { veProjeto } from '../lib/regras.js';
 import { texto, id, inteiro, bool, email, motivo, versao, erro } from '../lib/http.js';
 
 // ---------------- Acessos ----------------
@@ -193,10 +194,37 @@ rotasHistorico.get('/:entidade/:id', async (req, res) => {
   const { entidade } = req.params;
   if (!HISTORICO_PUBLICO.has(entidade) && !HISTORICO_RESTRITO[entidade]) throw erro(404, 'Histórico não encontrado.');
   if (HISTORICO_RESTRITO[entidade] && !pode(req.user, ...HISTORICO_RESTRITO[entidade])) throw erro(403, 'Você não tem permissão para ver este histórico.');
+  const registro = texto(req.params.id, 'Registro', { max: 100, obrigatorio: true });
   const db = await obterBanco();
+  if (!(await podeVerHistorico(db, req.user, entidade, registro))) throw erro(403, 'Você não tem permissão para ver este histórico.');
   const r = await db.query(
     'select * from auditoria where entidade = $1 and entidade_id = $2 order by id desc limit 200',
-    [entidade, texto(req.params.id, 'Registro', { max: 100, obrigatorio: true })],
+    [entidade, registro],
   );
-  res.json(r.rows);
+  // O e-mail de quem agiu fica só para o ADM.
+  res.json(req.user.adm ? r.rows : r.rows.map(({ usuario_email: _e, ...x }) => x));
 });
+
+// Histórico de pedidos, itens, estoque e projetos: só quem pode ver o próprio registro.
+async function podeVerHistorico(db, user, entidade, registro) {
+  if (user.adm) return true;
+  const n = Number(registro);
+  if (entidade === 'estoque') return pode(user, 'estoque', 'suprimentos', 'consulta');
+  if (entidade === 'pedido' || entidade === 'item') {
+    if (pode(user, 'suprimentos', 'consulta', 'financeiro', 'estoque')) return true;
+    if (!Number.isInteger(n)) return false;
+    const sql = entidade === 'pedido'
+      ? `select 1 from pedidos p join pedido_itens i on i.pedido_id = p.id join centros_custo c on c.id = i.centro_id
+          where p.id = $1 and $2 in (p.solicitante_id, c.gerente_id, c.diretor_id, c.responsavel_id) limit 1`
+      : `select 1 from pedido_itens i join pedidos p on p.id = i.pedido_id join centros_custo c on c.id = i.centro_id
+          where i.id = $1 and $2 in (p.solicitante_id, c.gerente_id, c.diretor_id, c.responsavel_id) limit 1`;
+    return Boolean((await db.query(sql, [n, user.id])).rows[0]);
+  }
+  if (entidade === 'material' || entidade === 'fechamento') {
+    if (!Number.isInteger(n)) return false;
+    const tabela = entidade === 'material' ? 'materiais' : 'fechamentos';
+    const c = (await db.query(`select c.* from ${tabela} x join centros_custo c on c.id = x.centro_id where x.id = $1`, [n])).rows[0];
+    return Boolean(c && veProjeto(user, c));
+  }
+  return true; // cadastros (centro de custo, local, fornecedor, lista): leitura liberada
+}

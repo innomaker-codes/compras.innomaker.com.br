@@ -40,6 +40,13 @@ export async function projetoOu404(q, centroId) {
 // Pode editar a lista de materiais: responsável, Gerente ou Diretor do projeto, ou ADM.
 export const editaLista = (user, c) => user.adm || [c.gerente_id, c.diretor_id, c.responsavel_id].includes(user.id);
 
+// Orçamento, preços e gastos do projeto: quem cuida dele e as áreas Consulta, Financeiro e Suprimentos.
+const AREAS_VEEM_PROJETO = ['consulta', 'financeiro', 'suprimentos'];
+export const veProjeto = (user, c) => editaLista(user, c) || AREAS_VEEM_PROJETO.some((a) => user.permissoes?.includes(a));
+export function exigirVerProjeto(user, c) {
+  if (!veProjeto(user, c)) throw erro(403, 'Só o Responsável, o Gerente e o Diretor do projeto, ou Consulta, Financeiro e Suprimentos, veem os números deste projeto.');
+}
+
 // Situação da lista prevista: ABERTA (em edição), EM_APROVACAO ou APROVADA.
 export async function situacaoLista(q, centroId) {
   const vigente = (await q.query(

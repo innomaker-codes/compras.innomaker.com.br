@@ -146,9 +146,9 @@ rotasCompras.post('/compras', exigir('suprimentos'), mutacao(async ({ q, user, a
       [r.id, d.data_compra, `${it.nome} (${pedido.codigo})`, it.categoria, d.valor_total],
     );
     await auditar('reembolso', r.id, 'Reembolso gerado pela compra', null, { rotulo: codigo, valor: d.valor_total });
-    await notificar([...await idsComArea(q, 'financeiro'), funcionarioId], {
-      titulo: `${codigo}: reembolso de compra paga por funcionário`, texto: `${it.nome}, ${fmt(d.valor_total)}.`, link: 'reembolsos',
-    });
+    const avisoReembolso = { titulo: `${codigo}: reembolso de compra paga por funcionário`, texto: `${it.nome}, ${fmt(d.valor_total)}.` };
+    await notificar(await idsComArea(q, 'financeiro'), { ...avisoReembolso, link: `reembolsos?id=${r.id}` });
+    await notificar([funcionarioId], { ...avisoReembolso, link: `meus-reembolsos?id=${r.id}` });
     avisar('reembolso', r.id);
   }
   avisar('compra', co.id);
@@ -322,7 +322,7 @@ rotasCompras.post('/compras/:id/recebimentos', exigir('suprimentos', 'estoque'),
   await auditar('compra', co.id, 'Chegada registrada', { situacao: co.situacao, rotulo: `${pedido.codigo} ${it.nome}` },
     { situacao, quantidade, inspetor: insp.nome, dispensada });
   if (inspetorId !== user.id) {
-    await notificar([inspetorId], { titulo: `Inspeção atribuída: ${it.nome}`, texto: `${pedido.codigo}, ${quantidade} ${it.unidade}.`, link: 'inspecoes' });
+    await notificar([inspetorId], { titulo: `Inspeção atribuída: ${it.nome}`, texto: `${pedido.codigo}, ${quantidade} ${it.unidade}.`, link: 'minhas-inspecoes' });
   }
   await notificar([pedido.solicitante_id], { titulo: `${pedido.codigo}: chegada registrada`, texto: `${it.nome}, ${quantidade} ${it.unidade}.`, link: `pedido?id=${pedido.id}`, email: false });
   avisar('compra', co.id);

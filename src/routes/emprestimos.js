@@ -106,7 +106,11 @@ rotasEmprestimos.post('/emprestimos-lava/:id/devolucoes', mutacao(async ({ q, us
   if (em.devolvido_em) throw erro(409, 'Este empréstimo já foi devolvido.');
   const lista = req.body.itens;
   if (!Array.isArray(lista) || !lista.length || lista.length > 50) throw erro(400, 'Escolha de 1 a 50 itens para devolver.');
-  const itens = lista.map((i) => ({ ...i, item_id: id(i.item_id, 'Item do empréstimo') }));
+  // Só os campos esperados (não grava na auditoria o que mais vier do navegador).
+  const itens = lista.map((x) => x && typeof x === 'object' ? x : {}).map((i) => ({
+    item_id: id(i.item_id, 'Item do empréstimo'), quantidade: i.quantidade, condicao: i.condicao,
+    quantidade_problema: i.quantidade_problema, descricao: i.descricao,
+  }));
   if (new Set(itens.map((i) => i.item_id)).size !== itens.length) throw erro(400, 'Não repita um item na devolução.');
   // Mesma ordem de bloqueio usada pela retirada: evita disputa de saldo.
   const vinculados = (await q.query('select * from emprestimo_lava_itens where emprestimo_id = $1 order by estoque_id', [em.id])).rows;

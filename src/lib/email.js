@@ -1,8 +1,9 @@
 // Envio dos e-mails da fila. O registro nunca é desfeito por falha de e-mail:
-// se o envio falhar, a fila tenta de novo com intervalo crescente (1, 2, 4… até 6 horas), até 8 vezes.
+// se o envio falhar, a fila tenta de novo com intervalo crescente (1, 2, 4… até 6 horas), até 12 vezes
+// (cerca de 20 horas). Depois disso fica como ERRO e o ADM pode reenviar em Configurações > E-mails.
 // Sem SMTP configurado (teste no computador), o e-mail fica registrado como SIMULADO.
 import { config } from '../config.js';
-import { obterBanco } from '../db/index.js';
+import { obterBanco, comoSistema } from '../db/index.js';
 
 let transporte = null;
 let rodando = false;
@@ -43,7 +44,7 @@ export async function processarFilaEmails() {
         const minutos = Math.min(360, 2 ** (tentativas - 1));
         await db.query(
           `update fila_emails set tentativas = $2, erro = $3,
-             estado = case when $2 >= 8 then 'ERRO' else 'PENDENTE' end,
+             estado = case when $2 >= 12 then 'ERRO' else 'PENDENTE' end,
              proxima_tentativa = now() + ($4 || ' minutes')::interval
            where id = $1`,
           [m.id, tentativas, String(e.message || e).slice(0, 500), String(minutos)],
@@ -61,5 +62,5 @@ export async function processarFilaEmails() {
 // Chamado depois de uma gravação que gerou e-mails: tenta enviar na hora.
 export function acordarFilaEmails() {
   if (!config.rotinas) return;
-  setTimeout(() => processarFilaEmails(), 10);
+  comoSistema(() => setTimeout(() => processarFilaEmails(), 10));
 }

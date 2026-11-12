@@ -30,11 +30,24 @@ function diasUteisDesde(data) {
 
 async function jaRodouHoje(db, nome) {
   const r = (await db.query('select ultima_execucao from rotinas where nome = $1', [nome])).rows[0];
-  if (r && new Date(new Date(r.ultima_execucao).getTime() - 3 * 3600 * 1000).toISOString().slice(0, 10) === diaBrasilia()) return true;
+  return Boolean(r && new Date(new Date(r.ultima_execucao).getTime() - 3 * 3600 * 1000).toISOString().slice(0, 10) === diaBrasilia());
+}
+
+// Marca a rotina como feita só depois que ela termina sem erro: se falhar, tenta de novo no próximo minuto.
+async function marcarRodou(db, nome) {
   await db.query(
     `insert into rotinas (nome, ultima_execucao) values ($1, now()) on conflict (nome) do update set ultima_execucao = now()`, [nome],
   );
-  return false;
+}
+
+async function rodarUmaVezPorDia(db, nome, fn) {
+  if (await jaRodouHoje(db, nome)) return;
+  try {
+    await fn();
+    await marcarRodou(db, nome);
+  } catch (e) {
+    console.error(`[rotinas] ${nome}:`, e.message);
+  }
 }
 
 async function config(db, chave, padrao) {
@@ -63,9 +76,16 @@ export async function enviarLembretes() {
       const dias = diasUteisDesde(x.aguardando_desde);
       if (dias < intervalo * (x.lembretes + 1)) continue;
       if (x.lembretes < maximo) {
-        const ids = await notificar(q, [x.aprovador], {
+        let ids = await notificar(q, [x.aprovador], {
           titulo: `Lembrete: ${x.codigo} ${x.nome} aguarda sua aprovação há ${dias} dias úteis`, link: 'aprovacoes',
         });
+        // Aprovador desativado ou não cadastrado no centro: avisa o ADM em vez de contar um lembrete que ninguém recebeu.
+        if (!ids.length) {
+          ids = await notificar(q, adms, {
+            titulo: `Sem aprovador ativo: ${x.codigo} ${x.nome} aguarda aprovação há ${dias} dias úteis. Confira o Gerente e o Diretor do centro de custo.`,
+            link: 'aprovacoes',
+          });
+        }
         ids.forEach((i) => avisados.add(i));
       } else if (x.lembretes === maximo) {
         const ids = await notificar(q, [x.dono, x.responsavel_id, ...adms], {
@@ -122,9 +142,9 @@ async function tique() {
     const agora = agoraBrasilia();
     const hora = agora.getUTCHours();
     const horaLembrete = Number(await config(db, 'lembrete_hora', 8));
-    if (hora >= horaLembrete && !(await jaRodouHoje(db, 'lembretes'))) await enviarLembretes();
-    if (agora.getUTCDay() === 1 && hora >= 9 && !(await jaRodouHoje(db, 'pendencias_semana'))) await enviarPendenciasSemana();
-    if (hora >= 3 && !(await jaRodouHoje(db, 'limpeza'))) await limpar();
+    if (hora >= horaLembrete) await rodarUmaVezPorDia(db, 'lembretes', enviarLembretes);
+    if (agora.getUTCDay() === 1 && hora >= 9) await rodarUmaVezPorDia(db, 'pendencias_semana', enviarPendenciasSemana);
+    if (hora >= 3) await rodarUmaVezPorDia(db, 'limpeza', limpar);
     await processarFilaEmails();
   } catch (e) {
     console.error('[rotinas]', e.message);

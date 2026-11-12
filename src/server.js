@@ -58,6 +58,16 @@ export async function criarServidor() {
     message: { erro: 'Muitas requisições em pouco tempo. Aguarde um minuto.' },
   }));
 
+  // Envio de anexos: no máximo 60 arquivos a cada 10 minutos por endereço (protege o disco).
+  app.use('/api/documentos', rateLimit({
+    windowMs: 10 * 60 * 1000,
+    limit: 60,
+    skip: (req) => req.method !== 'POST',
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    message: { erro: 'Muitos anexos enviados em pouco tempo. Aguarde alguns minutos.' },
+  }));
+
   // Anexos chegam em base64 dentro do JSON (até 10 MB de arquivo).
   app.use('/api/documentos', express.json({ limit: '15mb' }));
   app.use(express.json({ limit: '1mb' }));

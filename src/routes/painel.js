@@ -3,9 +3,9 @@
 import { Router } from 'express';
 import { exigir, pode } from '../lib/auth.js';
 import { mutacao } from '../lib/mutacao.js';
-import { obterBanco } from '../db/index.js';
+import { obterBanco, comoSistema } from '../db/index.js';
 import { texto, id, erro } from '../lib/http.js';
-import { CUSTOS_SQL } from '../lib/regras.js';
+import { CUSTOS_SQL, projetoOu404, exigirVerProjeto } from '../lib/regras.js';
 import { SALDO_SQL, SALDO_TOTAL_SQL } from '../lib/estoque.js';
 import { SELECT_ITENS } from './pedidos.js';
 import { processarFilaEmails } from '../lib/email.js';
@@ -105,7 +105,7 @@ rotasPainel.get('/busca', async (req, res) => {
     `select id, codigo from reembolsos where lower(codigo) like $1 and ($2 or solicitante_id = $3 or favorecido_id = $3) order by id desc limit 5`,
     [like, pode(u, 'financeiro'), u.id],
   );
-  reemb.rows.forEach((r) => out.push({ tipo: 'Reembolso', titulo: r.codigo, sub: '', link: `reembolsos?id=${r.id}` }));
+  reemb.rows.forEach((r) => out.push({ tipo: 'Reembolso', titulo: r.codigo, sub: '', link: `${pode(u, 'financeiro') ? 'reembolsos' : 'meus-reembolsos'}?id=${r.id}` }));
   res.json(out);
 });
 
@@ -198,7 +198,7 @@ rotasPainel.post('/emails/:id/reenviar', exigir('adm'), mutacao(async ({ q, audi
   await q.query(`update fila_emails set estado = 'PENDENTE', tentativas = 0, proxima_tentativa = now() where id = $1`, [m.id]);
   await auditar('email', m.id, 'E-mail reenviado', null, { rotulo: m.assunto, para: m.para });
   avisar('email', m.id);
-  setTimeout(processarFilaEmails, 50);
+  comoSistema(() => setTimeout(processarFilaEmails, 50));
   return { corpo: { ok: true } };
 }));
 
@@ -240,8 +240,9 @@ const EXPORTS = {
   },
   materiais: {
     areas: null,
-    async dados(db, query) {
+    async dados(db, query, user) {
       const valores = [id(query.centro_id, 'Projeto')];
+      exigirVerProjeto(user, await projetoOu404(db, valores[0]));
       const filtros = ['m.centro_id = $1'];
       for (const campo of ['lista', 'categoria', 'subproduto']) {
         if (query[campo]) { valores.push(texto(query[campo], campo, { max: 100 })); filtros.push(`m.${campo} = $${valores.length}`); }
@@ -273,7 +274,7 @@ rotasPainel.get('/exportar/:tipo', async (req, res) => {
   if (!def) throw erro(404, 'Exportação não encontrada.');
   if (def.areas && !pode(req.user, ...def.areas)) throw erro(403, 'Você não tem permissão para esta exportação.');
   const db = await obterBanco();
-  const linhas = await def.dados(db, req.query);
+  const linhas = await def.dados(db, req.query, req.user);
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
   res.setHeader('Content-Disposition', `attachment; filename="${req.params.tipo}-${new Date().toISOString().slice(0, 10)}.csv"`);
   res.send(csv(req.query.visao === 'cliente' && def.colunasCliente ? def.colunasCliente : def.colunas, linhas));

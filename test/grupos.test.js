@@ -84,3 +84,28 @@ test('ADM pelo grupo sac_admin; o último administrador não é desativado', asy
   const db = await obterBanco();
   assert.ok(db);
 });
+
+test('números do projeto e histórico ficam só para quem pode ver o registro', async () => {
+  const adm = ['rebeca@innomaker.com.br', 'funcionarios,sac_admin'];
+  await areas('ivo@innomaker.com.br', 'funcionarios');
+  await areas('jade@innomaker.com.br', 'funcionarios');
+  const pessoas = (await chamar(...adm, 'GET', '/api/usuarios/opcoes')).corpo;
+  const ivo = pessoas.find((p) => p.email === 'ivo@innomaker.com.br');
+  const r = await chamar(...adm, 'POST', '/api/centros', { tipo: 'PROJETO', numero: 77, nome: 'Barco Solar', gerente_id: ivo.id, diretor_id: ivo.id });
+  assert.equal(r.status, 201, JSON.stringify(r.corpo));
+  const projeto = r.corpo.id;
+  // Jade não cuida do projeto nem tem Consulta/Financeiro/Suprimentos.
+  const jade = ['jade@innomaker.com.br', 'funcionarios'];
+  assert.equal((await chamar(...jade, 'GET', `/api/projetos/${projeto}/resumo`)).status, 403);
+  assert.equal((await chamar(...jade, 'GET', `/api/projetos/${projeto}/materiais`)).status, 403);
+  const lista = (await chamar(...jade, 'GET', '/api/projetos')).corpo.find((p) => p.id === projeto);
+  assert.equal(lista.realizado, null);
+  assert.equal((await chamar(...jade, 'GET', '/api/historico/estoque/1')).status, 403);
+  assert.equal((await chamar(...jade, 'GET', '/api/historico/item/1')).status, 403);
+  // O Gerente do projeto vê.
+  assert.equal((await chamar('ivo@innomaker.com.br', 'funcionarios', 'GET', `/api/projetos/${projeto}/resumo`)).status, 200);
+  // Histórico de cadastro continua aberto, sem o e-mail de quem agiu.
+  const h = await chamar(...jade, 'GET', `/api/historico/centro_custo/${projeto}`);
+  assert.equal(h.status, 200);
+  assert.ok(h.corpo.length && h.corpo.every((x) => !('usuario_email' in x)));
+});

@@ -53,7 +53,8 @@ export function mutacao(handler) {
     if (!saida.repetida) {
       eventos.forEach((e) => emitir('mudou', e));
       new Set(avisados).forEach((u) => emitirPara(u, 'notificacao', {}));
-      if (avisados.length) acordarFilaEmails();
+      // Tenta enviar na hora tudo o que a gravação colocou na fila (inclui a caixa de Suprimentos).
+      acordarFilaEmails();
     }
     res.status(saida.status).json(saida.corpo);
   };

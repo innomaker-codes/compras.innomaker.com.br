@@ -498,3 +498,36 @@ input[type="checkbox"] { accent-color: var(--verde-forte); min-width: 16px; min-
   body.imprimindo-etiquetas > #impressao { display: block !important; }
   .folha-etiquetas { break-inside: avoid; print-color-adjust: exact; }
 }
+
+/* ---------- Rodapé e páginas de Termos de Uso / Política de Privacidade ---------- */
+.principal { min-height: 100vh; }
+.rodape {
+  margin-top: auto;
+  display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: center;
+  padding: 16px 28px; border-top: 1px solid var(--linha);
+  font-size: 13px; color: var(--tinta-2);
+}
+.rodape a { color: inherit; }
+.rodape a:hover, .rodape a[aria-current="page"] { color: var(--verde-forte); }
+.rodape span { margin-left: auto; opacity: 0.75; }
+.pagina-documento { background: var(--papel); }
+.documento {
+  max-width: 760px; margin: 0 auto; padding: 32px 16px 0;
+  line-height: 1.6; color: var(--tinta);
+}
+.documento h1 { font-size: 28px; margin: 0 0 4px; }
+.documento h2 { font-size: 18px; margin: 28px 0 8px; }
+.documento p, .documento li { font-size: 15px; }
+.documento ul { padding-left: 20px; }
+.documento li { margin-bottom: 6px; }
+.documento-data { font-size: 13px !important; opacity: 0.75; margin-top: 0; }
+.tabela-documento { width: 100%; border-collapse: collapse; font-size: 14px; margin: 8px 0; }
+.tabela-documento th, .tabela-documento td { text-align: left; vertical-align: top; padding: 8px 10px; border-bottom: 1px solid var(--linha); }
+.tabela-documento th { background: var(--superficie); font-weight: 600; }
+.documento .rodape { margin-top: 40px; padding: 16px 0 24px; }
+@media (max-width: 600px) {
+  .rodape { padding: 14px 16px; }
+  .rodape span { margin-left: 0; width: 100%; }
+  .tabela-documento th, .tabela-documento td { padding: 6px; }
+}
+@media print { .principal > .rodape { display: none; } }

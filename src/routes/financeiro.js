@@ -200,7 +200,8 @@ rotasFinanceiro.post('/reembolsos', mutacao(async ({ q, user, auditar, avisar, n
   const total = lidas.reduce((s, d) => s + d.valor, 0);
   await registrarDecisao(q, { entidade: 'reembolso', entidadeId: r.id, etapa: 'ENVIO', resultado: 'ENVIADO', usuarioId: user.id });
   await auditar('reembolso', r.id, 'Reembolso pedido', null, { rotulo: codigo, total, despesas: lidas.length });
-  await notificar([...await idsComArea(q, 'financeiro'), favorecidoId], { titulo: `${codigo}: reembolso aguarda aprovação`, texto: fmt(total), link: 'reembolsos' });
+  await notificar(await idsComArea(q, 'financeiro'), { titulo: `${codigo}: reembolso aguarda aprovação`, texto: fmt(total), link: `reembolsos?id=${r.id}` });
+  await notificar([favorecidoId], { titulo: `${codigo}: reembolso aguarda aprovação`, texto: fmt(total), link: `meus-reembolsos?id=${r.id}` });
   avisar('reembolso', r.id);
   return { status: 201, corpo: r };
 }));
@@ -221,7 +222,7 @@ rotasFinanceiro.post('/reembolsos/:id/decisao', exigir('financeiro'), mutacao(as
   await registrarDecisao(q, { entidade: 'reembolso', entidadeId: r.id, etapa: 'FINANCEIRO', resultado, motivo: m, usuarioId: user.id });
   await auditar('reembolso', r.id, resultado === 'APROVADO' ? 'Reembolso aprovado' : 'Reembolso recusado', { estado: r.estado, rotulo: r.codigo }, { estado: resultado }, m);
   await notificar([r.solicitante_id, r.favorecido_id], {
-    titulo: `${r.codigo}: reembolso ${resultado === 'APROVADO' ? 'aprovado' : 'recusado'}`, texto: m ? `Motivo: ${m}` : '', link: 'reembolsos',
+    titulo: `${r.codigo}: reembolso ${resultado === 'APROVADO' ? 'aprovado' : 'recusado'}`, texto: m ? `Motivo: ${m}` : '', link: `meus-reembolsos?id=${r.id}`,
   });
   avisar('reembolso', r.id);
   return { corpo: novo };
@@ -252,7 +253,7 @@ rotasFinanceiro.post('/reembolsos/:id/pagamentos', exigir('financeiro'), mutacao
   await registrarDecisao(q, { entidade: 'reembolso', entidadeId: r.id, etapa: 'PAGAMENTO', resultado: quitado ? 'PAGO' : 'PAGO_PARCIAL', usuarioId: user.id });
   await auditar('reembolso', r.id, quitado ? 'Reembolso pago' : 'Pagamento parcial do reembolso', { estado: r.estado, rotulo: r.codigo }, { estado: quitado ? 'PAGO' : r.estado, valor });
   // Comprovante segue junto com o aviso (o anexo fica no sistema, o e-mail traz o link).
-  await notificar([r.solicitante_id, r.favorecido_id], { titulo: `${r.codigo}: pagamento de ${fmt(valor)} registrado`, texto: 'O comprovante está no reembolso, no sistema.', link: 'reembolsos' });
+  await notificar([r.solicitante_id, r.favorecido_id], { titulo: `${r.codigo}: pagamento de ${fmt(valor)} registrado`, texto: 'O comprovante está no reembolso, no sistema.', link: `meus-reembolsos?id=${r.id}` });
   avisar('reembolso', r.id);
   return { status: 201, corpo: pg };
 }));

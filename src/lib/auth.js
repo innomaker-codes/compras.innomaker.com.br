@@ -16,7 +16,7 @@
 // Sem o grupo "funcionarios", a pessoa não entra.
 import crypto from 'node:crypto';
 import { config, modoDev, modoAuthelia } from '../config.js';
-import { obterBanco } from '../db/index.js';
+import { obterBanco, comoUsuario } from '../db/index.js';
 import { erro } from './http.js';
 
 export const AREAS = [
@@ -117,7 +117,8 @@ async function consultarAuthelia(headers) {
     'X-Forwarded-Host': destino.host,
     'X-Forwarded-Uri': '/',
   };
-  const ip = lerCabecalho(headers['cf-connecting-ip']) || lerCabecalho(headers['x-real-ip']);
+  // X-Real-Ip é escrito pelo Traefik com o IP real (não aceita o que o navegador mandar).
+  const ip = lerCabecalho(headers['x-real-ip']);
   if (ip) cab['X-Forwarded-For'] = ip;
 
   let r;
@@ -243,7 +244,8 @@ export async function autenticar(req, _res, next) {
   // Todo mundo precisa do grupo funcionarios; os demais grupos vão liberando as outras áreas.
   if (!temFuncionarios(u.grupos)) throw erro(403, MSG_SEM_GRUPO(), { semGrupo: true });
   req.user = publico(u, await ehAprovador(u.id));
-  next();
+  // Daqui em diante, toda consulta ao banco roda com a identidade da pessoa (RLS).
+  comoUsuario({ usuarioId: u.id, areas: req.user.permissoes }, next);
 }
 
 // Permite se a pessoa tem QUALQUER uma das áreas informadas (ADM pode tudo).
