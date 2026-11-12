@@ -1,0 +1,134 @@
+// Valida o registro de navegação e os renderizadores contra o servidor real
+// em banco isolado. Não substitui a revisão visual em um navegador.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+
+process.env.AUTH_MODE = 'dev';
+process.env.PGLITE_DIR = 'memory://';
+process.env.DB_DRIVER = 'pglite';
+process.env.ADMIN_EMAILS = 'rebecacarvalho.innomaker@gmail.com';
+process.env.ROTINAS = 'off';
+
+// Superfície mínima de saída: registra HTML e eventos sem simular layout.
+class Saida {
+  constructor() { this.innerHTML = ''; this.value = ''; this.style = { setProperty() {} }; this.filhos = new Map(); this.eventos = new Map(); }
+  querySelector(s) { if (!this.filhos.has(s)) this.filhos.set(s, new Saida()); return this.filhos.get(s); }
+  querySelectorAll() { return []; }
+  addEventListener(nome, fn) { if (!this.eventos.has(nome)) this.eventos.set(nome, []); this.eventos.get(nome).push(fn); }
+  setAttribute() {}
+  get firstElementChild() { return this.querySelector(':first-child'); }
+  texto() { return this.innerHTML + [...this.filhos.values()].map((x) => x.texto()).join(''); }
+  contains() { return true; }
+}
+globalThis.document = { addEventListener() {}, title: '' };
+const { PAGINAS } = await import('../public/js/paginas.js');
+const { estado, limparCache } = await import('../public/js/ui.js');
+const { gradeEtiquetas } = await import('../public/js/telas/estoque.js');
+const { criarServidor } = await import('../src/server.js');
+const { semear } = await import('../src/db/seed.js');
+let server;
+let base;
+let email = 'rebecacarvalho.innomaker@gmail.com';
+let ids;
+const fetchOriginal = globalThis.fetch;
+
+before(async () => {
+  await semear();
+  ({ server } = await criarServidor());
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  base = `http://127.0.0.1:${server.address().port}`;
+  globalThis.fetch = (url, init = {}) => fetchOriginal(new URL(url, base), { ...init, headers: { ...init.headers, Cookie: `dev_email=${email}` } });
+  const json = async (url) => (await fetch(url)).json();
+  const area = (await json('/api/centros')).find((c) => c.tipo === 'AREA');
+  const resposta = await fetch('/api/pedidos', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Request-Id': crypto.randomUUID() }, body: JSON.stringify({ centro_id: area.id, itens: [{ nome: 'Produto da interface', categoria: 'Elétrica', quantidade: 2, unidade: 'un', preco_estimado: 10 }] }) });
+  assert.equal(resposta.status, 201);
+  const pedido = await resposta.json();
+  ids = { projeto: (await json('/api/projetos'))[0].id, pedido: pedido.id, estoque: (await json('/api/estoque'))[0].id };
+});
+after(async () => { globalThis.fetch = fetchOriginal; await new Promise((r) => server.close(r)); });
+
+test('todos os destinos do menu têm uma tela registrada', async () => {
+  const app = await readFile(new URL('../public/js/app.js', import.meta.url), 'utf8');
+  for (const [, rota] of app.matchAll(/rota: '([^']+)'/g)) assert.equal(typeof PAGINAS[rota]?.montar, 'function', rota);
+});
+
+test('todas as telas renderizam com os dados reais do servidor', async (t) => {
+  const me = await (await fetch('/api/me')).json();
+  const p = await (await fetch('/api/painel')).json();
+  Object.assign(estado, { usuario: me.usuario, areas: me.areas, papeis: { ...p.papeis, aprova: true }, pendencias: p.pendencias });
+  for (const [rota, pagina] of Object.entries(PAGINAS)) await t.test(rota, async () => {
+    const el = new Saida();
+    const id = rota === 'projeto' ? ids.projeto : rota === 'pedido' ? ids.pedido : rota === 'estoque-item' ? ids.estoque : '';
+    const parametros = new URLSearchParams(id ? { id: String(id) } : {});
+    if (rota === 'etiquetas') { parametros.set('texto', 'LAVA'); parametros.set('qtd', '12'); }
+    await pagina.montar(el, parametros);
+    assert.ok(el.texto().length > 100, `${rota}: tela vazia`);
+    assert.ok(!el.texto().includes('[object Object]'), `${rota}: objeto impresso no HTML`);
+  });
+});
+
+test('abas de pagamentos e reembolsos carregam as filas correspondentes', async () => {
+  for (const rota of ['pagamentos', 'reembolsos']) {
+    const el = new Saida();
+    await PAGINAS[rota].montar(el, new URLSearchParams());
+    const destino = rota === 'pagamentos' ? 'pagas' : 'a_pagar';
+    const botao = { dataset: { id: destino } };
+    const ev = { target: { closest: (s) => s.includes('aba') ? botao : null } };
+    for (const fn of el.eventos.get('click') || []) await fn(ev);
+    // O carregamento do manipulador retorna a promessa da consulta.
+    assert.ok(el.querySelector('[data-abas]').innerHTML.includes(`data-id="${destino}" aria-selected="true"`));
+  }
+});
+
+test('visões do cliente e subprodutos renderizam os materiais do projeto', async () => {
+  for (const aba of ['cliente', 'subprodutos']) {
+    const el = new Saida();
+    await PAGINAS.projeto.montar(el, new URLSearchParams({ id: ids.projeto, aba }));
+    assert.ok(el.querySelector('[data-corpo]').innerHTML.includes('<table>'));
+  }
+});
+
+test('inventário preserva modelo, responsável e manual ao criar e editar', async () => {
+  const locais = await (await fetch('/api/locais')).json();
+  const enviar = async (url, method, dados) => {
+    const r = await fetch(url, { method, headers: { 'Content-Type': 'application/json', 'X-Request-Id': crypto.randomUUID() }, body: JSON.stringify(dados) });
+    assert.ok(r.ok, await r.clone().text()); return r.json();
+  };
+  const resultado = await enviar('/api/estoque', 'POST', { classificacao: 'TEC', nome: 'Sensor de teste', categoria: 'Elétrica', unidade: 'un', quantidade: 2, local_id: locais[0].id, referencia: 'Modelo X2', responsavel: 'Equipe de recebimento', manual: 'https://example.com/manual.pdf', series: ['UI-SERIE-01', 'UI-SERIE-02'] });
+  assert.equal(resultado.criados.length, 2);
+  for (const item of resultado.criados) {
+    assert.equal(item.referencia, 'Modelo X2'); assert.equal(item.responsavel, 'Equipe de recebimento'); assert.equal(item.manual, 'https://example.com/manual.pdf');
+  }
+  const item = resultado.criados[0];
+  const editado = await enviar(`/api/estoque/${item.id}`, 'PUT', { local_id: item.local_id, versao: item.versao, referencia: 'Modelo X3', motivo: 'Correção da referência' });
+  assert.equal(editado.referencia, 'Modelo X3'); assert.equal(editado.manual, item.manual); assert.equal(editado.responsavel, item.responsavel);
+  const csv = await (await fetch('/api/exportar/estoque')).text();
+  assert.ok(csv.includes('Modelo / referência')); assert.ok(csv.includes('Modelo X3'));
+});
+
+test('exportação de materiais aplica o filtro de subproduto e a visão do cliente', async () => {
+  const projeto = (await (await fetch('/api/projetos')).json()).find((p) => !p.fechamento_estado);
+  const r = await fetch(`/api/projetos/${projeto.id}/materiais`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Request-Id': crypto.randomUUID() }, body: JSON.stringify({ lista: 'PREVISTA', importacao: 'NAC', categoria: 'Elétrica', nome: 'Material para relatório', quantidade: 2, unidade: 'un', preco: 10, subproduto: 'Módulo de teste', observacoes: 'Observação interna' }) });
+  assert.equal(r.status, 201);
+  const csv = await (await fetch(`/api/exportar/materiais?centro_id=${projeto.id}&subproduto=${encodeURIComponent('Módulo de teste')}&visao=cliente`)).text();
+  assert.ok(csv.includes('Material para relatório')); assert.ok(!csv.includes('Observação interna'));
+  const vazio = await (await fetch(`/api/exportar/materiais?centro_id=${projeto.id}&subproduto=inexistente`)).text();
+  assert.ok(!vazio.includes('Material para relatório'));
+});
+
+test('perfis de solicitante não liberam financeiro, estoque ou administração', async () => {
+  email = 'solicitante.teste@innomaker.test'; limparCache();
+  const me = await (await fetch('/api/me')).json();
+  estado.usuario = me.usuario;
+  for (const rota of ['pagamentos', 'vouchers', 'estoque', 'etiquetas']) assert.equal(Boolean(PAGINAS[rota].ver()), false, rota);
+  for (const rota of ['acessos', 'configuracoes', 'auditoria', 'indicadores', 'emails']) assert.equal(PAGINAS[rota].adm, true, rota);
+});
+
+test('etiquetas de 1 a 100 cabem na grade e mantêm fonte positiva', () => {
+  for (let n = 1; n <= 100; n++) {
+    const g = gradeEtiquetas(n, 'Adaptações da SABESP');
+    assert.ok(g.colunas * g.linhas >= n);
+    assert.ok(g.fonte > 0 && g.fonte <= 38);
+  }
+});

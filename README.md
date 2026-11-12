@@ -1,8 +1,9 @@
-# Sistema Integrado Innomaker — Fase 1
+# Sistema Integrado Innomaker
 
-Base do sistema que vai substituir a Central de Suprimentos, a Planilha de Projeto e a Planilha de Inventário.
-Esta fase traz a estrutura completa (login, permissões, auditoria, tempo real) e os cadastros base:
-centros de custo, fornecedores e canais, locais de estoque, listas, acessos e configurações.
+Aplicativo local que integra a Central de Suprimentos, as listas de materiais dos projetos e o Inventário.
+Inclui navegação por perfil, aprovação de listas e pedidos, cotações, compras, pagamentos, reembolsos,
+recebimento e inspeção, estoque, etiquetas, indicadores, avisos e cadastros.
+Os arquivos Apps Script enviados servem como referência; o aplicativo usa Node.js e PostgreSQL/PGlite.
 
 As decisões do projeto estão em [`docs/decisoes.md`](docs/decisoes.md).
 
@@ -35,7 +36,7 @@ npm run dev
 
 ### 4. Abra no navegador
 
-Acesse **http://localhost:3000**.
+Acesse o endereço exibido no terminal. A porta padrão é **3000**; o `.env` deste computador pode definir outra porta (por exemplo, **3080**).
 
 No topo aparece a faixa amarela **Modo de teste**. Nela você escolhe quem está usando o sistema,
 para ver o que cada pessoa enxerga e pode fazer:
@@ -54,7 +55,17 @@ Os nomes dos projetos são os reais (LAVA, NAB, NITEE…), mas **os números 101
 
 Para parar o sistema, clique no terminal e aperte **Ctrl + C**.
 
-## O que testar nesta fase
+## O que testar
+
+- [ ] Em **Projetos**, conferir previstos, não previstos, pedidos, revisões, resumo, visão do cliente e subprodutos.
+- [ ] Fechar uma lista prevista e aprová-la como Gerente e depois Diretora.
+- [ ] Solicitar materiais, cotar, aprovar comercialmente e registrar a compra.
+- [ ] Registrar pagamento com comprovante e acompanhar entregas e inspeções.
+- [ ] Registrar chegada avulsa, incluindo modelo, responsável e manual; conferir as séries por unidade.
+- [ ] Dar baixa, conferir a exigência de etiqueta e estornar uma baixa com motivo.
+- [ ] Imprimir etiquetas A4 e exportar os dados para CSV compatível com Excel.
+- [ ] Solicitar e pagar reembolso com pessoas diferentes, respeitando o conflito de interesse.
+- [ ] Consultar indicadores, vigências dos vouchers e o manual **Como usar**.
 
 - [ ] Criar um projeto: o código vira `PRJ-023` a partir do número 23.
 - [ ] Tentar criar outro projeto com o mesmo número: o sistema recusa.
@@ -114,3 +125,8 @@ docs/                  decisões do projeto
 ## Colocar no servidor
 
 Veja [`deploy/LEIA-ME.md`](deploy/LEIA-ME.md). Fica para depois dos testes.
+
+Os dados atuais continuam sendo exemplos de teste. Os arquivos de código de referência não contêm o histórico real das planilhas; sua migração depende da disponibilização desses dados.
+
+`npm test` verifica as regras e os renderizadores das telas contra um servidor e banco isolados.
+Esses testes não substituem a revisão visual no navegador, especialmente da impressão A4 e do uso no celular.

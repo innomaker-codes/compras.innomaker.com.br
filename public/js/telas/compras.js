@@ -876,6 +876,9 @@ async function inspecionar(x, aoConcluir) {
       ${campoHtml({ nome: 'nome_estoque', rotulo: 'Nome no estoque', max: 160, ajuda: 'O código curto do ID vem das duas primeiras palavras.' }, x.nome)}
       ${campoHtml({ nome: 'local_id', rotulo: 'Local', tipo: 'select', opcoes: locais, obrigatorio: true })}
       ${campoHtml({ nome: 'centro_destino_id', rotulo: 'Destinado a algum projeto?', tipo: 'select', opcoes: projetos, vazio: 'Não, uso geral' }, x.centro_tipo === 'PROJETO' ? x.centro_id : '')}
+      ${campoHtml({ nome: 'referencia', rotulo: 'Modelo / referência', max: 200 })}
+      ${campoHtml({ nome: 'responsavel', rotulo: 'Responsável pelo item', max: 160 })}
+      ${campoHtml({ nome: 'manual', rotulo: 'Manual: link, referência ou localização', max: 1000, largo: true })}
       <div class="campo largo" data-series hidden></div>
     </div>`,
     aoMontar: (dlg, form) => {
@@ -913,6 +916,9 @@ async function inspecionar(x, aoConcluir) {
           nome_estoque: form.elements.nome_estoque.value,
           local_id: form.elements.local_id.value,
           centro_destino_id: form.elements.centro_destino_id.value,
+          referencia: form.elements.referencia.value,
+          responsavel: form.elements.responsavel.value,
+          manual: form.elements.manual.value,
           series,
         },
       });

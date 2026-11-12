@@ -229,14 +229,20 @@ const EXPORTS = {
     },
     colunas: [['ID', 'codigo'], ['Nome', 'nome'], ['Classificação', 'prefixo'], ['Categoria', 'categoria'], ['Série', 'serie'],
       ['Saldo', (l) => Number(l.saldo)], ['Unidade', 'unidade'], ['Local', 'local_nome'], ['Projeto', (l) => l.centro_codigo || l.centro_nome],
-      ['Valor unitário', (l) => Number(l.unitario)], ['Origem', 'origem']],
+      ['Valor unitário', (l) => Number(l.unitario)], ['Origem', 'origem'], ['Modelo / referência', 'referencia'], ['Responsável', 'responsavel'], ['Manual', 'manual']],
   },
   materiais: {
     areas: null,
     async dados(db, query) {
-      return (await db.query(`select m.*, (m.quantidade * m.preco + m.frete) as total from materiais m where m.centro_id = $1 order by m.lista, m.codigo`,
-        [id(query.centro_id, 'Projeto')])).rows;
+      const valores = [id(query.centro_id, 'Projeto')];
+      const filtros = ['m.centro_id = $1'];
+      for (const campo of ['lista', 'categoria', 'subproduto']) {
+        if (query[campo]) { valores.push(texto(query[campo], campo, { max: 100 })); filtros.push(`m.${campo} = $${valores.length}`); }
+      }
+      if (query.visao === 'cliente') filtros.push('m.ativo');
+      return (await db.query(`select m.*, (m.quantidade * m.preco + m.frete) as total from materiais m where ${filtros.join(' and ')} order by m.lista, m.codigo`, valores)).rows;
     },
+    colunasCliente: [['ID', 'codigo'], ['Nome', 'nome'], ['Descrição', 'descricao'], ['Categoria', 'categoria'], ['Subproduto', 'subproduto'], ['Quantidade', (l) => Number(l.quantidade)], ['Unidade', 'unidade'], ['Total previsto', (l) => Number(l.total)]],
     colunas: [['ID', 'codigo'], ['Lista', (l) => (l.lista === 'PREVISTA' ? 'Prevista' : 'Não prevista')], ['Importação', 'importacao'],
       ['Categoria', 'categoria'], ['Nome', 'nome'], ['Descrição', 'descricao'], ['Subproduto', 'subproduto'], ['Quantidade', (l) => Number(l.quantidade)],
       ['Unidade', 'unidade'], ['Preço', (l) => Number(l.preco)], ['Frete', (l) => Number(l.frete)], ['Total', (l) => Number(l.total)],
@@ -263,5 +269,5 @@ rotasPainel.get('/exportar/:tipo', async (req, res) => {
   const linhas = await def.dados(db, req.query);
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
   res.setHeader('Content-Disposition', `attachment; filename="${req.params.tipo}-${new Date().toISOString().slice(0, 10)}.csv"`);
-  res.send(csv(def.colunas, linhas));
+  res.send(csv(req.query.visao === 'cliente' && def.colunasCliente ? def.colunasCliente : def.colunas, linhas));
 });

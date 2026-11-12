@@ -55,11 +55,11 @@ export async function criarItensEstoque(q, d) {
     const codigo = `${d.prefixo}-${curto}-${pad(seq, 4)}`;
     const item = (await q.query(
       `insert into estoque_itens (codigo, prefixo, curto, seq, nome, descricao, categoria, unidade, manutencao, serie, local_id,
-         centro_id, centro_origem_id, inspecao_id, unitario, origem, observacoes, criado_por)
-       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18) returning *`,
+         centro_id, centro_origem_id, inspecao_id, unitario, origem, observacoes, criado_por, referencia, responsavel, manual)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21) returning *`,
       [codigo, d.prefixo, curto, seq, d.nome, d.descricao || '', d.categoria || '', d.unidade || 'un', manutencao, l.serie,
         d.local_id, d.centro_id || null, d.centro_origem_id || null, d.inspecao_id || null, d.unitario || 0, d.origem,
-        d.observacoes || '', d.usuarioId],
+        d.observacoes || '', d.usuarioId, d.referencia || '', d.responsavel || '', d.manual || ''],
     )).rows[0];
     await q.query(
       `insert into estoque_movimentos (item_id, tipo, quantidade, data, observacao, usuario_id) values ($1, 'ENTRADA', $2, $3, $4, $5)`,

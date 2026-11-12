@@ -397,6 +397,9 @@ rotasCompras.post('/inspecoes/:id/concluir', mutacao(async (ctx, req) => {
       inspecao_id: ins.id,
       unitario: Math.round((Number(co.valor_total) / Number(co.quantidade)) * 100) / 100,
       origem: 'COMPRA',
+      referencia: texto(req.body.referencia, 'Modelo / referência', { max: 200 }),
+      responsavel: texto(req.body.responsavel, 'Responsável', { max: 160 }),
+      manual: texto(req.body.manual, 'Manual', { max: 1000 }),
       data: hojeISO(),
       usuarioId: user.id,
     }));

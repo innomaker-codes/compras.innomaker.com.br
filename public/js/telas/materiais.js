@@ -133,7 +133,7 @@ export const projeto = {
           ${subprodutos.length ? h`<label>Subproduto<select data-filtro="subproduto"><option value="">Todos</option>${subprodutos.map((c) => h`<option ${c === f.subproduto ? 'selected' : ''}>${c}</option>`)}</select></label>` : ''}
           <span class="espaco"></span>
           ${podeLista(lista) ? h`<button class="btn btn-principal" data-acao="novo" data-id="${lista}">Incluir material</button>` : ''}
-          <a class="btn" href="/api/exportar/materiais?centro_id=${p.id}">Excel</a>
+          <a class="btn" href="/api/exportar/materiais?${new URLSearchParams({ centro_id: p.id, lista, ...(f.categoria ? { categoria: f.categoria } : {}), ...(f.subproduto ? { subproduto: f.subproduto } : {}) })}">Excel</a>
           <button class="btn" data-acao="imprimir">PDF</button>
         </div>
         ${tabela({
@@ -208,17 +208,49 @@ export const projeto = {
       </div>`;
     };
 
+    const desenharCliente = () => {
+      const itens = mats.filter((m) => m.ativo && (!f.subproduto || m.subproduto === f.subproduto));
+      const subprodutos = [...new Set(mats.filter((m) => m.ativo).map((m) => m.subproduto).filter(Boolean))].sort();
+      const qs = new URLSearchParams({ centro_id: p.id, visao: 'cliente', ...(f.subproduto ? { subproduto: f.subproduto } : {}) });
+      return h`<div class="filtros"><label>Subproduto<select data-filtro="subproduto"><option value="">Todos</option>${subprodutos.map((s) => h`<option ${s === f.subproduto ? 'selected' : ''}>${s}</option>`)}</select></label><span class="espaco"></span><a class="btn" href="/api/exportar/materiais?${qs}">Excel</a><button class="btn" data-acao="imprimir">PDF</button></div>
+        <section class="bloco"><h2>Materiais do projeto</h2>${tabela({ linhas: itens, vazio: 'Nenhum material neste subproduto.', colunas: [
+          { titulo: 'Material', valor: (m) => h`${m.nome}<span class="sub">${m.codigo} · ${m.descricao}</span>` },
+          { titulo: 'Categoria / Subproduto', valor: (m) => h`${m.categoria}<span class="sub">${m.subproduto || '—'}</span>` },
+          { titulo: 'Lista', valor: (m) => m.lista === 'PREVISTA' ? 'Prevista' : 'Não prevista' },
+          { titulo: 'Quantidade', classe: 'num', valor: (m) => `${num(m.quantidade)} ${m.unidade}` },
+          { titulo: 'Total previsto', classe: 'num', valor: (m) => moeda(m.total) },
+        ] })}<p class="contagem">${itens.length} materiais · ${moeda(itens.reduce((s, m) => s + Number(m.total), 0))} previstos</p></section>`;
+    };
+
+    const desenharSubprodutos = () => {
+      const grupos = new Map();
+      for (const m of mats.filter((x) => x.ativo)) {
+        const nome = m.subproduto || 'Sem subproduto';
+        const g = grupos.get(nome) || { nome, itens: 0, previsto: 0, naoPrevisto: 0, comprado: 0 };
+        g.itens++; g[m.lista === 'PREVISTA' ? 'previsto' : 'naoPrevisto'] += Number(m.total);
+        if (m.compra_situacao && m.compra_situacao !== 'CANCELADO') g.comprado += Number(m.compra_valor || 0);
+        grupos.set(nome, g);
+      }
+      return h`<div class="filtros"><p class="sub">Valores das listas e das compras vinculadas aos materiais de cada subproduto.</p><span class="espaco"></span><button class="btn" data-acao="imprimir">PDF</button></div>${tabela({ linhas: [...grupos.values()], colunas: [
+        { titulo: 'Subproduto', valor: (g) => g.nome }, { titulo: 'Materiais', classe: 'num', valor: (g) => String(g.itens) },
+        { titulo: 'Previsto', classe: 'num', valor: (g) => moeda(g.previsto) }, { titulo: 'Não previsto', classe: 'num', valor: (g) => moeda(g.naoPrevisto) },
+        { titulo: 'Comprado', classe: 'num', valor: (g) => moeda(g.comprado) },
+      ] })}`;
+    };
+
     const desenharCorpo = () => {
       const nPrev = mats.filter((m) => m.lista === 'PREVISTA' && m.ativo).length;
       const nNao = mats.filter((m) => m.lista === 'NAO_PREVISTA' && m.ativo).length;
       el.querySelector('[data-abas]').innerHTML = abas([
         ['PREVISTA', 'Previstos', nPrev], ['NAO_PREVISTA', 'Não previstos', nNao], ['pedidos', 'Pedidos', pedidos.length],
-        ['revisoes', 'Revisões', p.fechamentos.length], ['resumo', 'Resumo'],
+        ['revisoes', 'Revisões', p.fechamentos.length], ['resumo', 'Resumo'], ['cliente', 'Visão do cliente'], ['subprodutos', 'Subprodutos'],
       ], aba).toString();
       const corpo = el.querySelector('[data-corpo]');
       if (aba === 'PREVISTA' || aba === 'NAO_PREVISTA') corpo.innerHTML = desenharMateriais(aba).toString();
       else if (aba === 'pedidos') corpo.innerHTML = desenharPedidos().toString();
       else if (aba === 'revisoes') corpo.innerHTML = desenharRevisoes().toString();
+      else if (aba === 'cliente') corpo.innerHTML = desenharCliente().toString();
+      else if (aba === 'subprodutos') corpo.innerHTML = desenharSubprodutos().toString();
       else { corpo.innerHTML = desenharResumo().toString(); ajustarBarras(corpo); }
     };
 

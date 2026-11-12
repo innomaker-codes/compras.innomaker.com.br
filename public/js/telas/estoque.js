@@ -1,0 +1,189 @@
+import { api, h, avisar, formulario, dialogoEnvio, painel, verHistorico, tabela, aoClicar, aoDigitar, cabecalho, numeros, moeda, num, dataBR, normal, pode, hojeISO, opcoesLista, opcoesLocais, opcoesCentros, campoHtml, confirmar } from '../ui.js';
+
+const CLASSES = { ATI: 'Ativo / Bem permanente', TEC: 'Componente / Equipamento técnico', CON: 'Consumível / Uso e consumo' };
+const classes = Object.entries(CLASSES).map(([valor, rotulo]) => ({ valor, rotulo }));
+const decimal = (s) => Number(String(s).replace(/\./g, '').replace(',', '.'));
+const options = (lista) => lista.map((c) => h`<option value="${c.valor}">${c.rotulo}</option>`);
+const camposInventario = [
+  { nome: 'referencia', rotulo: 'Modelo / referência', max: 200 },
+  { nome: 'responsavel', rotulo: 'Responsável pelo recebimento ou item', max: 160 },
+  { nome: 'manual', rotulo: 'Manual: link, referência ou localização', max: 1000, largo: true },
+];
+
+export const estoque = {
+  titulo: 'Estoque', ver: () => pode('estoque', 'suprimentos', 'consulta'), entidades: ['estoque', 'local', 'centro_custo'],
+  async montar(el, params) {
+    let dados = [];
+    const f = { busca: params.get('q') || '', prefixo: '', local: '', centro: '', saldo: 'disponivel' };
+    const [locais, centros] = await Promise.all([opcoesLocais(), opcoesCentros()]);
+    el.innerHTML = h`${cabecalho('Estoque', 'Inventário de ativos, equipamentos e consumíveis, com histórico de entradas e baixas.', h`<a class="btn" href="/api/exportar/estoque">Excel</a>${pode('estoque') ? h`<button class="btn btn-principal" data-acao="chegada">Registrar chegada</button>` : ''}`)}
+      <div data-kpis></div><div class="filtros">
+      <label>Buscar<input type="search" data-filtro="busca" value="${f.busca}" placeholder="ID, produto ou série"></label>
+      <label>Classificação<select data-filtro="prefixo"><option value="">Todas</option>${options(classes)}</select></label>
+      <label>Local<select data-filtro="local"><option value="">Todos</option>${options(locais)}</select></label>
+      <label>Destino<select data-filtro="centro"><option value="">Todos</option><option value="geral">Uso geral</option>${options(centros)}</select></label>
+      <label>Saldo<select data-filtro="saldo"><option value="disponivel">Com saldo</option><option value="zerado">Sem saldo</option><option value="todos">Todos</option></select></label>
+      </div><div data-lista></div>`.toString();
+    const desenhar = () => {
+      const b = normal(f.busca);
+      const linhas = dados.filter((e) => (!b || normal(`${e.codigo} ${e.nome} ${e.serie} ${e.categoria} ${e.referencia} ${e.responsavel}`).includes(b)) && (!f.prefixo || e.prefixo === f.prefixo)
+        && (!f.local || String(e.local_id) === f.local) && (!f.centro || (f.centro === 'geral' ? !e.centro_id : String(e.centro_id) === f.centro))
+        && (f.saldo === 'todos' || (f.saldo === 'zerado' ? Number(e.saldo) <= 0 : Number(e.saldo) > 0)));
+      el.querySelector('[data-kpis]').innerHTML = numeros([['Itens encontrados', String(linhas.length)], ['Valor em estoque', moeda(linhas.reduce((s, e) => s + Number(e.saldo) * Number(e.unitario), 0))], ['Unidades sem série', String(linhas.filter((e) => e.manutencao && !e.serie && Number(e.saldo) > 0).length)]]).toString();
+      el.querySelector('[data-lista]').innerHTML = tabela({ linhas, vazio: 'Nenhum item com esses filtros. Registre uma chegada para começar.', colunas: [
+        { titulo: 'ID / Produto', ordem: (e) => e.codigo, valor: (e) => h`<a class="forte" href="#/estoque-item?id=${e.id}">${e.codigo}</a><span class="sub">${e.nome}</span>` },
+        { titulo: 'Classificação', valor: (e) => h`${CLASSES[e.prefixo]}<span class="sub">${e.categoria}</span>` },
+        { titulo: 'Série', valor: (e) => e.serie || (e.manutencao ? h`<span class="selo alerta">Sem número de série</span>` : '—') },
+        { titulo: 'Saldo', classe: 'num', ordem: (e) => Number(e.saldo), valor: (e) => h`<strong>${num(e.saldo)}</strong> ${e.unidade}` },
+        { titulo: 'Local / Destino', valor: (e) => h`${e.local_nome || '—'}<span class="sub">${e.centro_nome || 'Uso geral'}</span>` },
+        { titulo: 'Valor', classe: 'num', valor: (e) => moeda(Number(e.saldo) * Number(e.unitario)) },
+        { titulo: '', valor: (e) => pode('estoque') && Number(e.saldo) > 0 ? h`<button class="btn btn-pequeno" data-acao="baixa" data-id="${e.id}">Dar baixa</button>` : '' },
+      ] }).toString();
+    };
+    const carregar = async () => { dados = await api('/api/estoque'); desenhar(); };
+    aoDigitar(el, (c, v) => { f[c] = v; desenhar(); });
+    aoClicar(el, { chegada: () => escolherChegada(carregar), baixa: (id) => baixar(dados.find((e) => String(e.id) === id), carregar) });
+    await carregar(); return { recarregar: carregar };
+  },
+};
+
+function escolherChegada(aoConcluir) {
+  const dlg = painel({ titulo: 'Registrar chegada', descricao: 'Escolha a origem do material.', corpo: h`<div class="escolhas">
+    <button class="escolha" data-compra><strong>Vinda de uma compra</strong><span>Localize a compra em Acompanhamento e registre o recebimento. A inspeção libera a entrada no estoque.</span></button>
+    <button class="escolha" data-avulsa><strong>Chegada avulsa</strong><span>Material antigo, doação ou sobra. Preencha os dados para dar entrada diretamente.</span></button></div>` });
+  dlg.querySelector('[data-compra]').addEventListener('click', () => { dlg.close(); location.hash = '#/acompanhamento'; });
+  dlg.querySelector('[data-avulsa]').addEventListener('click', () => { dlg.close(); chegadaAvulsa(aoConcluir).catch((e) => avisar(e.message, 'erro')); });
+}
+
+async function chegadaAvulsa(aoConcluir) {
+  const [categorias, unidades, locais, centros] = await Promise.all([opcoesLista('CATEGORIA'), opcoesLista('UNIDADE'), opcoesLocais(), opcoesCentros('PROJETO')]);
+  if (!locais.length) return avisar('Cadastre um local de estoque antes de registrar a chegada.', 'erro');
+  const campos = [
+    { nome: 'classificacao', rotulo: 'Classificação', tipo: 'select', vazio: false, opcoes: classes },
+    { nome: 'nome', rotulo: 'Nome do produto', obrigatorio: true, max: 160 },
+    { nome: 'categoria', rotulo: 'Categoria', tipo: 'select', opcoes: categorias, obrigatorio: true },
+    { nome: 'unidade', rotulo: 'Unidade', tipo: 'select', opcoes: unidades, obrigatorio: true },
+    { nome: 'quantidade', rotulo: 'Quantidade recebida', tipo: 'decimal', obrigatorio: true },
+    { nome: 'unitario', rotulo: 'Valor unitário', tipo: 'moeda' },
+    { nome: 'local_id', rotulo: 'Local de estoque', tipo: 'select', opcoes: locais, obrigatorio: true },
+    { nome: 'centro_id', rotulo: 'Projeto de destino', tipo: 'select', opcoes: centros, vazio: 'Uso geral' },
+    { nome: 'data', rotulo: 'Data da chegada', tipo: 'data', obrigatorio: true },
+    ...camposInventario,
+    { nome: 'descricao', rotulo: 'Descrição', tipo: 'textarea' },
+    { nome: 'observacoes', rotulo: 'Observações / origem', tipo: 'textarea', max: 1000 },
+  ];
+  await dialogoEnvio({ titulo: 'Chegada avulsa', botao: 'Registrar entrada', largo: true,
+    corpo: h`<div class="campos">${campos.map((c) => campoHtml(c, { classificacao: 'CON', quantidade: '1', unitario: '0', data: hojeISO() }[c.nome]))}
+      <div class="campo largo" data-manut hidden>${campoHtml({ nome: 'manutencao', rotulo: 'Passível de manutenção: controlar cada unidade e sua série', tipo: 'checkbox' })}</div><div class="campo largo" data-series hidden></div></div>`,
+    aoMontar: (dlg, form) => {
+      const atualizar = () => {
+        const cls = form.elements.classificacao.value;
+        dlg.querySelector('[data-manut]').hidden = cls !== 'ATI';
+        const individual = cls === 'TEC' || (cls === 'ATI' && form.elements.manutencao.checked);
+        const caixa = dlg.querySelector('[data-series]'); caixa.hidden = !individual;
+        const qtd = decimal(form.elements.quantidade.value);
+        const existentes = [...caixa.querySelectorAll('input')].map((i) => i.value);
+        if (individual && Number.isInteger(qtd) && qtd > 0 && qtd <= 200 && existentes.length !== qtd) caixa.innerHTML = h`<span>Número de série por unidade</span><small>Equipamentos sem série podem ficar em branco e serão sinalizados.</small><div class="series">${Array.from({ length: qtd }, (_, i) => h`<input name="serie" value="${existentes[i] || ''}" maxlength="80" aria-label="Série da unidade ${i + 1}" placeholder="Unidade ${i + 1}">`)}</div>`.toString();
+      };
+      form.addEventListener('input', atualizar); form.addEventListener('change', atualizar); atualizar();
+    },
+    validar: (form) => {
+      if (!form.reportValidity()) return 'Confira os campos obrigatórios.';
+      const individual = form.elements.classificacao.value === 'TEC' || (form.elements.classificacao.value === 'ATI' && form.elements.manutencao.checked);
+      const qtd = decimal(form.elements.quantidade.value);
+      return individual && (!Number.isInteger(qtd) || qtd < 1 || qtd > 200) ? 'Itens com manutenção: informe de 1 a 200 unidades inteiras.' : null;
+    },
+    aoEnviar: async (form, opId) => {
+      const d = Object.fromEntries(campos.map((c) => [c.nome, form.elements[c.nome].value]));
+      const r = await api('/api/estoque', { metodo: 'POST', opId, dados: { ...d, unitario: d.unitario || '0', manutencao: form.elements.manutencao.checked, series: [...form.querySelectorAll('input[name="serie"]')].map((i) => i.value) } });
+      avisar(`Entrada registrada: ${r.criados.slice(0, 3).map((e) => e.codigo).join(', ')}${r.criados.length > 3 ? '…' : ''}`);
+      if (r.sem_serie) avisar(`${r.sem_serie} unidade(s) sem número de série.`);
+      await aoConcluir();
+      if (d.centro_id) { const texto = form.elements.centro_id.selectedOptions[0].textContent.replace(/^PRJ-\d{3} /, ''); location.hash = `#/etiquetas?texto=${encodeURIComponent(texto)}&qtd=${Math.min(100, Math.ceil(decimal(d.quantidade)))}`; }
+      return r;
+    },
+  });
+}
+
+async function baixar(e, aoConcluir) {
+  await formulario({ titulo: `Dar baixa: ${e.codigo}`, descricao: `${e.nome}. Saldo: ${num(e.saldo)} ${e.unidade}.`, campos: [
+    { nome: 'quantidade', rotulo: 'Quantidade', tipo: 'decimal', obrigatorio: true, desabilitado: e.manutencao },
+    { nome: 'centro_id', rotulo: 'Destino (centro de custo)', tipo: 'select', opcoes: await opcoesCentros(), obrigatorio: true },
+    { nome: 'data', rotulo: 'Data da baixa', tipo: 'data', obrigatorio: true },
+    { nome: 'etiquetado', rotulo: 'Confirmo que o material foi etiquetado', tipo: 'checkbox', largo: true },
+    { nome: 'observacao', rotulo: 'Observação', tipo: 'textarea', max: 500 },
+  ], valores: { quantidade: e.manutencao ? e.saldo : '', centro_id: e.centro_id, data: hojeISO() }, botao: 'Registrar baixa',
+  aoEnviar: async (d, opId) => { const r = await api(`/api/estoque/${e.id}/baixas`, { metodo: 'POST', opId, dados: { ...d, quantidade: e.manutencao ? e.saldo : d.quantidade, versao: e.versao } }); avisar('Baixa registrada.'); await aoConcluir(); return r; } });
+}
+
+export const estoqueItem = {
+  titulo: 'Item de estoque', menu: 'estoque', ver: estoque.ver, entidades: ['estoque'],
+  async montar(el, params) {
+    let e;
+    const carregar = async () => {
+      e = await api(`/api/estoque/${params.get('id')}`);
+      el.innerHTML = h`<a class="voltar" href="#/estoque">Voltar ao estoque</a>${cabecalho(e.codigo, e.nome, h`${pode('estoque') ? h`<button class="btn" data-acao="editar">Editar</button>${Number(e.saldo) > 0 ? h`<button class="btn btn-principal" data-acao="baixa">Dar baixa</button>` : ''}` : ''}<button class="btn" data-acao="historico">Histórico</button>`)}
+        ${numeros([['Saldo', `${num(e.saldo)} ${e.unidade}`], ['Valor em estoque', moeda(Number(e.saldo) * Number(e.unitario))], ['Local', e.local_nome || '—'], ['Destino', e.centro_nome || 'Uso geral']])}
+        <section class="bloco"><h2>Dados do item</h2><dl class="ficha"><dt>Classificação</dt><dd>${CLASSES[e.prefixo]}</dd><dt>Categoria</dt><dd>${e.categoria}</dd><dt>Manutenção</dt><dd>${e.manutencao ? 'Controle individual por unidade' : 'Controle por quantidade'}</dd><dt>Série</dt><dd>${e.serie || (e.manutencao ? 'Unidade sem número de série' : 'Não se aplica')}</dd><dt>Descrição</dt><dd>${e.descricao || '—'}</dd><dt>Observações</dt><dd>${e.observacoes || '—'}</dd></dl>
+        <dl class="ficha"><dt>Modelo / referência</dt><dd>${e.referencia || '—'}</dd><dt>Responsável</dt><dd>${e.responsavel || '—'}</dd><dt>Manual</dt><dd>${/^https?:\/\//i.test(e.manual) ? h`<a href="${e.manual}" target="_blank" rel="noopener noreferrer">Abrir manual</a>` : e.manual || '—'}</dd></dl>
+        ${e.origem_compra ? h`<p>Origem: <a href="#/pedido?id=${e.origem_compra.pedido_id}">${e.origem_compra.pedido_codigo}</a>, ${e.origem_compra.fornecedor}. Inspeção por ${e.origem_compra.inspetor_nome || '—'} em ${dataBR(e.origem_compra.concluida_em)}.</p>` : h`<p class="sub">Origem: chegada avulsa.</p>`}</section>
+        <h2>Movimentações</h2>${tabela({ linhas: e.movimentos, colunas: [
+          { titulo: 'Data', valor: (m) => dataBR(m.data) },
+          { titulo: 'Movimento', valor: (m) => h`${{ ENTRADA: 'Entrada', BAIXA: 'Baixa', ESTORNO: 'Estorno' }[m.tipo]}${m.estornado_por ? h` <span class="selo off">Estornada</span>` : ''}` },
+          { titulo: 'Quantidade', classe: 'num', valor: (m) => num(m.quantidade) }, { titulo: 'Destino', valor: (m) => m.centro_nome || '—' },
+          { titulo: 'Responsável / Observação', valor: (m) => h`${m.usuario_nome || 'Sistema'}<span class="sub">${m.observacao}</span>` },
+          { titulo: '', valor: (m) => pode('estoque') && m.tipo === 'BAIXA' && !m.estornado_por ? h`<button class="btn btn-pequeno" data-acao="estorno" data-id="${m.id}">Estornar</button>` : '' },
+        ] })}`.toString();
+    };
+    aoClicar(el, {
+      baixa: () => baixar(e, carregar), historico: () => verHistorico('estoque', e.id, e.codigo),
+      estorno: (id) => confirmar({ titulo: 'Estornar baixa', descricao: 'A quantidade volta ao estoque e a baixa original permanece no histórico.', motivo: true, aoEnviar: async (motivo, opId) => { const r = await api(`/api/estoque/movimentos/${id}/estorno`, { metodo: 'POST', dados: { motivo }, opId }); avisar('Baixa estornada.'); await carregar(); return r; } }),
+      editar: async () => {
+        const [locais, centros] = await Promise.all([opcoesLocais(), opcoesCentros('PROJETO')]);
+        await formulario({ titulo: `Editar ${e.codigo}`, valores: e, pedirMotivo: true, campos: [
+          { nome: 'local_id', rotulo: 'Local', tipo: 'select', opcoes: locais, obrigatorio: true }, { nome: 'centro_id', rotulo: 'Projeto de destino', tipo: 'select', opcoes: centros, vazio: 'Uso geral' },
+          ...(e.manutencao ? [{ nome: 'serie', rotulo: 'Número de série', max: 80 }] : []), ...camposInventario, { nome: 'descricao', rotulo: 'Descrição', tipo: 'textarea' }, { nome: 'observacoes', rotulo: 'Observações', tipo: 'textarea', max: 1000 },
+        ], aoEnviar: async (d, opId) => { const r = await api(`/api/estoque/${e.id}`, { metodo: 'PUT', dados: { ...d, versao: e.versao }, opId }); avisar('Item atualizado.'); await carregar(); return r; } });
+      },
+    });
+    await carregar(); return { recarregar: carregar };
+  },
+};
+
+export function gradeEtiquetas(qtd, texto) {
+  let melhor;
+  for (let colunas = 1; colunas <= 10; colunas++) {
+    const linhas = Math.ceil(qtd / colunas);
+    const fonte = Math.min(38, (277 / linhas) * 1.3, (190 / colunas) * 2.7 / Math.max(6, texto.length));
+    if (!melhor || fonte > melhor.fonte) melhor = { colunas, linhas, fonte };
+  }
+  return melhor;
+}
+
+export const etiquetas = {
+  titulo: 'Etiquetas', ver: () => pode('estoque'), entidades: [],
+  async montar(el, params) {
+    const projetos = await opcoesCentros('PROJETO');
+    el.innerHTML = h`${cabecalho('Etiquetas de projeto', 'Folha A4 com até 100 etiquetas. O texto impresso contém apenas o nome do projeto.')}
+      <div class="filtros"><label>Projeto<select data-projeto><option value="">Selecione</option>${projetos.map((p) => h`<option>${p.rotulo.replace(/^PRJ-\d{3} /, '')}</option>`)}</select></label>
+      <label>Nome na etiqueta<input data-texto maxlength="120" value="${params.get('texto') || ''}"></label><label>Quantidade<input data-qtd type="number" min="1" max="100" value="${Math.max(1, Math.min(100, Number(params.get('qtd')) || 1))}"></label>
+      <button class="btn btn-principal" data-imprimir>Imprimir etiquetas</button></div><p class="nota">Use papel A4, escala 100% e desative os cabeçalhos e rodapés do navegador.</p><div class="etiquetas-preview" data-preview></div>`.toString();
+    const texto = el.querySelector('[data-texto]'); const qtd = el.querySelector('[data-qtd]');
+    const render = () => {
+      const n = Number(qtd.value); const caixa = el.querySelector('[data-preview]');
+      if (!texto.value.trim() || !Number.isInteger(n) || n < 1 || n > 100) { caixa.textContent = 'Escolha o projeto e uma quantidade de 1 a 100.'; return false; }
+      const grade = gradeEtiquetas(n, texto.value.trim());
+      caixa.innerHTML = h`<div class="folha-etiquetas">${Array.from({ length: n }, () => h`<div class="etiqueta">${texto.value.trim()}</div>`)}</div>`.toString();
+      const folha = caixa.firstElementChild;
+      folha.style.setProperty('--colunas', grade.colunas); folha.style.setProperty('--linhas', grade.linhas); folha.style.setProperty('--fonte-etiqueta', `${grade.fonte}pt`);
+      return true;
+    };
+    el.querySelector('[data-projeto]').addEventListener('change', (ev) => { texto.value = ev.target.value; render(); });
+    texto.addEventListener('input', render); qtd.addEventListener('input', render);
+    el.querySelector('[data-imprimir]').addEventListener('click', () => {
+      if (!render()) return avisar('Informe o nome do projeto e uma quantidade de 1 a 100.', 'erro');
+      const destino = document.getElementById('impressao'); destino.replaceChildren(el.querySelector('.folha-etiquetas').cloneNode(true)); document.body.classList.add('imprimindo-etiquetas');
+      window.addEventListener('afterprint', () => { document.body.classList.remove('imprimindo-etiquetas'); destino.replaceChildren(); }, { once: true }); window.print();
+    }); render();
+  },
+};

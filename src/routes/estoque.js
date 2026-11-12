@@ -91,11 +91,14 @@ rotasEstoque.post('/estoque', exigir('estoque'), mutacao(async ({ q, user, audit
     unitario: decimal(req.body.unitario ?? 0, 'Valor unitário'),
     origem: 'AVULSA',
     observacoes: textoLongo(req.body.observacoes, 'Observações / origem', { max: 1000 }),
+    referencia: texto(req.body.referencia, 'Modelo / referência', { max: 200 }),
+    responsavel: texto(req.body.responsavel, 'Responsável', { max: 160 }),
+    manual: texto(req.body.manual, 'Manual', { max: 1000 }),
     data: dataISO(req.body.data || hojeISO(), 'Data'),
     usuarioId: user.id,
   });
   for (const c of criados) {
-    await auditar('estoque', c.id, 'Chegada avulsa no estoque', null, { rotulo: `${c.codigo} ${c.nome}`, serie: c.serie, local_id: c.local_id });
+    await auditar('estoque', c.id, 'Chegada avulsa no estoque', null, { rotulo: `${c.codigo} ${c.nome}`, serie: c.serie, local_id: c.local_id, referencia: c.referencia, responsavel: c.responsavel, manual: c.manual });
   }
   avisar('estoque', criados[0].id);
   return { status: 201, corpo: { criados, sem_serie: semSerie } };
@@ -114,6 +117,9 @@ rotasEstoque.put('/estoque/:id', exigir('estoque'), mutacao(async ({ q, auditar,
     centro_id: centroId,
     descricao: textoLongo(req.body.descricao, 'Descrição', { max: 2000 }),
     observacoes: textoLongo(req.body.observacoes, 'Observações', { max: 1000 }),
+    referencia: texto(req.body.referencia ?? e.referencia, 'Modelo / referência', { max: 200 }),
+    responsavel: texto(req.body.responsavel ?? e.responsavel, 'Responsável', { max: 160 }),
+    manual: texto(req.body.manual ?? e.manual, 'Manual', { max: 1000 }),
   };
   if (e.manutencao) {
     dados.serie = texto(req.body.serie, 'Número de série', { max: 80 });

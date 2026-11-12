@@ -36,6 +36,8 @@ const MENU = [
   { rota: 'configuracoes', rotulo: 'Configurações', ver: () => estado.usuario.adm },
   { rota: 'emails', rotulo: 'E-mails', ver: () => estado.usuario.adm, n: ['emails_erro'], alerta: true },
   { rota: 'auditoria', rotulo: 'Auditoria', ver: () => estado.usuario.adm },
+  { grupo: 'Ajuda' },
+  { rota: 'manual', rotulo: 'Como usar' },
 ];
 
 let paginaAtual = null;
@@ -49,7 +51,7 @@ function montarMenu() {
   const html = [];
   visiveis.forEach((m, i) => {
     if (m.grupo) {
-      const prox = visiveis.slice(i + 1).find((x) => true);
+      const prox = visiveis[i + 1];
       if (!prox || prox.grupo) return;
       html.push(h`<div class="nav-grupo">${m.grupo}</div>`);
       return;
@@ -109,15 +111,20 @@ async function navegar() {
   main.replaceChildren(caixa);
   caixa.innerHTML = '<div class="esqueleto"><span></span><span></span><span></span></div>';
   document.title = `${pagina.titulo} · Innomaker`;
-  paginaAtual = { rota, entidades: pagina.entidades || [], recarregar: null };
+  const visita = { rota, entidades: pagina.entidades || [], recarregar: null };
+  paginaAtual = visita;
   try {
     const ctl = await pagina.montar(caixa, new URLSearchParams(location.hash.split('?')[1] || ''));
-    if (paginaAtual?.rota === rota) paginaAtual.recarregar = ctl?.recarregar || null;
+    if (paginaAtual === visita) paginaAtual.recarregar = ctl?.recarregar || null;
   } catch (e) {
     caixa.innerHTML = h`<div class="cabecalho"><div><h1>${pagina.titulo}</h1><p>${e.message}</p></div></div>`.toString();
   }
-  caixa.querySelector('h1')?.setAttribute('tabindex', '-1');
-  window.scrollTo(0, 0);
+  if (paginaAtual === visita) {
+    const titulo = caixa.querySelector('h1');
+    titulo?.setAttribute('tabindex', '-1');
+    titulo?.focus({ preventScroll: true });
+    window.scrollTo(0, 0);
+  }
 }
 
 function recarregarSePossivel() {
