@@ -109,3 +109,35 @@ test('números do projeto e histórico ficam só para quem pode ver o registro',
   assert.equal(h.status, 200);
   assert.ok(h.corpo.length && h.corpo.every((x) => !('usuario_email' in x)));
 });
+
+test('pedido livre em projeto: só quem está no grupo Projeto_<nome>; entra como não previsto', async () => {
+  const adm = ['rebeca@innomaker.com.br', 'funcionarios,sac_admin'];
+  const lia = ['lia@innomaker.com.br', 'funcionarios,Projeto_Barco Solar'];
+  const caio = ['caio2@innomaker.com.br', 'funcionarios'];
+  await areas(...lia);
+  await areas(...caio);
+  const projeto = (await chamar(...adm, 'GET', '/api/projetos')).corpo.find((p) => p.nome === 'Barco Solar');
+  assert.ok(projeto, 'o teste anterior cria o projeto Barco Solar');
+  // A lista da tela mostra o projeto só para quem está no grupo.
+  assert.ok((await chamar(...lia, 'GET', '/api/solicitacao/centros')).corpo.some((c) => c.id === projeto.id));
+  assert.ok(!(await chamar(...caio, 'GET', '/api/solicitacao/centros')).corpo.some((c) => c.id === projeto.id));
+  const item = { nome: 'Cabo 6mm', descricao: 'Rolo de 50 m', categoria: 'Elétrica', quantidade: 1, unidade: 'un', data_desejada: '2030-03-01', prioridade: 'ALTA' };
+  assert.equal((await chamar(...caio, 'POST', '/api/pedidos', { centro_id: projeto.id, itens: [item] })).status, 403);
+  const r = await chamar(...lia, 'POST', '/api/pedidos', { centro_id: projeto.id, itens: [item] });
+  assert.equal(r.status, 201, JSON.stringify(r.corpo));
+  const it = r.corpo.itens[0];
+  assert.equal(it.tipo, 'NAO_PREVISTO');
+  assert.equal(it.estado, 'AGUARDANDO_NECESSIDADE');
+  assert.equal(it.prioridade, 'ALTA');
+  assert.equal(it.data_desejada, '2030-03-01');
+  // Com valor unitário, frete e link de compra passam a ser obrigatórios.
+  const semFrete = await chamar(...lia, 'POST', '/api/pedidos', { centro_id: projeto.id, itens: [{ ...item, preco_estimado: 30 }] });
+  assert.equal(semFrete.status, 400);
+  assert.match(semFrete.corpo.erro, /frete/);
+  const semLink = await chamar(...lia, 'POST', '/api/pedidos', { centro_id: projeto.id, itens: [{ ...item, preco_estimado: 30, frete: 0 }] });
+  assert.equal(semLink.status, 400);
+  assert.match(semLink.corpo.erro, /link/);
+  // Sem prioridade ou data desejada não passa.
+  assert.equal((await chamar(...lia, 'POST', '/api/pedidos', { centro_id: projeto.id, itens: [{ ...item, prioridade: '' }] })).status, 400);
+  assert.equal((await chamar(...lia, 'POST', '/api/pedidos', { centro_id: projeto.id, itens: [{ ...item, data_desejada: '' }] })).status, 400);
+});

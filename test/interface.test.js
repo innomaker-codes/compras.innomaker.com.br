@@ -41,7 +41,7 @@ before(async () => {
   globalThis.fetch = (url, init = {}) => fetchOriginal(new URL(url, base), { ...init, headers: { ...init.headers, Cookie: `dev_email=${email}` } });
   const json = async (url) => (await fetch(url)).json();
   const area = (await json('/api/centros')).find((c) => c.tipo === 'AREA');
-  const resposta = await fetch('/api/pedidos', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Request-Id': crypto.randomUUID() }, body: JSON.stringify({ centro_id: area.id, itens: [{ nome: 'Produto da interface', categoria: 'Elétrica', quantidade: 2, unidade: 'un', preco_estimado: 10 }] }) });
+  const resposta = await fetch('/api/pedidos', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Request-Id': crypto.randomUUID() }, body: JSON.stringify({ centro_id: area.id, itens: [{ nome: 'Produto da interface', categoria: 'Elétrica', quantidade: 2, unidade: 'un', preco_estimado: 10, frete: 0, link_referencia: 'https://loja.exemplo/produto', descricao: 'Para teste', data_desejada: '2030-02-01', prioridade: 'MEDIA' }] }) });
   assert.equal(resposta.status, 201);
   const pedido = await resposta.json();
   ids = { projeto: (await json('/api/projetos'))[0].id, pedido: pedido.id, estoque: (await json('/api/estoque'))[0].id };

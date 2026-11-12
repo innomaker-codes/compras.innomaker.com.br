@@ -80,6 +80,8 @@ function lerDados(body) {
     diretor_id: idOpcional(body.diretor_id, 'Diretor'),
     responsavel_id: idOpcional(body.responsavel_id, 'Responsável'),
     etiqueta_obrigatoria: bool(body.etiqueta_obrigatoria),
+    // Grupo do Authelia que libera pedir neste projeto. Vazio = "Projeto_<nome>".
+    grupo_acesso: texto(body.grupo_acesso, 'Grupo de acesso no Authelia', { max: 120 }),
   };
 }
 
@@ -127,9 +129,9 @@ async function aplicarCriacao({ q, auditar, avisar }, body) {
   await conferirDuplicados(q, dados.nome, codigo);
   await conferirPessoas(q, dados, true, tipo);
   const novo = (await q.query(
-    `insert into centros_custo (tipo, numero, codigo, nome, gerente_id, diretor_id, responsavel_id, etiqueta_obrigatoria)
-     values ($1, $2, $3, $4, $5, $6, $7, $8) returning *`,
-    [tipo, numero, codigo, dados.nome, dados.gerente_id, dados.diretor_id, dados.responsavel_id, dados.etiqueta_obrigatoria],
+    `insert into centros_custo (tipo, numero, codigo, nome, gerente_id, diretor_id, responsavel_id, etiqueta_obrigatoria, grupo_acesso)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9) returning *`,
+    [tipo, numero, codigo, dados.nome, dados.gerente_id, dados.diretor_id, dados.responsavel_id, dados.etiqueta_obrigatoria, dados.grupo_acesso],
   )).rows[0];
   await auditar('centro_custo', novo.id, 'Centro de custo criado', null, await legivel(q, novo));
   avisar('centro_custo', novo.id);

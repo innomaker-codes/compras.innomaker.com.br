@@ -11,7 +11,7 @@ import { codigoPedido, pad } from '../lib/codigos.js';
 import { enfileirarEmail, emailsSuprimentos, idsComArea } from '../lib/avisos.js';
 import {
   ETAPAS_ITEM, ESTADOS_ITEM, ESTADOS_FINAIS, centroOu404, editaLista, registrarDecisao, idAprovador,
-  conferirQuantidade, conferirCategoria,
+  conferirQuantidade, conferirCategoria, podePedirNoCentro,
 } from '../lib/regras.js';
 
 export const rotasPedidos = Router();
@@ -223,32 +223,67 @@ async function criarCotacaoReferencia(q, itemId, { preco, frete = 0, link }, usu
   );
 }
 
-function lerItemAvulso(b) {
-  return {
-    categoria: texto(b.categoria, 'Categoria', { max: 60, obrigatorio: true }),
-    nome: texto(b.nome, 'Produto', { max: 160, obrigatorio: true }),
-    descricao: textoLongo(b.descricao, 'Descrição', { max: 2000 }),
-    unidade: texto(b.unidade, 'Unidade', { max: 30, obrigatorio: true }),
-    quantidade: decimal(b.quantidade, 'Quantidade', { min: 0.001, casas: 3 }),
-    preco_estimado: decimal(b.preco_estimado ?? 0, 'Preço estimado'),
-    link_referencia: url(b.link_referencia, 'Link de referência'),
+export const PRIORIDADES = ['BAIXA', 'MEDIA', 'ALTA', 'URGENTE'];
+const vazio = (v) => v === undefined || v === null || String(v).trim() === '';
+
+// Item digitado na solicitação. Obrigatórios: produto, descrição, categoria, quantidade, unidade,
+// data desejada e prioridade. Valor unitário é opcional; se vier, frete (0 se não houver) e link
+// de compra passam a ser obrigatórios.
+function lerItemAvulso(b, n = '') {
+  const rot = (campo) => (n ? `${campo} (item ${n})` : campo);
+  const preco = vazio(b.preco_estimado) ? 0 : decimal(b.preco_estimado, rot('Valor unitário'));
+  const d = {
+    nome: texto(b.nome, rot('Produto'), { max: 160, obrigatorio: true }),
+    descricao: textoLongo(b.descricao, rot('Descrição'), { max: 2000, obrigatorio: true }),
+    categoria: texto(b.categoria, rot('Categoria'), { max: 60, obrigatorio: true }),
+    quantidade: decimal(b.quantidade, rot('Quantidade'), { min: 0.001, casas: 3 }),
+    unidade: texto(b.unidade, rot('Unidade'), { max: 30, obrigatorio: true }),
+    preco_estimado: preco,
+    frete: 0,
+    link_referencia: url(b.link_referencia, rot('Link de compra')),
+    data_desejada: dataISO(b.data_desejada, rot('Data desejada'), { obrigatorio: true }),
+    prioridade: opcao(b.prioridade, PRIORIDADES, rot('Prioridade')),
   };
+  if (preco > 0) {
+    if (vazio(b.frete)) throw erro(400, `Informe o frete ${n ? `do item ${n} ` : ''}(use 0 se não houver), porque o valor unitário foi preenchido.`);
+    d.frete = decimal(b.frete, rot('Frete'));
+    if (!d.link_referencia) throw erro(400, `Informe o link de compra ${n ? `do item ${n} ` : ''}, porque o valor unitário foi preenchido.`);
+  }
+  return d;
 }
+
+// Centros de custo para a tela de solicitação: áreas para todos; projetos só para quem está no
+// grupo "Projeto_<nome>" do Authelia (ou cuida do projeto). Diz também se a pessoa pode puxar
+// itens da lista de materiais.
+rotasPedidos.get('/solicitacao/centros', async (req, res) => {
+  const db = await obterBanco();
+  const r = await db.query(`select id, tipo, codigo, nome, gerente_id, diretor_id, responsavel_id, grupo_acesso
+                              from centros_custo where ativo order by tipo desc, nome`);
+  res.json(r.rows.filter((c) => podePedirNoCentro(req.user, c)).map((c) => ({
+    id: c.id, tipo: c.tipo, codigo: c.codigo, nome: c.nome, usa_lista: c.tipo === 'PROJETO' && editaLista(req.user, c),
+  })));
+});
 
 rotasPedidos.post('/pedidos', mutacao(async (ctx, req) => {
   const { q, user, auditar, avisar } = ctx;
   const centro = await centroOu404(q, id(req.body.centro_id, 'Centro de custo'));
   if (!centro.ativo) throw erro(400, 'Centro de custo desativado.');
+  if (!podePedirNoCentro(user, centro)) {
+    throw erro(403, `Você não está no grupo do projeto ${centro.codigo || ''} ${centro.nome} no login da Innomaker. Peça ao administrador para incluir você.`);
+  }
   const enviar = req.body.enviar !== false;
   const dataDesejada = dataISO(req.body.data_desejada, 'Data desejada', { obrigatorio: false });
   const observacoes = textoLongo(req.body.observacoes, 'Observações', { max: 2000 });
   const linhas = [];
 
-  if (centro.tipo === 'PROJETO') {
-    // Pedido de projeto: nasce da lista de materiais.
-    if (!editaLista(user, centro)) throw erro(403, 'Pedidos de projeto são feitos pela lista de materiais, pelo responsável, Gerente ou Diretor.');
-    const mats = req.body.materiais;
-    if (!Array.isArray(mats) || !mats.length) throw erro(400, 'Escolha ao menos um material da lista.');
+  const mats = Array.isArray(req.body.materiais) ? req.body.materiais : [];
+  const avulsos = Array.isArray(req.body.itens) ? req.body.itens : [];
+  if (!mats.length && !avulsos.length) throw erro(400, 'Inclua ao menos um item.');
+  if (avulsos.length > 100) throw erro(400, 'Itens demais num pedido só.');
+  if (mats.length && centro.tipo !== 'PROJETO') throw erro(400, 'Lista de materiais existe só para projetos.');
+  if (mats.length) {
+    // Itens da lista de materiais do projeto (previstos ou não previstos já cadastrados).
+    if (!editaLista(user, centro)) throw erro(403, 'Pedidos pela lista de materiais são feitos pelo responsável, Gerente ou Diretor do projeto.');
     if (mats.length > 200) throw erro(400, 'Materiais demais num pedido só.');
     const vistos = new Set();
     for (const sel of mats) {
@@ -269,26 +304,30 @@ rotasPedidos.post('/pedidos', mutacao(async (ctx, req) => {
       linhas.push({
         material: m, tipo, motivoAcima, categoria: m.categoria, nome: m.nome, descricao: m.descricao, unidade: m.unidade,
         quantidade, preco_estimado: m.preco, link_referencia: m.link, frete: m.frete,
+        data_desejada: dataISO(sel.data_desejada, `Data desejada de ${m.codigo}`, { obrigatorio: false }),
+        prioridade: sel.prioridade ? opcao(sel.prioridade, PRIORIDADES, `Prioridade de ${m.codigo}`) : m.prioridade,
       });
     }
-  } else {
-    // Pedido avulso de área.
-    const itens = req.body.itens;
-    if (!Array.isArray(itens) || !itens.length) throw erro(400, 'Inclua ao menos um item.');
-    if (itens.length > 100) throw erro(400, 'Itens demais num pedido só.');
-    for (const b of itens) {
-      const d = lerItemAvulso(b);
-      await conferirCategoria(q, d.categoria);
-      await conferirQuantidade(q, d.unidade, d.quantidade);
-      linhas.push({ ...d, tipo: 'AREA', motivoAcima: '' });
-    }
   }
+  // Itens digitados: na área, seguem o fluxo da área; no projeto, entram como não previstos
+  // (passam pela aprovação de necessidade antes da cotação).
+  let n = 0;
+  for (const b of avulsos) {
+    n += 1;
+    const d = lerItemAvulso(b || {}, avulsos.length > 1 ? n : '');
+    await conferirCategoria(q, d.categoria);
+    await conferirQuantidade(q, d.unidade, d.quantidade);
+    linhas.push({ ...d, tipo: centro.tipo === 'PROJETO' ? 'NAO_PREVISTO' : 'AREA', motivoAcima: '' });
+  }
+  // Data desejada do pedido: a mais próxima entre os itens (usada nos avisos de atraso).
+  const datasItens = linhas.map((l) => l.data_desejada).filter(Boolean).sort();
+  const dataDoPedido = dataDesejada || datasItens[0] || null;
 
   const codigo = await codigoPedido(q, centro);
   const pedido = (await q.query(
     `insert into pedidos (codigo, centro_id, origem, solicitante_id, observacoes, data_desejada)
      values ($1, $2, $3, $4, $5, $6) returning *`,
-    [codigo, centro.id, centro.tipo === 'PROJETO' ? 'PROJETO' : 'AREA', user.id, observacoes, dataDesejada],
+    [codigo, centro.id, centro.tipo === 'PROJETO' ? 'PROJETO' : 'AREA', user.id, observacoes, dataDoPedido],
   )).rows[0];
   const criados = [];
   let seq = 0;
@@ -297,10 +336,11 @@ rotasPedidos.post('/pedidos', mutacao(async (ctx, req) => {
     const estado = enviar ? estadoAoEnviar(l.tipo) : 'RASCUNHO';
     let it = (await q.query(
       `insert into pedido_itens (pedido_id, seq, material_id, centro_id, tipo, motivo_acima, categoria, nome, descricao,
-         unidade, quantidade, preco_estimado, link_referencia, estado)
-       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) returning *`,
+         unidade, quantidade, preco_estimado, link_referencia, estado, frete, prioridade, data_desejada)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17) returning *`,
       [pedido.id, seq, l.material?.id || null, centro.id, l.tipo, l.motivoAcima, l.categoria, l.nome, l.descricao,
-        l.unidade, l.quantidade, l.preco_estimado, l.link_referencia, estado],
+        l.unidade, l.quantidade, l.preco_estimado, l.link_referencia, estado, Number(l.frete) || 0,
+        l.prioridade || (l.material?.prioridade) || 'MEDIA', l.data_desejada || dataDoPedido],
     )).rows[0];
     // A referência informada pelo solicitante vira a proposta inicial.
     await criarCotacaoReferencia(q, it.id, { preco: l.preco_estimado, frete: l.frete, link: l.link_referencia }, user.id);

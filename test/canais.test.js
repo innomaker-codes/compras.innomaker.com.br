@@ -71,7 +71,7 @@ test('a proposta de cotação usa um canal ativo do próprio fornecedor', async 
   const centros = ok(await chamar(SOL, 'GET', '/api/centros'));
   const manut = centros.find((c) => c.nome === 'Manutenção');
   const ped = ok(await chamar(SOL, 'POST', '/api/pedidos', {
-    centro_id: manut.id, itens: [{ nome: 'Lixa 120', categoria: 'Consumíveis', unidade: 'un', quantidade: 10 }],
+    centro_id: manut.id, itens: [{ nome: 'Lixa 120', categoria: 'Consumíveis', unidade: 'un', quantidade: 10, descricao: 'Para teste', data_desejada: '2030-02-01', prioridade: 'MEDIA' }],
   }), 201);
   const it = ped.itens[0];
   ok(await chamar('gerente.teste@innomaker.test', 'POST', '/api/itens/decisoes', { decisoes: [{ item_id: it.id, versao: it.versao, resultado: 'APROVADO' }] }));

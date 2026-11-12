@@ -85,81 +85,307 @@ function ligarDetalhe(el) {
 const nomeItem = (i) => h`<a href="#" data-item="${i.id}" class="forte">${i.nome}</a>`;
 
 // =====================================================================
-// Nova solicitação avulsa de área.
+// Nova solicitação de compra: itens digitados para qualquer área ou projeto do qual a pessoa
+// participa (grupo "Projeto_<nome>" no login) e, para quem cuida do projeto, itens da lista de materiais.
+// O formulário fica guardado no navegador enquanto é preenchido.
+export const OPCOES_PRIORIDADE = [
+  { valor: 'BAIXA', rotulo: 'Baixa' }, { valor: 'MEDIA', rotulo: 'Média' },
+  { valor: 'ALTA', rotulo: 'Alta' }, { valor: 'URGENTE', rotulo: 'Urgente' },
+];
+const itemVazio = () => ({ id: crypto.randomUUID(), nome: '', descricao: '', categoria: '', quantidade: '1', unidade: '', preco: '', frete: '', data: '', prioridade: '', link: '' });
+// Aceita "1.234,56", "1234,56" e "1234.56".
+const numero = (v) => {
+  if (v === '' || v == null) return null;
+  let s = String(v).replace(/\s|R\$/g, '');
+  if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.');
+  const n = Number(s);
+  return Number.isFinite(n) ? n : null;
+};
+const totalItem = (it) => {
+  const q = numero(it.quantidade);
+  const p = numero(it.preco);
+  if (q == null || p == null || p <= 0) return null;
+  return q * p + (numero(it.frete) || 0);
+};
+
 export const solicitar = {
   titulo: 'Nova solicitação',
   menu: 'minhas',
   ver: () => pode('solicitacao'),
   entidades: [],
   async montar(el) {
-    const [areas, cats, unids, projetos] = await Promise.all([
-      opcoesCentros('AREA'), opcoesLista('CATEGORIA'), opcoesLista('UNIDADE'), api('/api/projetos'),
-    ]);
-    const meus = projetos.filter((p) => p.ativo && [p.gerente_id, p.diretor_id, p.responsavel_id].includes(estado.usuario.id));
-    const linhaItem = (n) => h`<fieldset class="item-form" data-linha>
-      <legend>Item ${n}</legend>
-      <div class="campos">
-        ${campoHtml({ nome: `nome-${n}`, rotulo: 'Produto', obrigatorio: true, max: 160, largo: true })}
-        ${campoHtml({ nome: `categoria-${n}`, rotulo: 'Categoria', tipo: 'select', opcoes: cats, obrigatorio: true })}
-        ${campoHtml({ nome: `quantidade-${n}`, rotulo: 'Quantidade', tipo: 'decimal', obrigatorio: true, max: 20 })}
-        ${campoHtml({ nome: `unidade-${n}`, rotulo: 'Unidade', tipo: 'select', opcoes: unids, obrigatorio: true }, 'un')}
-        ${campoHtml({ nome: `preco-${n}`, rotulo: 'Preço estimado (R$)', tipo: 'moeda', max: 20 })}
-        ${campoHtml({ nome: `link-${n}`, rotulo: 'Link de referência', tipo: 'url', max: 1000, largo: true, placeholder: 'https://' })}
-        ${campoHtml({ nome: `descricao-${n}`, rotulo: 'Descrição / especificação', tipo: 'textarea', max: 2000 })}
-      </div>
-      ${n > 1 ? h`<button type="button" class="btn btn-pequeno" data-tirar>Tirar este item</button>` : ''}
-    </fieldset>`;
-    let n = 1;
+    const [centros, cats, unids] = await Promise.all([api('/api/solicitacao/centros'), opcoesLista('CATEGORIA'), opcoesLista('UNIDADE')]);
+    const chave = `solicitacao:${estado.usuario.id}`;
+    const ler = () => { try { return JSON.parse(localStorage.getItem(chave) || 'null'); } catch { return null; } };
+    const esquecer = () => { try { localStorage.removeItem(chave); } catch { /* sem armazenamento */ } };
+    const salvo = ler();
+    let f = salvo && Array.isArray(salvo.itens) && salvo.itens.length ? salvo : { centro_id: '', observacoes: '', itens: [itemVazio()] };
+    const guardar = () => { try { localStorage.setItem(chave, JSON.stringify(f)); } catch { /* sem armazenamento */ } };
+    f.itens.forEach((it) => { if (!it.id) it.id = crypto.randomUUID(); });
+    if (f.centro_id && !centros.some((c) => String(c.id) === String(f.centro_id))) f.centro_id = '';
+    let opId = crypto.randomUUID();
+
+    const projetos = centros.filter((c) => c.tipo === 'PROJETO');
+    const areasCC = centros.filter((c) => c.tipo !== 'PROJETO');
+    const centroAtual = () => centros.find((c) => String(c.id) === String(f.centro_id));
+    const sel = (nome, opcoes, valor, rotulo) => h`<select name="${nome}" aria-label="${rotulo}"><option value="">Selecione…</option>${opcoes.map((o) => h`<option value="${o.valor}" ${String(o.valor) === String(valor) ? 'selected' : ''}>${o.rotulo}</option>`)}</select>`;
+    const so = (cond) => (cond ? seguro(' readonly') : '');
+
+    const linha = (it, i) => {
+      const doMaterial = Boolean(it.material_id);
+      const total = totalItem(it);
+      const n = i + 1;
+      return h`<tr data-id="${it.id}" class="${doMaterial ? 'linha-material' : ''}">
+        <td data-rotulo="Produto *" class="c-produto"><input name="nome" value="${it.nome}" maxlength="160" aria-label="Produto do item ${n}"${so(doMaterial)}>${doMaterial ? h`<span class="sub">${it.codigo}, da lista de materiais</span>` : ''}</td>
+        <td data-rotulo="Descrição *" class="c-descricao"><input name="descricao" value="${it.descricao}" maxlength="2000" aria-label="Descrição do item ${n}"${so(doMaterial)}></td>
+        <td data-rotulo="Categoria *" class="c-categoria">${doMaterial ? h`<input value="${it.categoria}" readonly aria-label="Categoria do item ${n}">` : sel('categoria', cats, it.categoria, `Categoria do item ${n}`)}</td>
+        <td data-rotulo="Qtd. *" class="c-qtd"><input name="quantidade" inputmode="decimal" value="${it.quantidade}" aria-label="Quantidade do item ${n}"></td>
+        <td data-rotulo="Unidade *" class="c-unidade">${doMaterial ? h`<input value="${it.unidade}" readonly aria-label="Unidade do item ${n}">` : sel('unidade', unids, it.unidade, `Unidade do item ${n}`)}</td>
+        <td data-rotulo="Valor unit." class="c-preco"><input name="preco" inputmode="decimal" value="${it.preco}" placeholder="opcional" aria-label="Valor unitário do item ${n}"${so(doMaterial)}></td>
+        <td data-rotulo="Frete" class="c-frete"><input name="frete" inputmode="decimal" value="${it.frete}" placeholder="${numero(it.preco) > 0 ? '0 se não houver' : ''}" aria-label="Frete do item ${n}"${so(doMaterial)}></td>
+        <td data-rotulo="Total previsto" class="num c-total"><strong data-total>${total == null ? '—' : moeda(total)}</strong></td>
+        <td data-rotulo="Data desejada *" class="c-data"><input name="data" type="date" value="${it.data}" min="${hojeISO()}" aria-label="Data desejada do item ${n}"></td>
+        <td data-rotulo="Prioridade *" class="c-prioridade">${sel('prioridade', OPCOES_PRIORIDADE, it.prioridade, `Prioridade do item ${n}`)}</td>
+        <td data-rotulo="Link" class="c-link"><input name="link" type="url" value="${it.link}" placeholder="https://" aria-label="Link de compra do item ${n}"${so(doMaterial)}></td>
+        <td class="c-acoes"><div class="acoes">
+          ${doMaterial ? '' : h`<button type="button" class="btn btn-pequeno" data-duplicar="${it.id}">Duplicar</button>`}
+          <button type="button" class="btn btn-pequeno btn-perigo" data-excluir="${it.id}" ${f.itens.length === 1 ? seguro('disabled') : ''}>Excluir</button>
+        </div></td>
+      </tr>`;
+    };
+
+    const resumo = () => {
+      const comValor = f.itens.filter((it) => totalItem(it) != null);
+      const soma = comValor.reduce((s, it) => s + totalItem(it), 0);
+      el.querySelectorAll('[data-soma]').forEach((x) => { x.textContent = moeda(soma); });
+      el.querySelector('[data-contagem]').textContent = `${comValor.length} de ${f.itens.length} ${f.itens.length === 1 ? 'item' : 'itens'} com estimativa`;
+    };
+
+    const desenharItens = () => {
+      el.querySelector('tbody').innerHTML = f.itens.map(linha).join('');
+      const c = centroAtual();
+      el.querySelector('[data-lista]').hidden = !(c && c.usa_lista);
+      el.querySelector('[data-aviso-projeto]').hidden = !(c && c.tipo === 'PROJETO');
+      resumo();
+    };
+
     el.innerHTML = h`
-      ${cabecalho('Nova solicitação', 'Pedido avulso de uma área (Manutenção, Operação…). O Gestor da área aprova a necessidade e Suprimentos faz a cotação.')}
-      ${meus.length ? h`<p class="nota">Compras de projeto são pedidas pela lista de materiais: ${meus.map((p, i) => h`${i ? ', ' : ''}<a href="#/projeto?id=${p.id}">${p.codigo} ${p.nome}</a>`)}.</p>` : ''}
-      <form class="bloco formulario-pagina" novalidate>
-        <div class="erro-dlg" hidden></div>
-        <div class="campos">
-          ${campoHtml({ nome: 'centro_id', rotulo: 'Área (centro de custo)', tipo: 'select', opcoes: areas, obrigatorio: true })}
-          ${campoHtml({ nome: 'data_desejada', rotulo: 'Data desejada', tipo: 'data' })}
-          ${campoHtml({ nome: 'observacoes', rotulo: 'Observações', tipo: 'textarea', max: 2000 })}
-        </div>
-        <div data-itens>${linhaItem(1)}</div>
-        <div class="acoes rodape-form">
-          <button type="button" class="btn" data-mais>Incluir outro item</button>
-          <span class="espaco"></span>
-          <button type="button" class="btn" data-rascunho>Salvar rascunho</button>
-          <button type="submit" class="btn btn-principal">Enviar solicitação</button>
-        </div>
+      ${cabecalho('Nova solicitação de compra', 'Preencha os itens e envie. O Gestor do centro de custo aprova a necessidade, Suprimentos faz a cotação e você acompanha tudo em Minhas solicitações.')}
+      <form class="solicitacao" novalidate>
+        <div class="erro-dlg" hidden role="alert"></div>
+        <section class="bloco sol-cabeca">
+          <div class="sol-campos">
+            <label class="campo"><span>Solicitante</span><input value="${estado.usuario.nome}" readonly></label>
+            <label class="campo"><span>E-mail</span><input value="${estado.usuario.email}" readonly></label>
+            <label class="campo sol-centro"><span>Projeto ou centro de custo *</span>
+              <select name="centro_id">
+                <option value="">Selecione…</option>
+                ${projetos.length ? h`<optgroup label="Projetos">${projetos.map((c) => h`<option value="${c.id}" ${String(c.id) === String(f.centro_id) ? 'selected' : ''}>${c.codigo ? `${c.codigo} ` : ''}${c.nome}</option>`)}</optgroup>` : ''}
+                <optgroup label="Áreas">${areasCC.map((c) => h`<option value="${c.id}" ${String(c.id) === String(f.centro_id) ? 'selected' : ''}>${c.nome}</option>`)}</optgroup>
+              </select>
+              ${projetos.length ? '' : h`<small>Para pedir para um projeto, peça ao administrador para incluir você no grupo "Projeto_" dele no login da Innomaker.</small>`}
+            </label>
+          </div>
+          <div class="sol-total" aria-live="polite">
+            <span>Total previsto informado</span>
+            <strong data-soma>R$ 0,00</strong>
+            <small data-contagem></small>
+          </div>
+        </section>
+
+        <section class="bloco sol-itens">
+          <div class="sol-itens-topo">
+            <h2>Itens da solicitação</h2>
+            <button type="button" class="btn" data-lista hidden>Adicionar da lista de materiais</button>
+          </div>
+          <div class="nota">
+            <strong>Obrigatórios:</strong> produto, descrição, categoria, quantidade, unidade, data desejada e prioridade.<br>
+            <strong>Valor unitário é opcional.</strong> Se informar o valor, o frete (0 se não houver) e o link de compra passam a ser obrigatórios. O total é calculado.<br>
+            <strong>Unidade comercial:</strong> para uma caixa com 5 unidades, use quantidade 1, unidade Caixa e descrição "Caixa com 5 unidades".
+          </div>
+          <p class="nota nota-alerta" data-aviso-projeto hidden>Itens digitados para um projeto entram como <strong>não previstos</strong> e passam pela aprovação antes da cotação.</p>
+          <div class="sol-tabela">
+            <table>
+              <thead><tr>
+                <th>Produto *</th><th>Descrição *</th><th>Categoria *</th><th>Qtd. *</th><th>Unidade *</th>
+                <th>Valor unit.</th><th>Frete</th><th class="num">Total previsto</th><th>Data desejada *</th><th>Prioridade *</th><th>Link</th><th><span class="sr-only">Ações</span></th>
+              </tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+          <div class="sol-acoes-itens">
+            <button type="button" class="btn" data-mais>+ Adicionar item</button>
+            <button type="button" class="btn" data-limpar>Limpar formulário</button>
+          </div>
+          <label class="campo sol-obs"><span>Observações para Suprimentos (opcional)</span><textarea name="observacoes" maxlength="2000" rows="2">${f.observacoes || ''}</textarea></label>
+          <div class="sol-rodape">
+            <span class="sol-total-mini">Total previsto <strong data-soma>R$ 0,00</strong></span>
+            <button type="button" class="btn" data-rascunho>Salvar rascunho</button>
+            <button type="submit" class="btn btn-principal">Enviar ao Gestor</button>
+          </div>
+        </section>
       </form>`.toString();
+
     const form = el.querySelector('form');
     const caixaErro = form.querySelector('.erro-dlg');
-    let opId = crypto.randomUUID();
-    form.querySelector('[data-mais]').addEventListener('click', () => {
-      n += 1;
-      form.querySelector('[data-itens]').insertAdjacentHTML('beforeend', linhaItem(n).toString());
-      form.querySelector(`[name="nome-${n}"]`).focus();
+    desenharItens();
+
+    const itemDe = (alvo) => f.itens.find((x) => x.id === alvo.closest('tr')?.dataset.id);
+    const atualizar = (ev) => {
+      const t = ev.target;
+      if (!t.name || t.name === 'centro_id') return;
+      if (t.name === 'observacoes') { f.observacoes = t.value; guardar(); return; }
+      const it = itemDe(t);
+      if (!it) return;
+      it[t.name] = t.value;
+      t.removeAttribute('aria-invalid');
+      if (['quantidade', 'preco', 'frete'].includes(t.name)) {
+        const total = totalItem(it);
+        const tr = t.closest('tr');
+        tr.querySelector('[data-total]').textContent = total == null ? '—' : moeda(total);
+        tr.querySelector('[name="frete"]').placeholder = numero(it.preco) > 0 ? '0 se não houver' : '';
+        resumo();
+      }
+      guardar();
+    };
+    form.addEventListener('input', atualizar);
+    form.addEventListener('change', (ev) => {
+      if (ev.target.name !== 'centro_id') { atualizar(ev); return; }
+      const antes = centroAtual();
+      f.centro_id = ev.target.value;
+      ev.target.removeAttribute('aria-invalid');
+      // Itens da lista de materiais pertencem a um projeto: ao trocar o centro, saem.
+      if (antes && String(antes.id) !== String(f.centro_id) && f.itens.some((x) => x.material_id)) {
+        f.itens = f.itens.filter((x) => !x.material_id);
+        if (!f.itens.length) f.itens = [itemVazio()];
+        avisar('Os itens da lista de materiais foram retirados, porque o centro de custo mudou.');
+      }
+      guardar();
+      desenharItens();
     });
-    form.addEventListener('click', (ev) => { if (ev.target.closest('[data-tirar]')) ev.target.closest('[data-linha]').remove(); });
+    form.addEventListener('click', (ev) => {
+      const dup = ev.target.closest('[data-duplicar]');
+      const exc = ev.target.closest('[data-excluir]');
+      if (dup) {
+        const i = f.itens.findIndex((x) => x.id === dup.dataset.duplicar);
+        f.itens.splice(i + 1, 0, { ...f.itens[i], id: crypto.randomUUID() });
+        guardar(); desenharItens();
+        form.querySelectorAll('tbody tr')[i + 1]?.querySelector('input')?.focus();
+      }
+      if (exc && f.itens.length > 1) {
+        f.itens = f.itens.filter((x) => x.id !== exc.dataset.excluir);
+        guardar(); desenharItens();
+      }
+    });
+    form.querySelector('[data-mais]').addEventListener('click', () => {
+      const ultimo = f.itens.at(-1);
+      // O novo item já vem com a data e a prioridade do anterior, que costumam se repetir.
+      f.itens.push({ ...itemVazio(), data: ultimo?.data || '', prioridade: ultimo?.prioridade || '' });
+      guardar(); desenharItens();
+      form.querySelector('tbody tr:last-child [name="nome"]')?.focus();
+    });
+    form.querySelector('[data-limpar]').addEventListener('click', () => confirmar({
+      titulo: 'Limpar formulário',
+      descricao: 'Os itens preenchidos serão apagados deste formulário. Rascunhos já salvos no sistema não mudam.',
+      botao: 'Limpar',
+      perigo: true,
+      aoEnviar: async () => {
+        f = { centro_id: f.centro_id, observacoes: '', itens: [itemVazio()] };
+        esquecer();
+        form.elements.observacoes.value = '';
+        desenharItens();
+        return {};
+      },
+    }));
+    form.querySelector('[data-lista]').addEventListener('click', () => escolherDaLista());
+
+    async function escolherDaLista() {
+      const c = centroAtual();
+      const mats = (await api(`/api/projetos/${c.id}/materiais`))
+        .filter((m) => m.ativo && (!m.item_estado || ['RECUSADO', 'CANCELADO'].includes(m.item_estado)) && !f.itens.some((x) => x.material_id === m.id));
+      const dlg = painel({
+        titulo: `Lista de materiais de ${c.codigo || ''} ${c.nome}`,
+        descricao: 'Marque os materiais que quer pedir. Os que já estão em outro pedido não aparecem.',
+        corpo: mats.length
+          ? h`<div class="marcas-lista">${mats.map((m) => h`<label><input type="checkbox" value="${m.id}"><span><strong>${m.codigo}</strong> ${m.nome}<span class="sub">${num(m.quantidade)} ${m.unidade}, lista ${m.lista === 'PREVISTA' ? 'prevista' : 'não prevista'}${Number(m.preco) ? `, ${moeda(m.preco)} cada` : ''}</span></span></label>`)}</div>
+            <div class="acoes sol-incluir"><button type="button" class="btn btn-principal" data-incluir>Incluir marcados</button></div>`
+          : h`<p class="vazio">Nenhum material disponível para pedir neste projeto.</p>`,
+      });
+      dlg.querySelector('[data-incluir]')?.addEventListener('click', () => {
+        const ids = [...dlg.querySelectorAll('input:checked')].map((x) => Number(x.value));
+        const novos = mats.filter((m) => ids.includes(m.id)).map((m) => ({
+          ...itemVazio(), material_id: m.id, codigo: m.codigo, nome: m.nome, descricao: m.descricao || '', categoria: m.categoria,
+          quantidade: String(m.quantidade), unidade: m.unidade, preco: Number(m.preco) ? String(m.preco) : '', frete: Number(m.preco) ? String(m.frete || 0) : '',
+          link: m.link || '', prioridade: m.prioridade || '', data: f.itens.at(-1)?.data || '',
+        }));
+        // Linhas ainda vazias dão lugar aos materiais escolhidos.
+        f.itens = [...f.itens.filter((x) => x.material_id || x.nome || x.descricao), ...novos];
+        if (!f.itens.length) f.itens = [itemVazio()];
+        guardar(); desenharItens(); dlg.close();
+      });
+    }
+
+    // Conferência antes de enviar (o servidor confere de novo).
+    const conferir = () => {
+      const erros = [];
+      form.querySelectorAll('[aria-invalid]').forEach((x) => x.removeAttribute('aria-invalid'));
+      const marcar = (i, campo) => form.querySelectorAll('tbody tr')[i]?.querySelector(`[name="${campo}"]`)?.setAttribute('aria-invalid', 'true');
+      if (!f.centro_id) { erros.push('Escolha o projeto ou centro de custo.'); form.elements.centro_id.setAttribute('aria-invalid', 'true'); }
+      f.itens.forEach((it, i) => {
+        const n = f.itens.length > 1 ? ` no item ${i + 1}` : '';
+        const faltam = [];
+        const exige = (campo, rotulo) => { if (!String(it[campo] ?? '').trim()) { faltam.push(rotulo); marcar(i, campo); } };
+        if (!it.material_id) { exige('nome', 'produto'); exige('descricao', 'descrição'); exige('categoria', 'categoria'); exige('unidade', 'unidade'); }
+        if (!(numero(it.quantidade) > 0)) { faltam.push('quantidade'); marcar(i, 'quantidade'); }
+        exige('data', 'data desejada');
+        exige('prioridade', 'prioridade');
+        if (faltam.length) erros.push(`Preencha ${faltam.join(', ')}${n}.`);
+        if (!it.material_id && numero(it.preco) > 0) {
+          if (String(it.frete ?? '').trim() === '' || numero(it.frete) == null) { erros.push(`Informe o frete${n}; use 0 se não houver.`); marcar(i, 'frete'); }
+          if (!/^https?:\/\//i.test(it.link || '')) { erros.push(`Informe o link de compra${n}, começando com https://.`); marcar(i, 'link'); }
+        }
+      });
+      return erros;
+    };
+
     const enviar = async (enviarAgora) => {
       caixaErro.hidden = true;
-      const itens = [...form.querySelectorAll('[data-linha]')].map((fs) => {
-        const v = (k) => fs.querySelector(`[name^="${k}-"]`).value;
-        return { nome: v('nome'), categoria: v('categoria'), quantidade: v('quantidade'), unidade: v('unidade'), preco_estimado: v('preco'), link_referencia: v('link'), descricao: v('descricao') };
-      });
+      const erros = conferir();
+      if (erros.length) {
+        caixaErro.innerHTML = h`<strong>Confira antes de ${enviarAgora ? 'enviar' : 'salvar'}:</strong><ul>${erros.map((e) => h`<li>${e}</li>`)}</ul>`.toString();
+        caixaErro.hidden = false;
+        caixaErro.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        return;
+      }
       const botoes = form.querySelectorAll('button');
       botoes.forEach((b) => { b.disabled = true; });
       try {
         const r = await api('/api/pedidos', {
           metodo: 'POST',
           opId,
-          dados: { centro_id: form.elements.centro_id.value, data_desejada: form.elements.data_desejada.value, observacoes: form.elements.observacoes.value, itens, enviar: enviarAgora },
+          dados: {
+            centro_id: f.centro_id,
+            observacoes: f.observacoes || '',
+            enviar: enviarAgora,
+            itens: f.itens.filter((it) => !it.material_id).map((it) => ({
+              nome: it.nome, descricao: it.descricao, categoria: it.categoria, quantidade: numero(it.quantidade), unidade: it.unidade,
+              preco_estimado: numero(it.preco), frete: numero(it.frete), link_referencia: it.link, data_desejada: it.data, prioridade: it.prioridade,
+            })),
+            materiais: f.itens.filter((it) => it.material_id).map((it) => ({
+              material_id: it.material_id, quantidade: numero(it.quantidade), data_desejada: it.data || null, prioridade: it.prioridade || null,
+            })),
+          },
         });
-        avisar(enviarAgora ? `Solicitação ${r.codigo} enviada.` : `Rascunho ${r.codigo} salvo.`);
+        esquecer();
+        avisar(enviarAgora ? `Solicitação ${r.codigo} enviada.` : `Rascunho ${r.codigo} salvo em Minhas solicitações.`);
         location.hash = `#/pedido?id=${r.id}`;
       } catch (e) {
         if (!e.rede) opId = crypto.randomUUID();
         caixaErro.textContent = e.message;
         caixaErro.hidden = false;
-        caixaErro.scrollIntoView({ block: 'center' });
-      } finally {
+        caixaErro.scrollIntoView({ block: 'center', behavior: 'smooth' });
         botoes.forEach((b) => { b.disabled = false; });
+        desenharItens();
       }
     };
     form.addEventListener('submit', (ev) => { ev.preventDefault(); enviar(true); });
@@ -352,20 +578,9 @@ export const minhas = {
   },
 };
 
-// Solicitar: compra avulsa de área ou, para quem cuida de um projeto, pela lista de materiais.
-async function escolherSolicitacao() {
-  const projetos = (await api('/api/projetos')).filter((p) => p.ativo && [p.gerente_id, p.diretor_id, p.responsavel_id].includes(estado.usuario.id));
-  if (!projetos.length) { location.hash = '#/solicitar'; return; }
-  const dlg = painel({
-    titulo: 'Solicitar',
-    descricao: 'O que você quer pedir?',
-    largo: false,
-    corpo: h`<div class="escolhas">
-      <a class="escolha" href="#/solicitar"><strong>Compra avulsa de uma área</strong><span>Manutenção, Operação, Marketing… O Gestor da área aprova.</span></a>
-      ${projetos.map((p) => h`<a class="escolha" href="#/projeto?id=${p.id}"><strong>${p.codigo} ${p.nome}</strong><span>Pela lista de materiais do projeto: marque os materiais e use "Solicitar compra".</span></a>`)}
-    </div>`,
-  });
-  dlg.addEventListener('click', (ev) => { if (ev.target.closest('a')) dlg.close(); });
+// Solicitar: a tela nova cobre áreas e projetos (itens digitados e da lista de materiais).
+function escolherSolicitacao() {
+  location.hash = '#/solicitar';
 }
 
 // =====================================================================
@@ -430,12 +645,15 @@ export const pedido = {
           ? [{ nome: 'quantidade', rotulo: `Quantidade (${i.unidade})`, tipo: 'decimal', obrigatorio: true }, { nome: 'descricao', rotulo: 'Observação', tipo: 'textarea', max: 2000 }]
           : [
             { nome: 'nome', rotulo: 'Produto', obrigatorio: true, max: 160, largo: true },
+            { nome: 'descricao', rotulo: 'Descrição', tipo: 'textarea', obrigatorio: true, max: 2000 },
             { nome: 'categoria', rotulo: 'Categoria', tipo: 'select', opcoes: await opcoesLista('CATEGORIA'), obrigatorio: true },
             { nome: 'quantidade', rotulo: 'Quantidade', tipo: 'decimal', obrigatorio: true },
             { nome: 'unidade', rotulo: 'Unidade', tipo: 'select', opcoes: await opcoesLista('UNIDADE'), obrigatorio: true },
-            { nome: 'preco_estimado', rotulo: 'Preço estimado (R$)', tipo: 'moeda' },
-            { nome: 'link_referencia', rotulo: 'Link de referência', tipo: 'url', largo: true, max: 1000 },
-            { nome: 'descricao', rotulo: 'Descrição', tipo: 'textarea', max: 2000 },
+            { nome: 'data_desejada', rotulo: 'Data desejada', tipo: 'data', obrigatorio: true },
+            { nome: 'prioridade', rotulo: 'Prioridade', tipo: 'select', opcoes: OPCOES_PRIORIDADE, obrigatorio: true },
+            { nome: 'preco_estimado', rotulo: 'Valor unitário (opcional)', tipo: 'moeda' },
+            { nome: 'frete', rotulo: 'Frete (se houver valor; 0 se não tiver)', tipo: 'moeda' },
+            { nome: 'link_referencia', rotulo: 'Link de compra (se houver valor)', tipo: 'url', largo: true, max: 1000 },
           ];
         return formulario({
           titulo: `Corrigir ${i.nome}`,

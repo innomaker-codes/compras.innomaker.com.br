@@ -40,6 +40,19 @@ export async function projetoOu404(q, centroId) {
 // Pode editar a lista de materiais: responsável, Gerente ou Diretor do projeto, ou ADM.
 export const editaLista = (user, c) => user.adm || [c.gerente_id, c.diretor_id, c.responsavel_id].includes(user.id);
 
+// Quem pode pedir para um centro de custo. Área: qualquer funcionário. Projeto: quem está no grupo
+// do Authelia "Projeto_<nome do projeto>" (ou no grupo informado no cadastro), além do Responsável,
+// Gerente, Diretor e ADM. Maiúsculas, acentos e espaços não importam.
+const normalizarGrupo = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '')
+  .toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+export const grupoDoProjeto = (c) => c.grupo_acesso || `Projeto_${c.nome}`;
+export function podePedirNoCentro(user, c) {
+  if (c.tipo !== 'PROJETO') return true;
+  if (editaLista(user, c)) return true;
+  const alvo = normalizarGrupo(grupoDoProjeto(c));
+  return (user.grupos || []).some((g) => normalizarGrupo(g) === alvo);
+}
+
 // Orçamento, preços e gastos do projeto: quem cuida dele e as áreas Consulta, Financeiro e Suprimentos.
 const AREAS_VEEM_PROJETO = ['consulta', 'financeiro', 'suprimentos'];
 export const veProjeto = (user, c) => editaLista(user, c) || AREAS_VEEM_PROJETO.some((a) => user.permissoes?.includes(a));

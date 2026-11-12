@@ -45,7 +45,7 @@ export const centros = {
     const resumoPedido = async (a) => {
       const c = dados.find((x) => x.id === a.centro_id);
       if (a.acao === 'SITUACAO') return a.dados.ativo ? 'Reativar o centro de custo' : 'Desativar o centro de custo';
-      const campos = [['numero', 'Número'], ['nome', 'Nome'], ['gerente_id', 'Gerente/Gestor'], ['diretor_id', 'Diretor'], ['responsavel_id', 'Responsável'], ['etiqueta_obrigatoria', 'Etiqueta obrigatória']];
+      const campos = [['numero', 'Número'], ['nome', 'Nome'], ['gerente_id', 'Gerente/Gestor'], ['diretor_id', 'Diretor'], ['responsavel_id', 'Responsável'], ['etiqueta_obrigatoria', 'Etiqueta obrigatória'], ['grupo_acesso', 'Grupo no login']];
       const linhas = [];
       for (const [k, rot] of campos) {
         if (a.dados[k] === undefined) continue;
@@ -132,6 +132,8 @@ export const centros = {
       { nome: 'diretor_id', rotulo: 'Diretor', tipo: 'select', opcoes: pessoas, obrigatorio: true, ajuda: 'Faz a aprovação final das compras.' },
       ...(tipo === 'PROJETO' ? [
         { nome: 'responsavel_id', rotulo: 'Responsável pela lista de materiais', tipo: 'select', opcoes: pessoas, vazio: 'Nenhum' },
+        { nome: 'grupo_acesso', rotulo: 'Grupo no login da Innomaker', max: 120, largo: true, placeholder: 'Projeto_Nome do projeto',
+          ajuda: 'Quem está neste grupo do Authelia pode pedir compras para o projeto. Deixe vazio para usar "Projeto_" + o nome do projeto.' },
         { nome: 'etiqueta_obrigatoria', rotulo: 'Exigir etiqueta com o nome do projeto na baixa de consumíveis', tipo: 'checkbox', largo: true },
       ] : []),
     ];

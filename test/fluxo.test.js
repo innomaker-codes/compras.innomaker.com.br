@@ -282,7 +282,7 @@ test('pedido avulso de área passa só pelo Gestor antes da cotação; Gestor tr
   const manut = centros.find((c) => c.nome === 'Manutenção');
   const oper = centros.find((c) => c.nome === 'Operação');
   const ped = ok(await chamar(P.sol, 'POST', '/api/pedidos', {
-    centro_id: manut.id, itens: [{ nome: 'Óleo 2T', categoria: 'Consumíveis', unidade: 'l', quantidade: 2.5, preco_estimado: 40 }],
+    centro_id: manut.id, itens: [{ nome: 'Óleo 2T', categoria: 'Consumíveis', unidade: 'l', quantidade: 2.5, preco_estimado: 40, frete: 0, link_referencia: 'https://loja.exemplo/oleo', descricao: 'Para teste', data_desejada: '2030-02-01', prioridade: 'MEDIA' }],
   }), 201);
   assert.match(ped.codigo, /^PED-A\d{2}-\d{4}$/);
   const it = ped.itens[0];

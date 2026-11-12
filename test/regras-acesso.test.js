@@ -52,7 +52,7 @@ async function chamar(email, metodo, url, dados) {
 const ok = (r, status = 200) => { assert.equal(r.status, status, JSON.stringify(r.corpo)); return r.corpo; };
 const anexo = async (email, tipo) => ok(await chamar(email, 'POST', '/api/documentos', { tipo, nome: `${tipo}.pdf`, conteudo: PDF }), 201);
 const pessoas = async () => ok(await chamar(P.adm, 'GET', '/api/usuarios/opcoes'));
-const item = { nome: 'Fita isolante', categoria: 'Consumíveis', unidade: 'un', quantidade: 2, preco_estimado: 10 };
+const item = { nome: 'Fita isolante', categoria: 'Consumíveis', unidade: 'un', quantidade: 2, preco_estimado: 10, frete: 0, link_referencia: 'https://loja.exemplo/fita', descricao: 'Para teste', data_desejada: '2030-02-01', prioridade: 'MEDIA' };
 
 test('Gerente que pede na própria área pula a aprovação de necessidade e vai para a cotação', async () => {
   const manut = ok(await chamar(P.gerente, 'GET', '/api/centros')).find((c) => c.nome === 'Manutenção');
