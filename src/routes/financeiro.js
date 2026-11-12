@@ -151,6 +151,11 @@ rotasFinanceiro.get('/reembolsos/:id', async (req, res) => {
       where d.reembolso_id = $1 order by d.data, d.id`, [r.id],
   )).rows;
   r.pagamentos = (await db.query('select * from pagamentos where reembolso_id = $1 order by id', [r.id])).rows;
+  // O comprovante mostra os dados bancários (pix, conta) de quem recebeu: só o Financeiro e o favorecido veem.
+  // Quem pediu o reembolso para outra pessoa sabe que foi pago, mas não abre o comprovante.
+  if (!pode(req.user, 'financeiro') && r.favorecido_id !== req.user.id) {
+    r.pagamentos = r.pagamentos.map(({ comprovante_id: _c, ...p }) => p);
+  }
   r.decisoes = (await db.query(
     `select d.*, u.nome as usuario_nome from decisoes d left join usuarios u on u.id = d.usuario_id
       where d.entidade = 'reembolso' and d.entidade_id = $1 order by d.id`, [r.id],

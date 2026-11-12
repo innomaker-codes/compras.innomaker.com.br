@@ -21,7 +21,7 @@ function tabelaPagamentos(linhas) {
   return tabela({ linhas, vazio: 'Nenhum pagamento registrado.', classeLinha: (p) => p.anulado ? 'inativo' : '', colunas: [
     { titulo: 'Data', valor: (p) => dataBR(p.data) }, { titulo: 'Valor', classe: 'num', valor: (p) => moeda(p.valor) },
     { titulo: 'Forma', valor: (p) => FORMAS.find((f) => f.valor === p.forma)?.rotulo || p.forma },
-    { titulo: 'Comprovante', valor: (p) => linkAnexo({ id: p.comprovante_id, nome: 'Abrir comprovante' }) },
+    { titulo: 'Comprovante', valor: (p) => (p.comprovante_id ? linkAnexo({ id: p.comprovante_id, nome: 'Abrir comprovante' }) : 'Só com o Financeiro e quem recebe') },
     { titulo: '', valor: (p) => p.anulado ? 'Anulado' : pode('financeiro') ? h`<button class="btn btn-pequeno" data-anular="${p.id}">Anular</button>` : '' },
   ] });
 }

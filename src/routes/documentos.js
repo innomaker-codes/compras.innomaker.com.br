@@ -69,6 +69,8 @@ async function podeBaixar(db, user, d) {
       : 'select r.solicitante_id, r.favorecido_id from pagamentos pg join reembolsos r on r.id = pg.reembolso_id where pg.id = $1';
     const r = (await db.query(sql, [d.entidade_id])).rows[0];
     if (!r && d.entidade === 'pagamento') return pode(user, 'suprimentos');
+    // Comprovante de pagamento (dados bancários de quem recebeu): só o favorecido, além do Financeiro.
+    if (d.entidade === 'pagamento') return Boolean(r && r.favorecido_id === user.id);
     return Boolean(r && [r.solicitante_id, r.favorecido_id].includes(user.id));
   }
   return false;

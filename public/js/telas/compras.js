@@ -21,7 +21,7 @@ const NOME_ETAPA = {
   COTACAO: 'Cotação enviada', COMERCIAL_GERENTE: 'Comercial (Gerente)', COMERCIAL_DIRETOR: 'Comercial (Diretor)', COMPRA: 'Compra',
   CANCELAMENTO: 'Cancelamento', TROCA_CENTRO: 'Centro de custo trocado', INSPECAO: 'Inspeção',
 };
-const RESULTADO = { APROVADO: 'aprovado', RECUSADO: 'recusado', ALTERACAO: 'alteração pedida', ENVIADO: '', CANCELADO: 'cancelado', COMPRADO: 'comprado', CANCELADA: 'compra cancelada', RECOTACAO: 'nova cotação' };
+const RESULTADO = { DISPENSADA: 'dispensada (quem pediu é o aprovador)', APROVADO: 'aprovado', RECUSADO: 'recusado', ALTERACAO: 'alteração pedida', ENVIADO: '', CANCELADO: 'cancelado', COMPRADO: 'comprado', CANCELADA: 'compra cancelada', RECOTACAO: 'nova cotação' };
 const tipoSelo = (t) => h`<span class="selo ${t === 'PREVISTO' ? 'off' : 'alerta'}">${TIPOS_ITEM[t] || t}</span>`;
 const desde = (d) => {
   const dias = Math.floor((Date.now() - new Date(d).getTime()) / 86400000);

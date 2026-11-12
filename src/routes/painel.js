@@ -90,9 +90,13 @@ rotasPainel.get('/busca', async (req, res) => {
     `select m.id, m.codigo, m.nome, m.centro_id from materiais m where lower(m.codigo) like $1 or lower(m.nome) like $1 order by m.codigo limit 10`, [like],
   );
   mats.rows.forEach((m) => out.push({ tipo: 'Material', titulo: m.codigo, sub: m.nome, link: `projeto?id=${m.centro_id}&material=${m.id}` }));
+  // CPF/CNPJ e razão social do fornecedor: só Suprimentos e Financeiro buscam e veem.
+  const veDocFornecedor = pode(u, 'suprimentos', 'financeiro');
   const forn = await db.query(
-    `select id, nome, documento from fornecedores where lower(nome) like $1 or lower(razao_social) like $1 or documento like $2 order by nome limit 8`,
-    [like, `%${termo.replace(/\D/g, '') || '§'}%`],
+    veDocFornecedor
+      ? `select id, nome, documento from fornecedores where lower(nome) like $1 or lower(razao_social) like $1 or documento like $2 order by nome limit 8`
+      : `select id, nome, '' as documento from fornecedores where lower(nome) like $1 order by nome limit 8`,
+    veDocFornecedor ? [like, `%${termo.replace(/\D/g, '') || '§'}%`] : [like],
   );
   forn.rows.forEach((f) => out.push({ tipo: 'Fornecedor', titulo: f.nome, sub: f.documento, link: `fornecedores?q=${encodeURIComponent(f.nome)}` }));
   if (pode(u, 'estoque', 'suprimentos', 'consulta')) {

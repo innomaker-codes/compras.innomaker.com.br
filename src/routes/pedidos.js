@@ -148,6 +148,34 @@ async function classificarMaterial(q, material, quantidade) {
 
 const estadoAoEnviar = (tipo) => (tipo === 'PREVISTO' ? 'NAO_ENVIADO' : 'AGUARDANDO_NECESSIDADE');
 
+// Aprovação de necessidade (antes da cotação): se o aprovador da etapa é quem pediu, a etapa é
+// dispensada e o item segue. Depois da cotação, as aprovações de valor continuam normais.
+export async function dispensarNecessidadePropria(q, it, solicitanteId) {
+  if (!['AGUARDANDO_NECESSIDADE', 'AGUARDANDO_DIRETOR_NECESSIDADE'].includes(it.estado)) return it;
+  const centro = await centroOu404(q, it.centro_id);
+  let { estado } = it;
+  const dispensadas = [];
+  if (estado === 'AGUARDANDO_NECESSIDADE' && centro.gerente_id === solicitanteId) {
+    dispensadas.push('NECESSIDADE_GERENTE');
+    estado = it.tipo === 'AREA' ? 'NAO_ENVIADO' : 'AGUARDANDO_DIRETOR_NECESSIDADE';
+  }
+  if (estado === 'AGUARDANDO_DIRETOR_NECESSIDADE' && centro.diretor_id === solicitanteId) {
+    dispensadas.push('NECESSIDADE_DIRETOR');
+    estado = 'NAO_ENVIADO';
+  }
+  if (!dispensadas.length) return it;
+  for (const etapa of dispensadas) {
+    await registrarDecisao(q, {
+      entidade: 'item', entidadeId: it.id, etapa, resultado: 'DISPENSADA',
+      motivo: 'Quem pediu é o aprovador desta etapa; a necessidade não precisa de aprovação dela mesma.', usuarioId: solicitanteId,
+    });
+  }
+  return (await q.query(
+    `update pedido_itens set estado = $2, aguardando_desde = now(), lembretes = 0, atualizado_em = now(), versao = versao + 1
+      where id = $1 returning *`, [it.id, estado],
+  )).rows[0];
+}
+
 // Avisa quem precisa agir, agrupando por pessoa e etapa (um aviso por pedido, não por item).
 export async function avisarItens(ctx, itens) {
   const { q, notificar } = ctx;
@@ -278,7 +306,7 @@ rotasPedidos.post('/pedidos', mutacao(async (ctx, req) => {
   for (const l of linhas) {
     seq += 1;
     const estado = enviar ? estadoAoEnviar(l.tipo) : 'RASCUNHO';
-    const it = (await q.query(
+    let it = (await q.query(
       `insert into pedido_itens (pedido_id, seq, material_id, centro_id, tipo, motivo_acima, categoria, nome, descricao,
          unidade, quantidade, preco_estimado, link_referencia, estado)
        values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) returning *`,
@@ -287,7 +315,10 @@ rotasPedidos.post('/pedidos', mutacao(async (ctx, req) => {
     )).rows[0];
     // A referência informada pelo solicitante vira a proposta inicial.
     await criarCotacaoReferencia(q, it.id, { preco: l.preco_estimado, frete: l.frete, link: l.link_referencia }, user.id);
-    if (enviar) await registrarDecisao(q, { entidade: 'item', entidadeId: it.id, etapa: 'ENVIO', resultado: 'ENVIADO', usuarioId: user.id });
+    if (enviar) {
+      await registrarDecisao(q, { entidade: 'item', entidadeId: it.id, etapa: 'ENVIO', resultado: 'ENVIADO', usuarioId: user.id });
+      it = await dispensarNecessidadePropria(q, it, user.id);
+    }
     criados.push(it);
   }
   await auditar('pedido', pedido.id, enviar ? 'Pedido enviado' : 'Pedido salvo como rascunho', null,
@@ -310,12 +341,13 @@ rotasPedidos.post('/pedidos/:id/enviar', mutacao(async (ctx, req) => {
       const m = (await q.query('select * from materiais where id = $1', [it.material_id])).rows[0];
       ({ tipo, motivoAcima } = await classificarMaterial(q, m, Number(it.quantidade)));
     }
-    const novo = (await q.query(
+    let novo = (await q.query(
       `update pedido_itens set estado = $2, tipo = $3, motivo_acima = $4, aguardando_desde = now(), lembretes = 0,
          atualizado_em = now(), versao = versao + 1 where id = $1 returning *`,
       [it.id, estadoAoEnviar(tipo), tipo, motivoAcima],
     )).rows[0];
     await registrarDecisao(q, { entidade: 'item', entidadeId: it.id, etapa: 'ENVIO', resultado: 'ENVIADO', usuarioId: user.id });
+    novo = await dispensarNecessidadePropria(q, novo, user.id);
     enviados.push(novo);
   }
   await auditar('pedido', pedido.id, 'Pedido enviado', null, { rotulo: pedido.codigo, itens: enviados.length });
@@ -389,10 +421,11 @@ rotasPedidos.post('/itens/:id/reenviar', mutacao(async (ctx, req) => {
   }
   // Volta para o início do fluxo do seu tipo, com nova revisão (R01, R02…).
   await q.query('update cotacoes set escolhida = false, atualizado_em = now() where item_id = $1 and escolhida', [it.id]);
-  const novo = await atualizarComVersao(q, 'pedido_itens', it.id, versao(req.body.versao), {
+  let novo = await atualizarComVersao(q, 'pedido_itens', it.id, versao(req.body.versao), {
     estado: estadoAoEnviar(tipo), tipo, motivo_acima: motivoAcima, revisao: it.revisao + 1, aguardando_desde: new Date(), lembretes: 0,
   });
   await registrarDecisao(q, { entidade: 'item', entidadeId: it.id, etapa: 'REENVIO', resultado: `R${pad(novo.revisao, 2)}`, usuarioId: user.id });
+  novo = await dispensarNecessidadePropria(q, novo, user.id);
   await auditar('item', it.id, `Item reenviado (R${pad(novo.revisao, 2)})`, { estado: it.estado, rotulo: `${pedido.codigo} ${it.nome}` }, { estado: novo.estado });
   await avisarItens(ctx, [novo]);
   avisar('pedido', pedido.id);
@@ -474,8 +507,11 @@ rotasPedidos.post('/itens/decisoes', mutacao(async (ctx, req) => {
     if (estado === 'NOVA_COTACAO' || estado === 'CORRECAO_SOLICITACAO') {
       await q.query('update cotacoes set escolhida = false, atualizado_em = now() where item_id = $1 and escolhida', [it.id]);
     }
-    const novo = await atualizarComVersao(q, 'pedido_itens', it.id, versao(d.versao), { estado, aguardando_desde: new Date(), lembretes: 0 });
+    let novo = await atualizarComVersao(q, 'pedido_itens', it.id, versao(d.versao), { estado, aguardando_desde: new Date(), lembretes: 0 });
     await registrarDecisao(q, { entidade: 'item', entidadeId: it.id, etapa: etapa.etapa, resultado, motivo: m, destino, usuarioId: user.id });
+    // Ex.: o Gerente aprovou a necessidade e o Diretor é quem pediu: a etapa do Diretor é dispensada.
+    const { solicitante_id: solicitanteId } = (await q.query('select solicitante_id from pedidos where id = $1', [it.pedido_id])).rows[0];
+    novo = await dispensarNecessidadePropria(q, novo, solicitanteId);
     await auditar('item', it.id, `Decisão: ${{ APROVADO: 'aprovado', RECUSADO: 'recusado', ALTERACAO: 'alteração pedida' }[resultado]}`,
       { estado: it.estado, rotulo: it.nome }, { estado }, m);
     mudados.push(novo);
@@ -497,10 +533,13 @@ rotasPedidos.post('/itens/:id/centro', mutacao(async (ctx, req) => {
   const novoCentro = await centroOu404(q, id(req.body.centro_id, 'Centro de custo'));
   if (!novoCentro.ativo) throw erro(400, 'Centro de custo desativado.');
   const m = motivo(req.body.motivo);
-  const novo = await atualizarComVersao(q, 'pedido_itens', it.id, versao(req.body.versao), {
+  let novo = await atualizarComVersao(q, 'pedido_itens', it.id, versao(req.body.versao), {
     centro_id: novoCentro.id, aguardando_desde: new Date(), lembretes: 0,
   });
   await registrarDecisao(q, { entidade: 'item', entidadeId: it.id, etapa: 'TROCA_CENTRO', resultado: novoCentro.codigo || novoCentro.nome, motivo: m, usuarioId: user.id });
+  // No centro novo, quem pediu pode ser o Gerente: a etapa dele é dispensada.
+  const { solicitante_id: solicitanteId } = (await q.query('select solicitante_id from pedidos where id = $1', [it.pedido_id])).rows[0];
+  novo = await dispensarNecessidadePropria(q, novo, solicitanteId);
   await auditar('item', it.id, 'Centro de custo do item trocado',
     { centro: atual.codigo || atual.nome, rotulo: it.nome }, { centro: novoCentro.codigo || novoCentro.nome }, m);
   await avisarItens(ctx, [novo]);

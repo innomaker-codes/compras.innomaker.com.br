@@ -1,12 +1,18 @@
 // Fornecedores e seus canais de compra (onde cada um vende: loja própria, Mercado Livre, WhatsApp…).
 // Ler: todos. Alterar: Suprimentos ou ADM. Fornecedor usado em histórico é desativado, nunca apagado.
 import { Router } from 'express';
-import { exigir } from '../lib/auth.js';
+import { exigir, pode } from '../lib/auth.js';
 import { mutacao, atualizarComVersao, buscarOu404 } from '../lib/mutacao.js';
 import { obterBanco } from '../db/index.js';
 import { texto, textoLongo, id, bool, email, url, documento, motivo, versao, erro } from '../lib/http.js';
 
 export const rotasFornecedores = Router();
+
+// CPF/CNPJ, e-mail, telefone, contato e observações: só Suprimentos (cadastra) e Financeiro (paga).
+// Os demais veem o necessário para escolher o fornecedor: nome, categorias, site e canais de venda.
+const veDadosFornecedor = (user) => pode(user, 'suprimentos', 'financeiro');
+const PUBLICO_FORNECEDOR = ['id', 'nome', 'categorias', 'site', 'ativo', 'versao', 'compras', 'canais'];
+const resumoFornecedor = (f) => Object.fromEntries(PUBLICO_FORNECEDOR.filter((k) => k in f).map((k) => [k, f[k]]));
 
 rotasFornecedores.get('/', async (req, res) => {
   const db = await obterBanco();
@@ -15,7 +21,9 @@ rotasFornecedores.get('/', async (req, res) => {
   const busca = texto(req.query.q, 'Busca', { max: 100 });
   if (busca) {
     params.push(`%${busca.toLowerCase()}%`);
-    where.push(`(lower(f.nome) like $1 or lower(f.razao_social) like $1 or f.documento like $1 or lower(f.categorias) like $1)`);
+    where.push(veDadosFornecedor(req.user)
+      ? `(lower(f.nome) like $1 or lower(f.razao_social) like $1 or f.documento like $1 or lower(f.categorias) like $1)`
+      : `(lower(f.nome) like $1 or lower(f.categorias) like $1)`);
   }
   const r = await db.query(
     `select f.*,
@@ -28,7 +36,7 @@ rotasFornecedores.get('/', async (req, res) => {
       order by f.ativo desc, f.nome`,
     params,
   );
-  res.json(r.rows);
+  res.json(veDadosFornecedor(req.user) ? r.rows : r.rows.map(resumoFornecedor));
 });
 
 rotasFornecedores.get('/:id', async (req, res) => {
@@ -37,7 +45,7 @@ rotasFornecedores.get('/:id', async (req, res) => {
   const f = (await db.query('select * from fornecedores where id = $1', [fornecedorId])).rows[0];
   if (!f) throw erro(404, 'Fornecedor não encontrado.');
   f.canais = (await db.query('select * from fornecedor_canais where fornecedor_id = $1 order by ativo desc, canal, vendedor', [fornecedorId])).rows;
-  res.json(f);
+  res.json(veDadosFornecedor(req.user) ? f : resumoFornecedor(f));
 });
 
 function lerDados(body) {
