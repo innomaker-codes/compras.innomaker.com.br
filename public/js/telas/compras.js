@@ -208,12 +208,12 @@ export const aprovacoes = {
     el.innerHTML = h`${cabecalho('Aprovações', 'Aprovações atribuídas a você como Gerente, Gestor ou Diretor. Decida item a item, ou marque vários e decida de uma vez.')}
       <div data-abas></div><div data-corpo></div>`.toString();
     const desenhar = () => {
-      el.querySelector('[data-abas]').innerHTML = abas([['pendentes', 'Depende de mim', dados.itens.length + dados.fechamentos.length], ['decididos', 'Já decidi']], aba).toString();
+      el.querySelector('[data-abas]').innerHTML = abas([['pendentes', 'Depende de mim', dados.itens.length + dados.fechamentos.length], ['decididos', 'Histórico']], aba).toString();
       const corpo = el.querySelector('[data-corpo]');
       if (aba === 'decididos') {
         corpo.innerHTML = tabela({
           linhas: dados.decididos,
-          vazio: 'Nenhuma decisão sua ainda.',
+          vazio: 'Seu histórico de decisões está vazio.',
           colunas: [
             { titulo: 'Quando', valor: (d) => h`<span class="nowrap">${dataHora(d.data)}</span>` },
             { titulo: 'Item', valor: (d) => h`<a href="#" data-item="${d.entidade_id}">${d.nome}</a><span class="sub"><a href="#/pedido?id=${d.pedido_id}">${d.pedido_codigo}</a></span>` },
