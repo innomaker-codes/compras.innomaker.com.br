@@ -750,3 +750,35 @@ dialog { border-radius: 14px; }
 .barra-direita { justify-content: flex-end; margin-bottom: 10px; }
 @media (max-width: 700px) { .filtros-barra label, .filtros-barra select, .filtros-barra input[type="date"] { width: 100%; max-width: none; } }
 .titulo-secao { font-family: var(--fonte-titulo); font-size: 20px; margin: 22px 0 10px; }
+
+/* Fotos dos itens do inventário e do catálogo LAVA. */
+.miniatura { display: block; width: 44px; height: 44px; border-radius: 8px; object-fit: cover; background: var(--papel); border: 1px solid var(--linha); }
+.miniatura.vazia { background: repeating-linear-gradient(135deg, var(--papel) 0 6px, var(--superficie) 6px 12px); }
+.miniatura-botao { border: 0; padding: 0; background: none; cursor: pointer; border-radius: 8px; }
+.miniatura-botao:focus-visible { outline: 2px solid var(--foco); outline-offset: 2px; }
+.ficha-foto { margin: 0 0 12px; border: 1px solid var(--linha); border-radius: var(--raio); background: var(--papel); overflow: hidden; display: flex; align-items: center; justify-content: center; min-height: 160px; }
+.ficha-foto img { display: block; width: 100%; max-height: 340px; object-fit: contain; }
+.ficha-foto .sem-foto { color: var(--tinta-2); padding: 40px 12px; }
+button.ficha-foto { cursor: pointer; padding: 0; font: inherit; }
+.ficha-foto.pequena { float: right; width: 180px; min-height: 120px; margin: 0 0 12px 16px; }
+.ficha-foto.pequena img { max-height: 180px; }
+
+/* Kits de empréstimo LAVA. */
+.kits { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 14px; margin-bottom: 8px; }
+.kit { background: var(--superficie); border: 1px solid var(--linha); border-radius: var(--raio); padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; }
+.kit header { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+.kit h3 { margin: 0; font-family: var(--fonte-titulo); font-size: 18px; }
+.kit p { margin: 0; }
+.kit-itens { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.kit-itens li { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+.kit-itens .miniatura { width: 32px; height: 32px; }
+.kit-itens li.falta { color: var(--ambar); }
+.kit .acoes { margin-top: auto; }
+.kit-escolha { display: flex; flex-direction: column; gap: 6px; max-height: 50vh; overflow-y: auto; border: 1px solid var(--linha); border-radius: var(--raio); padding: 8px; }
+.kit-escolha-linha { display: grid; grid-template-columns: auto auto 1fr 90px; align-items: center; gap: 10px; padding: 6px; border-radius: 8px; cursor: pointer; }
+.kit-escolha-linha:hover { background: var(--papel); }
+.kit-escolha-linha .sub { display: block; }
+.kit-escolha-linha input[type="text"] { width: 90px; padding: 6px 8px; border: 1px solid var(--linha-forte); border-radius: 6px; background: var(--superficie); color: inherit; }
+.emprestimo-linha .miniatura { flex: none; }
+@media (max-width: 700px) { .ficha-foto.pequena { float: none; width: 100%; margin: 0 0 12px; } .kit-escolha-linha { grid-template-columns: auto auto 1fr; } .kit-escolha-linha input[type="text"] { grid-column: 3; } }
+td button.link.forte, td a.forte { white-space: nowrap; }

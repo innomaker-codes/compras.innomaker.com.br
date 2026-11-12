@@ -54,6 +54,8 @@ rotasDocumentos.post('/documentos', mutacao(async ({ q, user }, req) => {
 async function podeBaixar(db, user, d) {
   if (user.adm || d.enviado_por === user.id) return true;
   if (!d.entidade) return false;
+  // Foto de item do inventário: aparece também no catálogo de empréstimos LAVA.
+  if (d.entidade === 'estoque') return true;
   if (['compra', 'cotacao'].includes(d.entidade)) {
     if (pode(user, 'suprimentos', 'financeiro', 'consulta')) return true;
     const sql = d.entidade === 'compra'

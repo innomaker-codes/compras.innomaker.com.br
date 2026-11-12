@@ -14,6 +14,7 @@ const gerencia = (u) => pode(u, 'estoque', 'suprimentos');
 export const PRAZOS_EMPRESTIMO = { 2: '2 horas', 6: '6 horas', 24: '1 dia', 72: '3 dias', 168: '1 semana' };
 
 const SELECT_EMPRESTIMOS = `select em.*, u.nome as usuario_nome,
+  (select k.nome from emprestimo_kits k where k.id = em.kit_id) as kit_nome,
   (em.devolvido_em is null and em.prazo_em < now()) as atrasado,
   (select sum(li.quantidade - li.devolvida) from emprestimo_lava_itens li where li.emprestimo_id = em.id) as pendente,
   (select json_agg(json_build_object('id', li.id, 'estoque_id', e.id, 'codigo', e.codigo, 'nome', e.nome,
@@ -26,13 +27,18 @@ const SELECT_EMPRESTIMOS = `select em.*, u.nome as usuario_nome,
 rotasEmprestimos.get('/emprestimos-lava/catalogo', async (req, res) => {
   const db = await obterBanco();
   const itens = (await db.query(`select e.id, e.codigo, e.nome, e.descricao, e.categoria, e.unidade, e.serie,
-    e.manutencao, e.referencia, e.manual, e.versao, l.nome as local_nome, ${SALDO_SQL} as disponivel,
+    e.manutencao, e.referencia, e.manual, e.versao, e.imagem_id, e.observacoes, l.nome as local_nome, ${SALDO_SQL} as disponivel,
     (select coalesce(sum(li.quantidade - li.devolvida), 0) from emprestimo_lava_itens li where li.estoque_id = e.id) as em_posse,
     (select coalesce(sum(lm.quantidade), 0) from emprestimo_lava_manutencoes lm where lm.estoque_id = e.id and lm.concluida_em is null) as em_manutencao
     from estoque_itens e left join locais l on l.id = e.local_id where e.emprestavel_lava order by e.nome, e.codigo`)).rows;
   const atraso = (await db.query('select codigo from emprestimos_lava where usuario_id = $1 and devolvido_em is null and prazo_em < now() order by prazo_em', [req.user.id])).rows;
   const permitir = (await db.query("select valor from configuracoes where chave = 'emprestimos_lava_permitir_atraso'")).rows[0]?.valor === true;
-  res.json({ itens, prazos: Object.entries(PRAZOS_EMPRESTIMO).map(([horas, nome]) => ({ horas: Number(horas), nome })), atrasados: atraso, bloqueado: atraso.length > 0 && !permitir, gerencia: gerencia(req.user) });
+  // Kits ativos, com os equipamentos e quantidades (a disponibilidade é conferida na tela pelo catálogo).
+  const kits = (await db.query(`select k.id, k.nome, k.descricao, k.versao,
+      json_agg(json_build_object('estoque_id', ki.estoque_id, 'quantidade', ki.quantidade) order by ki.id) as itens
+      from emprestimo_kits k join emprestimo_kit_itens ki on ki.kit_id = k.id
+     where k.ativo group by k.id order by k.nome`)).rows;
+  res.json({ itens, kits, prazos: Object.entries(PRAZOS_EMPRESTIMO).map(([horas, nome]) => ({ horas: Number(horas), nome })), atrasados: atraso, bloqueado: atraso.length > 0 && !permitir, gerencia: gerencia(req.user) });
 });
 
 rotasEmprestimos.get('/emprestimos-lava', async (req, res) => {
@@ -61,9 +67,12 @@ rotasEmprestimos.post('/emprestimos-lava', exigir('solicitacao'), mutacao(async 
     if (e.manutencao && i.quantidade !== 1) throw erro(400, 'Equipamentos por série são retirados como unidade inteira.');
     if (i.quantidade > await saldoItem(q, e.id)) throw erro(409, `${e.nome}: quantidade indisponível. Atualize o catálogo.`);
   }
+  // Retirada de um kit: guarda qual kit foi usado (os itens vêm da tela e são conferidos acima).
+  const kitId = req.body.kit_id ? id(req.body.kit_id, 'Kit') : null;
+  if (kitId && !(await q.query('select 1 from emprestimo_kits where id = $1 and ativo', [kitId])).rows[0]) throw erro(400, 'Kit não encontrado ou excluído. Atualize o catálogo.');
   const codigo = `EMP-LAVA-${pad(await proximo(q, 'emp-lava'), 4)}`;
-  const emprestimo = (await q.query(`insert into emprestimos_lava (codigo, usuario_id, prazo_horas, prazo_em, observacao)
-    values ($1, $2, $3::integer, now() + ($3::integer * interval '1 hour'), $4) returning *`, [codigo, user.id, horas, texto(req.body.observacao, 'Observação', { max: 1000 })])).rows[0];
+  const emprestimo = (await q.query(`insert into emprestimos_lava (codigo, usuario_id, prazo_horas, prazo_em, observacao, kit_id)
+    values ($1, $2, $3::integer, now() + ($3::integer * interval '1 hour'), $4, $5) returning *`, [codigo, user.id, horas, texto(req.body.observacao, 'Observação', { max: 1000 }), kitId])).rows[0];
   for (const i of itens) {
     await q.query('insert into emprestimo_lava_itens (emprestimo_id, estoque_id, quantidade) values ($1, $2, $3)', [emprestimo.id, i.estoque_id, i.quantidade]);
     await q.query('update estoque_itens set versao = versao + 1, atualizado_em = now() where id = $1', [i.estoque_id]);
@@ -74,6 +83,70 @@ rotasEmprestimos.post('/emprestimos-lava', exigir('solicitacao'), mutacao(async 
   await notificar(await idsComArea(q, 'estoque'), { titulo: `${codigo}: equipamentos retirados por ${user.nome}`, link: 'emprestimos-lava', email: false });
   avisar('emprestimo_lava', emprestimo.id);
   return { status: 201, corpo: emprestimo };
+}));
+
+// ---------------- Kits ----------------
+// Estoque e Suprimentos montam kits (vários equipamentos com quantidade) para quem vai retirar.
+async function lerKit(q, b) {
+  const nome = texto(b.nome, 'Nome do kit', { max: 100, obrigatorio: true });
+  const descricao = texto(b.descricao, 'Descrição', { max: 500 });
+  const lista = b.itens;
+  if (!Array.isArray(lista) || !lista.length || lista.length > 50) throw erro(400, 'Escolha de 1 a 50 equipamentos para o kit.');
+  const itens = lista.map((i) => ({ estoque_id: id(i.estoque_id, 'Equipamento'), quantidade: decimal(i.quantidade, 'Quantidade', { min: 0.001, casas: 3 }) }));
+  if (new Set(itens.map((i) => i.estoque_id)).size !== itens.length) throw erro(400, 'Não repita o mesmo equipamento no kit.');
+  for (const i of itens) {
+    const e = (await q.query('select nome, unidade, manutencao, emprestavel_lava from estoque_itens where id = $1', [i.estoque_id])).rows[0];
+    if (!e?.emprestavel_lava) throw erro(400, 'Só equipamentos do catálogo LAVA entram em kits.');
+    await conferirQuantidade(q, e.unidade, i.quantidade);
+    if (e.manutencao && i.quantidade !== 1) throw erro(400, `${e.nome}: equipamento por série entra no kit como 1 unidade.`);
+  }
+  return { nome, descricao, itens };
+}
+
+async function kitDuplicado(q, nome, idAtual = 0) {
+  if ((await q.query('select 1 from emprestimo_kits where ativo and lower(nome) = lower($1) and id <> $2', [nome, idAtual])).rows[0]) {
+    throw erro(409, `Já existe um kit chamado "${nome}".`);
+  }
+}
+
+async function gravarItensKit(q, kitId, itens) {
+  await q.query('delete from emprestimo_kit_itens where kit_id = $1', [kitId]);
+  for (const i of itens) await q.query('insert into emprestimo_kit_itens (kit_id, estoque_id, quantidade) values ($1, $2, $3)', [kitId, i.estoque_id, i.quantidade]);
+}
+
+rotasEmprestimos.post('/emprestimos-lava/kits', exigir('estoque', 'suprimentos'), mutacao(async ({ q, user, auditar, avisar }, req) => {
+  const k = await lerKit(q, req.body);
+  await kitDuplicado(q, k.nome);
+  const kit = (await q.query('insert into emprestimo_kits (nome, descricao, criado_por) values ($1, $2, $3) returning *', [k.nome, k.descricao, user.id])).rows[0];
+  await gravarItensKit(q, kit.id, k.itens);
+  await auditar('emprestimo_kit', kit.id, 'Kit de empréstimo criado', null, { rotulo: k.nome, ...k });
+  avisar('emprestimo_kit', kit.id);
+  return { status: 201, corpo: kit };
+}));
+
+rotasEmprestimos.put('/emprestimos-lava/kits/:id', exigir('estoque', 'suprimentos'), mutacao(async ({ q, auditar, avisar }, req) => {
+  const kitId = id(req.params.id);
+  const atual = (await q.query('select * from emprestimo_kits where id = $1 and ativo', [kitId])).rows[0];
+  if (!atual) throw erro(404, 'Kit não encontrado.');
+  const k = await lerKit(q, req.body);
+  await kitDuplicado(q, k.nome, kitId);
+  const antes = (await q.query('select estoque_id, quantidade from emprestimo_kit_itens where kit_id = $1 order by id', [kitId])).rows;
+  const novo = await atualizarComVersao(q, 'emprestimo_kits', kitId, versao(req.body.versao), { nome: k.nome, descricao: k.descricao });
+  await gravarItensKit(q, kitId, k.itens);
+  await auditar('emprestimo_kit', kitId, 'Kit de empréstimo alterado', { ...atual, rotulo: atual.nome, itens: antes }, { ...novo, itens: k.itens });
+  avisar('emprestimo_kit', kitId);
+  return { corpo: novo };
+}));
+
+// Excluir kit: sai do catálogo. Empréstimos antigos feitos com ele continuam mostrando o kit.
+rotasEmprestimos.delete('/emprestimos-lava/kits/:id', exigir('estoque', 'suprimentos'), mutacao(async ({ q, auditar, avisar }, req) => {
+  const kitId = id(req.params.id);
+  const atual = (await q.query('select * from emprestimo_kits where id = $1 and ativo', [kitId])).rows[0];
+  if (!atual) throw erro(404, 'Kit não encontrado.');
+  await q.query('update emprestimo_kits set ativo = false, atualizado_em = now(), versao = versao + 1 where id = $1', [kitId]);
+  await auditar('emprestimo_kit', kitId, 'Kit de empréstimo excluído', { ...atual, rotulo: atual.nome }, null);
+  avisar('emprestimo_kit', kitId);
+  return { corpo: { ok: true } };
 }));
 
 rotasEmprestimos.get('/emprestimos-lava/manutencoes', exigir('estoque', 'suprimentos'), async (_req, res) => {

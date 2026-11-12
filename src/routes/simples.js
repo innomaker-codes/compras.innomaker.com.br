@@ -53,6 +53,20 @@ rotasLocais.post('/:id/situacao', exigir('estoque'), mutacao(async ({ q, auditar
   return { corpo: novo };
 }));
 
+// Excluir local: só se nenhum item do inventário está ou já esteve nele. Com itens, a saída é
+// mover os itens para outro local ou desativar (o histórico continua apontando para ele).
+rotasLocais.delete('/:id', exigir('estoque'), mutacao(async ({ q, auditar, avisar }, req) => {
+  const localId = id(req.params.id);
+  const atual = await buscarOu404(q, 'locais', localId);
+  const m = motivo(req.body?.motivo);
+  const n = Number((await q.query('select count(*)::int as n from estoque_itens where local_id = $1', [localId])).rows[0].n);
+  if (n) throw erro(409, `${atual.nome} tem ${n} ${n === 1 ? 'item' : 'itens'} no inventário. Mova os itens para outro local (Editar, no item) ou desative o local.`);
+  await q.query('delete from locais where id = $1', [localId]);
+  await auditar('local', localId, 'Local excluído', atual, null, m);
+  avisar('local', localId);
+  return { corpo: { ok: true } };
+}));
+
 // ---------------- Listas ----------------
 // Ler: todos. Alterar: ADM.
 export const rotasListas = Router();

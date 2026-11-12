@@ -391,13 +391,14 @@ export const locais = {
   titulo: 'Locais de estoque',
   menu: 'configuracoes',
   entidades: ['local'],
-  async montar(el) {
+  // semCabecalho: quando aparece como aba dentro do Inventário.
+  async montar(el, _params, { semCabecalho = false } = {}) {
     let dados = [];
     let fSit = 'ativos';
     const edita = pode('estoque');
+    const botaoNovo = edita ? h`<button class="btn btn-principal" data-acao="novo">Novo local</button>` : '';
     el.innerHTML = h`
-      ${cabecalho('Locais de estoque', 'Onde os materiais ficam guardados.',
-        edita ? h`<button class="btn btn-principal" data-acao="novo">Novo local</button>` : '')}
+      ${semCabecalho ? h`<div class="acoes barra-direita">${botaoNovo}</div>` : cabecalho('Locais de estoque', 'Onde os materiais ficam guardados.', botaoNovo)}
       <div class="filtros">${filtroSituacao(fSit)}</div>
       <div data-lista></div>`.toString();
     const lista = el.querySelector('[data-lista]');
@@ -415,7 +416,8 @@ export const locais = {
             titulo: '',
             valor: (l) => acoes(
               [edita && { acao: 'editar', id: l.id, rotulo: 'Editar' }],
-              [edita && { acao: 'situacao', id: l.id, rotulo: l.ativo ? 'Desativar' : 'Reativar', perigo: l.ativo }, { acao: 'historico', id: l.id, rotulo: 'Histórico' }],
+              [edita && { acao: 'situacao', id: l.id, rotulo: l.ativo ? 'Desativar' : 'Reativar', perigo: l.ativo }, { acao: 'historico', id: l.id, rotulo: 'Histórico' },
+                edita && { acao: 'excluir', id: l.id, rotulo: 'Excluir local', perigo: true }],
             ),
           },
         ],
@@ -444,6 +446,14 @@ export const locais = {
         mudarSituacao({ nome: l.nome, ativo: l.ativo, url: `/api/locais/${l.id}/situacao`, versao: l.versao, aoConcluir: carregar });
       },
       historico: (id) => { const l = dados.find((x) => String(x.id) === id); verHistorico('local', l.id, l.nome); },
+      excluir: (id) => {
+        const l = dados.find((x) => String(x.id) === id);
+        return confirmar({
+          titulo: `Excluir ${l.nome}`, motivo: true, perigo: true, botao: 'Excluir',
+          descricao: 'Só é possível excluir um local que nunca teve itens. Com itens, mova-os para outro local ou desative este.',
+          aoEnviar: async (motivo, opId) => { const r = await api(`/api/locais/${l.id}`, { metodo: 'DELETE', dados: { motivo }, opId }); avisar(`${l.nome} excluído.`); limparCache(); await carregar(); return r; },
+        });
+      },
     });
     await carregar();
     return { recarregar: carregar };

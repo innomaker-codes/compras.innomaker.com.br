@@ -1,4 +1,5 @@
-import { api, h, avisar, formulario, dialogoEnvio, painel, verHistorico, tabela, aoClicar, aoDigitar, cabecalho, numeros, moeda, num, dataBR, normal, pode, hojeISO, opcoesLista, opcoesLocais, opcoesCentros, campoHtml, confirmar } from '../ui.js';
+import { api, h, avisar, formulario, dialogoEnvio, painel, verHistorico, tabela, aoClicar, aoDigitar, cabecalho, abas, acoes, numeros, moeda, num, dataBR, normal, pode, hojeISO, opcoesLista, opcoesLocais, opcoesCentros, campoHtml, confirmar, enviarArquivo } from '../ui.js';
+import { locais as locaisTela } from './cadastros.js';
 
 const CLASSES = { ATI: 'Ativo / Bem permanente', TEC: 'Componente / Equipamento técnico', CON: 'Consumível / Uso e consumo' };
 const classes = Object.entries(CLASSES).map(([valor, rotulo]) => ({ valor, rotulo }));
@@ -11,20 +12,96 @@ const camposInventario = [
   { nome: 'manual', rotulo: 'Manual: link, referência ou localização', max: 1000, largo: true },
 ];
 
+// ---------------------------------------------------------------------
+// Foto e ficha do item ("Ver mais"), usadas no Inventário e no catálogo de empréstimos LAVA.
+export const urlFoto = (imagemId) => `/api/documentos/${imagemId}`;
+export const miniatura = (e) => (e.imagem_id
+  ? h`<img class="miniatura" src="${urlFoto(e.imagem_id)}" alt="" loading="lazy">`
+  : h`<span class="miniatura vazia" aria-hidden="true"></span>`);
+
+// Escolhe um arquivo de imagem no computador ou celular (abre a câmera no celular).
+function escolherImagem() {
+  return new Promise((resolve) => {
+    const inp = document.createElement('input');
+    inp.type = 'file'; inp.accept = 'image/png,image/jpeg,image/webp'; inp.setAttribute('capture', 'environment');
+    inp.addEventListener('change', () => resolve(inp.files[0] || null));
+    inp.click();
+  });
+}
+
+// Ficha completa do item: foto grande, dados e, para o Estoque, editar, trocar foto e dar baixa.
+export async function verMaisItem(id, aoConcluir = async () => {}) {
+  const e = await api(`/api/estoque/${id}`);
+  const edita = pode('estoque');
+  const dlg = painel({ titulo: `${e.codigo} · ${e.nome}`, descricao: `${CLASSES[e.prefixo]} · ${e.categoria}`, lateral: true, corpo: h`
+    <figure class="ficha-foto">${e.imagem_id
+      ? h`<a href="${urlFoto(e.imagem_id)}" target="_blank" rel="noopener"><img src="${urlFoto(e.imagem_id)}" alt="Foto de ${e.nome}"></a>`
+      : h`<div class="sem-foto">Sem foto</div>`}</figure>
+    ${edita ? h`<div class="acoes"><button class="btn btn-pequeno" data-foto>${e.imagem_id ? 'Trocar foto' : 'Adicionar foto'}</button>${e.imagem_id ? h`<button class="btn btn-pequeno btn-perigo" data-sem-foto>Remover foto</button>` : ''}</div>` : ''}
+    ${numeros([['Disponível', `${num(e.saldo)} ${e.unidade}`], ['Local', e.local_nome || '—'], ['Destino', e.centro_nome || 'Uso geral']])}
+    <dl class="ficha"><dt>ID</dt><dd>${e.codigo}${e.codigo_antigo ? ` (antigo: ${e.codigo_antigo})` : ''}</dd>
+      <dt>Série</dt><dd>${e.serie || (e.manutencao ? 'Unidade sem número de série' : 'Não se aplica')}</dd>
+      <dt>Modelo / referência</dt><dd>${e.referencia || '—'}</dd><dt>Responsável</dt><dd>${e.responsavel || '—'}</dd>
+      <dt>Manual</dt><dd>${/^https?:\/\//i.test(e.manual) ? h`<a href="${e.manual}" target="_blank" rel="noopener noreferrer">Abrir manual</a>` : e.manual || '—'}</dd>
+      <dt>Descrição</dt><dd>${e.descricao || '—'}</dd><dt>Observações</dt><dd>${e.observacoes || '—'}</dd>
+      ${pode('estoque', 'suprimentos', 'consulta') ? h`<dt>Valor unitário</dt><dd>${moeda(e.unitario)}</dd>` : ''}
+      ${e.emprestavel_lava ? h`<dt>Empréstimos LAVA</dt><dd>${num(e.em_posse_lava)} em posse · ${num(e.em_manutencao_lava)} em manutenção</dd>` : ''}</dl>
+    <div class="acoes">${edita ? h`<button class="btn btn-principal" data-editar>Editar</button>${Number(e.saldo) > 0 ? h`<button class="btn" data-baixa>Dar baixa</button>` : ''}` : ''}
+      ${pode('estoque', 'suprimentos', 'consulta') ? h`<a class="btn" href="#/estoque-item?id=${e.id}">Movimentações e histórico</a>` : ''}</div>` });
+  const depois = async () => { dlg.close(); await aoConcluir(); };
+  dlg.querySelector('[data-editar]')?.addEventListener('click', () => editarItem(e, depois).catch((x) => avisar(x.message, 'erro')));
+  dlg.querySelector('[data-baixa]')?.addEventListener('click', () => baixar(e, depois).catch((x) => avisar(x.message, 'erro')));
+  dlg.querySelector('[data-foto]')?.addEventListener('click', async () => {
+    try {
+      const arq = await escolherImagem();
+      if (!arq) return;
+      const doc = await enviarArquivo(arq, 'FOTO');
+      await api(`/api/estoque/${e.id}/imagem`, { metodo: 'PUT', dados: { imagem_id: doc.id, versao: e.versao } });
+      avisar('Foto salva.'); await depois(); await verMaisItem(e.id, aoConcluir);
+    } catch (x) { avisar(x.message, 'erro'); }
+  });
+  dlg.querySelector('[data-sem-foto]')?.addEventListener('click', () => confirmar({ titulo: 'Remover a foto', descricao: e.nome, perigo: true, botao: 'Remover',
+    aoEnviar: async (_m, opId) => { const r = await api(`/api/estoque/${e.id}/imagem`, { metodo: 'PUT', opId, dados: { imagem_id: null, versao: e.versao } }); avisar('Foto removida.'); await depois(); return r; } }));
+}
+
+// Editar o item: nome, categoria, valor, local, destino, série e dados do inventário.
+async function editarItem(e, aoConcluir) {
+  const [locais, centros, categorias] = await Promise.all([opcoesLocais(), opcoesCentros('PROJETO'), opcoesLista('CATEGORIA')]);
+  if (!categorias.some((c) => c.valor === e.categoria)) categorias.unshift({ valor: e.categoria, rotulo: e.categoria });
+  await formulario({ titulo: `Editar ${e.codigo}`, descricao: 'O ID do item não muda.', largo: true, valores: e, pedirMotivo: true, campos: [
+    { nome: 'nome', rotulo: 'Nome do produto', obrigatorio: true, max: 160, largo: true },
+    { nome: 'categoria', rotulo: 'Categoria', tipo: 'select', opcoes: categorias, obrigatorio: true },
+    { nome: 'unitario', rotulo: 'Valor unitário', tipo: 'moeda' },
+    { nome: 'local_id', rotulo: 'Local', tipo: 'select', opcoes: locais, obrigatorio: true }, { nome: 'centro_id', rotulo: 'Projeto de destino', tipo: 'select', opcoes: centros, vazio: 'Uso geral' },
+    ...(e.manutencao ? [{ nome: 'serie', rotulo: 'Número de série', max: 80 }] : []), ...camposInventario, { nome: 'descricao', rotulo: 'Descrição', tipo: 'textarea' }, { nome: 'observacoes', rotulo: 'Observações', tipo: 'textarea', max: 1000 },
+  ], aoEnviar: async (d, opId) => { const r = await api(`/api/estoque/${e.id}`, { metodo: 'PUT', dados: { ...d, versao: e.versao }, opId }); avisar('Item atualizado.'); await aoConcluir(); return r; } });
+}
+
 export const estoque = {
   titulo: 'Inventário', ver: () => pode('estoque', 'suprimentos', 'consulta'), entidades: ['estoque', 'local', 'centro_custo'],
   async montar(el, params) {
     let dados = [];
+    let aba = params.get('aba') === 'locais' && pode('estoque') ? 'locais' : 'itens';
+    let telaLocais = null;
     const f = { busca: params.get('q') || '', prefixo: '', local: '', centro: '', saldo: 'disponivel' };
     const [locais, centros] = await Promise.all([opcoesLocais(), opcoesCentros()]);
     el.innerHTML = h`${cabecalho('Inventário', 'Ativos, equipamentos e consumíveis em estoque, com histórico de entradas e baixas.', h`${pode('estoque') ? h`<a class="btn" href="#/etiquetas">Etiquetas</a>` : ''}<a class="btn" href="/api/exportar/estoque">Excel</a>${pode('estoque') ? h`<button class="btn btn-principal" data-acao="chegada">Registrar chegada</button>` : ''}`)}
+      ${pode('estoque') ? h`<div data-abas-inv></div>` : ''}<div data-locais hidden></div><div data-itens>
       <div data-kpis></div><div class="filtros">
       <label>Buscar<input type="search" data-filtro="busca" value="${f.busca}" placeholder="ID, produto ou série"></label>
       <label>Classificação<select data-filtro="prefixo"><option value="">Todas</option>${options(classes)}</select></label>
       <label>Local<select data-filtro="local"><option value="">Todos</option>${options(locais)}</select></label>
       <label>Destino<select data-filtro="centro"><option value="">Todos</option><option value="geral">Uso geral</option>${options(centros)}</select></label>
       <label>Disponibilidade<select data-filtro="saldo"><option value="disponivel">Com saldo disponível</option><option value="zerado">Sem saldo disponível</option><option value="todos">Todos</option></select></label>
-      </div><div data-lista></div>`.toString();
+      </div><div data-lista></div></div>`.toString();
+    // Abas Itens e Locais (gerir, editar e excluir os locais de estoque).
+    const trocarAba = async () => {
+      const caixa = el.querySelector('[data-abas-inv]');
+      if (caixa) caixa.innerHTML = abas([['itens', 'Itens'], ['locais', 'Locais']], aba).toString();
+      el.querySelector('[data-itens]').hidden = aba !== 'itens';
+      el.querySelector('[data-locais]').hidden = aba !== 'locais';
+      if (aba === 'locais' && !telaLocais) telaLocais = await locaisTela.montar(el.querySelector('[data-locais]'), null, { semCabecalho: true });
+    };
     const desenhar = () => {
       const b = normal(f.busca);
       const linhas = dados.filter((e) => (!b || normal(`${e.codigo} ${e.codigo_antigo || ''} ${e.nome} ${e.serie} ${e.categoria} ${e.referencia} ${e.responsavel}`).includes(b)) && (!f.prefixo || e.prefixo === f.prefixo)
@@ -32,19 +109,28 @@ export const estoque = {
         && (f.saldo === 'todos' || (f.saldo === 'zerado' ? Number(e.saldo) <= 0 : Number(e.saldo) > 0)));
       el.querySelector('[data-kpis]').innerHTML = numeros([['Itens encontrados', String(linhas.length)], ['Valor dos itens encontrados', moeda(linhas.reduce((s, e) => s + Number(e.saldo_total) * Number(e.unitario), 0))], ['Unidades sem série', String(linhas.filter((e) => e.manutencao && !e.serie && Number(e.saldo_total) > 0).length)]]).toString();
       el.querySelector('[data-lista]').innerHTML = tabela({ linhas, vazio: 'Nenhum item com esses filtros. Registre uma chegada para começar.', colunas: [
-        { titulo: 'ID / Produto', ordem: (e) => e.codigo, valor: (e) => h`<a class="forte" href="#/estoque-item?id=${e.id}">${e.codigo}</a><span class="sub">${e.nome}</span>` },
+        { titulo: '', valor: (e) => h`<button type="button" class="miniatura-botao" data-acao="vermais" data-id="${e.id}" aria-label="Ver mais de ${e.nome}">${miniatura(e)}</button>` },
+        { titulo: 'ID / Produto', ordem: (e) => e.codigo, valor: (e) => h`<button type="button" class="link forte" data-acao="vermais" data-id="${e.id}">${e.codigo}</button><span class="sub">${e.nome}</span>` },
         { titulo: 'Classificação', valor: (e) => h`${CLASSES[e.prefixo]}<span class="sub">${e.categoria}</span>` },
         { titulo: 'Série', valor: (e) => e.serie || (e.manutencao ? h`<span class="selo alerta">Sem número de série</span>` : '—') },
         { titulo: 'Disponível', classe: 'num', ordem: (e) => Number(e.saldo), valor: (e) => h`<strong>${num(e.saldo)}</strong> ${e.unidade}${e.emprestavel_lava ? h`<span class="sub">${num(e.em_posse_lava)} em posse · ${num(e.em_manutencao_lava)} em manutenção</span>` : ''}` },
         { titulo: 'Local / Destino', valor: (e) => h`${e.local_nome || '—'}<span class="sub">${e.centro_nome || 'Uso geral'}</span>` },
         { titulo: 'Valor total', classe: 'num', valor: (e) => moeda(Number(e.saldo_total) * Number(e.unitario)) },
-        { titulo: '', valor: (e) => pode('estoque') && Number(e.saldo) > 0 ? h`<button class="btn btn-pequeno" data-acao="baixa" data-id="${e.id}">Dar baixa</button>` : '' },
+        { titulo: '', valor: (e) => acoes([{ acao: 'vermais', id: e.id, rotulo: 'Ver mais' }],
+          [pode('estoque') && Number(e.saldo) > 0 && { acao: 'baixa', id: e.id, rotulo: 'Dar baixa' }]) },
       ] }).toString();
     };
     const carregar = async () => { dados = await api('/api/estoque'); desenhar(); };
-    aoDigitar(el, (c, v) => { f[c] = v; desenhar(); });
-    aoClicar(el, { chegada: () => escolherChegada(carregar), baixa: (id) => baixar(dados.find((e) => String(e.id) === id), carregar) });
-    await carregar(); return { recarregar: carregar };
+    aoDigitar(el.querySelector('[data-itens]'), (c, v) => { f[c] = v; desenhar(); });
+    aoClicar(el.querySelector('[data-itens]'), {
+      baixa: (id) => baixar(dados.find((e) => String(e.id) === id), carregar),
+      vermais: (id) => verMaisItem(id, carregar),
+    });
+    aoClicar(el.querySelector('.cabecalho'), { chegada: () => escolherChegada(carregar) });
+    const caixaAbas = el.querySelector('[data-abas-inv]');
+    if (caixaAbas) aoClicar(caixaAbas, { aba: async (a) => { aba = a; await trocarAba(); } });
+    await carregar(); await trocarAba();
+    return { recarregar: async () => { await carregar(); await telaLocais?.recarregar(); } };
   },
 };
 
@@ -75,6 +161,7 @@ async function chegadaAvulsa(aoConcluir) {
   ];
   await dialogoEnvio({ titulo: 'Chegada avulsa', botao: 'Registrar entrada', largo: true,
     corpo: h`<div class="campos">${campos.map((c) => campoHtml(c, { classificacao: 'CON', quantidade: '1', unitario: '0', data: hojeISO() }[c.nome]))}
+      ${campoHtml({ nome: 'foto', rotulo: 'Foto do produto (opcional)', tipo: 'arquivo', largo: true, ajuda: 'JPG, PNG ou WEBP. Aparece no inventário e no catálogo de empréstimos.' })}
       <div class="campo largo" data-manut hidden>${campoHtml({ nome: 'manutencao', rotulo: 'Passível de manutenção: controlar cada unidade e sua série', tipo: 'checkbox' })}</div><div class="campo largo" data-series hidden></div></div>`,
     aoMontar: (dlg, form) => {
       const atualizar = () => {
@@ -99,7 +186,10 @@ async function chegadaAvulsa(aoConcluir) {
     },
     aoEnviar: async (form, opId) => {
       const d = Object.fromEntries(campos.map((c) => [c.nome, c.tipo === 'checkbox' ? form.elements[c.nome].checked : form.elements[c.nome].value]));
-      const r = await api('/api/estoque', { metodo: 'POST', opId, dados: { ...d, unitario: d.unitario || '0', manutencao: form.elements.manutencao.checked, series: [...form.querySelectorAll('input[name="serie"]')].map((i) => i.value) } });
+      const arqFoto = form.elements.foto.files[0];
+      if (arqFoto && !arqFoto.type.startsWith('image/')) throw new Error('A foto precisa ser uma imagem (JPG, PNG ou WEBP).');
+      const imagemId = arqFoto ? (await enviarArquivo(arqFoto, 'FOTO')).id : null;
+      const r = await api('/api/estoque', { metodo: 'POST', opId, dados: { ...d, imagem_id: imagemId, unitario: d.unitario || '0', manutencao: form.elements.manutencao.checked, series: [...form.querySelectorAll('input[name="serie"]')].map((i) => i.value) } });
       avisar(`Entrada registrada: ${r.criados.slice(0, 3).map((e) => e.codigo).join(', ')}${r.criados.length > 3 ? '…' : ''}`);
       if (r.sem_serie) avisar(`${r.sem_serie} unidade(s) sem número de série.`);
       await aoConcluir();
@@ -129,7 +219,9 @@ export const estoqueItem = {
       el.innerHTML = h`<a class="voltar" href="#/estoque">Voltar ao estoque</a>${cabecalho(e.codigo, e.nome, h`${pode('estoque') ? h`<button class="btn" data-acao="editar">Editar</button>${Number(e.saldo) > 0 ? h`<button class="btn btn-principal" data-acao="baixa">Dar baixa</button>` : ''}` : ''}<button class="btn" data-acao="historico">Histórico</button>`)}
         ${numeros([['Disponível', `${num(e.saldo)} ${e.unidade}`], ['Em posse LAVA', num(e.em_posse_lava)], ['Em manutenção LAVA', num(e.em_manutencao_lava)], ['Valor total do item', moeda(Number(e.saldo_total) * Number(e.unitario))], ['Local', e.local_nome || '—'], ['Destino', e.centro_nome || 'Uso geral']])}
         ${e.emprestavel_lava ? h`<p class="nota">Este equipamento integra o <a href="#/emprestimos-lava">catálogo de empréstimos LAVA</a>. Quantidade total: ${num(e.saldo_total)} ${e.unidade}. Os equipamentos em posse ou manutenção ficam fora do disponível.</p>` : ''}
-        <section class="bloco"><h2>Dados do item</h2><dl class="ficha"><dt>Classificação</dt><dd>${CLASSES[e.prefixo]}</dd>${e.codigo_antigo ? h`<dt>Código antigo</dt><dd>${e.codigo_antigo}</dd>` : ''}<dt>Categoria</dt><dd>${e.categoria}</dd><dt>Manutenção</dt><dd>${e.manutencao ? 'Controle individual por unidade' : 'Controle por quantidade'}</dd><dt>Série</dt><dd>${e.serie || (e.manutencao ? 'Unidade sem número de série' : 'Não se aplica')}</dd><dt>Descrição</dt><dd>${e.descricao || '—'}</dd><dt>Observações</dt><dd>${e.observacoes || '—'}</dd></dl>
+        <section class="bloco"><h2>Dados do item</h2>
+        <button type="button" class="ficha-foto pequena" data-acao="foto" aria-label="Ver foto e dados">${e.imagem_id ? h`<img src="${urlFoto(e.imagem_id)}" alt="Foto de ${e.nome}">` : h`<span class="sem-foto">${pode('estoque') ? 'Adicionar foto' : 'Sem foto'}</span>`}</button>
+        <dl class="ficha"><dt>Classificação</dt><dd>${CLASSES[e.prefixo]}</dd>${e.codigo_antigo ? h`<dt>Código antigo</dt><dd>${e.codigo_antigo}</dd>` : ''}<dt>Categoria</dt><dd>${e.categoria}</dd><dt>Manutenção</dt><dd>${e.manutencao ? 'Controle individual por unidade' : 'Controle por quantidade'}</dd><dt>Série</dt><dd>${e.serie || (e.manutencao ? 'Unidade sem número de série' : 'Não se aplica')}</dd><dt>Descrição</dt><dd>${e.descricao || '—'}</dd><dt>Observações</dt><dd>${e.observacoes || '—'}</dd></dl>
         <dl class="ficha"><dt>Modelo / referência</dt><dd>${e.referencia || '—'}</dd><dt>Responsável</dt><dd>${e.responsavel || '—'}</dd><dt>Manual</dt><dd>${/^https?:\/\//i.test(e.manual) ? h`<a href="${e.manual}" target="_blank" rel="noopener noreferrer">Abrir manual</a>` : e.manual || '—'}</dd></dl>
         ${e.origem_compra ? h`<p>Origem: <a href="#/pedido?id=${e.origem_compra.pedido_id}">${e.origem_compra.pedido_codigo}</a>, ${e.origem_compra.fornecedor}. Inspeção por ${e.origem_compra.inspetor_nome || '—'} em ${dataBR(e.origem_compra.concluida_em)}.</p>` : h`<p class="sub">Origem: chegada avulsa.</p>`}</section>
         <h2>Movimentações</h2>${tabela({ linhas: e.movimentos, colunas: [
@@ -143,13 +235,8 @@ export const estoqueItem = {
     aoClicar(el, {
       baixa: () => baixar(e, carregar), historico: () => verHistorico('estoque', e.id, e.codigo),
       estorno: (id) => confirmar({ titulo: 'Estornar baixa', descricao: 'A quantidade volta ao estoque e a baixa original permanece no histórico.', motivo: true, aoEnviar: async (motivo, opId) => { const r = await api(`/api/estoque/movimentos/${id}/estorno`, { metodo: 'POST', dados: { motivo }, opId }); avisar('Baixa estornada.'); await carregar(); return r; } }),
-      editar: async () => {
-        const [locais, centros] = await Promise.all([opcoesLocais(), opcoesCentros('PROJETO')]);
-        await formulario({ titulo: `Editar ${e.codigo}`, valores: e, pedirMotivo: true, campos: [
-          { nome: 'local_id', rotulo: 'Local', tipo: 'select', opcoes: locais, obrigatorio: true }, { nome: 'centro_id', rotulo: 'Projeto de destino', tipo: 'select', opcoes: centros, vazio: 'Uso geral' },
-          ...(e.manutencao ? [{ nome: 'serie', rotulo: 'Número de série', max: 80 }] : []), ...camposInventario, { nome: 'descricao', rotulo: 'Descrição', tipo: 'textarea' }, { nome: 'observacoes', rotulo: 'Observações', tipo: 'textarea', max: 1000 },
-        ], aoEnviar: async (d, opId) => { const r = await api(`/api/estoque/${e.id}`, { metodo: 'PUT', dados: { ...d, versao: e.versao }, opId }); avisar('Item atualizado.'); await carregar(); return r; } });
-      },
+      editar: () => editarItem(e, carregar),
+      foto: () => verMaisItem(e.id, carregar),
     });
     await carregar(); return { recarregar: carregar };
   },

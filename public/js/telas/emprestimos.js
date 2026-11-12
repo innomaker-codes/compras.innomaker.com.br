@@ -1,4 +1,5 @@
-import { estado, api, h, avisar, formulario, dialogoEnvio, painel, tabela, aoClicar, aoDigitar, cabecalho, abas, numeros, num, dataHora, normal, pode, campoHtml, selecionados } from '../ui.js';
+import { estado, api, h, avisar, formulario, dialogoEnvio, painel, tabela, aoClicar, aoDigitar, cabecalho, abas, numeros, num, dataHora, normal, pode, campoHtml, selecionados, confirmar } from '../ui.js';
+import { verMaisItem, miniatura } from './estoque.js';
 
 const CONDICOES = { NORMAL: 'Em boas condições', DANIFICADO: 'Danificado', INCOMPLETO: 'Incompleto', MANUTENCAO: 'Precisa de manutenção' };
 const gerente = () => pode('estoque', 'suprimentos');
@@ -6,11 +7,25 @@ const situacao = (em) => em.devolvido_em ? h`<span class="selo">Devolvido</span>
 
 export const emprestimosLava = {
   titulo: 'Empréstimos LAVA', ver: () => pode('solicitacao', 'estoque', 'suprimentos'),
-  entidades: ['estoque', 'emprestimo_lava', 'configuracao'],
+  entidades: ['estoque', 'emprestimo_lava', 'emprestimo_kit', 'configuracao'],
   async montar(el, params) {
     const permitidas = ['catalogo', 'meus', ...(gerente() ? ['todos', 'manutencoes'] : [])];
     let aba = permitidas.includes(params.get('aba')) ? params.get('aba') : 'catalogo';
     let busca = ''; let catalogo; let emprestimos = []; let manutencoes = [];
+    // Equipamentos de um kit, com o que há disponível de cada um no catálogo.
+    const itensDoKit = (k) => k.itens.map((ki) => ({ ...(catalogo.itens.find((e) => e.id === ki.estoque_id) || { id: ki.estoque_id, nome: 'Equipamento fora do catálogo', disponivel: 0, unidade: '' }), qtdKit: Number(ki.quantidade) }));
+    const kitDisponivel = (k) => itensDoKit(k).every((i) => Number(i.disponivel) >= i.qtdKit);
+    const cartaoKit = (k) => {
+      const itens = itensDoKit(k);
+      const ok = kitDisponivel(k);
+      return h`<article class="kit">
+        <header><h3>${k.nome}</h3><span class="selo ${ok ? '' : 'alerta'}">${ok ? 'Disponível' : 'Falta item'}</span></header>
+        ${k.descricao ? h`<p class="sub">${k.descricao}</p>` : ''}
+        <ul class="kit-itens">${itens.map((i) => h`<li class="${Number(i.disponivel) >= i.qtdKit ? '' : 'falta'}">${miniatura(i)}<span>${num(i.qtdKit)} ${i.unidade} · ${i.nome}${Number(i.disponivel) < i.qtdKit ? h` <em>(${num(i.disponivel)} disponível)</em>` : ''}</span></li>`)}</ul>
+        <div class="acoes">${pode('solicitacao') ? h`<button class="btn btn-principal btn-pequeno" data-acao="solicitarKit" data-id="${k.id}" ${!ok || catalogo.bloqueado ? 'disabled' : ''}>Solicitar este kit</button>` : ''}
+          ${gerente() ? h`<button class="btn btn-pequeno" data-acao="editarKit" data-id="${k.id}">Editar</button><button class="btn btn-pequeno btn-perigo" data-acao="excluirKit" data-id="${k.id}">Excluir</button>` : ''}</div>
+      </article>`;
+    };
     el.innerHTML = h`${cabecalho('Empréstimos de equipamentos LAVA', 'Retire equipamentos com prazo de devolução e acompanhe o que está em sua posse.')}
       <div data-abas></div><div class="filtros"><label>Buscar<input type="search" data-filtro="busca" placeholder="Equipamento, série ou empréstimo"></label></div><div data-alerta></div><div data-kpis></div><div data-corpo></div>`.toString();
     const desenhar = () => {
@@ -21,15 +36,19 @@ export const emprestimosLava = {
       if (aba === 'catalogo') {
         const linhas = catalogo.itens.filter((e) => normal(`${e.nome} ${e.codigo} ${e.serie} ${e.referencia} ${e.local_nome}`).includes(b));
         el.querySelector('[data-kpis]').innerHTML = numeros([['Equipamentos no catálogo', String(catalogo.itens.length)], ['Com disponibilidade', String(catalogo.itens.filter((e) => Number(e.disponivel) > 0).length)], ['Em posse', num(catalogo.itens.reduce((s, e) => s + Number(e.em_posse), 0))], ['Separados para manutenção', num(catalogo.itens.reduce((s, e) => s + Number(e.em_manutencao), 0))]]).toString();
-        corpo.innerHTML = h`<div class="acoes emprestimos-acoes">${pode('solicitacao') ? h`<button class="btn btn-principal" data-acao="solicitar" ${catalogo.bloqueado ? 'disabled' : ''}>Solicitar empréstimo</button>` : ''}${pode('estoque') ? h`<button class="btn" data-acao="disponibilizar">Disponibilizar equipamento</button><a class="btn" href="#/estoque">Abrir inventário</a>` : ''}</div>
+        const kits = catalogo.kits.filter((k) => !b || normal(`${k.nome} ${k.descricao} ${itensDoKit(k).map((i) => i.nome).join(' ')}`).includes(b));
+        corpo.innerHTML = h`<div class="acoes emprestimos-acoes">${pode('solicitacao') ? h`<button class="btn btn-principal" data-acao="solicitar" ${catalogo.bloqueado ? 'disabled' : ''}>Solicitar empréstimo</button>` : ''}${gerente() ? h`<button class="btn" data-acao="novoKit">Montar kit</button>` : ''}${pode('estoque') ? h`<button class="btn" data-acao="disponibilizar">Disponibilizar equipamento</button><a class="btn" href="#/estoque">Abrir inventário</a>` : ''}</div>
+          ${kits.length ? h`<h2 class="titulo-secao">Kits prontos</h2><div class="kits">${kits.map((k) => cartaoKit(k))}</div><h2 class="titulo-secao">Equipamentos</h2>` : ''}
           ${tabela({ linhas, vazio: catalogo.itens.length ? 'Nenhum equipamento com essa busca.' : 'O catálogo LAVA ainda não tem equipamentos. O Estoque pode disponibilizar ativos e equipamentos técnicos do inventário.', selecionar: pode('solicitacao') && !catalogo.bloqueado ? { habilitado: (e) => Number(e.disponivel) > 0 } : null, colunas: [
-            { titulo: 'Equipamento', ordem: (e) => e.nome, valor: (e) => h`<strong>${e.nome}</strong><span class="sub">${e.codigo}${e.serie ? ` · Série ${e.serie}` : ''}</span><span class="sub">${e.referencia || e.descricao}</span>` },
+            { titulo: '', valor: (e) => h`<button type="button" class="miniatura-botao" data-acao="vermais" data-id="${e.id}" aria-label="Ver mais de ${e.nome}">${miniatura(e)}</button>` },
+            { titulo: 'Equipamento', ordem: (e) => e.nome, valor: (e) => h`<button type="button" class="link forte" data-acao="vermais" data-id="${e.id}">${e.nome}</button><span class="sub">${e.codigo}${e.serie ? ` · Série ${e.serie}` : ''}</span><span class="sub">${e.referencia || e.descricao}</span>` },
             { titulo: 'Local', valor: (e) => e.local_nome || '—' },
             { titulo: 'Disponível', classe: 'num', valor: (e) => h`<strong>${num(e.disponivel)}</strong> ${e.unidade}` },
             { titulo: 'Em posse', classe: 'num', valor: (e) => num(e.em_posse) },
             { titulo: 'Manutenção', classe: 'num', valor: (e) => num(e.em_manutencao) },
             { titulo: 'Manual', valor: (e) => /^https?:\/\//i.test(e.manual) ? h`<a href="${e.manual}" target="_blank" rel="noopener noreferrer">Abrir manual</a>` : e.manual || '—' },
-          ] })}<p class="contagem">Marque os equipamentos e use Solicitar empréstimo. O prazo começa ao confirmar a retirada.</p>`.toString();
+            { titulo: '', valor: (e) => h`<button type="button" class="btn btn-pequeno" data-acao="vermais" data-id="${e.id}">Ver mais</button>` },
+          ] })}<p class="contagem">Marque os equipamentos e use Solicitar empréstimo, ou escolha um kit pronto. O prazo começa ao confirmar a retirada.</p>`.toString();
       } else if (aba === 'manutencoes') {
         const linhas = manutencoes.filter((m) => normal(`${m.codigo} ${m.nome} ${m.serie} ${m.descricao} ${m.emprestimo_codigo}`).includes(b));
         el.querySelector('[data-kpis]').innerHTML = numeros([['Pendências abertas', String(manutencoes.filter((m) => !m.concluida_em).length)], ['Concluídas', String(manutencoes.filter((m) => m.concluida_em).length)]]).toString();
@@ -44,7 +63,7 @@ export const emprestimosLava = {
         const linhas = emprestimos.filter((em) => normal(`${em.codigo} ${em.usuario_nome} ${(em.itens || []).map((i) => `${i.nome} ${i.codigo} ${i.serie}`).join(' ')}`).includes(b));
         el.querySelector('[data-kpis]').innerHTML = numeros([['Em posse', String(emprestimos.filter((em) => !em.devolvido_em).length)], ['Atrasados', String(emprestimos.filter((em) => em.atrasado).length)], ['Devolvidos', String(emprestimos.filter((em) => em.devolvido_em).length)]]).toString();
         corpo.innerHTML = tabela({ linhas, vazio: 'Nenhum empréstimo registrado.', colunas: [
-          { titulo: 'Empréstimo', ordem: (em) => em.codigo, valor: (em) => h`<button class="link forte" data-acao="ver" data-id="${em.id}">${em.codigo}</button><span class="sub">${em.usuario_nome} · ${dataHora(em.criado_em)}</span>` },
+          { titulo: 'Empréstimo', ordem: (em) => em.codigo, valor: (em) => h`<button class="link forte" data-acao="ver" data-id="${em.id}">${em.codigo}</button><span class="sub">${em.usuario_nome} · ${dataHora(em.criado_em)}${em.kit_nome ? ` · Kit ${em.kit_nome}` : ""}</span>` },
           { titulo: 'Equipamentos', valor: (em) => h`${(em.itens || []).map((i) => h`<span class="sub">${i.nome} · ${num(i.pendente)} ${i.unidade} pendente(s)</span>`)}` },
           { titulo: 'Devolver até', ordem: (em) => em.prazo_em, valor: (em) => dataHora(em.prazo_em) },
           { titulo: 'Situação', valor: situacao },
@@ -62,7 +81,19 @@ export const emprestimosLava = {
     aoClicar(el, {
       aba: async (a) => { aba = a; await carregar(); },
       ver: (id) => abrirEmprestimo(id, carregar),
+      vermais: (id) => verMaisItem(id, carregar),
       disponibilizar: () => disponibilizar(carregar),
+      novoKit: () => editarKit(null, catalogo.itens, carregar),
+      editarKit: (id) => editarKit(catalogo.kits.find((k) => String(k.id) === id), catalogo.itens, carregar),
+      excluirKit: (id) => {
+        const k = catalogo.kits.find((x) => String(x.id) === id);
+        return confirmar({ titulo: `Excluir o kit ${k.nome}`, descricao: 'O kit sai do catálogo. Os equipamentos continuam disponíveis um a um, e os empréstimos já feitos com ele não mudam.', perigo: true, botao: 'Excluir',
+          aoEnviar: async (_m, opId) => { const r = await api(`/api/emprestimos-lava/kits/${k.id}`, { metodo: 'DELETE', dados: {}, opId }); avisar('Kit excluído.'); await carregar(); return r; } });
+      },
+      solicitarKit: async (id) => {
+        const k = catalogo.kits.find((x) => String(x.id) === id);
+        await retirar(itensDoKit(k), catalogo.prazos, async () => { aba = 'meus'; await carregar(); }, k);
+      },
       solicitar: async () => {
         const ids = new Set(selecionados(el));
         const itens = catalogo.itens.filter((e) => ids.has(String(e.id)));
@@ -92,14 +123,38 @@ async function disponibilizar(aoConcluir) {
   } });
 }
 
-async function retirar(itens, prazos, aoConcluir) {
-  await dialogoEnvio({ titulo: 'Solicitar empréstimo LAVA', descricao: 'Ao confirmar, a retirada é registrada e os equipamentos ficam em sua posse até a devolução.', largo: true, botao: 'Confirmar retirada',
+// Montar ou editar um kit: marque os equipamentos do catálogo e a quantidade de cada um.
+async function editarKit(kit, catalogo, aoConcluir) {
+  const noKit = new Map((kit?.itens || []).map((i) => [i.estoque_id, Number(i.quantidade)]));
+  await dialogoEnvio({ titulo: kit ? `Editar o kit ${kit.nome}` : 'Montar kit de empréstimo', descricao: 'Quem for retirar escolhe o kit pronto e leva todos os equipamentos de uma vez.', largo: true, botao: kit ? 'Salvar kit' : 'Criar kit',
+    corpo: h`<div class="campos">${campoHtml({ nome: 'nome', rotulo: 'Nome do kit', obrigatorio: true, max: 100, placeholder: 'Ex.: Kit de solda, Kit de medição' }, kit?.nome)}
+      ${campoHtml({ nome: 'descricao', rotulo: 'Descrição (opcional)', tipo: 'textarea', max: 500 }, kit?.descricao)}</div>
+      <h3>Equipamentos do kit</h3><div class="kit-escolha">${catalogo.map((e) => h`<label class="kit-escolha-linha">
+        <input type="checkbox" name="usa-${e.id}" ${noKit.has(e.id) ? 'checked' : ''}>${miniatura(e)}
+        <span><strong>${e.nome}</strong><span class="sub">${e.codigo}${e.serie ? ` · Série ${e.serie}` : ''} · ${num(e.disponivel)} ${e.unidade} disponível(is)</span></span>
+        <input type="text" inputmode="decimal" name="qtd-${e.id}" value="${String(noKit.get(e.id) ?? 1).replace('.', ',')}" aria-label="Quantidade de ${e.nome}" ${e.manutencao ? 'readonly' : ''}>
+      </label>`)}</div>`,
+    validar: (form) => (!form.reportValidity() ? 'Confira os campos obrigatórios.'
+      : !catalogo.some((e) => form.elements[`usa-${e.id}`].checked) ? 'Marque ao menos um equipamento.' : null),
+    aoEnviar: async (form, opId) => {
+      const dados = { nome: form.elements.nome.value, descricao: form.elements.descricao.value,
+        itens: catalogo.filter((e) => form.elements[`usa-${e.id}`].checked).map((e) => ({ estoque_id: e.id, quantidade: form.elements[`qtd-${e.id}`].value })) };
+      const r = kit
+        ? await api(`/api/emprestimos-lava/kits/${kit.id}`, { metodo: 'PUT', opId, dados: { ...dados, versao: kit.versao } })
+        : await api('/api/emprestimos-lava/kits', { metodo: 'POST', opId, dados });
+      avisar(kit ? 'Kit salvo.' : 'Kit criado.'); await aoConcluir(); return r;
+    },
+  });
+}
+
+async function retirar(itens, prazos, aoConcluir, kit = null) {
+  await dialogoEnvio({ titulo: kit ? `Solicitar o kit ${kit.nome}` : 'Solicitar empréstimo LAVA', descricao: 'Ao confirmar, a retirada é registrada e os equipamentos ficam em sua posse até a devolução.', largo: true, botao: 'Confirmar retirada',
     corpo: h`<div class="campos">${campoHtml({ nome: 'prazo_horas', rotulo: 'Prazo para devolução', tipo: 'select', obrigatorio: true, opcoes: prazos.map((p) => ({ valor: p.horas, rotulo: p.nome })) }, 24)}
       ${campoHtml({ nome: 'observacao', rotulo: 'Finalidade / observação', tipo: 'textarea', max: 1000 })}</div><h3>Equipamentos selecionados</h3>
-      ${itens.map((e) => h`<div class="emprestimo-linha"><div><strong>${e.nome}</strong><span class="sub">${e.codigo}${e.serie ? ` · Série ${e.serie}` : ''} · ${e.local_nome || 'Sem local'}</span></div>${campoHtml({ nome: `qtd-${e.id}`, rotulo: `Quantidade (${e.unidade})`, tipo: 'decimal', obrigatorio: true, ajuda: `${num(e.disponivel)} disponível(is)` }, 1)}</div>`)}`,
+      ${itens.map((e) => h`<div class="emprestimo-linha">${miniatura(e)}<div><strong>${e.nome}</strong><span class="sub">${e.codigo}${e.serie ? ` · Série ${e.serie}` : ''} · ${e.local_nome || 'Sem local'}</span></div>${campoHtml({ nome: `qtd-${e.id}`, rotulo: `Quantidade (${e.unidade})`, tipo: 'decimal', obrigatorio: true, ajuda: `${num(e.disponivel)} disponível(is)` }, e.qtdKit ?? 1)}</div>`)}`,
     validar: (form) => !form.reportValidity() ? 'Confira os campos obrigatórios.' : null,
     aoEnviar: async (form, opId) => {
-      const r = await api('/api/emprestimos-lava', { metodo: 'POST', opId, dados: { prazo_horas: form.elements.prazo_horas.value, observacao: form.elements.observacao.value,
+      const r = await api('/api/emprestimos-lava', { metodo: 'POST', opId, dados: { prazo_horas: form.elements.prazo_horas.value, observacao: form.elements.observacao.value, kit_id: kit?.id ?? null,
         itens: itens.map((e) => ({ estoque_id: e.id, quantidade: form.elements[`qtd-${e.id}`].value })) } });
       avisar(`${r.codigo}: retirada registrada. Prazo: ${dataHora(r.prazo_em)}.`); await aoConcluir(); return r;
     },

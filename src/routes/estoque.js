@@ -1,7 +1,7 @@
 // Módulo Estoque (substitui a Planilha de Inventário). Cada item tem um ID permanente
 // (CON-CABRED-0001) e o saldo é a soma das movimentações. Nenhuma linha é apagada.
 import { Router } from 'express';
-import { exigir } from '../lib/auth.js';
+import { exigir, pode } from '../lib/auth.js';
 import { mutacao, atualizarComVersao, buscarOu404 } from '../lib/mutacao.js';
 import { obterBanco } from '../db/index.js';
 import {
@@ -45,10 +45,17 @@ rotasEstoque.get('/estoque/resumo', exigir(...VER), async (_req, res) => {
 });
 
 // Histórico do item e a origem dele (compra, pedido, material do projeto).
-rotasEstoque.get('/estoque/:id', exigir(...VER), async (req, res) => {
+// Quem só pede empréstimo LAVA vê a ficha dos equipamentos do catálogo (foto e dados), sem valores
+// nem movimentações.
+rotasEstoque.get('/estoque/:id', async (req, res) => {
   const db = await obterBanco();
   const e = (await db.query(`${SELECT_ESTOQUE} where e.id = $1`, [id(req.params.id)])).rows[0];
   if (!e) throw erro(404, 'Item de estoque não encontrado.');
+  if (!pode(req.user, ...VER)) {
+    if (!e.emprestavel_lava || !pode(req.user, 'solicitacao')) throw erro(403, 'Você não tem permissão para esta ação.');
+    const { unitario: _u, saldo_total: _s, centro_id: _c, centro_codigo: _cc, centro_nome: _cn, responsavel: _r, ...publicoLava } = e;
+    return res.json({ ...publicoLava, movimentos: [], origem_compra: null });
+  }
   e.movimentos = (await db.query(
     `select m.*, u.nome as usuario_nome, c.codigo as centro_codigo, c.nome as centro_nome,
             (select x.id from estoque_movimentos x where x.estorno_de = m.id) as estornado_por
@@ -66,6 +73,16 @@ rotasEstoque.get('/estoque/:id', exigir(...VER), async (req, res) => {
   )).rows[0] : null;
   res.json(e);
 });
+
+// Foto de item: imagem enviada pela própria pessoa e ainda não ligada a outro registro.
+async function fotoLivre(q, docId, userId, estoqueId) {
+  const d = (await q.query('select * from documentos where id = $1 and ativo', [id(docId, 'Foto')])).rows[0];
+  if (!d || d.enviado_por !== userId) throw erro(400, 'Foto não encontrada. Envie a imagem de novo.');
+  if (!d.mime.startsWith('image/')) throw erro(400, 'A foto precisa ser uma imagem (JPG, PNG ou WEBP).');
+  if (d.entidade && d.entidade !== 'estoque') throw erro(400, 'Esta imagem já está ligada a outro registro.');
+  await q.query(`update documentos set entidade = 'estoque', entidade_id = $2 where id = $1`, [d.id, estoqueId]);
+  return d;
+}
 
 // Chegada avulsa (material antigo, doação, sobra): preenchimento manual e entrada direta.
 rotasEstoque.post('/estoque', exigir('estoque'), mutacao(async ({ q, user, auditar, avisar }, req) => {
@@ -102,9 +119,13 @@ rotasEstoque.post('/estoque', exigir('estoque'), mutacao(async ({ q, user, audit
     data: dataISO(req.body.data || hojeISO(), 'Data'),
     usuarioId: user.id,
   });
+  // Foto opcional: a mesma imagem vale para todas as unidades criadas na chegada.
+  const imagemId = req.body.imagem_id ? (await fotoLivre(q, req.body.imagem_id, user.id, criados[0].id)).id : null;
   for (const c of criados) {
     if (emprestavel) await q.query('update estoque_itens set emprestavel_lava = true where id = $1', [c.id]);
+    if (imagemId) await q.query('update estoque_itens set imagem_id = $2 where id = $1', [c.id, imagemId]);
     c.emprestavel_lava = emprestavel;
+    c.imagem_id = imagemId;
     await auditar('estoque', c.id, 'Chegada avulsa no estoque', null, { rotulo: `${c.codigo} ${c.nome}`, serie: c.serie, local_id: c.local_id, referencia: c.referencia, responsavel: c.responsavel, manual: c.manual });
   }
   avisar('estoque', criados[0].id);
@@ -119,7 +140,13 @@ rotasEstoque.put('/estoque/:id', exigir('estoque'), mutacao(async ({ q, auditar,
   if (!local?.ativo && localId !== e.local_id) throw erro(400, 'Local inválido ou desativado.');
   const centroId = idOpcional(req.body.centro_id, 'Projeto de destino');
   if (centroId) await centroOu404(q, centroId);
+  // Nome, categoria e valor unitário podem ser corrigidos (o ID permanente do item não muda).
+  const categoria = texto(req.body.categoria ?? e.categoria, 'Categoria', { max: 60, obrigatorio: true });
+  if (categoria !== e.categoria) await conferirCategoria(q, categoria);
   const dados = {
+    nome: texto(req.body.nome ?? e.nome, 'Nome', { max: 160, obrigatorio: true }),
+    categoria,
+    unitario: req.body.unitario == null || req.body.unitario === '' ? e.unitario : decimal(req.body.unitario, 'Valor unitário'),
     local_id: localId,
     centro_id: centroId,
     descricao: textoLongo(req.body.descricao, 'Descrição', { max: 2000 }),
@@ -139,6 +166,16 @@ rotasEstoque.put('/estoque/:id', exigir('estoque'), mutacao(async ({ q, auditar,
   }
   const novo = await atualizarComVersao(q, 'estoque_itens', e.id, versao(req.body.versao), dados);
   await auditar('estoque', e.id, 'Item de estoque alterado', { ...e, rotulo: `${e.codigo} ${e.nome}` }, novo, m);
+  avisar('estoque', e.id);
+  return { corpo: novo };
+}));
+
+// Trocar ou remover a foto do item (imagem_id vazio remove).
+rotasEstoque.put('/estoque/:id/imagem', exigir('estoque'), mutacao(async ({ q, user, auditar, avisar }, req) => {
+  const e = await buscarOu404(q, 'estoque_itens', id(req.params.id));
+  const foto = req.body.imagem_id ? await fotoLivre(q, req.body.imagem_id, user.id, e.id) : null;
+  const novo = await atualizarComVersao(q, 'estoque_itens', e.id, versao(req.body.versao), { imagem_id: foto?.id ?? null });
+  await auditar('estoque', e.id, foto ? 'Foto do item alterada' : 'Foto do item removida', { rotulo: `${e.codigo} ${e.nome}`, imagem_id: e.imagem_id }, { imagem_id: novo.imagem_id });
   avisar('estoque', e.id);
   return { corpo: novo };
 }));
