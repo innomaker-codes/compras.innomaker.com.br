@@ -48,9 +48,19 @@ export async function api(url, { metodo = 'GET', dados, opId } = {}) {
   const corpo = await r.json().catch(() => null);
   if (!r.ok) {
     // Sem login no Authelia: vai para a tela de login, que traz a pessoa de volta depois.
+    // Proteção contra vai e volta: se já foi mandado ao login há menos de 1 minuto e voltou sem
+    // sessão, mostra o erro em vez de redirecionar de novo.
     if (r.status === 401 && corpo?.loginUrl) {
-      location.href = corpo.loginUrl;
-      await new Promise(() => {});
+      let ultima = 0;
+      try { ultima = Number(sessionStorage.getItem('ida_login') || 0); } catch { /* sem armazenamento */ }
+      if (Date.now() - ultima > 60 * 1000) {
+        try { sessionStorage.setItem('ida_login', String(Date.now())); } catch { /* sem armazenamento */ }
+        location.href = corpo.loginUrl;
+        await new Promise(() => {});
+      }
+      const e = new Error('O login foi feito, mas o sistema não conseguiu confirmar sua sessão. Aguarde um minuto e recarregue a página; se continuar, avise o administrador.');
+      e.status = 401;
+      throw e;
     }
     const e = new Error(corpo?.erro || `Erro ${r.status}.`);
     e.status = r.status;

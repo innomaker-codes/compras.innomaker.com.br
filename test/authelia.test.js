@@ -23,6 +23,11 @@ const autheliaFalso = http.createServer((req, res) => {
     res.end(Buffer.from('ok'));
     return;
   }
+  if (cookie.includes('authelia_session=negado')) {
+    res.statusCode = 403;
+    res.end(Buffer.from('{"status":"Forbidden"}'));
+    return;
+  }
   res.statusCode = 401;
   res.end('{"status":"Unauthorized"}');
 });
@@ -87,4 +92,12 @@ test('/sair encerra a sessão no Authelia e volta para o sistema', async () => {
   const r = await fetch(`${base}/sair`, { redirect: 'manual' });
   assert.equal(r.status, 302);
   assert.equal(r.headers.get('location'), `${process.env.AUTHELIA_URL}/logout?rd=${encodeURIComponent('https://compras.innomaker.com.br/')}`);
+});
+
+test('Authelia negando o acesso (403) não manda de volta ao login', async () => {
+  const r = await me({ Cookie: 'authelia_session=negado' });
+  assert.equal(r.status, 403);
+  const corpo = await r.json();
+  assert.equal(corpo.loginUrl, undefined);
+  assert.match(corpo.erro, /não liberou o acesso/);
 });

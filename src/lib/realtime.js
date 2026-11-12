@@ -36,7 +36,7 @@ export function iniciarTempoReal(httpServer) {
   io.use(async (socket, next) => {
     try {
       const ident = await identificar(socket.handshake.headers);
-      if (!ident) return next(new Error('nao_autenticado'));
+      if (!ident || ident.negado) return next(new Error('nao_autenticado'));
       const u = await carregarUsuario(ident);
       if (!u.ativo) return next(new Error('acesso_desativado'));
       if (!temFuncionarios(u.grupos)) return next(new Error('sem_grupo_funcionarios'));

@@ -140,9 +140,18 @@ async function consultarAuthelia(headers) {
         nome: lerCabecalho(r.headers.get('remote-name')),
         grupos: lerCabecalho(r.headers.get('remote-groups')).split(',').map((g) => g.trim()).filter(Boolean),
       };
+    } else {
+      console.error('[login] Authelia respondeu 200 sem Remote-Email: confira se a conta tem e-mail no lldap.');
     }
+  } else if (r.status === 403) {
+    // Logado no Authelia, mas as regras de acesso dele negam este endereço. Não é "falta de login":
+    // mandar para o login de novo faria a tela ficar indo e voltando.
+    console.error(`[login] Authelia negou o acesso a ${destino.href} (403). Confira as regras de acesso (access_control) do Authelia.`);
+    valor = { negado: true };
+  } else if (r.status !== 401 && r.status !== 302) {
+    console.error(`[login] Authelia respondeu ${r.status} em ${config.authelia.urlInterna + config.authelia.caminho}.`);
   }
-  cacheAuthelia.set(chave, { exp: Date.now() + (valor ? TTL_OK_MS : TTL_OUTROS_MS), valor });
+  cacheAuthelia.set(chave, { exp: Date.now() + (valor && !valor.negado ? TTL_OK_MS : TTL_OUTROS_MS), valor });
   if (cacheAuthelia.size > 1000) {
     const agora = Date.now();
     for (const [k, v] of cacheAuthelia) if (v.exp < agora) cacheAuthelia.delete(k);
@@ -233,6 +242,9 @@ export async function autenticar(req, _res, next) {
   } catch (e) {
     if (e instanceof ErroAuthelia) throw erro(503, e.message);
     throw e;
+  }
+  if (ident?.negado) {
+    throw erro(403, 'O login da Innomaker (Authelia) não liberou o acesso a este sistema para a sua conta. Avise o administrador.', { semGrupo: true });
   }
   if (!ident) {
     if (modoAuthelia) throw erro(401, 'Faça login para entrar no sistema.', { loginUrl: urlLoginAuthelia() });
