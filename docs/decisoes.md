@@ -38,7 +38,7 @@ Nenhuma parte do sistema novo depende de planilhas. Elas são lidas uma única v
 | Número de série | Um campo por unidade; pode ficar em branco com aviso; nunca se repete. |
 | IDs de estoque | `ATI`, `TEC`, `CON` + código curto + sequencial (ex.: `CON-CABRED-0001`). |
 | Histórico | Migrar tudo, preservando os IDs atuais. Acesso às planilhas: rebecacarvalho.innomaker@gmail.com. |
-| Canais de compra | Removidos (11/2026). O fornecedor tem um campo de site; a proposta de cotação guarda o link da oferta. |
+| Canais de compra | Cadastrados na própria tela de Fornecedores (canal, nome na plataforma e link), junto com o site do fornecedor. A proposta de cotação indica o canal. |
 
 ## Regras gerais
 

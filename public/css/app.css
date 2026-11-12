@@ -429,6 +429,15 @@ input[type="checkbox"] { accent-color: var(--verde-forte); min-width: 16px; min-
   .calendario .dia { min-height: 80px; }
   .conteudo { padding-top: 20px; }
 }
+/* Canais de compra na lista de fornecedores. */
+.canais { list-style: none; margin: 0 0 6px; padding: 0; display: grid; gap: 3px; }
+.canais li { font-size: 14px; }
+.canais li.inativo { color: var(--tinta-2); }
+.canais .link { font-size: 12px; margin-left: 8px; color: var(--tinta-2); }
+.canais .link:hover { color: var(--verde-forte); }
+.sub-inline { color: var(--tinta-2); font-size: 13px; }
+.subtitulo-form { display: block; margin-top: 6px; padding-top: 12px; border-top: 1px solid var(--linha); }
+
 /* Fundo escuro atrás do menu aberto no celular. */
 .cortina { position: fixed; inset: 0; background: rgb(10 20 12 / 45%); z-index: 39; }
 

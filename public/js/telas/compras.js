@@ -52,7 +52,7 @@ export async function detalheItem(id) {
       </dl>
       <h3>Propostas</h3>
       ${i.cotacoes.length ? tabela({ linhas: i.cotacoes, classeLinha: (c) => (c.ativo ? (c.escolhida ? 'destaque' : '') : 'inativo'), colunas: [
-        { titulo: 'Fornecedor', valor: (c) => h`${c.fornecedor}${c.escolhida ? h` <span class="selo">Escolhida</span>` : ''}<span class="sub">${c.origem === 'SOLICITANTE' ? 'Referência do solicitante' : ''}${c.justificativa ? `Justificativa: ${c.justificativa}` : ''}</span>` },
+        { titulo: 'Fornecedor', valor: (c) => h`${c.fornecedor}${c.escolhida ? h` <span class="selo">Escolhida</span>` : ''}<span class="sub">${c.origem === 'SOLICITANTE' ? 'Referência do solicitante' : (c.canal_nome ? `Canal: ${c.canal_nome}` : '')}${c.justificativa ? ` · Justificativa: ${c.justificativa}` : ''}</span>` },
         { titulo: 'Total', classe: 'num', valor: (c) => h`${moeda(c.total)}<span class="sub">${moeda(c.unitario)} un.${Number(c.frete) ? ` + ${moeda(c.frete)} frete` : ''}</span>` },
         { titulo: 'Prazo', valor: (c) => (c.prazo_dias != null ? `${c.prazo_dias} dias` : '—') },
         { titulo: 'Link', valor: (c) => h`${c.link ? h`<a href="${c.link}" target="_blank" rel="noopener noreferrer">Abrir</a>` : ''} ${(c.anexos || []).map(linkAnexo)}` },
@@ -456,9 +456,13 @@ export const pedido = {
 async function abrirCotacao(itemId, aoConcluir) {
   const i = await api(`/api/itens/${itemId}`);
   const fornecedores = await opcoesFornecedores();
+  // Canais ativos de cada fornecedor, para o campo "Canal de compra".
+  const canaisPor = Object.fromEntries((await api('/api/fornecedores')).map((f) => [f.id, (f.canais || []).filter((c) => c.ativo)]));
+  const opcoesCanal = (fid) => (canaisPor[fid] || []).map((c) => ({ valor: c.id, rotulo: c.vendedor ? `${c.canal} · ${c.vendedor}` : c.canal }));
   const ativas = i.cotacoes.filter((c) => c.ativo);
   const camposProposta = [
     { nome: 'fornecedor_id', rotulo: 'Fornecedor', tipo: 'select', opcoes: fornecedores, obrigatorio: true, largo: true, ajuda: 'Fornecedor novo? Cadastre antes em Fornecedores.' },
+    { nome: 'canal_id', rotulo: 'Canal de compra', tipo: 'select', opcoes: [], vazio: 'Sem canal definido', largo: true, ajuda: 'Os canais são cadastrados na tela de Fornecedores.' },
     { nome: 'unitario', rotulo: 'Valor unitário (R$)', tipo: 'moeda', obrigatorio: true },
     { nome: 'frete', rotulo: 'Frete (R$)', tipo: 'moeda' },
     { nome: 'desconto', rotulo: 'Desconto (R$)', tipo: 'moeda' },
@@ -481,7 +485,7 @@ async function abrirCotacao(itemId, aoConcluir) {
       ${i.link_referencia ? h`<p>Referência do solicitante: <a href="${i.link_referencia}" target="_blank" rel="noopener noreferrer">${i.link_referencia}</a></p>` : ''}
       <div class="acoes"><button type="button" class="btn btn-pequeno" data-nova>Incluir proposta</button></div>
       ${tabela({ linhas: i.cotacoes, vazio: 'Nenhuma proposta ainda. Inclua ao menos uma.', classeLinha: (c) => (c.ativo ? '' : 'inativo'), colunas: [
-        { titulo: 'Fornecedor', valor: (c) => h`${c.fornecedor}<span class="sub">${c.origem === 'SOLICITANTE' ? 'Referência do solicitante' : (c.pagamento || '')}</span>` },
+        { titulo: 'Fornecedor', valor: (c) => h`${c.fornecedor}<span class="sub">${c.origem === 'SOLICITANTE' ? 'Referência do solicitante' : [c.canal_nome, c.pagamento].filter(Boolean).join(' · ')}</span>` },
         { titulo: 'Total', classe: 'num', ordem: (c) => Number(c.total), valor: (c) => h`<strong>${moeda(c.total)}</strong>${menor && c.id === menor.id && ativas.length > 1 ? h`<span class="sub texto-ok">menor total</span>` : ''}` },
         { titulo: 'Prazo', ordem: (c) => c.prazo_dias ?? 999, valor: (c) => (c.prazo_dias != null ? `${c.prazo_dias} dias` : '—') },
         { titulo: 'Validade', valor: (c) => dataBR(c.validade) || '—' },
@@ -499,6 +503,17 @@ async function abrirCotacao(itemId, aoConcluir) {
         campos: c ? camposProposta.filter((x) => x.nome !== 'anexo') : camposProposta,
         valores: c || {},
         botao: c ? 'Salvar' : 'Incluir',
+        // O canal depende do fornecedor escolhido.
+        aoMontar: (_dlg2, form) => {
+          const preencher = (manter) => {
+            const sel = form.elements.canal_id;
+            const atual = manter ?? sel.value;
+            const ops = opcoesCanal(Number(form.elements.fornecedor_id.value));
+            sel.innerHTML = h`<option value="">${ops.length ? 'Sem canal definido' : 'Este fornecedor não tem canais cadastrados'}</option>${ops.map((o) => h`<option value="${o.valor}" ${String(o.valor) === String(atual ?? '') ? 'selected' : ''}>${o.rotulo}</option>`)}`.toString();
+          };
+          form.elements.fornecedor_id.addEventListener('change', () => preencher(''));
+          preencher(c?.canal_id ?? '');
+        },
         aoEnviar: async (d, opId) => {
           const dados = { ...d, anexos: d.anexo ? [d.anexo] : [] };
           delete dados.anexo;
@@ -593,7 +608,7 @@ export const comprar = {
         colunas: [
           { titulo: 'Item', ordem: (i) => i.nome, valor: (i) => h`${nomeItem(i)}<span class="sub">${num(i.quantidade)} ${i.unidade}</span>` },
           { titulo: 'Pedido', ordem: (i) => i.pedido_codigo, valor: (i) => h`<a href="#/pedido?id=${i.pedido_id}">${i.pedido_codigo}</a><span class="sub">${i.centro_codigo || i.centro_nome}</span>` },
-          { titulo: 'Proposta aprovada', classe: 'num', ordem: (i) => Number(i.cotacao_total), valor: (i) => h`<strong>${moeda(i.cotacao_total)}</strong><span class="sub">${i.cotacao_fornecedor}${i.cotacao_prazo != null ? ` · ${i.cotacao_prazo} dias` : ''}</span>` },
+          { titulo: 'Proposta aprovada', classe: 'num', ordem: (i) => Number(i.cotacao_total), valor: (i) => h`<strong>${moeda(i.cotacao_total)}</strong><span class="sub">${i.cotacao_fornecedor}${i.cotacao_canal ? ` · ${i.cotacao_canal}` : ''}${i.cotacao_prazo != null ? ` · ${i.cotacao_prazo} dias` : ''}</span>` },
           { titulo: 'Desejado para', ordem: (i) => i.data_desejada || '9999', valor: (i) => dataBR(i.data_desejada) || '—' },
           { titulo: '', valor: (i) => acoes([{ acao: 'comprar', id: i.id, rotulo: 'Registrar compra', principal: true }], [{ acao: 'detalhe', id: i.id, rotulo: 'Detalhes' }]) },
         ],

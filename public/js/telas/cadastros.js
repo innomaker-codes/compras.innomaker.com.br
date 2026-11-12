@@ -125,6 +125,9 @@ export const centros = {
 };
 
 // =====================================================================
+// Sugestões para o campo Canal (pode digitar outro).
+const CANAIS_SUGERIDOS = ['Site próprio', 'Mercado Livre', 'Amazon', 'Shopee', 'AliExpress', 'Magazine Luiza', 'WhatsApp', 'E-mail', 'Telefone', 'Loja física', 'Representante'];
+
 export const fornecedores = {
   titulo: 'Fornecedores',
   entidades: ['fornecedor'],
@@ -134,20 +137,28 @@ export const fornecedores = {
     const edita = pode('suprimentos');
 
     el.innerHTML = h`
-      ${cabecalho('Fornecedores', 'Empresas e pessoas de quem compramos.',
+      ${cabecalho('Fornecedores', 'Empresas e pessoas de quem compramos, com o site e os canais onde cada uma vende.',
         edita ? h`<button class="btn btn-principal" data-acao="novo">Novo fornecedor</button>` : '')}
       <div class="filtros">
         <label>Buscar<input type="search" data-filtro="busca" value="${f.busca}" placeholder="Nome, razão social, CNPJ ou categoria"></label>
         ${filtroSituacao(f.situacao)}
       </div>
+      <datalist id="sugestoes-canal">${CANAIS_SUGERIDOS.map((c) => h`<option value="${c}"></option>`)}</datalist>
       <div data-lista></div>`.toString();
     const lista = el.querySelector('[data-lista]');
+
+    // Canais de compra do fornecedor, na própria linha: link, editar e desativar/reativar.
+    const canaisHtml = (x) => h`<ul class="canais">${x.canais.map((c) => h`<li class="${c.ativo ? '' : 'inativo'}">
+        ${c.url ? h`<a href="${c.url}" target="_blank" rel="noopener noreferrer">${c.canal}</a>` : h`<span>${c.canal}</span>`}${c.vendedor ? h`<span class="sub-inline"> · ${c.vendedor}</span>` : ''}${c.ativo ? '' : h` <span class="selo off">Desativado</span>`}
+        ${edita ? h`<button type="button" class="link" data-acao="editarCanal" data-id="${x.id}:${c.id}" aria-label="Editar canal ${c.canal}">editar</button><button type="button" class="link" data-acao="situacaoCanal" data-id="${x.id}:${c.id}">${c.ativo ? 'desativar' : 'reativar'}</button>` : ''}
+      </li>`)}</ul>${!x.canais.length ? h`<span class="sub">Nenhum canal</span>` : ''}
+      ${edita && x.ativo ? h`<button type="button" class="btn btn-pequeno" data-acao="incluirCanal" data-id="${x.id}">+ Canal</button>` : ''}`;
 
     const desenhar = () => {
       const b = normal(f.busca);
       const bDig = f.busca.replace(/\D/g, '');
       const linhas = dados.filter((x) => passaSituacao(x.ativo, f.situacao)
-        && (!b || normal(`${x.nome} ${x.razao_social} ${x.categorias} ${x.contato}`).includes(b) || (bDig && x.documento.includes(bDig))));
+        && (!b || normal(`${x.nome} ${x.razao_social} ${x.categorias} ${x.contato} ${x.canais.map((c) => `${c.canal} ${c.vendedor}`).join(' ')}`).includes(b) || (bDig && x.documento.includes(bDig))));
       lista.innerHTML = h`${tabela({
         linhas,
         vazio: 'Nenhum fornecedor com esses filtros.',
@@ -158,6 +169,7 @@ export const fornecedores = {
           { titulo: 'Contato', valor: (x) => h`${x.contato || '—'}<span class="sub">${[x.email, x.telefone].filter(Boolean).join(' · ')}</span>` },
           { titulo: 'Categorias', valor: (x) => x.categorias || '—' },
           { titulo: 'Site', valor: (x) => (x.site ? h`<a href="${x.site}" target="_blank" rel="noopener noreferrer">Abrir</a>` : '—') },
+          { titulo: 'Canais de compra', ordem: (x) => x.canais.filter((c) => c.ativo).length, valor: canaisHtml },
           { titulo: 'Compras', ordem: (x) => x.compras, valor: (x) => String(x.compras) },
           { titulo: 'Situação', valor: (x) => situacao(x.ativo) },
           {
@@ -184,15 +196,30 @@ export const fornecedores = {
       { nome: 'categorias', rotulo: 'Categorias fornecidas', max: 300, placeholder: 'Ex.: Elétrica, Ferramentas' },
       { nome: 'observacoes', rotulo: 'Observações', tipo: 'textarea', max: 2000 },
     ];
+    const camposCanal = [
+      { nome: 'canal', rotulo: 'Canal', obrigatorio: true, max: 60, lista: 'sugestoes-canal', placeholder: 'Ex.: Mercado Livre, WhatsApp, loja física' },
+      { nome: 'vendedor', rotulo: 'Nome na plataforma', max: 140, ajuda: 'Ex.: o nome da loja no Mercado Livre ou do vendedor.' },
+      { nome: 'url', rotulo: 'Link da loja', tipo: 'url', max: 1000, largo: true, placeholder: 'https://' },
+    ];
+    const canalDe = (v) => {
+      const [fid, cid] = v.split(':');
+      const x = dados.find((y) => String(y.id) === fid);
+      return { x, c: x.canais.find((k) => String(k.id) === cid) };
+    };
 
     aoClicar(el, {
       novo: () => formulario({
         titulo: 'Novo fornecedor',
+        descricao: 'O canal de compra é opcional aqui; outros canais podem ser incluídos depois, na própria lista.',
         largo: true,
-        campos,
+        campos: [...campos,
+          { tipo: 'html', html: h`<strong class="subtitulo-form">Canal de compra (opcional)</strong>` },
+          ...camposCanal.map((c) => ({ ...c, nome: `canal_${c.nome}`, obrigatorio: false }))],
         botao: 'Cadastrar',
         aoEnviar: async (d, opId) => {
-          const r = await api('/api/fornecedores', { metodo: 'POST', dados: d, opId });
+          const canais = d.canal_canal ? [{ canal: d.canal_canal, vendedor: d.canal_vendedor, url: d.canal_url }] : [];
+          delete d.canal_canal; delete d.canal_vendedor; delete d.canal_url;
+          const r = await api('/api/fornecedores', { metodo: 'POST', dados: { ...d, canais }, opId });
           avisar(`${r.nome} cadastrado.`);
           limparCache();
           await carregar();
@@ -223,6 +250,44 @@ export const fornecedores = {
       historico: (id) => {
         const x = dados.find((y) => String(y.id) === id);
         verHistorico('fornecedor', x.id, x.nome);
+      },
+      incluirCanal: (id) => {
+        const x = dados.find((y) => String(y.id) === id);
+        return formulario({
+          titulo: `Incluir canal de compra: ${x.nome}`,
+          campos: camposCanal,
+          botao: 'Incluir',
+          aoEnviar: async (d, opId) => {
+            const r = await api(`/api/fornecedores/${x.id}/canais`, { metodo: 'POST', dados: d, opId });
+            avisar('Canal incluído.');
+            limparCache();
+            await carregar();
+            return r;
+          },
+        });
+      },
+      editarCanal: (v) => {
+        const { x, c } = canalDe(v);
+        return formulario({
+          titulo: `Editar canal ${c.canal} de ${x.nome}`,
+          campos: camposCanal,
+          valores: c,
+          pedirMotivo: true,
+          aoEnviar: async (d, opId) => {
+            const r = await api(`/api/fornecedores/${x.id}/canais/${c.id}`, { metodo: 'PUT', dados: { ...d, versao: c.versao }, opId });
+            avisar('Canal alterado.');
+            limparCache();
+            await carregar();
+            return r;
+          },
+        });
+      },
+      situacaoCanal: (v) => {
+        const { x, c } = canalDe(v);
+        return mudarSituacao({
+          nome: `o canal ${c.canal}`, ativo: c.ativo, url: `/api/fornecedores/${x.id}/canais/${c.id}/situacao`, versao: c.versao,
+          aoConcluir: () => { limparCache(); return carregar(); },
+        });
       },
     });
 

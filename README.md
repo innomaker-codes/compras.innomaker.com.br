@@ -72,7 +72,8 @@ Para parar o sistema, clique no terminal e aperte **Ctrl + C**.
 - [ ] Editar um projeto: o motivo é obrigatório e aparece no **Histórico**.
 - [ ] Desativar e reativar um fornecedor.
 - [ ] Cadastrar um fornecedor com CNPJ errado: o sistema avisa.
-- [ ] Cadastrar o site de um fornecedor (os canais de compra foram removidos).
+- [ ] Cadastrar o site e os canais de compra de um fornecedor, na própria tela de Fornecedores (incluir, editar com motivo e desativar).
+- [ ] Numa cotação, escolher o fornecedor e o canal de compra da proposta.
 - [ ] Em **Acessos**, mudar as áreas de uma pessoa e conferir no seletor de teste o que muda para ela.
 - [ ] Tentar tirar o ADM da única administradora: o sistema recusa.
 - [ ] Tentar desativar o Gerente de Teste: o sistema avisa em quais projetos ele aprova.

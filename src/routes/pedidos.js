@@ -25,6 +25,7 @@ export const SELECT_ITENS = `
          s.nome as solicitante_nome, c.codigo as centro_codigo, c.nome as centro_nome, c.tipo as centro_tipo,
          c.gerente_id, c.diretor_id, m.codigo as material_codigo,
          ct.id as cotacao_id, coalesce(fc.nome, ct.fornecedor_nome) as cotacao_fornecedor,
+         (select cc.canal || case when cc.vendedor <> '' then ' · ' || cc.vendedor else '' end from fornecedor_canais cc where cc.id = ct.canal_id) as cotacao_canal,
          ${TOTAL_COT} as cotacao_total, ct.prazo_dias as cotacao_prazo,
          co.id as compra_id, co.situacao as compra_situacao, co.valor_total as compra_valor, co.data_compra,
          co.previsao_entrega, co.pago_em, co.quem_paga, co.forma_pagamento, coalesce(fo.nome, co.fornecedor_nome) as compra_fornecedor
@@ -96,6 +97,7 @@ rotasPedidos.get('/itens/:id', async (req, res) => {
   if (!podeVerPedido(req.user, item, centros)) throw erro(403, 'Você não tem acesso a este item.');
   const [cotacoes, decisoes, compras, recebimentos, estoque] = await Promise.all([
     db.query(`select ct.*, coalesce(f.nome, ct.fornecedor_nome) as fornecedor, (ct.unitario * $2 + ct.frete - ct.desconto) as total,
+                (select cc.canal || case when cc.vendedor <> '' then ' · ' || cc.vendedor else '' end from fornecedor_canais cc where cc.id = ct.canal_id) as canal_nome,
                 (select json_agg(json_build_object('id', d.id, 'nome', d.nome)) from documentos d where d.entidade = 'cotacao' and d.entidade_id = ct.id and d.ativo) as anexos
                 from cotacoes ct left join fornecedores f on f.id = ct.fornecedor_id where ct.item_id = $1 order by ct.ativo desc, ct.id`, [item.id, item.quantidade]),
     db.query(`select d.*, u.nome as usuario_nome from decisoes d left join usuarios u on u.id = d.usuario_id
@@ -532,8 +534,16 @@ async function lerCotacao(q, b) {
     fornecedorNome = f.nome;
   }
   if (!fornecedorNome) throw erro(400, 'Escolha o fornecedor da proposta.');
+  // Canal de compra: precisa ser um canal ativo do mesmo fornecedor.
+  const canalId = idOpcional(b.canal_id, 'Canal de compra');
+  if (canalId) {
+    const c = (await q.query('select fornecedor_id, ativo from fornecedor_canais where id = $1', [canalId])).rows[0];
+    if (!c || c.fornecedor_id !== fornecedorId) throw erro(400, 'O canal escolhido não é deste fornecedor.');
+    if (!c.ativo) throw erro(400, 'O canal escolhido está desativado.');
+  }
   return {
     fornecedor_id: fornecedorId,
+    canal_id: canalId,
     fornecedor_nome: fornecedorNome,
     unitario: decimal(b.unitario, 'Valor unitário'),
     frete: decimal(b.frete ?? 0, 'Frete'),
@@ -564,9 +574,9 @@ rotasPedidos.post('/itens/:id/cotacoes', exigir('suprimentos'), mutacao(async ({
   if (!COTAVEL.includes(it.estado)) throw erro(400, 'Este item não está em cotação.');
   const d = await lerCotacao(q, req.body);
   const c = (await q.query(
-    `insert into cotacoes (item_id, fornecedor_id, fornecedor_nome, unitario, frete, desconto, prazo_dias, pagamento, validade, link, observacoes, criado_por)
-     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) returning *`,
-    [it.id, d.fornecedor_id, d.fornecedor_nome, d.unitario, d.frete, d.desconto, d.prazo_dias, d.pagamento, d.validade, d.link, d.observacoes, user.id],
+    `insert into cotacoes (item_id, fornecedor_id, canal_id, fornecedor_nome, unitario, frete, desconto, prazo_dias, pagamento, validade, link, observacoes, criado_por)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) returning *`,
+    [it.id, d.fornecedor_id, d.canal_id, d.fornecedor_nome, d.unitario, d.frete, d.desconto, d.prazo_dias, d.pagamento, d.validade, d.link, d.observacoes, user.id],
   )).rows[0];
   await anexar(q, req.body.anexos, 'cotacao', c.id, user.id);
   await auditar('item', it.id, 'Proposta incluída', null, { rotulo: it.nome, fornecedor: d.fornecedor_nome, unitario: d.unitario, frete: d.frete });

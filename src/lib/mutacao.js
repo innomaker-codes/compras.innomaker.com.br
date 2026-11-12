@@ -62,7 +62,7 @@ export function mutacao(handler) {
 function rotuloDe(o) {
   if (!o) return '';
   if (o.codigo && o.nome) return `${o.codigo} ${o.nome}`;
-  return String(o.nome || o.valor || o.email || o.rotulo || '');
+  return String(o.rotulo || o.nome || o.valor || o.canal || o.email || '');
 }
 
 export async function auditar(q, user, entidade, entidadeId, acao, antes, depois, motivoTxt = '') {

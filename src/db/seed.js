@@ -119,6 +119,19 @@ export async function semear() {
        on conflict do nothing`,
     );
     await q.query(`insert into fornecedores (nome, categorias) values ('Elétrica Teste', 'Elétrica, Eletrônica') on conflict do nothing`);
+    // Canais de compra de exemplo (não duplica ao rodar de novo).
+    const canais = [
+      ['Náutica Exemplo', 'Site próprio', 'Náutica Exemplo', 'https://nautica-exemplo.test'],
+      ['Náutica Exemplo', 'WhatsApp', 'Carlos (vendas)', ''],
+      ['Elétrica Teste', 'Mercado Livre', 'ELETRICA_TESTE', ''],
+    ];
+    for (const [forn, canal, vendedor, url] of canais) {
+      await q.query(
+        `insert into fornecedor_canais (fornecedor_id, canal, vendedor, url)
+         select id, $2, $3, $4 from fornecedores where nome = $1 on conflict do nothing`,
+        [forn, canal, vendedor, url],
+      );
+    }
     await exemplosModulos(q, { gerente, diretora });
   });
 }
