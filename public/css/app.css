@@ -735,3 +735,18 @@ dialog { border-radius: 14px; }
 .cot-propostas th:nth-child(4) { width: 19%; }
 .cot-propostas th:nth-child(5) { width: 10%; }
 @media (max-width: 700px) { .cot-propostas { table-layout: auto; } .cot-propostas th { width: auto !important; } }
+
+/* Segmentos (ex.: Para aprovar / Já decidi) e barra de filtros comum. */
+.segmentos [role="group"] { display: inline-flex; border: 1px solid var(--linha-forte); border-radius: var(--raio-controle); overflow: hidden; margin-bottom: 14px; }
+.segmento { border: 0; background: var(--superficie); color: var(--tinta-2); padding: 8px 16px; font: inherit; font-weight: 500; cursor: pointer; }
+.segmento + .segmento { border-left: 1px solid var(--linha-forte); }
+.segmento[aria-pressed="true"] { background: var(--verde-claro); color: var(--verde-forte); }
+.segmento:focus-visible { outline: 2px solid var(--foco); outline-offset: -2px; }
+.filtros-barra { background: var(--superficie); border: 1px solid var(--linha); border-radius: var(--raio); padding: 12px 14px; }
+.filtros-barra .filtro-busca { flex: 1 1 260px; }
+.filtros-barra .filtro-busca input { width: 100%; }
+.filtros-barra select { max-width: 240px; }
+.filtros-barra input[type="date"] { width: 150px; }
+.barra-direita { justify-content: flex-end; margin-bottom: 10px; }
+@media (max-width: 700px) { .filtros-barra label, .filtros-barra select, .filtros-barra input[type="date"] { width: 100%; max-width: none; } }
+.titulo-secao { font-family: var(--fonte-titulo); font-size: 20px; margin: 22px 0 10px; }

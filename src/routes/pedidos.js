@@ -11,8 +11,9 @@ import { codigoPedido, pad } from '../lib/codigos.js';
 import { enfileirarEmail, emailsSuprimentos, idsComArea } from '../lib/avisos.js';
 import {
   ETAPAS_ITEM, ESTADOS_ITEM, ESTADOS_FINAIS, centroOu404, editaLista, registrarDecisao, idAprovador,
-  conferirQuantidade, conferirCategoria, podePedirNoCentro,
+  conferirQuantidade, conferirCategoria, podePedirNoCentro, APROVADOR_REEMBOLSO_SQL,
 } from '../lib/regras.js';
+import { SELECT_REEMBOLSOS } from './financeiro.js';
 
 export const rotasPedidos = Router();
 
@@ -482,7 +483,7 @@ rotasPedidos.post('/itens/:id/cancelar', mutacao(async ({ q, user, auditar, avis
 rotasPedidos.get('/aprovacoes', async (req, res) => {
   const db = await obterBanco();
   const u = req.user.id;
-  const [itens, fechamentos, decididos] = await Promise.all([
+  const [itens, fechamentos, decididos, reembolsos, reembolsosDecididos] = await Promise.all([
     db.query(`${SELECT_ITENS}
       where (i.estado in ('AGUARDANDO_NECESSIDADE', 'AGUARDANDO_GESTOR') and c.gerente_id = $1)
          or (i.estado in ('AGUARDANDO_DIRETOR_NECESSIDADE', 'AGUARDANDO_DIRETOR') and c.diretor_id = $1)
@@ -492,12 +493,26 @@ rotasPedidos.get('/aprovacoes', async (req, res) => {
                 from fechamentos f join centros_custo c on c.id = f.centro_id left join usuarios us on us.id = f.enviado_por
                where (f.estado = 'AGUARDANDO_GERENTE' and c.gerente_id = $1) or (f.estado = 'AGUARDANDO_DIRETOR' and c.diretor_id = $1)
                order by f.aguardando_desde`, [u]),
-    db.query(`select d.*, i.nome, i.quantidade, i.unidade, i.estado, i.pedido_id, p.codigo as pedido_codigo
+    db.query(`select d.*, i.nome, i.quantidade, i.unidade, i.estado, i.pedido_id, i.centro_id, i.tipo, i.item_origem_id, i.legado_id,
+                     i.categoria, p.codigo as pedido_codigo, s.nome as solicitante_nome, c.codigo as centro_codigo, c.nome as centro_nome
                 from decisoes d join pedido_itens i on i.id = d.entidade_id join pedidos p on p.id = i.pedido_id
+                join usuarios s on s.id = p.solicitante_id join centros_custo c on c.id = i.centro_id
                where d.entidade = 'item' and d.usuario_id = $1 and d.resultado in ('APROVADO', 'RECUSADO', 'ALTERACAO')
-               order by d.id desc limit 100`, [u]),
+               order by d.id desc limit 1000`, [u]),
+    // Reembolsos: aprova o Gerente do centro (ou o Diretor, ou o Financeiro sem ninguém livre de conflito).
+    db.query(`${SELECT_REEMBOLSOS} where r.estado = 'AGUARDANDO_APROVACAO'
+                and (${APROVADOR_REEMBOLSO_SQL} = $1 or (${APROVADOR_REEMBOLSO_SQL} is null and $2 and $1 not in (r.solicitante_id, r.favorecido_id)))
+              order by r.id`, [u, pode(req.user, 'financeiro')]),
+    db.query(`select d.id as decisao_id, d.data, d.resultado as decisao, d.motivo, d.etapa, x.*
+                from decisoes d join lateral (${SELECT_REEMBOLSOS} where r.id = d.entidade_id) x on true
+               where d.entidade = 'reembolso' and d.usuario_id = $1 and d.resultado in ('APROVADO', 'RECUSADO')
+                 and d.etapa in ('GERENTE', 'DIRETOR', 'FINANCEIRO')
+               order by d.id desc limit 1000`, [u]),
   ]);
-  res.json({ itens: itens.rows, fechamentos: fechamentos.rows, decididos: decididos.rows });
+  res.json({
+    itens: itens.rows, fechamentos: fechamentos.rows, decididos: decididos.rows,
+    reembolsos: reembolsos.rows, reembolsos_decididos: reembolsosDecididos.rows,
+  });
 });
 
 // Decide vários itens de uma vez (cada um com sua versão; um conflito recusa o lote inteiro).

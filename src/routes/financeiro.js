@@ -9,7 +9,9 @@ import {
 } from '../lib/http.js';
 import { proximo, pad } from '../lib/codigos.js';
 import { idsComArea } from '../lib/avisos.js';
-import { centroOu404, registrarDecisao, conferirCategoria, CUSTOS_SQL } from '../lib/regras.js';
+import {
+  centroOu404, registrarDecisao, conferirCategoria, CUSTOS_SQL, APROVADOR_REEMBOLSO_SQL, aprovadorReembolso,
+} from '../lib/regras.js';
 
 export const rotasFinanceiro = Router();
 
@@ -28,7 +30,7 @@ rotasFinanceiro.get('/financeiro/compras', exigir('financeiro'), async (req, res
   const db = await obterBanco();
   const pagas = req.query.aba === 'pagas';
   const r = await db.query(`
-    select co.*, i.nome, i.categoria, p.codigo as pedido_codigo, p.id as pedido_id, c.codigo as centro_codigo, c.nome as centro_nome,
+    select co.*, i.nome, i.categoria, i.centro_id, p.codigo as pedido_codigo, p.id as pedido_id, c.codigo as centro_codigo, c.nome as centro_nome,
            coalesce(f.nome, co.fornecedor_nome) as fornecedor, f.documento as fornecedor_documento,
            (select coalesce(sum(valor), 0) from pagamentos pg where pg.compra_id = co.id and not pg.anulado) as pago,
            (select coalesce(sum(valor), 0) from devolucoes_fornecedor d where d.compra_id = co.id) as devolvido,
@@ -100,8 +102,11 @@ rotasFinanceiro.post('/pagamentos/:id/anular', exigir('financeiro'), mutacao(asy
 }));
 
 // ---------------- Reembolsos ----------------
-const SELECT_REEMBOLSOS = `
-  select r.*, c.codigo as centro_codigo, c.nome as centro_nome, s.nome as solicitante_nome, f.nome as favorecido_nome,
+export const SELECT_REEMBOLSOS = `
+  select r.*, c.codigo as centro_codigo, c.nome as centro_nome, c.gerente_id, c.diretor_id,
+         s.nome as solicitante_nome, f.nome as favorecido_nome,
+         ${APROVADOR_REEMBOLSO_SQL} as aprovador_id,
+         (select u.nome from usuarios u where u.id = ${APROVADOR_REEMBOLSO_SQL}) as aprovador_nome,
          (select coalesce(sum(valor), 0) from reembolso_despesas d where d.reembolso_id = r.id) as total,
          (select coalesce(sum(valor), 0) from devolucoes_fornecedor d where d.compra_id = r.compra_id) as devolvido,
          (select coalesce(sum(valor), 0) from pagamentos pg where pg.reembolso_id = r.id and not pg.anulado) as pago
@@ -134,10 +139,14 @@ rotasFinanceiro.get('/reembolsos', async (req, res) => {
     a_pagar: `r.estado = 'APROVADO'`,
     pagos: `r.estado = 'PAGO'`,
     encerrados: `r.estado in ('RECUSADO', 'CANCELADO')`,
+    todos: 'true',
+    // Consulta: o Financeiro vê todos; os demais, os seus e os dos centros em que são Gerente ou Diretor.
+    consulta: fin ? 'true' : '(r.solicitante_id = $1 or r.favorecido_id = $1 or $1 in (c.gerente_id, c.diretor_id))',
   };
   if (!filtros[aba]) throw erro(400, 'Aba inválida.');
-  if (aba !== 'meus' && !fin) throw erro(403, 'Você não tem permissão para ver todos os reembolsos.');
-  const r = await db.query(`${SELECT_REEMBOLSOS} where ${filtros[aba]} order by r.id desc limit 500`, aba === 'meus' ? [req.user.id] : []);
+  if (!['meus', 'consulta'].includes(aba) && !fin) throw erro(403, 'Você não tem permissão para ver todos os reembolsos.');
+  const comUsuario = aba === 'meus' || (aba === 'consulta' && !fin);
+  const r = await db.query(`${SELECT_REEMBOLSOS} where ${filtros[aba]} order by r.id desc limit 2000`, comUsuario ? [req.user.id] : []);
   res.json(r.rows);
 });
 
@@ -145,7 +154,13 @@ rotasFinanceiro.get('/reembolsos/:id', async (req, res) => {
   const db = await obterBanco();
   const r = (await db.query(`${SELECT_REEMBOLSOS} where r.id = $1`, [id(req.params.id)])).rows[0];
   if (!r) throw erro(404, 'Reembolso não encontrado.');
-  if (!pode(req.user, 'financeiro') && ![r.solicitante_id, r.favorecido_id].includes(req.user.id)) throw erro(403, 'Você não tem acesso a este reembolso.');
+  // Gerente e Diretor do centro também abrem: são eles que aprovam.
+  if (!pode(req.user, 'financeiro') && ![r.solicitante_id, r.favorecido_id, r.gerente_id, r.diretor_id].includes(req.user.id)) {
+    throw erro(403, 'Você não tem acesso a este reembolso.');
+  }
+  r.pode_aprovar = r.estado === 'AGUARDANDO_APROVACAO' && (r.aprovador_id
+    ? r.aprovador_id === req.user.id
+    : pode(req.user, 'financeiro') && ![r.solicitante_id, r.favorecido_id].includes(req.user.id));
   r.despesas = (await db.query(
     `select d.*, doc.nome as documento_nome from reembolso_despesas d left join documentos doc on doc.id = d.documento_id
       where d.reembolso_id = $1 order by d.data, d.id`, [r.id],
@@ -205,7 +220,7 @@ rotasFinanceiro.post('/reembolsos', mutacao(async ({ q, user, auditar, avisar, n
   const total = lidas.reduce((s, d) => s + d.valor, 0);
   await registrarDecisao(q, { entidade: 'reembolso', entidadeId: r.id, etapa: 'ENVIO', resultado: 'ENVIADO', usuarioId: user.id });
   await auditar('reembolso', r.id, 'Reembolso pedido', null, { rotulo: codigo, total, despesas: lidas.length });
-  await notificar(await idsComArea(q, 'financeiro'), { titulo: `${codigo}: reembolso aguarda aprovação`, texto: fmt(total), link: `reembolsos?id=${r.id}` });
+  await notificar(await quemAprovaReembolso(q, r), { titulo: `${codigo}: reembolso aguarda sua aprovação`, texto: fmt(total), link: 'aprovacoes?tipo=reembolsos' });
   await notificar([favorecidoId], { titulo: `${codigo}: reembolso aguarda aprovação`, texto: fmt(total), link: `meus-reembolsos?id=${r.id}` });
   avisar('reembolso', r.id);
   return { status: 201, corpo: r };
@@ -217,18 +232,35 @@ function conferirSemConflito(user, r, acao) {
   }
 }
 
-rotasFinanceiro.post('/reembolsos/:id/decisao', exigir('financeiro'), mutacao(async ({ q, user, auditar, avisar, notificar }, req) => {
+// Quem recebe o aviso de reembolso aguardando aprovação: o aprovador ou, sem ele, o Financeiro.
+export async function quemAprovaReembolso(q, r) {
+  const ap = aprovadorReembolso(await centroOu404(q, r.centro_id), r);
+  return ap.id ? [ap.id] : idsComArea(q, 'financeiro');
+}
+
+rotasFinanceiro.post('/reembolsos/:id/decisao', mutacao(async ({ q, user, auditar, avisar, notificar }, req) => {
   const r = await buscarOu404(q, 'reembolsos', id(req.params.id));
   conferirSemConflito(user, r, 'aprová-lo');
   if (r.estado !== 'AGUARDANDO_APROVACAO') throw erro(409, 'Este reembolso não está aguardando aprovação.');
+  const centro = await centroOu404(q, r.centro_id);
+  const ap = aprovadorReembolso(centro, r);
+  if (ap.id ? ap.id !== user.id : !pode(user, 'financeiro')) {
+    throw erro(403, ap.id
+      ? `Este reembolso é aprovado pelo ${ap.etapa === 'GERENTE' ? 'Gerente' : 'Diretor'} de ${centro.codigo || centro.nome}.`
+      : 'Este centro de custo não tem Gerente nem Diretor que possa aprovar; quem aprova é o Financeiro.');
+  }
   const resultado = opcao(req.body.resultado, ['APROVADO', 'RECUSADO'], 'Decisão');
   const m = resultado === 'RECUSADO' ? motivo(req.body.motivo) : texto(req.body.motivo, 'Comentário', { max: 500 });
   const novo = await atualizarComVersao(q, 'reembolsos', r.id, versao(req.body.versao), { estado: resultado });
-  await registrarDecisao(q, { entidade: 'reembolso', entidadeId: r.id, etapa: 'FINANCEIRO', resultado, motivo: m, usuarioId: user.id });
+  await registrarDecisao(q, { entidade: 'reembolso', entidadeId: r.id, etapa: ap.etapa, resultado, motivo: m, usuarioId: user.id });
   await auditar('reembolso', r.id, resultado === 'APROVADO' ? 'Reembolso aprovado' : 'Reembolso recusado', { estado: r.estado, rotulo: r.codigo }, { estado: resultado }, m);
   await notificar([r.solicitante_id, r.favorecido_id], {
     titulo: `${r.codigo}: reembolso ${resultado === 'APROVADO' ? 'aprovado' : 'recusado'}`, texto: m ? `Motivo: ${m}` : '', link: `meus-reembolsos?id=${r.id}`,
   });
+  // Aprovado: o Financeiro passa a ter o pagamento a fazer.
+  if (resultado === 'APROVADO') {
+    await notificar(await idsComArea(q, 'financeiro'), { titulo: `${r.codigo}: reembolso aprovado, a pagar`, texto: '', link: `reembolsos?id=${r.id}`, email: false });
+  }
   avisar('reembolso', r.id);
   return { corpo: novo };
 }));

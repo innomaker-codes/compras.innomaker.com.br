@@ -5,7 +5,7 @@ import { exigir, pode } from '../lib/auth.js';
 import { mutacao } from '../lib/mutacao.js';
 import { obterBanco, comoSistema } from '../db/index.js';
 import { texto, id, erro } from '../lib/http.js';
-import { CUSTOS_SQL, projetoOu404, exigirVerProjeto } from '../lib/regras.js';
+import { CUSTOS_SQL, projetoOu404, exigirVerProjeto, APROVADOR_REEMBOLSO_SQL } from '../lib/regras.js';
 import { SALDO_SQL, SALDO_TOTAL_SQL } from '../lib/estoque.js';
 import { SELECT_ITENS } from './pedidos.js';
 import { processarFilaEmails } from '../lib/email.js';
@@ -23,6 +23,11 @@ rotasPainel.get('/painel', async (req, res) => {
            or (i.estado in ('AGUARDANDO_DIRETOR_NECESSIDADE', 'AGUARDANDO_DIRETOR') and c.diretor_id = $1)`, [u.id])
       + await n(`select count(*)::int as n from fechamentos f join centros_custo c on c.id = f.centro_id
         where (f.estado = 'AGUARDANDO_GERENTE' and c.gerente_id = $1) or (f.estado = 'AGUARDANDO_DIRETOR' and c.diretor_id = $1)`, [u.id]),
+    // Reembolsos que esperam a decisão desta pessoa (Gerente do centro, Diretor ou, sem eles, o Financeiro).
+    aprovacoes_reembolsos: await n(`select count(*)::int as n from reembolsos r join centros_custo c on c.id = r.centro_id
+        where r.estado = 'AGUARDANDO_APROVACAO'
+          and (${APROVADOR_REEMBOLSO_SQL} = $1 or (${APROVADOR_REEMBOLSO_SQL} is null and $2 and $1 not in (r.solicitante_id, r.favorecido_id)))`,
+    [u.id, pode(u, 'financeiro')]),
     correcoes: await n(`select count(*)::int as n from pedido_itens i join pedidos p on p.id = i.pedido_id
         where p.solicitante_id = $1 and i.estado = 'CORRECAO_SOLICITACAO'`, [u.id]),
     rascunhos: await n(`select count(distinct p.id)::int as n from pedido_itens i join pedidos p on p.id = i.pedido_id
@@ -32,6 +37,8 @@ rotasPainel.get('/painel', async (req, res) => {
     notificacoes: await n('select count(*)::int as n from notificacoes where usuario_id = $1 and not lida', [u.id]),
     emprestimos_atrasados: await n('select count(*)::int as n from emprestimos_lava where usuario_id = $1 and devolvido_em is null and prazo_em < now()', [u.id]),
   };
+  p.aprovacoes_compras = p.aprovacoes;
+  p.aprovacoes += p.aprovacoes_reembolsos;
   if (pode(u, 'suprimentos')) {
     p.para_cotar = await n(`select count(*)::int as n from pedido_itens where estado in ('NAO_ENVIADO', 'NOVA_COTACAO')`);
     p.comprar = await n(`select count(*)::int as n from pedido_itens i where i.estado = 'APROVADO'

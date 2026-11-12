@@ -6,9 +6,10 @@ import { PAGINAS } from './paginas.js';
 // ver(): quem vê o item. n: chave da contagem de pendências mostrada ao lado.
 const MENU = [
   { grupo: 'Minhas' },
-  { rota: 'minhas', rotulo: 'Solicitações', n: ['correcoes', 'rascunhos'] },
+  // Reembolso é uma solicitação: fica dentro de Solicitações (aba Reembolsos).
+  { rota: 'minhas', rotulo: 'Solicitações', n: ['correcoes', 'rascunhos', 'meus_reembolsos'] },
+  // Aprovações tem duas abas: Compras e Reembolsos (o Gerente do centro aprova os reembolsos).
   { rota: 'aprovacoes', rotulo: 'Aprovações', n: ['aprovacoes'] },
-  { rota: 'meus-reembolsos', rotulo: 'Reembolsos', n: ['meus_reembolsos'] },
   { rota: 'minhas-inspecoes', rotulo: 'Inspeções', n: ['inspecoes'] },
   { rota: 'emprestimos-lava', rotulo: 'Empréstimos LAVA', ver: () => pode('solicitacao', 'estoque', 'suprimentos'), n: ['emprestimos_atrasados'], alerta: true },
   { grupo: 'Suprimentos', ver: () => pode('suprimentos', 'estoque') },
@@ -21,7 +22,7 @@ const MENU = [
   { rota: 'fornecedores', rotulo: 'Fornecedores', ver: () => pode('suprimentos') },
   { grupo: 'Financeiro', ver: () => pode('financeiro') },
   { rota: 'pagamentos', rotulo: 'Contas a pagar', ver: () => pode('financeiro'), n: ['a_pagar'] },
-  { rota: 'reembolsos', rotulo: 'Reembolsos', ver: () => pode('financeiro'), n: ['reembolsos_aprovar', 'reembolsos_pagar'] },
+  { rota: 'reembolsos', rotulo: 'Reembolsos', ver: () => pode('financeiro'), n: ['reembolsos_pagar'] },
   { rota: 'centros', rotulo: 'Centros de custo', ver: () => pode('financeiro'), n: ['centros_pendentes'], alerta: true },
   { grupo: 'ADM', ver: () => estado.usuario.adm },
   { rota: 'indicadores', rotulo: 'Indicadores', ver: () => estado.usuario.adm },

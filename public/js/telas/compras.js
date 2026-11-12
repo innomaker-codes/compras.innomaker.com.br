@@ -7,6 +7,10 @@ import {
   linkAnexo, ESTADOS_ITEM, COMPRA, TIPOS_ITEM, campoHtml,
 } from '../ui.js';
 import { resumoEstados } from './materiais.js';
+import { criarFiltros, ORIGENS_ITEM, origemItem, ORIGENS_REEMBOLSO, origemReembolso } from '../filtros.js';
+import {
+  filtrosReembolso, leituraReembolso, abrirReembolso, decidirReembolso, meusReembolsos, SIT_REEMBOLSO,
+} from './financeiro.js';
 import { mesBR } from '../graficos.js';
 
 const ETAPA = {
@@ -425,21 +429,83 @@ function decidirItens(itens, resultado, aoConcluir) {
   });
 }
 
+// Reembolsos esperando a decisão de quem está logado (Minhas › Aprovações › Reembolsos).
+const tabelaReembolsosPendentes = (linhas, filtrando) => (linhas.length ? tabela({
+  linhas,
+  colunas: [
+    { titulo: 'Reembolso', ordem: (r) => r.id, valor: (r) => h`<button class="link forte" data-acao="reeVer" data-id="${r.id}">${r.codigo}</button><span class="sub">${r.centro_codigo || ''} ${r.centro_nome}</span>` },
+    { titulo: 'Favorecido', ordem: (r) => r.favorecido_nome, valor: (r) => h`${r.favorecido_nome}<span class="sub">Solicitado por ${r.solicitante_nome}</span>` },
+    { titulo: 'Origem', valor: (r) => ORIGENS_REEMBOLSO.find(([k]) => k === origemReembolso(r))?.[1] || '' },
+    { titulo: 'Total', classe: 'num', ordem: (r) => Number(r.total), valor: (r) => h`<strong>${moeda(r.total)}</strong>` },
+    { titulo: 'Pedido em', ordem: (r) => r.criado_em, valor: (r) => h`${dataBR(String(r.criado_em).slice(0, 10))}<span class="sub">${desde(r.criado_em)}</span>` },
+    { titulo: '', valor: (r) => acoes([{ acao: 'reeDecidir', id: `${r.id}:APROVADO`, rotulo: 'Aprovar', principal: true }],
+      [{ acao: 'reeVer', id: r.id, rotulo: 'Ver despesas e comprovantes' }, { acao: 'reeDecidir', id: `${r.id}:RECUSADO`, rotulo: 'Recusar', perigo: true }]) },
+  ],
+}) : h`<div class="bloco vazio-grande">${filtrando ? 'Nenhum reembolso com esses filtros.' : h`<strong>Nenhum reembolso esperando por você.</strong><p>Reembolsos dos centros de custo em que você é Gerente (ou Diretor, quando o Gerente pediu) aparecem aqui.</p>`}</div>`);
+
+const tabelaReembolsosDecididos = (linhas, filtrando) => tabela({
+  linhas,
+  vazio: filtrando ? 'Nenhuma decisão com esses filtros.' : 'Você ainda não decidiu nenhum reembolso.',
+  colunas: [
+    { titulo: 'Quando', ordem: (r) => r.data, valor: (r) => h`<span class="nowrap">${dataHora(r.data)}</span>` },
+    { titulo: 'Reembolso', valor: (r) => h`<button class="link forte" data-acao="reeVer" data-id="${r.id}">${r.codigo}</button><span class="sub">${r.favorecido_nome} · ${r.centro_codigo || r.centro_nome}</span>` },
+    { titulo: 'Decisão', valor: (r) => h`<strong>${r.decisao === 'APROVADO' ? 'aprovado' : 'recusado'}</strong>${r.motivo ? h`<span class="sub">${r.motivo}</span>` : ''}` },
+    { titulo: 'Total', classe: 'num', ordem: (r) => Number(r.total), valor: (r) => moeda(r.total) },
+    { titulo: 'Agora', valor: (r) => h`<span class="selo ${r.estado === 'PAGO' ? '' : 'info'}">${SIT_REEMBOLSO[r.estado]}</span>` },
+  ],
+});
+
 export const aprovacoes = {
   titulo: 'Aprovações',
-  entidades: ['pedido', 'fechamento'],
-  async montar(el) {
-    let aba = 'pendentes';
-    let dados = { itens: [], fechamentos: [], decididos: [] };
-    el.innerHTML = h`${cabecalho('Aprovações', 'Aprovações atribuídas a você como Gerente, Gestor ou Diretor. Decida item a item, ou marque vários e decida de uma vez.')}
-      <div data-abas></div><div data-corpo></div>`.toString();
+  entidades: ['pedido', 'fechamento', 'reembolso'],
+  async montar(el, params) {
+    // Duas abas (Compras e Reembolsos) e, em cada uma, "Para aprovar" ou "Já decidi".
+    let tipo = params?.get('tipo') === 'reembolsos' ? 'reembolsos' : 'compras';
+    let modo = 'pendentes';
+    let dados = { itens: [], fechamentos: [], decididos: [], reembolsos: [], reembolsos_decididos: [] };
+    const [fCompras, fReembolsos] = await Promise.all([
+      criarFiltros({ busca: 'Pedido, item, solicitante ou centro de custo', extras: [
+        { nome: 'situacao', rotulo: 'Situação', todos: 'Todas as etapas', opcoes: [['NECESSIDADE', 'Aprovação da necessidade'], ['COMERCIAL', 'Aprovação comercial (cotação)'], ['LISTA', 'Lista prevista do projeto']] },
+        { nome: 'origem', rotulo: 'Origem', opcoes: ORIGENS_ITEM, todos: 'Todas' },
+      ] }),
+      filtrosReembolso(),
+    ]);
+    const filtros = () => (tipo === 'compras' ? fCompras : fReembolsos);
+    // Como cada filtro lê cada tipo de linha.
+    const etapaDe = (e) => (String(e).startsWith('COMERCIAL') || COMERCIAL.includes(e) ? 'COMERCIAL' : 'NECESSIDADE');
+    const lerItem = {
+      texto: (i) => `${i.nome} ${i.pedido_codigo} ${i.solicitante_nome} ${i.centro_codigo || ''} ${i.centro_nome} ${i.categoria || ''}`,
+      centro: (i) => i.centro_id, data: (i) => i.aguardando_desde, situacao: (i) => etapaDe(i.estado), origem: origemItem,
+    };
+    const lerDecidido = { ...lerItem, data: (d) => d.data, situacao: (d) => etapaDe(d.etapa) };
+    const lerFech = {
+      texto: (f) => `${f.codigo} ${f.projeto_nome} ${f.enviado_por_nome || ''}`, centro: (f) => f.centro_id, data: (f) => f.aguardando_desde,
+      situacao: () => 'LISTA', origem: () => 'PLANILHA',
+    };
+    const lerReeDecidido = { ...leituraReembolso, data: (r) => r.data };
+    el.innerHTML = h`${cabecalho('Aprovações', 'O que depende da sua decisão como Gerente ou Diretor: compras (item a item, ou marque vários e decida de uma vez) e reembolsos dos seus centros de custo.')}
+      <div data-abas></div><div class="segmentos" data-modo></div><div data-filtros></div><div data-corpo></div>`.toString();
+    const montarFiltros = () => filtros().montar(el.querySelector('[data-filtros]'), desenhar);
     const desenhar = () => {
-      el.querySelector('[data-abas]').innerHTML = abas([['pendentes', 'Depende de mim', dados.itens.length + dados.fechamentos.length], ['decididos', 'Histórico']], aba).toString();
+      el.querySelector('[data-abas]').innerHTML = abas([
+        ['compras', 'Compras', dados.itens.length + dados.fechamentos.length],
+        ['reembolsos', 'Reembolsos', dados.reembolsos.length],
+      ], tipo).toString();
+      const nPend = tipo === 'compras' ? dados.itens.length + dados.fechamentos.length : dados.reembolsos.length;
+      el.querySelector('[data-modo]').innerHTML = h`<div role="group" aria-label="Situação">
+        <button type="button" class="segmento" data-acao="modo" data-id="pendentes" aria-pressed="${String(modo === 'pendentes')}">Para aprovar${nPend ? h` <span class="cont">${nPend}</span>` : ''}</button>
+        <button type="button" class="segmento" data-acao="modo" data-id="decididos" aria-pressed="${String(modo === 'decididos')}">Já decidi</button></div>`.toString();
       const corpo = el.querySelector('[data-corpo]');
-      if (aba === 'decididos') {
+      const f = filtros();
+      if (tipo === 'reembolsos') {
+        corpo.innerHTML = (modo === 'pendentes' ? tabelaReembolsosPendentes(dados.reembolsos.filter((r) => f.passa(r, leituraReembolso)), f.ativo())
+          : tabelaReembolsosDecididos(dados.reembolsos_decididos.filter((r) => f.passa(r, lerReeDecidido)), f.ativo())).toString();
+        return;
+      }
+      if (modo === 'decididos') {
         corpo.innerHTML = tabela({
-          linhas: dados.decididos,
-          vazio: 'Seu histórico de decisões está vazio.',
+          linhas: dados.decididos.filter((d) => f.passa(d, lerDecidido)),
+          vazio: f.ativo() ? 'Nenhuma decisão com esses filtros.' : 'Seu histórico de decisões está vazio.',
           colunas: [
             { titulo: 'Quando', valor: (d) => h`<span class="nowrap">${dataHora(d.data)}</span>` },
             { titulo: 'Item', valor: (d) => h`<a href="#" data-item="${d.entidade_id}">${d.nome}</a><span class="sub"><a href="#/pedido?id=${d.pedido_id}">${d.pedido_codigo}</a></span>` },
@@ -450,8 +516,10 @@ export const aprovacoes = {
         }).toString();
         return;
       }
-      const fech = dados.fechamentos.length ? h`<section class="bloco"><h2>Listas previstas para aprovar</h2>${tabela({
-        linhas: dados.fechamentos,
+      const fechamentos = dados.fechamentos.filter((x) => f.passa(x, lerFech));
+      const itensVisiveis = dados.itens.filter((i) => f.passa(i, lerItem));
+      const fech = fechamentos.length ? h`<section class="bloco"><h2>Listas previstas para aprovar</h2>${tabela({
+        linhas: fechamentos,
         colunas: [
           { titulo: 'Projeto', valor: (f) => h`<a href="#/projeto?id=${f.centro_id}" class="forte">${f.codigo} ${f.projeto_nome}</a><span class="sub">Revisão V${String(f.revisao).padStart(2, '0')} · enviada por ${f.enviado_por_nome || '—'} ${desde(f.aguardando_desde)}</span>` },
           { titulo: 'Itens', classe: 'num', valor: (f) => String(f.itens) },
@@ -459,13 +527,13 @@ export const aprovacoes = {
           { titulo: '', valor: (f) => acoes([{ acao: 'verFech', id: f.id, rotulo: 'Ver itens' }, { acao: 'aprovarFech', id: f.id, rotulo: 'Aprovar', principal: true }], [{ acao: 'recusarFech', id: f.id, rotulo: 'Recusar', perigo: true }]) },
         ],
       })}</section>` : '';
-      const itens = dados.itens.length ? h`<section>
+      const itens = itensVisiveis.length ? h`<section>
         <div class="barra-lote"><strong data-n>Nenhum item marcado</strong>
           <button class="btn btn-principal btn-pequeno" data-acao="lote" data-id="APROVADO">Aprovar marcados</button>
           <button class="btn btn-pequeno" data-acao="lote" data-id="ALTERACAO">Pedir alteração</button>
           <button class="btn btn-pequeno btn-perigo" data-acao="lote" data-id="RECUSADO">Recusar</button></div>
         ${tabela({
-          linhas: dados.itens,
+          linhas: itensVisiveis,
           selecionar: {},
           colunas: [
             { titulo: 'Item', valor: (i) => h`${nomeItem(i)}<span class="sub">${num(i.quantidade)} ${i.unidade} · ${i.categoria}</span>${i.motivo_acima ? h`<span class="sub texto-alerta">${i.motivo_acima}</span>` : ''}` },
@@ -482,9 +550,11 @@ export const aprovacoes = {
             ) },
           ],
         })}</section>` : '';
-      corpo.innerHTML = (fech || itens ? h`${fech}${itens}` : h`<div class="bloco vazio-grande"><strong>Nada esperando por você.</strong><p>Quando um pedido ou uma lista precisar da sua decisão, ele aparece aqui e você recebe um aviso.</p></div>`).toString();
+      corpo.innerHTML = (fech || itens ? h`${fech}${itens}` : f.ativo() ? h`<div class="bloco vazio-grande">Nenhuma aprovação com esses filtros.</div>`
+        : h`<div class="bloco vazio-grande"><strong>Nada esperando por você.</strong><p>Quando um pedido ou uma lista precisar da sua decisão, ele aparece aqui e você recebe um aviso.</p></div>`).toString();
     };
     const carregar = async () => { dados = await api('/api/aprovacoes'); desenhar(); };
+    montarFiltros();
     el.addEventListener('change', () => {
       const n = selecionados(el).length;
       const alvo = el.querySelector('[data-n]');
@@ -507,7 +577,13 @@ export const aprovacoes = {
       },
     });
     aoClicar(el, {
-      aba: (a) => { aba = a; desenhar(); },
+      aba: (a) => { tipo = a; montarFiltros(); desenhar(); },
+      modo: (m) => { modo = m; desenhar(); },
+      reeVer: (id) => abrirReembolso(id, carregar),
+      reeDecidir: (v) => {
+        const [id, resultado] = v.split(':');
+        return decidirReembolso(dados.reembolsos.find((r) => String(r.id) === id), resultado, carregar);
+      },
       um: (v) => {
         const [id, resultado] = v.split(':');
         return decidirItens([dados.itens.find((i) => String(i.id) === id)], resultado, carregar);
@@ -540,23 +616,39 @@ export const aprovacoes = {
 // =====================================================================
 export const minhas = {
   titulo: 'Minhas solicitações',
-  entidades: ['pedido'],
-  async montar(el) {
+  entidades: ['pedido', 'reembolso', 'pagamento'],
+  async montar(el, params) {
+    // Duas abas: Compras (pedidos) e Reembolsos (reembolso também é uma solicitação).
+    let tipo = params?.get('tipo') === 'reembolsos' || params?.get('id') ? 'reembolsos' : 'compras';
     let dados = [];
     let f = 'andamento';
-    el.innerHTML = h`${cabecalho('Minhas solicitações', 'Seus pedidos e a situação de cada item. Clique no pedido para ver os detalhes.',
-      h`<button class="btn btn-principal" data-acao="solicitar">Solicitar</button>`)}<div data-abas></div><div data-corpo></div>`.toString();
+    let telaRee = null;
+    const filtros = await criarFiltros({ busca: 'Pedido ou centro de custo', extras: [
+      { nome: 'situacao', rotulo: 'Situação', opcoes: Object.entries(GRUPOS_PEDIDO), todos: 'Todas' },
+    ] });
+    el.innerHTML = h`${cabecalho('Minhas solicitações', 'Seus pedidos de compra e seus reembolsos, com a situação de cada um.',
+      h`<button class="btn btn-principal" data-acao="solicitar">Solicitar compra</button>`)}<div data-tipo></div><div data-compras><div class="segmentos" data-abas></div><div data-filtros></div><div data-corpo></div></div><div data-reembolsos hidden></div>`.toString();
     const concluido = (p) => p.cancelado || (p.itens && (p.entregues === p.itens || (p.estados || []).every((e) => ['RECUSADO', 'CANCELADO'].includes(e))));
     // Rascunho salvo: pedido que ainda tem itens não enviados.
     const rascunho = (p) => !p.cancelado && (p.estados || []).includes('RASCUNHO');
+    const ler = {
+      texto: (p) => `${p.codigo} ${p.centro_codigo || ''} ${p.centro_nome}`, centro: (p) => p.centro_id, data: (p) => p.criado_em, situacao: grupoPedido,
+    };
+    const desenharTipo = () => {
+      el.querySelector('[data-tipo]').innerHTML = abas([['compras', 'Compras'], ['reembolsos', 'Reembolsos', estado.pendencias?.meus_reembolsos]], tipo).toString();
+      el.querySelector('[data-compras]').hidden = tipo !== 'compras';
+      el.querySelector('[data-reembolsos]').hidden = tipo !== 'reembolsos';
+    };
+    const segmento = (id, rotulo, n) => h`<button type="button" class="segmento" data-acao="filtro" data-id="${id}" aria-pressed="${String(f === id)}">${rotulo}${n ? h` <span class="cont">${n}</span>` : ''}</button>`;
     const desenhar = () => {
       const rascunhos = dados.filter(rascunho);
       const andamento = dados.filter((p) => !concluido(p) && !rascunho(p));
-      const linhas = f === 'andamento' ? andamento : f === 'rascunhos' ? rascunhos : dados.filter((p) => concluido(p) && !rascunho(p));
-      el.querySelector('[data-abas]').innerHTML = abas([['andamento', 'Em andamento', andamento.length], ['rascunhos', 'Rascunhos salvos', rascunhos.length], ['concluidos', 'Concluídos']], f).toString();
+      const linhas = (f === 'andamento' ? andamento : f === 'rascunhos' ? rascunhos : dados.filter((p) => concluido(p) && !rascunho(p)))
+        .filter((p) => filtros.passa(p, ler));
+      el.querySelector('[data-abas]').innerHTML = h`<div role="group" aria-label="Situação">${segmento('andamento', 'Em andamento', andamento.length)}${segmento('rascunhos', 'Rascunhos salvos', rascunhos.length)}${segmento('concluidos', 'Concluídos')}</div>`.toString();
       el.querySelector('[data-corpo]').innerHTML = tabela({
         linhas,
-        vazio: { andamento: 'Nenhum pedido em andamento.', rascunhos: 'Nenhum rascunho salvo. Em "Solicitar", use "Salvar rascunho" para continuar depois.', concluidos: 'Nenhum pedido concluído.' }[f],
+        vazio: filtros.ativo() ? 'Nenhum pedido com esses filtros.' : { andamento: 'Nenhum pedido em andamento.', rascunhos: 'Nenhum rascunho salvo. Em "Solicitar", use "Salvar rascunho" para continuar depois.', concluidos: 'Nenhum pedido concluído.' }[f],
         classeLinha: (p) => ((p.estados || []).some((e) => ['CORRECAO_SOLICITACAO', 'RASCUNHO'].includes(e)) ? 'destaque clicavel' : 'clicavel'),
         colunas: [
           { titulo: 'Pedido', ordem: (p) => p.id, valor: (p) => h`<a href="#/pedido?id=${p.id}" class="forte">${p.codigo}</a><span class="sub">${dataHora(p.criado_em)}</span>` },
@@ -572,9 +664,18 @@ export const minhas = {
       const tr = ev.target.closest('tr.clicavel');
       if (tr && !ev.target.closest('a,button')) tr.querySelector('a')?.click();
     });
-    aoClicar(el, { aba: (a) => { f = a; desenhar(); }, solicitar: () => escolherSolicitacao() });
+    // Aba Reembolsos: a mesma tela de "Meus reembolsos", montada aqui dentro (carrega na primeira vez).
+    const abrirTipo = async () => {
+      desenharTipo();
+      if (tipo === 'reembolsos' && !telaRee) telaRee = await meusReembolsos.montar(el.querySelector('[data-reembolsos]'), params, { semCabecalho: true });
+    };
+    aoClicar(el.querySelector('[data-tipo]'), { aba: async (a) => { tipo = a; await abrirTipo(); } });
+    aoClicar(el.querySelector('[data-compras]'), { filtro: (a) => { f = a; desenhar(); } });
+    aoClicar(el.querySelector('.cabecalho'), { solicitar: () => escolherSolicitacao() });
+    filtros.montar(el.querySelector('[data-filtros]'), desenhar);
     await carregar();
-    return { recarregar: carregar };
+    await abrirTipo();
+    return { recarregar: async () => { await carregar(); await telaRee?.recarregar(); } };
   },
 };
 
@@ -841,29 +942,33 @@ export const cotacoes = {
   async montar(el) {
     let aba = 'para_cotar';
     let dados = [];
-    let busca = '';
+    const filtros = await criarFiltros({ busca: 'Pedido, item, solicitante, fornecedor ou centro de custo', extras: [
+      { nome: 'origem', rotulo: 'Origem', opcoes: ORIGENS_ITEM, todos: 'Todas' },
+    ] });
+    const ler = {
+      texto: (i) => `${i.pedido_codigo} ${i.nome} ${i.solicitante_nome} ${i.centro_codigo || ''} ${i.centro_nome} ${(i.lista_propostas || []).map((c) => c.fornecedor).join(' ')}`,
+      centro: (i) => i.centro_id, data: (i) => i.criado_em, origem: origemItem,
+    };
     el.innerHTML = h`${cabecalho('Cotações', 'Itens liberados para cotação. Inclua as propostas, escolha uma com justificativa e envie para a aprovação comercial (Gerente e depois Diretor).')}
-      <div data-abas></div><div class="filtros"><label>Buscar<input type="search" data-filtro="busca" placeholder="Item, pedido ou centro de custo"></label></div><div data-corpo></div>`.toString();
+      <div data-abas></div><div data-filtros></div><div data-corpo></div>`.toString();
     const desenhar = () => {
-      el.querySelector('[data-abas]').innerHTML = abas([['para_cotar', 'Para cotar', estado.pendencias.para_cotar], ['em_aprovacao', 'Em aprovação'], ['concluidos', 'Aprovados']], aba).toString();
+      el.querySelector('[data-abas]').innerHTML = abas([['para_cotar', 'Para cotar', estado.pendencias.para_cotar], ['em_aprovacao', 'Em aprovação'], ['concluidos', 'Concluídos']], aba).toString();
       // Itens agrupados por pedido: cada pedido vira um cartão com os seus itens e as propostas de cada um.
-      const b = normal(busca);
+      const b = filtros.ativo();
       const grupos = new Map();
-      for (const i of dados) {
+      for (const i of dados.filter((x) => filtros.passa(x, ler))) {
         if (!grupos.has(i.pedido_id)) grupos.set(i.pedido_id, []);
         grupos.get(i.pedido_id).push(i);
       }
       const primeiraData = (itens) => itens.map((i) => i.data_item || '9999-12-31').sort()[0];
-      const lista = [...grupos.values()]
-        .filter((itens) => !b || normal([itens[0].pedido_codigo, itens[0].solicitante_nome, ...itens.flatMap((i) => [i.nome, i.centro_codigo, i.centro_nome])].join(' ')).includes(b))
-        .sort((x, y) => primeiraData(x).localeCompare(primeiraData(y)));
+      const lista = [...grupos.values()].sort((x, y) => primeiraData(x).localeCompare(primeiraData(y)));
       const vazio = { para_cotar: 'Nenhum item aguardando cotação. Itens aprovados na necessidade aparecem aqui.', em_aprovacao: 'Nenhum item em aprovação agora.', concluidos: 'Nenhum item aprovado ainda.' }[aba];
       el.querySelector('[data-corpo]').innerHTML = (lista.length
         ? h`${lista.map((itens) => cartaoPedidoCotacao(itens, aba))}`
-        : h`<div class="vazio-grande">${b ? 'Nenhum pedido encontrado com essa busca.' : vazio}</div>`).toString();
+        : h`<div class="vazio-grande">${b ? 'Nenhum pedido com esses filtros.' : vazio}</div>`).toString();
     };
     const carregar = async () => { dados = await api(`/api/cotacoes?aba=${aba}`); desenhar(); };
-    aoDigitar(el, (_c, v) => { busca = v; desenhar(); });
+    filtros.montar(el.querySelector('[data-filtros]'), desenhar);
     ligarDetalhe(el);
     aoClicar(el, {
       aba: async (a) => { aba = a; await carregar(); },
@@ -882,11 +987,18 @@ export const comprar = {
   entidades: ['pedido', 'compra'],
   async montar(el) {
     let dados = [];
-    el.innerHTML = h`${cabecalho('Comprar', 'Itens aprovados pelo Diretor, prontos para a compra. Registre quem paga, o valor e os documentos.')}<div data-corpo></div>`.toString();
+    const filtros = await criarFiltros({ busca: 'Pedido, item, fornecedor ou centro de custo', extras: [
+      { nome: 'origem', rotulo: 'Origem', opcoes: ORIGENS_ITEM, todos: 'Todas' },
+    ] });
+    const ler = {
+      texto: (i) => `${i.pedido_codigo} ${i.nome} ${i.cotacao_fornecedor || ''} ${i.solicitante_nome} ${i.centro_codigo || ''} ${i.centro_nome}`,
+      centro: (i) => i.centro_id, data: (i) => i.criado_em, origem: origemItem,
+    };
+    el.innerHTML = h`${cabecalho('Comprar', 'Itens aprovados pelo Diretor, prontos para a compra. Registre quem paga, o valor e os documentos.')}<div data-filtros></div><div data-corpo></div>`.toString();
     const desenhar = () => {
       el.querySelector('[data-corpo]').innerHTML = tabela({
-        linhas: dados,
-        vazio: 'Nenhum item aprovado esperando compra.',
+        linhas: dados.filter((i) => filtros.passa(i, ler)),
+        vazio: filtros.ativo() ? 'Nenhum item com esses filtros.' : 'Nenhum item aprovado esperando compra.',
         colunas: [
           { titulo: 'Item', ordem: (i) => i.nome, valor: (i) => h`${nomeItem(i)}<span class="sub">${num(i.quantidade)} ${i.unidade}</span>` },
           { titulo: 'Pedido', ordem: (i) => i.pedido_codigo, valor: (i) => h`<a href="#/pedido?id=${i.pedido_id}">${i.pedido_codigo}</a><span class="sub">${i.centro_codigo || i.centro_nome}</span>` },
@@ -897,6 +1009,7 @@ export const comprar = {
       }).toString();
     };
     const carregar = async () => { dados = await api('/api/comprar'); desenhar(); };
+    filtros.montar(el.querySelector('[data-filtros]'), desenhar);
     ligarDetalhe(el);
     aoClicar(el, {
       detalhe: (id) => detalheItem(id),
@@ -947,18 +1060,24 @@ export const acompanhamento = {
   async montar(el) {
     let aba = 'andamento';
     let dados = [];
-    let busca = '';
     const edita = pode('suprimentos');
+    // Reembolso: compra paga por funcionário gera reembolso; paga pela empresa, não.
+    const filtros = await criarFiltros({ busca: 'Pedido, item, fornecedor, rastreio ou centro de custo', extras: [
+      { nome: 'reembolso', rotulo: 'Reembolso', todos: 'Todas', opcoes: [['SIM', 'Com reembolso (funcionário pagou)'], ['NAO', 'Sem reembolso (empresa pagou)']] },
+    ] });
+    const ler = {
+      texto: (c) => `${c.nome} ${c.pedido_codigo} ${c.fornecedor} ${c.rastreio || ''} ${c.funcionario_nome || ''} ${c.centro_codigo || ''} ${c.centro_nome}`,
+      centro: (c) => c.centro_id, data: (c) => c.data_compra || c.criado_em, reembolso: (c) => (c.quem_paga === 'FUNCIONARIO' ? 'SIM' : 'NAO'),
+    };
     el.innerHTML = h`${cabecalho('Acompanhamento', 'Compras feitas: previsão, rastreio, chegada, pagamento e tratativas.')}
-      <div data-abas></div><div class="filtros"><label>Buscar<input type="search" data-filtro="busca" placeholder="Item, pedido, fornecedor ou rastreio"></label></div><div data-corpo></div>`.toString();
+      <div data-abas></div><div data-filtros></div><div data-corpo></div>`.toString();
     const atrasada = (c) => c.previsao_entrega && c.previsao_entrega < hojeISO() && ['COMPRADO', 'EM_TRANSPORTE', 'PARCIAL'].includes(c.situacao);
     const desenhar = () => {
       el.querySelector('[data-abas]').innerHTML = abas([['andamento', 'Em andamento'], ['entregues', 'Entregues'], ['canceladas', 'Canceladas']], aba).toString();
-      const b = normal(busca);
-      const linhas = dados.filter((c) => !b || normal(`${c.nome} ${c.pedido_codigo} ${c.fornecedor} ${c.rastreio}`).includes(b));
+      const linhas = dados.filter((c) => filtros.passa(c, ler));
       el.querySelector('[data-corpo]').innerHTML = tabela({
         linhas,
-        vazio: 'Nenhuma compra aqui.',
+        vazio: filtros.ativo() ? 'Nenhuma compra com esses filtros.' : 'Nenhuma compra aqui.',
         classeLinha: (c) => (atrasada(c) ? 'atraso' : ''),
         colunas: [
           { titulo: 'Item', ordem: (c) => c.nome, valor: (c) => h`<a href="#" data-item="${c.item_id}" class="forte">${c.nome}</a><span class="sub"><a href="#/pedido?id=${c.pedido_id}">${c.pedido_codigo}</a> · ${c.centro_codigo || c.centro_nome}</span>` },
@@ -979,7 +1098,7 @@ export const acompanhamento = {
       }).toString();
     };
     const carregar = async () => { dados = await api(`/api/compras?aba=${aba}`); desenhar(); };
-    aoDigitar(el, (_c, v) => { busca = v; desenhar(); });
+    filtros.montar(el.querySelector('[data-filtros]'), desenhar);
     ligarDetalhe(el);
     const compra = (id) => dados.find((c) => String(c.id) === id);
     aoClicar(el, {
@@ -1121,14 +1240,19 @@ const telaInspecoes = (soMinhas) => ({
     let aba = 'pendentes';
     const minhas = soMinhas;
     let dados = [];
+    const filtros = await criarFiltros({ busca: 'Item, pedido, fornecedor, inspetor ou centro de custo' });
+    const ler = {
+      texto: (x) => `${x.nome} ${x.pedido_codigo} ${x.fornecedor} ${x.inspetor_nome || ''} ${x.centro_codigo || ''} ${x.centro_nome}`,
+      centro: (x) => x.centro_id, data: (x) => x.data_chegada,
+    };
     el.innerHTML = h`${cabecalho(soMinhas ? 'Minhas inspeções' : 'Inspeções', soMinhas ? 'Inspeções atribuídas a você. Confira o que chegou: só a quantidade aprovada entra no estoque.' : 'Todas as inspeções. Só a quantidade aprovada entra no estoque; as unidades com defeito seguem a tratativa (troca, devolução ou nova cotação).',
       '')}
-      <div data-abas></div><div data-corpo></div>`.toString();
+      <div data-abas></div><div data-filtros></div><div data-corpo></div>`.toString();
     const desenhar = () => {
       el.querySelector('[data-abas]').innerHTML = abas([['pendentes', 'Pendentes'], ['concluidas', 'Concluídas']], aba).toString();
       el.querySelector('[data-corpo]').innerHTML = tabela({
-        linhas: dados,
-        vazio: aba === 'pendentes' ? 'Nenhuma inspeção pendente.' : 'Nenhuma inspeção concluída.',
+        linhas: dados.filter((x) => filtros.passa(x, ler)),
+        vazio: filtros.ativo() ? 'Nenhuma inspeção com esses filtros.' : aba === 'pendentes' ? 'Nenhuma inspeção pendente.' : 'Nenhuma inspeção concluída.',
         colunas: [
           { titulo: 'Item', valor: (x) => h`<strong>${x.nome}</strong><span class="sub"><a href="#/pedido?id=${x.pedido_id}">${x.pedido_codigo}</a> · ${x.fornecedor}</span>` },
           { titulo: 'Chegou', classe: 'num', valor: (x) => h`${num(x.quantidade)} ${x.unidade}<span class="sub">${dataBR(x.data_chegada)}</span>` },
@@ -1142,6 +1266,7 @@ const telaInspecoes = (soMinhas) => ({
       }).toString();
     };
     const carregar = async () => { dados = await api(`/api/inspecoes?aba=${aba === 'pendentes' ? 'pendentes' : 'concluidas'}${minhas ? '&minhas=1' : ''}`); desenhar(); };
+    filtros.montar(el.querySelector('[data-filtros]'), desenhar);
     aoClicar(el, {
       aba: async (a) => { aba = a; await carregar(); },
       inspecionar: async (id) => inspecionar(dados.find((x) => String(x.id) === id), carregar),
@@ -1308,25 +1433,51 @@ const GRUPOS_PEDIDO = {
   entregue: 'Entregue', correcao: 'Devolvido para correção', rascunho: 'Rascunho', cancelado: 'Cancelado ou recusado',
 };
 
+// Situações de reembolso no filtro da Consulta (junto com as situações de pedido).
+const SITUACOES_REE_CONSULTA = Object.entries(SIT_REEMBOLSO).map(([k, v]) => [`REE_${k}`, `Reembolso: ${v.toLowerCase()}`]);
+
 export const consulta = {
   titulo: 'Consulta',
   ver: () => pode('consulta', 'suprimentos', 'financeiro'),
-  entidades: ['pedido', 'compra'],
+  entidades: ['pedido', 'compra', 'reembolso'],
   async montar(el) {
     let aba = 'pedidos';
     let produtos = null;
-    const f = { busca: '', grupo: '', centro_id: '', mes: '' };
-    const centros = await opcoesCentros();
     let pedidos = [];
-    el.innerHTML = h`${cabecalho('Consulta', 'Todos os pedidos feitos, em qualquer situação: em aprovação, aprovados, comprados, entregues, cancelados ou recusados.')}
+    let reembolsosLista = [];
+    // Origem do pedido: histórico da planilha, lista de materiais do projeto ou solicitação pela web.
+    const ORIGENS = [['WEB', 'Solicitação web'], ['PLANILHA', 'Planilha de projeto'], ['HISTORICO', 'Histórico da planilha'], ...ORIGENS_REEMBOLSO.filter(([k]) => k !== 'HISTORICO')];
+    const origemPedido = (p) => (p.legado_id ? 'HISTORICO' : p.origem === 'PROJETO' ? 'PLANILHA' : 'WEB');
+    const filtros = await criarFiltros({ busca: 'Pedido, reembolso, centro de custo, solicitante ou favorecido', extras: [
+      { nome: 'tipo', rotulo: 'Tipo', todos: 'Compras e reembolsos', opcoes: [['compras', 'Só compras'], ['reembolsos', 'Só reembolsos']] },
+      { nome: 'situacao', rotulo: 'Situação', todos: 'Todas', opcoes: [...Object.entries(GRUPOS_PEDIDO), ...SITUACOES_REE_CONSULTA] },
+      { nome: 'origem', rotulo: 'Origem', todos: 'Todas', opcoes: ORIGENS },
+    ] });
+    const lerPedido = {
+      texto: (p) => `${p.codigo} ${p.centro_codigo || ''} ${p.centro_nome} ${p.solicitante_nome}`, centro: (p) => p.centro_id, data: (p) => p.criado_em,
+      situacao: grupoPedido, origem: origemPedido,
+    };
+    const lerRee = { ...leituraReembolso, situacao: (r) => `REE_${r.estado}`, origem: (r) => origemReembolso(r) };
+    el.innerHTML = h`${cabecalho('Consulta', 'Todos os pedidos e reembolsos, em qualquer situação: em aprovação, aprovados, comprados, pagos, entregues, cancelados ou recusados.')}
       <div data-abas></div><div data-corpo></div>`.toString();
     const corpo = el.querySelector('[data-corpo]');
     const desenharPedidos = () => {
-      const b = normal(f.busca);
-      const linhas = pedidos.filter((p) => (!f.grupo || grupoPedido(p) === f.grupo) && (!f.centro_id || String(p.centro_id) === f.centro_id)
-        && (!f.mes || String(p.criado_em).slice(0, 7) === f.mes)
-        && (!b || normal(`${p.codigo} ${p.centro_codigo} ${p.centro_nome} ${p.solicitante_nome}`).includes(b)));
+      const t = filtros.valores.tipo;
+      const linhas = t === 'reembolsos' ? [] : pedidos.filter((p) => filtros.passa(p, lerPedido));
+      const rees = t === 'compras' ? [] : reembolsosLista.filter((r) => filtros.passa(r, lerRee));
       const contagem = Object.fromEntries(Object.keys(GRUPOS_PEDIDO).map((g) => [g, pedidos.filter((p) => grupoPedido(p) === g).length]));
+      corpo.querySelector('[data-ree]').innerHTML = t === 'compras' ? '' : h`<h2 class="titulo-secao">Reembolsos</h2>${tabela({
+        linhas: rees,
+        vazio: 'Nenhum reembolso com esses filtros.',
+        colunas: [
+          { titulo: 'Reembolso', ordem: (r) => r.id, valor: (r) => h`<button class="link forte" data-acao="reeVer" data-id="${r.id}">${r.codigo}</button><span class="sub">${dataHora(r.criado_em)}</span>` },
+          { titulo: 'Centro de custo', ordem: (r) => r.centro_codigo || r.centro_nome, valor: (r) => h`${r.centro_codigo ? `${r.centro_codigo} ` : ''}${r.centro_nome}<span class="sub">${ORIGENS_REEMBOLSO.find(([k]) => k === origemReembolso(r))?.[1] || ''}</span>` },
+          { titulo: 'Favorecido', ordem: (r) => r.favorecido_nome, valor: (r) => h`${r.favorecido_nome}<span class="sub">Solicitado por ${r.solicitante_nome}</span>` },
+          { titulo: 'Total', classe: 'num', ordem: (r) => Number(r.total), valor: (r) => moeda(r.total) },
+          { titulo: 'Situação', ordem: (r) => r.estado, valor: (r) => h`<span class="selo ${r.estado === 'AGUARDANDO_APROVACAO' ? 'alerta' : 'info'}">${SIT_REEMBOLSO[r.estado]}</span>` },
+        ],
+      })}<p class="contagem">${rees.length} de ${reembolsosLista.length} reembolsos</p>`.toString();
+      if (t === 'reembolsos') { corpo.querySelector('[data-kpis]').innerHTML = ''; corpo.querySelector('[data-lista]').innerHTML = ''; return; }
       corpo.querySelector('[data-kpis]').innerHTML = numeros([
         ['Pedidos', String(pedidos.length)],
         ['Em aprovação', String(contagem.aprovacao)],
@@ -1347,14 +1498,13 @@ export const consulta = {
         ],
       })}<p class="contagem">${linhas.length} de ${pedidos.length} pedidos</p>`.toString();
     };
+    const buscarDados = async () => {
+      [pedidos, reembolsosLista] = await Promise.all([api('/api/pedidos?escopo=todos'), api('/api/reembolsos?aba=consulta')]);
+    };
     const montarPedidos = async () => {
-      corpo.innerHTML = h`<div class="filtros">
-          <label>Buscar<input type="search" data-filtro="busca" value="${f.busca}" placeholder="Pedido, centro de custo ou solicitante"></label>
-          <label>Situação<select data-filtro="grupo"><option value="">Todas</option>${Object.entries(GRUPOS_PEDIDO).map(([k, v]) => h`<option value="${k}" ${k === f.grupo ? 'selected' : ''}>${v}</option>`)}</select></label>
-          <label>Centro de custo<select data-filtro="centro_id"><option value="">Todos</option>${centros.map((c) => h`<option value="${c.valor}" ${String(c.valor) === f.centro_id ? 'selected' : ''}>${c.rotulo}</option>`)}</select></label>
-          <label>Mês do pedido<input type="month" data-filtro="mes" value="${f.mes}"></label>
-        </div><div data-kpis></div><div data-lista></div>`.toString();
-      pedidos = await api('/api/pedidos?escopo=todos');
+      corpo.innerHTML = h`<div data-filtros></div><div data-kpis></div><div data-lista></div><div data-ree></div>`.toString();
+      filtros.montar(corpo.querySelector('[data-filtros]'), desenharPedidos);
+      await buscarDados();
       desenharPedidos();
     };
     const desenhar = async () => {
@@ -1365,18 +1515,14 @@ export const consulta = {
       corpo.replaceChildren(alvo);
       produtos = await consultaProdutos.montar(alvo);
     };
-    corpo.addEventListener('input', (ev) => {
-      if (aba !== 'pedidos' || !ev.target.dataset.filtro) return;
-      f[ev.target.dataset.filtro] = ev.target.value;
-      desenharPedidos();
-    });
     el.addEventListener('click', (ev) => {
       const tr = ev.target.closest('tr.clicavel');
       if (aba === 'pedidos' && tr && !ev.target.closest('a,button')) tr.querySelector('a')?.click();
     });
     aoClicar(el.querySelector('[data-abas]'), { aba: async (a) => { aba = a; await desenhar(); } });
+    aoClicar(corpo, { reeVer: (id) => abrirReembolso(id, async () => { await buscarDados(); desenharPedidos(); }) });
     await desenhar();
-    return { recarregar: async () => { if (aba === 'pedidos') { pedidos = await api('/api/pedidos?escopo=todos'); desenharPedidos(); } else await produtos?.recarregar(); } };
+    return { recarregar: async () => { if (aba === 'pedidos') { await buscarDados(); desenharPedidos(); } else await produtos?.recarregar(); } };
   },
 };
 

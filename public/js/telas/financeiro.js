@@ -1,4 +1,5 @@
-﻿import { estado, api, h, avisar, formulario, dialogoEnvio, painel, tabela, aoClicar, aoDigitar, cabecalho, abas, numeros, moeda, dataBR, dataHora, normal, pode, hojeISO, opcoesPessoas, opcoesLista, campoHtml, confirmar, linkAnexo, enviarArquivo } from '../ui.js';
+﻿import { estado, api, h, avisar, formulario, dialogoEnvio, painel, tabela, aoClicar, cabecalho, abas, numeros, moeda, dataBR, dataHora, pode, hojeISO, opcoesPessoas, opcoesLista, campoHtml, confirmar, linkAnexo, enviarArquivo } from '../ui.js';
+import { criarFiltros, ORIGENS_REEMBOLSO, origemReembolso } from '../filtros.js';
 
 const FORMAS = [['PIX', 'Pix'], ['BOLETO', 'Boleto'], ['CARTAO', 'Cartão'], ['TRANSFERENCIA', 'Transferência'], ['DINHEIRO', 'Dinheiro']].map(([valor, rotulo]) => ({ valor, rotulo }));
 const SIT = { AGUARDANDO_APROVACAO: 'Aguardando aprovação', APROVADO: 'A pagar', PAGO: 'Pago', RECUSADO: 'Recusado', CANCELADO: 'Cancelado' };
@@ -38,12 +39,15 @@ function ligarAnulacao(dlg, pagamentos, aoConcluir) {
 export const pagamentos = {
   titulo: 'Contas a pagar', ver: () => pode('financeiro'), entidades: ['compra', 'pagamento'],
   async montar(el) {
-    let aba = 'a_pagar'; let dados = []; let busca = '';
+    let aba = 'a_pagar'; let dados = [];
+    const filtros = await criarFiltros({ busca: 'Produto, fornecedor, pedido ou centro de custo' });
     el.innerHTML = h`${cabecalho('Contas a pagar', 'Compras pagas pela empresa. Registre pagamentos totais ou parciais com comprovante; notas fiscais e boletos ficam vinculados à compra.')}<div data-abas></div>
-      <div class="filtros"><label>Buscar<input type="search" data-filtro="busca" placeholder="Produto, fornecedor ou pedido"></label></div><div data-kpis></div><div data-lista></div>`.toString();
+      <div data-filtros></div><div data-kpis></div><div data-lista></div>`.toString();
     const desenhar = () => {
       el.querySelector('[data-abas]').innerHTML = abas([['a_pagar', 'A pagar'], ['pagas', 'Pagas']], aba).toString();
-      const linhas = dados.filter((r) => normal(`${r.nome} ${r.fornecedor} ${r.pedido_codigo} ${r.centro_nome}`).includes(normal(busca)));
+      const linhas = dados.filter((r) => filtros.passa(r, {
+        texto: (x) => `${x.nome} ${x.fornecedor} ${x.pedido_codigo} ${x.centro_codigo} ${x.centro_nome}`, centro: (x) => x.centro_id, data: (x) => x.data_compra,
+      }));
       el.querySelector('[data-kpis]').innerHTML = numeros([['Compras', String(linhas.length)], ['Valor total', moeda(linhas.reduce((s, r) => s + Number(r.valor_total), 0))], ['Pendente', moeda(linhas.reduce((s, r) => s + saldo(r), 0))]]).toString();
       el.querySelector('[data-lista]').innerHTML = tabela({ linhas, vazio: 'Nenhuma compra nesta aba.', colunas: [
         { titulo: 'Compra', valor: (r) => h`<strong>${r.nome}</strong><span class="sub"><a href="#/pedido?id=${r.pedido_id}">${r.pedido_codigo}</a> · ${r.centro_codigo || r.centro_nome}</span>` },
@@ -55,7 +59,7 @@ export const pagamentos = {
     };
     const carregar = async () => { dados = await api(`/api/financeiro/compras?aba=${aba}`); desenhar(); };
     el.addEventListener('click', async (ev) => { const b = ev.target.closest('[data-acao="aba"]'); if (b) { aba = b.dataset.id; await carregar().catch((e) => avisar(e.message, 'erro')); } });
-    aoDigitar(el, (_, v) => { busca = v; desenhar(); });
+    filtros.montar(el.querySelector('[data-filtros]'), desenhar);
     aoClicar(el, { pagar: (id) => pagar(dados.find((r) => String(r.id) === id), false, carregar), historico: (id) => {
       const r = dados.find((x) => String(x.id) === id); const pg = r.pagamentos || [];
       const dlg = painel({ titulo: `Pagamentos: ${r.nome}`, corpo: tabelaPagamentos(pg) }); ligarAnulacao(dlg, pg, carregar);
@@ -64,52 +68,86 @@ export const pagamentos = {
   },
 };
 
-// Duas telas com o mesmo conteúdo: a do Financeiro (todos os reembolsos, por situação)
-// e a de cada pessoa (os reembolsos que ela pediu ou vai receber).
+// Situações de reembolso para o filtro.
+export const SITUACOES_REEMBOLSO = Object.entries(SIT);
+export { SIT as SIT_REEMBOLSO, saldo as saldoReembolso };
+
+// Filtros de reembolso usados em todas as telas de reembolso.
+export const filtrosReembolso = (comSituacao = true) => criarFiltros({
+  busca: 'Reembolso, favorecido, solicitante, despesa ou centro',
+  extras: [
+    comSituacao && { nome: 'situacao', rotulo: 'Situação', opcoes: SITUACOES_REEMBOLSO, todos: 'Todas' },
+    { nome: 'origem', rotulo: 'Origem', opcoes: ORIGENS_REEMBOLSO, todos: 'Todas' },
+  ].filter(Boolean),
+});
+export const leituraReembolso = {
+  texto: (r) => `${r.codigo} ${r.favorecido_nome} ${r.solicitante_nome} ${r.centro_codigo || ''} ${r.centro_nome} ${r.observacoes || ''}`,
+  centro: (r) => r.centro_id, data: (r) => r.criado_em, situacao: (r) => r.estado, origem: origemReembolso,
+};
+
+// Duas telas com o mesmo conteúdo: a do Financeiro (pagar e acompanhar todos os reembolsos)
+// e a de cada pessoa (os reembolsos que ela pediu ou vai receber; fica em Minhas › Solicitações).
+// A aprovação é do Gerente do centro, em Minhas › Aprovações › Reembolsos.
 const telaReembolsos = (financeiro) => ({
   titulo: financeiro ? 'Reembolsos' : 'Meus reembolsos',
   ...(financeiro ? { ver: () => pode('financeiro') } : {}),
   entidades: ['reembolso', 'pagamento'],
-  async montar(el, params) {
-    let aba = financeiro ? 'a_aprovar' : 'meus'; let dados = []; let busca = '';
-    const opcoes = await api('/api/reembolsos/opcoes');
-    el.innerHTML = h`${cabecalho(financeiro ? 'Reembolsos' : 'Meus reembolsos', financeiro ? 'Todos os reembolsos: aprovar, pagar e acompanhar.' : 'Reembolsos que você pediu ou que vai receber.', opcoes.centros.length ? h`<button class="btn btn-principal" data-acao="novo">Solicitar reembolso</button>` : '')}
-      <div data-abas></div><div class="filtros"><label>Buscar<input type="search" data-filtro="busca" placeholder="Código, favorecido ou projeto"></label></div><div data-kpis></div><div data-lista></div>`.toString();
+  async montar(el, params, { semCabecalho = false } = {}) {
+    let aba = financeiro ? 'a_pagar' : 'meus'; let dados = [];
+    const [opcoes, filtros] = await Promise.all([api('/api/reembolsos/opcoes'), filtrosReembolso()]);
+    const botaoNovo = opcoes.centros.length ? h`<button class="btn btn-principal" data-acao="novo">Solicitar reembolso</button>` : '';
+    el.innerHTML = h`${semCabecalho
+      ? (botaoNovo ? h`<div class="acoes barra-direita">${botaoNovo}</div>` : '')
+      : cabecalho(financeiro ? 'Reembolsos' : 'Meus reembolsos', financeiro ? 'Reembolsos aprovados pelo Gerente do centro: pagar e acompanhar.' : 'Reembolsos que você pediu ou que vai receber.', botaoNovo)}
+      <div data-abas></div><div data-filtros></div><div data-kpis></div><div data-lista></div>`.toString();
     const carregar = async () => {
       dados = await api(`/api/reembolsos?aba=${aba}`); desenhar();
     };
     const desenhar = () => {
-      el.querySelector('[data-abas]').innerHTML = financeiro ? abas([['a_aprovar', 'A aprovar'], ['a_pagar', 'A pagar'], ['pagos', 'Pagos'], ['encerrados', 'Encerrados']], aba).toString() : '';
-      const linhas = dados.filter((r) => normal(`${r.codigo} ${r.favorecido_nome} ${r.centro_nome}`).includes(normal(busca)));
+      el.querySelector('[data-abas]').innerHTML = financeiro ? abas([['a_pagar', 'A pagar', estado.pendencias?.reembolsos_pagar], ['pagos', 'Pagos'], ['todos', 'Todos']], aba).toString() : '';
+      const linhas = dados.filter((r) => filtros.passa(r, leituraReembolso));
       el.querySelector('[data-kpis]').innerHTML = numeros([['Reembolsos', String(linhas.length)], ['Valor solicitado', moeda(linhas.reduce((s, r) => s + Number(r.total), 0))], ['Pago', moeda(linhas.reduce((s, r) => s + Number(r.pago), 0))]]).toString();
-      el.querySelector('[data-lista]').innerHTML = tabela({ linhas, vazio: 'Nenhum reembolso nesta aba.', colunas: [
-        { titulo: 'Reembolso', valor: (r) => h`<button class="link" data-acao="ver" data-id="${r.id}">${r.codigo}</button><span class="sub">${r.centro_codigo || ''} ${r.centro_nome}</span>` },
-        { titulo: 'Favorecido', valor: (r) => h`${r.favorecido_nome}<span class="sub">Solicitado por ${r.solicitante_nome}</span>` },
-        { titulo: 'Situação', valor: (r) => h`<span class="selo ${r.estado === 'AGUARDANDO_APROVACAO' ? 'alerta' : ''}">${SIT[r.estado]}</span>` },
-        { titulo: 'Total', classe: 'num', valor: (r) => moeda(r.total) }, { titulo: 'Pendente', classe: 'num', valor: (r) => moeda(saldo(r)) },
+      el.querySelector('[data-lista]').innerHTML = tabela({ linhas, vazio: filtros.ativo() ? 'Nenhum reembolso com esses filtros.' : financeiro ? 'Nenhum reembolso nesta aba.' : 'Nenhum reembolso pedido por você ou para você.', colunas: [
+        { titulo: 'Reembolso', ordem: (r) => r.id, valor: (r) => h`<button class="link" data-acao="ver" data-id="${r.id}">${r.codigo}</button><span class="sub">${r.centro_codigo || ''} ${r.centro_nome} · ${dataBR(String(r.criado_em).slice(0, 10))}</span>` },
+        { titulo: 'Favorecido', ordem: (r) => r.favorecido_nome, valor: (r) => h`${r.favorecido_nome}<span class="sub">Solicitado por ${r.solicitante_nome}</span>` },
+        { titulo: 'Situação', ordem: (r) => r.estado, valor: (r) => h`<span class="selo ${r.estado === 'AGUARDANDO_APROVACAO' ? 'alerta' : ''}">${SIT[r.estado]}</span>${r.estado === 'AGUARDANDO_APROVACAO' ? h`<span class="sub">Com ${r.aprovador_nome || 'o Financeiro'}</span>` : ''}` },
+        { titulo: 'Total', classe: 'num', ordem: (r) => Number(r.total), valor: (r) => moeda(r.total) }, { titulo: 'Pendente', classe: 'num', ordem: (r) => saldo(r), valor: (r) => moeda(saldo(r)) },
         { titulo: '', valor: (r) => h`<button class="btn btn-pequeno" data-acao="ver" data-id="${r.id}">Abrir</button>` },
       ] }).toString();
     };
-    el.addEventListener('click', async (ev) => { const b = ev.target.closest('[data-acao="aba"]'); if (b) { aba = b.dataset.id; await carregar().catch((e) => avisar(e.message, 'erro')); } });
-    aoDigitar(el, (_, v) => { busca = v; desenhar(); });
+    el.addEventListener('click', async (ev) => { const b = ev.target.closest('[data-acao="aba"]'); if (b && financeiro) { aba = b.dataset.id; await carregar().catch((e) => avisar(e.message, 'erro')); } });
+    filtros.montar(el.querySelector('[data-filtros]'), desenhar);
     aoClicar(el, { novo: () => novoReembolso(opcoes.centros, carregar), ver: (id) => abrirReembolso(id, carregar) });
-    await carregar(); if (params.get('id')) await abrirReembolso(params.get('id'), carregar);
+    await carregar(); if (params?.get('id')) await abrirReembolso(params.get('id'), carregar);
     return { recarregar: carregar };
   },
 });
 export const reembolsos = telaReembolsos(true);
 export const meusReembolsos = telaReembolsos(false);
 
-async function abrirReembolso(id, aoConcluir) {
+// Aprovar ou recusar um reembolso (usado no detalhe e na lista de Minhas › Aprovações).
+export function decidirReembolso(r, resultado, aoConcluir) {
+  return confirmar({ titulo: `${resultado === 'APROVADO' ? 'Aprovar' : 'Recusar'} ${r.codigo}`, descricao: `${r.favorecido_nome} · ${moeda(r.total)}`, motivo: resultado === 'RECUSADO', perigo: resultado === 'RECUSADO', aoEnviar: async (motivo, opId) => {
+    const ret = await api(`/api/reembolsos/${r.id}/decisao`, { metodo: 'POST', opId, dados: { versao: r.versao, resultado, motivo } });
+    avisar(resultado === 'APROVADO' ? 'Reembolso aprovado. O Financeiro foi avisado para pagar.' : 'Reembolso recusado.');
+    await aoConcluir();
+    document.dispatchEvent(new Event('pendencias'));
+    return ret;
+  } });
+}
+
+export async function abrirReembolso(id, aoConcluir) {
   const r = await api(`/api/reembolsos/${id}`);
   const conflito = [r.solicitante_id, r.favorecido_id].includes(estado.usuario.id);
-  const decide = pode('financeiro') && !conflito;
+  const paga = pode('financeiro') && !conflito;
   const dlg = painel({ titulo: r.codigo, descricao: `${r.centro_nome} · ${SIT[r.estado]}`, corpo: h`
-    <dl class="ficha"><dt>Favorecido</dt><dd>${r.favorecido_nome}</dd><dt>Solicitante</dt><dd>${r.solicitante_nome}</dd><dt>Total</dt><dd>${moeda(r.total)}</dd><dt>Pendente</dt><dd>${moeda(saldo(r))}</dd><dt>Observações</dt><dd>${r.observacoes || '—'}</dd></dl>
+    <dl class="ficha"><dt>Favorecido</dt><dd>${r.favorecido_nome}</dd><dt>Solicitante</dt><dd>${r.solicitante_nome}</dd><dt>Total</dt><dd>${moeda(r.total)}</dd><dt>Pendente</dt><dd>${moeda(saldo(r))}</dd>
+      ${r.estado === 'AGUARDANDO_APROVACAO' ? h`<dt>Quem aprova</dt><dd>${r.aprovador_nome ? `${r.aprovador_nome} (${r.aprovador_id === r.gerente_id ? 'Gerente' : 'Diretor'} do centro)` : 'Financeiro (o centro não tem Gerente nem Diretor livre de conflito)'}</dd>` : ''}
+      <dt>Observações</dt><dd>${r.observacoes || '—'}</dd></dl>
     ${r.compra_id ? h`<p class="nota">Reembolso vinculado à compra ${r.compra_id}.</p>` : ''}
     ${conflito && pode('financeiro') ? h`<p class="nota">Quem solicitou ou vai receber este reembolso não pode aprová-lo nem registrar seu pagamento.</p>` : ''}
-    <div class="acoes">${decide && r.estado === 'AGUARDANDO_APROVACAO' ? h`<button class="btn btn-principal" data-acao="aprovar">Aprovar</button><button class="btn btn-perigo" data-acao="recusar">Recusar</button>` : ''}
-    ${decide && r.estado === 'APROVADO' ? h`<button class="btn btn-principal" data-acao="pagar">Registrar pagamento</button>` : ''}
+    <div class="acoes">${r.pode_aprovar ? h`<button class="btn btn-principal" data-acao="aprovar">Aprovar</button><button class="btn btn-perigo" data-acao="recusar">Recusar</button>` : ''}
+    ${paga && r.estado === 'APROVADO' ? h`<button class="btn btn-principal" data-acao="pagar">Registrar pagamento</button>` : ''}
     ${r.estado === 'AGUARDANDO_APROVACAO' && !r.compra_id && (r.solicitante_id === estado.usuario.id || estado.usuario.adm) ? h`<button class="btn btn-perigo" data-acao="cancelar">Cancelar reembolso</button>` : ''}</div>
     <h3>Despesas</h3>${tabela({ linhas: r.despesas, colunas: [
       { titulo: 'Data', valor: (d) => dataBR(d.data) }, { titulo: 'Descrição', valor: (d) => h`${d.descricao}<span class="sub">${d.categoria}</span>` },
@@ -117,10 +155,7 @@ async function abrirReembolso(id, aoConcluir) {
     ] })}<h3>Pagamentos</h3>${tabelaPagamentos(r.pagamentos)}
     <h3>Histórico de decisões</h3><ol class="linha-tempo">${r.decisoes.map((d) => h`<li><span class="quando">${dataHora(d.data)} · ${d.usuario_nome || 'Sistema'}</span><strong>${SIT[d.resultado] || d.resultado}</strong><span>${d.motivo}</span></li>`)}</ol>` });
   const concluir = async () => { dlg.close(); await aoConcluir(); };
-  const decisao = (resultado) => confirmar({ titulo: `${resultado === 'APROVADO' ? 'Aprovar' : 'Recusar'} ${r.codigo}`, motivo: resultado === 'RECUSADO', aoEnviar: async (motivo, opId) => {
-    const ret = await api(`/api/reembolsos/${r.id}/decisao`, { metodo: 'POST', opId, dados: { versao: r.versao, resultado, motivo } }); avisar('Decisão registrada.'); await concluir(); return ret;
-  } });
-  aoClicar(dlg, { aprovar: () => decisao('APROVADO'), recusar: () => decisao('RECUSADO'), pagar: () => pagar(r, true, concluir),
+  aoClicar(dlg, { aprovar: () => decidirReembolso(r, 'APROVADO', concluir), recusar: () => decidirReembolso(r, 'RECUSADO', concluir), pagar: () => pagar(r, true, concluir),
     cancelar: () => confirmar({ titulo: `Cancelar ${r.codigo}`, motivo: true, perigo: true, aoEnviar: async (motivo, opId) => { const ret = await api(`/api/reembolsos/${r.id}/cancelar`, { metodo: 'POST', opId, dados: { motivo, versao: r.versao } }); avisar('Reembolso cancelado.'); await concluir(); return ret; } }),
   }); ligarAnulacao(dlg, r.pagamentos, aoConcluir);
 }

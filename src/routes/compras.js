@@ -12,6 +12,7 @@ import { idsComArea } from '../lib/avisos.js';
 import { centroOu404, registrarDecisao, conferirQuantidade } from '../lib/regras.js';
 import { criarItensEstoque, manutencaoDe } from '../lib/estoque.js';
 import { SELECT_ITENS, avisarItens, anexar } from './pedidos.js';
+import { quemAprovaReembolso } from './financeiro.js';
 
 export const rotasCompras = Router();
 
@@ -147,7 +148,7 @@ rotasCompras.post('/compras', exigir('suprimentos'), mutacao(async ({ q, user, a
     );
     await auditar('reembolso', r.id, 'Reembolso gerado pela compra', null, { rotulo: codigo, valor: d.valor_total });
     const avisoReembolso = { titulo: `${codigo}: reembolso de compra paga por funcionário`, texto: `${it.nome}, ${fmt(d.valor_total)}.` };
-    await notificar(await idsComArea(q, 'financeiro'), { ...avisoReembolso, link: `reembolsos?id=${r.id}` });
+    await notificar(await quemAprovaReembolso(q, r), { ...avisoReembolso, link: 'aprovacoes?tipo=reembolsos' });
     await notificar([funcionarioId], { ...avisoReembolso, link: `meus-reembolsos?id=${r.id}` });
     avisar('reembolso', r.id);
   }

@@ -3,7 +3,7 @@ import * as cadastros from './telas/cadastros.js';
 import { projetos, projeto } from './telas/materiais.js';
 import { solicitar, aprovacoes, minhas, pedido, cotacoes, comprar, acompanhamento, calendario, inspecoes, minhasInspecoes, consulta } from './telas/compras.js';
 import { estoque, estoqueItem, etiquetas } from './telas/estoque.js';
-import { pagamentos, reembolsos, meusReembolsos, vouchers } from './telas/financeiro.js';
+import { pagamentos, reembolsos, vouchers } from './telas/financeiro.js';
 import { inicio, indicadores, emails, manual } from './telas/painel.js';
 import { emprestimosLava } from './telas/emprestimos.js';
 import { importacoes } from './telas/importacoes.js';
@@ -11,7 +11,8 @@ import { importacoes } from './telas/importacoes.js';
 export const PAGINAS = {
   inicio, projetos, projeto, solicitar, aprovacoes, minhas, pedido, cotacoes, comprar,
   acompanhamento, calendario, inspecoes, 'minhas-inspecoes': minhasInspecoes, consulta, pagamentos, reembolsos,
-  'meus-reembolsos': meusReembolsos, vouchers,
+  // Meus reembolsos agora é a aba Reembolsos de Solicitações; o endereço antigo continua abrindo.
+  'meus-reembolsos': minhas, vouchers,
   estoque, 'estoque-item': estoqueItem, etiquetas, indicadores, emails, manual,
   'emprestimos-lava': emprestimosLava,
   centros: cadastros.centros, fornecedores: cadastros.fornecedores, locais: cadastros.locais,

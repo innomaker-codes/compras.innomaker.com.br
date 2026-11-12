@@ -116,3 +116,18 @@ export async function conferirCategoria(q, categoria) {
   if (!c) throw erro(400, `Categoria desconhecida: ${categoria}. Escolha uma da lista.`);
   return c.sigla || 'OUT';
 }
+
+// ---------------- Aprovação de reembolso ----------------
+// Aprova o Gerente do centro de custo. Se o Gerente pediu ou vai receber o reembolso, aprova o
+// Diretor. Sem ninguém livre de conflito, o Financeiro aprova (o reembolso não fica parado).
+// Versão SQL da mesma regra (aliases: r = reembolsos, c = centros_custo).
+export const APROVADOR_REEMBOLSO_SQL = `(case
+  when c.gerente_id is not null and c.gerente_id not in (r.solicitante_id, r.favorecido_id) then c.gerente_id
+  when c.diretor_id is not null and c.diretor_id not in (r.solicitante_id, r.favorecido_id) then c.diretor_id end)`;
+
+export function aprovadorReembolso(centro, r) {
+  const livre = (uid) => uid && ![r.solicitante_id, r.favorecido_id].includes(uid);
+  if (livre(centro.gerente_id)) return { id: centro.gerente_id, etapa: 'GERENTE' };
+  if (livre(centro.diretor_id)) return { id: centro.diretor_id, etapa: 'DIRETOR' };
+  return { id: null, etapa: 'FINANCEIRO' };
+}

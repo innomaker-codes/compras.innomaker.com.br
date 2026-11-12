@@ -183,21 +183,30 @@ test('compra: empresa paga com comprovante e NFe; funcionário gera reembolso um
   assert.equal((await chamar(P.fin, 'GET', `/api/documentos/${nfe.id}`)).status, 200);
 });
 
-test('reembolso: quem pediu ou recebe não aprova nem paga', async () => {
-  const lista = ok(await chamar(P.fin, 'GET', '/api/reembolsos?aba=a_aprovar'));
-  const r = lista.find((x) => x.compra_id === ctx.compra2.id);
+test('reembolso: o Gerente do centro aprova; quem pediu ou recebe não aprova nem paga', async () => {
+  // Reembolso da compra paga por funcionário: aparece em Aprovações do Gerente do centro.
+  const doGerente = ok(await chamar(P.gerente, 'GET', '/api/aprovacoes')).reembolsos;
+  const r = doGerente.find((x) => x.compra_id === ctx.compra2.id);
   assert.ok(r);
-  ok(await chamar(P.fin, 'POST', `/api/reembolsos/${r.id}/decisao`, { resultado: 'APROVADO', versao: r.versao }));
+  assert.ok(ok(await chamar(P.gerente, 'GET', `/api/reembolsos/${r.id}`)).pode_aprovar);
+  // O Financeiro não aprova mais quando há Gerente livre de conflito.
+  assert.equal((await chamar(P.fin, 'POST', `/api/reembolsos/${r.id}/decisao`, { resultado: 'APROVADO', versao: r.versao })).status, 403);
+  ok(await chamar(P.gerente, 'POST', `/api/reembolsos/${r.id}/decisao`, { resultado: 'APROVADO', versao: r.versao }));
+  assert.ok(ok(await chamar(P.gerente, 'GET', '/api/aprovacoes')).reembolsos_decididos.some((x) => x.id === r.id));
+  // O Financeiro paga.
   const det = ok(await chamar(P.fin, 'GET', `/api/reembolsos/${r.id}`));
   const comp = await anexo(P.fin, 'COMPROVANTE');
   ok(await chamar(P.fin, 'POST', `/api/reembolsos/${r.id}/pagamentos`, { comprovante_id: comp.id, versao: det.versao }), 201);
   assert.equal(ok(await chamar(P.fin, 'GET', `/api/reembolsos/${r.id}`)).estado, 'PAGO');
-  // Reembolso pedido pelo Gerente; o Financeiro de Teste não pode ser o favorecido e aprovar.
+  // Reembolso pedido pelo próprio Gerente: quem aprova é a Diretora.
   const doc = await anexo(P.gerente, 'COMPROVANTE');
   const novo = ok(await chamar(P.gerente, 'POST', '/api/reembolsos', {
     centro_id: ctx.lava.id, favorecido_id: 5, despesas: [{ data: '2030-01-05', descricao: 'Táxi para o estaleiro', categoria: 'Transporte', valor: 58.4, documento_id: doc.id }],
   }), 201);
+  assert.equal((await chamar(P.gerente, 'POST', `/api/reembolsos/${novo.id}/decisao`, { resultado: 'APROVADO', versao: novo.versao })).status, 403);
   assert.equal((await chamar(P.fin, 'POST', `/api/reembolsos/${novo.id}/decisao`, { resultado: 'APROVADO', versao: novo.versao })).status, 403);
+  assert.ok(ok(await chamar(P.diretora, 'GET', '/api/aprovacoes')).reembolsos.some((x) => x.id === novo.id));
+  ok(await chamar(P.diretora, 'POST', `/api/reembolsos/${novo.id}/decisao`, { resultado: 'APROVADO', versao: novo.versao }));
   // Solicitante sem projeto não pede reembolso.
   assert.equal((await chamar(P.sol, 'POST', '/api/reembolsos', { centro_id: ctx.lava.id, despesas: [] })).status, 403);
 });
