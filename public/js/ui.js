@@ -47,6 +47,11 @@ export async function api(url, { metodo = 'GET', dados, opId } = {}) {
   }
   const corpo = await r.json().catch(() => null);
   if (!r.ok) {
+    // Sem login no Authelia: vai para a tela de login, que traz a pessoa de volta depois.
+    if (r.status === 401 && corpo?.loginUrl) {
+      location.href = corpo.loginUrl;
+      await new Promise(() => {});
+    }
     const e = new Error(corpo?.erro || `Erro ${r.status}.`);
     e.status = r.status;
     throw e;

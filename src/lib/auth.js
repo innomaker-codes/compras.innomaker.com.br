@@ -1,5 +1,8 @@
 // Identidade e permissões.
 //
+// Produção (AUTH_MODE=authelia, como o vagas): o app lê o cookie do Authelia e pergunta
+// ao Authelia quem é a pessoa e em quais grupos está. Não precisa de middleware no Traefik.
+//
 // Produção (AUTH_MODE=proxy): o Authelia autentica e o proxy (Caddy, Nginx ou Traefik)
 // repassa Remote-Email, Remote-Name e Remote-Groups. O sistema não guarda senha nenhuma.
 // O app NUNCA pode ficar acessível sem passar pelo proxy; para reforçar, o proxy pode
@@ -12,7 +15,7 @@
 // + Consulta para quem é Gerente ou Diretor de algum centro de custo ativo.
 // Sem o grupo "funcionarios", a pessoa não entra.
 import crypto from 'node:crypto';
-import { config, modoDev } from '../config.js';
+import { config, modoDev, modoAuthelia } from '../config.js';
 import { obterBanco } from '../db/index.js';
 import { erro } from './http.js';
 
@@ -82,8 +85,72 @@ function iguais(a, b) {
   return x.length === y.length && crypto.timingSafeEqual(x, y);
 }
 
+// ---- Modo authelia (igual ao vagas): o app consulta o Authelia com o cookie de sessão. ----
+// O cookie "authelia_session" vale para *.innomaker.com.br. O Authelia responde 200 com
+// Remote-User/Remote-Groups/Remote-Name/Remote-Email quando há login, 401 quando não há
+// e 403 quando as regras negam. Cabeçalhos Remote-* enviados pelo navegador são ignorados.
+const cacheAuthelia = new Map(); // hash do cookie -> { exp, valor }
+const TTL_OK_MS = 60 * 1000;
+const TTL_OUTROS_MS = 10 * 1000;
+
+export const urlLoginAuthelia = () => `${config.authelia.url}/?rd=${encodeURIComponent(`${config.urlBase}/`)}`;
+export const urlSairAuthelia = () => `${config.authelia.url}/logout?rd=${encodeURIComponent(`${config.urlBase}/`)}`;
+
+export class ErroAuthelia extends Error {}
+
+async function consultarAuthelia(headers) {
+  const valorCookie = lerCookie(headers.cookie, config.authelia.cookie);
+  if (!valorCookie) return null;
+  const chave = crypto.createHash('sha256').update(valorCookie).digest('hex');
+  const salvo = cacheAuthelia.get(chave);
+  if (salvo && salvo.exp > Date.now()) return salvo.valor;
+
+  const destino = new URL(`${config.urlBase}/`);
+  const cab = {
+    Cookie: `${config.authelia.cookie}=${encodeURIComponent(valorCookie)}`,
+    Accept: 'application/json',
+    // /api/authz/auth-request lê X-Original-*; /api/authz/forward-auth lê X-Forwarded-*.
+    'X-Original-URL': destino.href,
+    'X-Original-Method': 'GET',
+    'X-Forwarded-Method': 'GET',
+    'X-Forwarded-Proto': destino.protocol.replace(':', ''),
+    'X-Forwarded-Host': destino.host,
+    'X-Forwarded-Uri': '/',
+  };
+  const ip = lerCabecalho(headers['cf-connecting-ip']) || lerCabecalho(headers['x-real-ip']);
+  if (ip) cab['X-Forwarded-For'] = ip;
+
+  let r;
+  try {
+    r = await fetch(config.authelia.url + config.authelia.caminho, {
+      method: 'GET', redirect: 'manual', headers: cab, signal: AbortSignal.timeout(8000),
+    });
+  } catch {
+    throw new ErroAuthelia('Não foi possível falar com o servidor de login (Authelia). Tente de novo em instantes.');
+  }
+
+  let valor = null;
+  if (r.status === 200) {
+    const email = lerCabecalho(r.headers.get('remote-email')).split(',')[0].trim().toLowerCase();
+    if (email) {
+      valor = {
+        email,
+        nome: lerCabecalho(r.headers.get('remote-name')),
+        grupos: lerCabecalho(r.headers.get('remote-groups')).split(',').map((g) => g.trim()).filter(Boolean),
+      };
+    }
+  }
+  cacheAuthelia.set(chave, { exp: Date.now() + (valor ? TTL_OK_MS : TTL_OUTROS_MS), valor });
+  if (cacheAuthelia.size > 1000) {
+    const agora = Date.now();
+    for (const [k, v] of cacheAuthelia) if (v.exp < agora) cacheAuthelia.delete(k);
+  }
+  return valor;
+}
+
 // Descobre quem está chamando, a partir dos cabeçalhos (vale para HTTP e para o Socket.IO).
-export function identificar(headers) {
+export async function identificar(headers) {
+  if (modoAuthelia) return consultarAuthelia(headers);
   if (modoDev) {
     const email = (lerCookie(headers.cookie, 'dev_email') || config.emailPadraoDev || config.emailsAdm[0] || '').toLowerCase();
     if (!email) return null;
@@ -158,8 +225,15 @@ export async function ehAprovador(usuarioId) {
 export const MSG_SEM_GRUPO = () => `Seu usuário não está no grupo "${config.grupos.funcionarios}" do Authelia. Peça ao administrador para incluir você nesse grupo.`;
 
 export async function autenticar(req, _res, next) {
-  const ident = identificar(req.headers);
+  let ident;
+  try {
+    ident = await identificar(req.headers);
+  } catch (e) {
+    if (e instanceof ErroAuthelia) throw erro(503, e.message);
+    throw e;
+  }
   if (!ident) {
+    if (modoAuthelia) throw erro(401, 'Faça login para entrar no sistema.', { loginUrl: urlLoginAuthelia() });
     throw erro(401, modoDev
       ? 'Escolha uma pessoa de teste no topo da tela.'
       : 'Sessão não identificada. Recarregue a página para entrar novamente.');

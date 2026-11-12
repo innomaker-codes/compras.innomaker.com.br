@@ -5,10 +5,10 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import express from 'express';
 import helmet from 'helmet';
 import { rateLimit } from 'express-rate-limit';
-import { config, producao, modoDev } from './config.js';
+import { config, producao, modoDev, modoAuthelia } from './config.js';
 import { obterBanco } from './db/index.js';
 import { migrar } from './db/migrate.js';
-import { autenticar } from './lib/auth.js';
+import { autenticar, urlSairAuthelia } from './lib/auth.js';
 import { HttpError } from './lib/http.js';
 import { iniciarTempoReal } from './lib/realtime.js';
 import { rotasMe, rotasDev } from './routes/me.js';
@@ -82,6 +82,12 @@ export async function criarServidor() {
     res.json({ ok: true });
   });
 
+  // Sair: encerra a sessão no Authelia (vale para todos os sites *.innomaker.com.br).
+  app.get('/sair', (_req, res) => {
+    if (!modoAuthelia) return res.redirect('/');
+    res.redirect(urlSairAuthelia());
+  });
+
   app.use(express.static(path.join(raiz, 'public'), { index: 'index.html', maxAge: producao ? '1h' : 0 }));
 
   app.use('/api/dev', rotasDev);
@@ -129,6 +135,7 @@ export async function iniciar() {
     console.log(`Sistema Innomaker em http://${config.host === '0.0.0.0' ? 'localhost' : config.host}:${config.porta}`);
     console.log(`Banco: ${config.banco.driver}${config.banco.driver === 'pglite' ? ` (${config.banco.pastaPglite})` : ''}`);
     if (modoDev) console.log('Modo de TESTE: a pessoa é escolhida no topo da tela (sem Authelia).');
+    if (modoAuthelia) console.log(`Login: Authelia ${config.authelia.url}`);
   });
   if (config.rotinas) iniciarRotinas();
   const encerrar = async () => {

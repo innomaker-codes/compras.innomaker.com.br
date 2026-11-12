@@ -8,7 +8,7 @@ export function iniciarTempoReal(httpServer) {
   io = new Server(httpServer, { serveClient: true });
   io.use(async (socket, next) => {
     try {
-      const ident = identificar(socket.handshake.headers);
+      const ident = await identificar(socket.handshake.headers);
       if (!ident) return next(new Error('nao_autenticado'));
       const u = await carregarUsuario(ident);
       if (!u.ativo) return next(new Error('acesso_desativado'));

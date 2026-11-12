@@ -59,11 +59,10 @@ Anote:
 | Rede do Traefik | `traefik.docker.network` do vagas, ou a rede `external` do compose | `TRAEFIK_REDE` |
 | Entrada HTTPS | `routers.*.entrypoints` (geralmente `websecure`) | `TRAEFIK_ENTRYPOINT` |
 | Certificado | `routers.*.tls.certresolver` (ex.: `letsencrypt`, `cloudflare`) | `TRAEFIK_CERTRESOLVER` |
-| Middleware do Authelia | `routers.*.middlewares` (ex.: `authelia@docker`) | `AUTHELIA_MIDDLEWARE` |
 
-**Confira se o middleware repassa os grupos.** Na configuração do middleware do Authelia, `authResponseHeaders`
-precisa ter `Remote-User,Remote-Groups,Remote-Name,Remote-Email`. Sem `Remote-Groups`, ninguém entra no sistema
-(todos precisam do grupo `funcionarios`).
+**Login como o vagas.** Com `AUTH_MODE=authelia`, o próprio sistema pergunta ao Authelia (`AUTHELIA_URL`) quem é a pessoa,
+usando o cookie de sessão. Não há middleware no Traefik e a configuração do Authelia **não muda**.
+No naboserver: rede `proxy`, entrada `https`, certresolver `cloudflare`.
 
 **Confira os grupos no lldap.** Os grupos `funcionarios`, `sac_admin`, `Compras_Financeiro` e `Compras_Suprimentos`
 precisam existir, com as pessoas certas. Se tiverem outro nome, ajuste `GRUPO_*` no `.env.producao`.
@@ -93,8 +92,8 @@ nano .env.producao
 Preencha tudo que diz `TROQUE`:
 
 - `POSTGRES_PASSWORD` e `DATABASE_URL`: a **mesma** senha do banco nas duas linhas;
-- `PROXY_SHARED_SECRET`: o segredo do proxy;
-- `TRAEFIK_REDE`, `TRAEFIK_CERTRESOLVER`, `AUTHELIA_MIDDLEWARE` (e `TRAEFIK_ENTRYPOINT`, se não for `websecure`): o que você anotou no passo 1;
+- `AUTH_MODE=authelia` (login como o vagas; `PROXY_SHARED_SECRET` pode ficar vazio);
+- `TRAEFIK_REDE`, `TRAEFIK_CERTRESOLVER` e `TRAEFIK_ENTRYPOINT`: o que você anotou no passo 1;
 - `SMTP_PASS`: a senha de app do Gmail de processos.innomaker@gmail.com
   (Conta Google > Segurança > Verificação em duas etapas > Senhas de app). Sem ela, deixe `SMTP_HOST=` vazio e os e-mails ficam só registrados;
 - `PORTA_LOCAL`: uma porta livre. Para ver as portas em uso: `ss -tlnp | grep 127.0.0.1`.
@@ -103,15 +102,12 @@ Salvar no nano: **Ctrl+O**, **Enter**, **Ctrl+X**.
 
 Se faltar alguma coisa, o sistema não sobe e diz o que falta (veja o passo 6).
 
-## 4. Liberar o endereço no Authelia e no DNS
+## 4. Liberar o endereço no DNS
 
-1. **Authelia**: inclua no `access_control.rules` a regra de `deploy/proxy/authelia-regra.yml`
-   (só entra quem está no grupo `funcionarios`). Depois reinicie o Authelia:
-   ```bash
-   cd ~/apps/Authelia && docker compose restart
-   ```
-2. **DNS** (Cloudflare ou onde estiver o domínio): crie `compras.innomaker.com.br` igual ao dos outros sites
-   (mesmo IP ou mesmo Cloudflare Tunnel do vagas).
+O Authelia **não muda**: o sistema confere o login sozinho e só deixa entrar quem está no grupo `funcionarios`.
+
+**DNS** (Cloudflare ou onde estiver o domínio): crie `compras.innomaker.com.br` igual ao do vagas
+(mesmo IP ou mesmo Cloudflare Tunnel).
 
 ## 5. Subir o sistema
 
@@ -141,9 +137,9 @@ O banco de produção começa **vazio**: o ADM (grupo `sac_admin`) cadastra cent
 | Log: `Configuração de produção incompleta` | O log diz o que falta. Corrija o `.env.producao` e suba de novo (passo 5). |
 | `network ... not found` | `TRAEFIK_REDE` errada. Veja `docker network ls`. |
 | Site responde 404 | Traefik não achou o app: confira `TRAEFIK_REDE`, `TRAEFIK_ENTRYPOINT` e os logs do Traefik: `docker logs --tail=50 $(docker ps -q --filter "name=traefik" | head -1)` |
-| `middleware ... does not exist` | `AUTHELIA_MIDDLEWARE` errado. Use o mesmo do vagas. |
 | Entra no Authelia e o sistema diz "não está no grupo funcionarios" | Inclua a pessoa no grupo no lldap, ou confira se o middleware repassa `Remote-Groups`. |
-| "Sessão não identificada" | O segredo não chegou: confira `PROXY_SHARED_SECRET` e se a linha `compras-segredo@docker` está no router. |
+| Fica voltando para o login do Authelia | Confira `AUTH_MODE=authelia` e `AUTHELIA_URL` no `.env.producao` e veja o log do app. |
+| "Não foi possível falar com o servidor de login" | O container não alcança `AUTHELIA_URL`. Veja o log do app e se `https://auth.innomaker.com.br` abre no servidor (`curl -sI https://auth.innomaker.com.br`). |
 | `port is already allocated` | Troque `PORTA_LOCAL` por outra porta livre. |
 
 ## Comandos do dia a dia

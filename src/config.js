@@ -7,11 +7,17 @@ export const config = {
   ambiente: env.NODE_ENV || 'development',
   porta: Number(env.PORT || 3000),
   host: env.HOST || '127.0.0.1',
-  // 'proxy' = produção: a identidade vem do Authelia, repassada pelo proxy.
-  // 'dev'   = teste no computador: escolhe-se a pessoa num seletor na tela.
+  // 'authelia' = produção (como o vagas): o próprio app consulta o Authelia com o cookie de sessão.
+  // 'proxy'    = produção atrás de um middleware do Authelia, que repassa Remote-* pelo proxy.
+  // 'dev'      = teste no computador: escolhe-se a pessoa num seletor na tela.
   modoLogin: env.AUTH_MODE || 'proxy',
   emailsAdm: lista(env.ADMIN_EMAILS),
   segredoProxy: env.PROXY_SHARED_SECRET || '',
+  authelia: {
+    url: (env.AUTHELIA_URL || 'https://auth.innomaker.com.br').replace(/\/+$/, ''),
+    caminho: env.AUTHELIA_AUTHZ_PATH || '/api/authz/auth-request',
+    cookie: env.AUTHELIA_COOKIE || 'authelia_session',
+  },
   emailPadraoDev: (env.DEV_EMAIL || '').toLowerCase(),
   // Grupos do Authelia (lldap) que liberam as áreas. Os nomes podem ser trocados no .env.
   grupos: {
@@ -43,12 +49,13 @@ export const config = {
 
 export const producao = config.ambiente === 'production';
 export const modoDev = config.modoLogin === 'dev';
+export const modoAuthelia = config.modoLogin === 'authelia';
 
-if (!['proxy', 'dev'].includes(config.modoLogin)) {
-  throw new Error('AUTH_MODE deve ser "proxy" ou "dev".');
+if (!['proxy', 'dev', 'authelia'].includes(config.modoLogin)) {
+  throw new Error('AUTH_MODE deve ser "authelia", "proxy" ou "dev".');
 }
 if (producao && modoDev) {
-  throw new Error('AUTH_MODE=dev não pode ser usado em produção. Use AUTH_MODE=proxy.');
+  throw new Error('AUTH_MODE=dev não pode ser usado em produção. Use AUTH_MODE=authelia.');
 }
 
 // Em produção, recusa iniciar com configuração faltando ou ainda com o texto do exemplo.
@@ -56,8 +63,13 @@ if (producao) {
   const problemas = [];
   const vazio = (v) => !v || /TROQUE/i.test(v);
   if (vazio(env.DATABASE_URL)) problemas.push('DATABASE_URL (senha do banco)');
-  if (vazio(config.segredoProxy)) problemas.push('PROXY_SHARED_SECRET (segredo do proxy)');
-  else if (config.segredoProxy.length < 32) problemas.push('PROXY_SHARED_SECRET muito curto (use openssl rand -hex 32)');
+  // No modo proxy, o segredo garante que os cabeçalhos Remote-* vieram mesmo do proxy.
+  // No modo authelia, os cabeçalhos do navegador são ignorados e o segredo não é usado.
+  if (!modoAuthelia) {
+    if (vazio(config.segredoProxy)) problemas.push('PROXY_SHARED_SECRET (segredo do proxy)');
+    else if (config.segredoProxy.length < 32) problemas.push('PROXY_SHARED_SECRET muito curto (use openssl rand -hex 32)');
+  }
+  if (modoAuthelia && !/^https?:\/\//.test(config.authelia.url)) problemas.push('AUTHELIA_URL (ex.: https://auth.innomaker.com.br)');
   if (!env.URL_BASE || /localhost/.test(env.URL_BASE)) problemas.push('URL_BASE (endereço público do site)');
   if (config.smtp.host && vazio(config.smtp.senha)) problemas.push('SMTP_PASS (senha de app do Gmail) ou deixe SMTP_HOST vazio');
   if (problemas.length) {

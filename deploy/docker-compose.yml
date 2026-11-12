@@ -2,7 +2,7 @@
 # O Authelia, o lldap e o Traefik NÃO estão aqui.
 #
 # O Traefik encontra o app pelas "labels" abaixo, na rede Docker dele (TRAEFIK_REDE).
-# Toda requisição passa pelo Authelia (AUTHELIA_MIDDLEWARE) e recebe o segredo do proxy.
+# O login é feito pelo próprio app, que consulta o Authelia com o cookie de sessão (AUTH_MODE=authelia).
 # A porta local (127.0.0.1:PORTA_LOCAL) serve só para conferências e backups na própria máquina.
 name: compras
 
@@ -50,9 +50,8 @@ services:
       - traefik.http.routers.compras.entrypoints=${TRAEFIK_ENTRYPOINT:-websecure}
       - traefik.http.routers.compras.tls=true
       - traefik.http.routers.compras.tls.certresolver=${TRAEFIK_CERTRESOLVER:?defina TRAEFIK_CERTRESOLVER no .env.producao}
-      # Primeiro o Authelia (login e grupos), depois o segredo que o app confere.
-      - traefik.http.routers.compras.middlewares=${AUTHELIA_MIDDLEWARE:?defina AUTHELIA_MIDDLEWARE no .env.producao},compras-segredo@docker
-      - traefik.http.middlewares.compras-segredo.headers.customrequestheaders.X-Proxy-Secret=${PROXY_SHARED_SECRET:?defina PROXY_SHARED_SECRET no .env.producao}
+      # Sem middleware: como o vagas, o próprio app consulta o Authelia (AUTH_MODE=authelia).
+      # Assim a configuração do Authelia não precisa mudar.
       - traefik.http.services.compras.loadbalancer.server.port=3000
 
 networks:
