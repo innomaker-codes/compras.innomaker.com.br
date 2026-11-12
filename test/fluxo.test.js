@@ -342,3 +342,23 @@ test('histórico e auditoria registram as decisões', async () => {
   const det = ok(await chamar(P.sup, 'GET', `/api/itens/${ctx.pedido.itens[0].id}`));
   assert.ok(det.decisoes.some((d) => d.etapa === 'COMERCIAL_DIRETOR' && d.resultado === 'APROVADO'));
 });
+
+test('Acessos: excluir pessoa sem histórico apaga; com histórico, sai da lista e perde o acesso', async () => {
+  const novo = ok(await chamar(P.adm, 'POST', '/api/usuarios', { email: 'excluir.teste@innomaker.test', nome: 'Excluir Teste', permissoes: [] }), 201);
+  assert.equal((await chamar(P.adm, 'DELETE', `/api/usuarios/${novo.id}`, {})).status, 400); // sem motivo
+  assert.equal(ok(await chamar(P.adm, 'DELETE', `/api/usuarios/${novo.id}`, { motivo: 'Cadastro feito por engano' })).apagado, true);
+  assert.ok(!ok(await chamar(P.adm, 'GET', '/api/usuarios')).some((u) => u.id === novo.id));
+  // Com histórico (favorecida de um reembolso): o cadastro fica, fora da lista e sem acesso.
+  const email = 'historico.teste@innomaker.test';
+  const pessoa = ok(await chamar(P.adm, 'POST', '/api/usuarios', { email, nome: 'Com Histórico', permissoes: [] }), 201);
+  const doc = await anexo(P.gerente, 'COMPROVANTE');
+  ok(await chamar(P.gerente, 'POST', '/api/reembolsos', {
+    centro_id: ctx.lava.id, favorecido_id: pessoa.id, despesas: [{ data: '2030-01-05', descricao: 'Táxi', categoria: 'Transporte', valor: 20, documento_id: doc.id }],
+  }), 201);
+  assert.equal(ok(await chamar(P.adm, 'DELETE', `/api/usuarios/${pessoa.id}`, { motivo: 'Saiu da empresa' })).apagado, false);
+  assert.ok(!ok(await chamar(P.adm, 'GET', '/api/usuarios')).some((u) => u.id === pessoa.id));
+  assert.equal((await chamar(email, 'GET', '/api/me')).status, 403);
+  // Ninguém exclui o próprio acesso.
+  const adm = ok(await chamar(P.adm, 'GET', '/api/me')).usuario;
+  assert.equal((await chamar(P.adm, 'DELETE', `/api/usuarios/${adm.id}`, { motivo: 'teste' })).status, 400);
+});

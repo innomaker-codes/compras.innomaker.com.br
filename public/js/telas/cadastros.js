@@ -573,11 +573,24 @@ export const acessos = {
           } },
           { titulo: 'Último acesso', ordem: (u) => u.ultimo_acesso || '', valor: (u) => (u.ultimo_acesso ? dataHora(u.ultimo_acesso) : 'Ainda não entrou') },
           { titulo: 'Situação', valor: (u) => situacao(u.ativo) },
-          { titulo: '', valor: (u) => acoes([{ acao: 'editar', id: u.id, rotulo: 'Editar' }], [{ acao: 'historico', id: u.id, rotulo: 'Histórico' }]) },
+          { titulo: '', valor: (u) => acoes([{ acao: 'editar', id: u.id, rotulo: 'Editar' }], [
+            { acao: 'historico', id: u.id, rotulo: 'Histórico' },
+            u.id !== estado.usuario.id && { acao: 'excluir', id: u.id, rotulo: 'Excluir pessoa', perigo: true },
+          ]) },
         ],
       })}<p class="contagem">${linhas.length} de ${dados.length}</p>`.toString();
     };
     const carregar = async () => { dados = await api('/api/usuarios'); desenhar(); };
+    const excluir = (u) => confirmar({
+      titulo: `Excluir ${u.nome}`,
+      descricao: `${u.email}. Se a pessoa não tem nenhum registro no sistema, o cadastro é apagado. Se tem (pedidos, aprovações, compras), ela sai desta lista e perde o acesso, mas o histórico continua mostrando o nome. Para impedir que entre de novo, tire-a também do grupo "funcionarios" no Authelia.`,
+      motivo: true, perigo: true, botao: 'Excluir',
+      aoEnviar: async (motivo, opId) => {
+        const r = await api(`/api/usuarios/${u.id}`, { metodo: 'DELETE', dados: { motivo }, opId });
+        avisar(r.apagado ? `${u.nome} excluído.` : `${u.nome} saiu da lista. O histórico foi mantido.`);
+        limparCache(); await carregar(); return r;
+      },
+    });
     aoDigitar(el, (c, v) => { f[c] = v; desenhar(); });
     aoClicar(el, {
       novo: () => formulario({
@@ -610,6 +623,7 @@ export const acessos = {
         });
       },
       historico: (id) => { const u = dados.find((x) => String(x.id) === id); verHistorico('usuario', u.id, u.nome); },
+      excluir: (id) => excluir(dados.find((x) => String(x.id) === id)),
     });
     await carregar();
     return { recarregar: carregar };
