@@ -709,3 +709,29 @@ dialog { border-radius: 14px; }
 @media (prefers-reduced-motion: reduce) {
   tbody tr, .btn, .campo input, .campo select { transition: none; }
 }
+
+/* Cotações agrupadas por pedido: um cartão por pedido, com os itens e as propostas de cada um. */
+.cot-pedido { background: var(--superficie); border: 1px solid var(--linha); border-radius: var(--raio); box-shadow: var(--sombra); margin-bottom: 16px; overflow: hidden; }
+.cot-pedido-cab { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; padding: 14px 18px; border-bottom: 1px solid var(--linha); background: var(--papel); }
+.cot-pedido-cab h3 { margin: 0 0 2px; font-family: var(--fonte-titulo); font-size: 19px; }
+.cot-pedido-cab h3 a { color: inherit; text-decoration: none; }
+.cot-pedido-cab h3 a:hover { text-decoration: underline; }
+.cot-pedido-lado { display: flex; align-items: center; gap: 8px; }
+.cot-item { padding: 14px 18px; border-top: 1px solid var(--linha); }
+.cot-item:first-child { border-top: 0; }
+.cot-item.destaque { background: var(--ambar-fundo); }
+.cot-item-cab { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+.cot-item-cab .sub { display: block; }
+.cot-item-selos { display: flex; gap: 6px; flex-wrap: wrap; }
+.cot-propostas { width: 100%; }
+.cot-propostas tr.escolhida td { background: var(--verde-claro); }
+.cot-propostas td .sub { display: block; }
+.cot-sem { margin: 4px 0 0; }
+.cot-item-rod { display: flex; justify-content: flex-end; margin-top: 10px; }
+.cot-propostas { table-layout: fixed; }
+.cot-propostas th:nth-child(1) { width: 34%; }
+.cot-propostas th:nth-child(2) { width: 22%; }
+.cot-propostas th:nth-child(3) { width: 15%; }
+.cot-propostas th:nth-child(4) { width: 19%; }
+.cot-propostas th:nth-child(5) { width: 10%; }
+@media (max-width: 700px) { .cot-propostas { table-layout: auto; } .cot-propostas th { width: auto !important; } }

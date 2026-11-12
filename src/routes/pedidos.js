@@ -584,7 +584,19 @@ rotasPedidos.get('/cotacoes', exigir('suprimentos', 'consulta'), async (req, res
   };
   const where = filtros[aba];
   if (!where) throw erro(400, 'Aba inválida.');
-  const sel = SELECT_ITENS.replace('select i.*,', 'select i.*, (select count(*)::int from cotacoes x where x.item_id = i.id and x.ativo) as propostas,');
+  // Propostas ativas de cada item vêm junto: a tela mostra os itens agrupados por pedido,
+  // cada um com suas propostas à vista.
+  // data_item: a data desejada do próprio item (o SELECT_ITENS devolve a do pedido em data_desejada).
+  const sel = SELECT_ITENS.replace('select i.*,', `select i.*, coalesce(i.data_desejada, p.data_desejada) as data_item, (select count(*)::int from cotacoes x where x.item_id = i.id and x.ativo) as propostas,
+    (select coalesce(json_agg(json_build_object(
+        'id', x.id, 'fornecedor', coalesce(fx.nome, x.fornecedor_nome),
+        'canal', (select cc.canal || case when cc.vendedor <> '' then ' · ' || cc.vendedor else '' end from fornecedor_canais cc where cc.id = x.canal_id),
+        'unitario', x.unitario, 'frete', x.frete, 'desconto', x.desconto,
+        'total', x.unitario * i.quantidade + x.frete - x.desconto,
+        'prazo_dias', x.prazo_dias, 'pagamento', x.pagamento, 'validade', x.validade, 'link', x.link,
+        'origem', x.origem, 'escolhida', x.escolhida) order by x.id), '[]'::json)
+       from cotacoes x left join fornecedores fx on fx.id = x.fornecedor_id
+      where x.item_id = i.id and x.ativo) as lista_propostas,`);
   const r = await db.query(`${sel} where ${where} order by i.aguardando_desde, i.pedido_id, i.seq limit 500`);
   res.json(r.rows);
 });

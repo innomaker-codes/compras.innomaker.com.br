@@ -787,6 +787,53 @@ async function abrirCotacao(itemId, aoConcluir) {
   });
 }
 
+// Cartão de um pedido na tela de Cotações: cabeçalho do pedido e, embaixo, cada item com as propostas.
+function cartaoPedidoCotacao(itens, aba) {
+  const p = itens[0];
+  const centros = [...new Set(itens.map((i) => i.centro_codigo || i.centro_nome))].join(', ');
+  const maisAntigo = itens.map((i) => i.aguardando_desde).sort()[0];
+  const hoje = hojeISO();
+  const itemHtml = (i) => {
+    const props = i.lista_propostas || [];
+    const menor = props.length > 1 ? Math.min(...props.map((c) => Number(c.total))) : null;
+    const prio = String(i.prioridade || '').toUpperCase();
+    const atrasado = i.data_item && i.data_item < hoje;
+    const linhas = props.map((c) => h`<tr class="${c.escolhida ? 'escolhida' : ''}">
+      <td><strong>${c.fornecedor}</strong>${c.link ? h` <a href="${c.link}" target="_blank" rel="noopener noreferrer">abrir link</a>` : ''}
+        <span class="sub">${c.origem === 'SOLICITANTE' ? 'Referência do solicitante' : c.canal || ''}</span></td>
+      <td class="num"><strong>${moeda(c.total)}</strong>${menor != null && Number(c.total) === menor ? h` <span class="selo alerta">Menor</span>` : ''}
+        <span class="sub">${moeda(c.unitario)} un.${Number(c.frete) ? ` + frete ${moeda(c.frete)}` : ''}${Number(c.desconto) ? ` − desconto ${moeda(c.desconto)}` : ''}</span></td>
+      <td>${c.prazo_dias != null ? `${c.prazo_dias} dias` : h`<span class="sub">A informar</span>`}${c.validade && c.validade < hoje ? h`<span class="sub"><span class="selo alerta">Proposta vencida</span></span>` : ''}</td>
+      <td>${c.pagamento || h`<span class="sub">A informar</span>`}</td>
+      <td>${c.escolhida ? h`<span class="selo">Escolhida</span>` : ''}</td>
+    </tr>`);
+    const botoes = aba === 'para_cotar'
+      ? acoes([{ acao: 'cotar', id: i.id, rotulo: props.length ? 'Cotar e enviar' : 'Incluir propostas', principal: true }], [{ acao: 'detalhe', id: i.id, rotulo: 'Detalhes do item' }])
+      : acoes([{ acao: 'detalhe', id: i.id, rotulo: 'Detalhes' }]);
+    return h`<section class="cot-item${i.estado === 'NOVA_COTACAO' ? ' destaque' : ''}">
+      <div class="cot-item-cab">
+        <div>${nomeItem(i)}<span class="sub">${num(i.quantidade)} ${i.unidade}${i.categoria ? ` · ${i.categoria}` : ''}${itens.some((x) => x.centro_id !== i.centro_id) ? ` · ${i.centro_codigo || i.centro_nome}` : ''}${i.descricao ? ` · ${i.descricao}` : ''}</span></div>
+        <div class="cot-item-selos">${selo(ESTADOS_ITEM, i.estado)}
+          ${i.data_item ? h`<span class="selo ${atrasado ? 'alerta' : 'info'}">${atrasado ? 'Passou de' : 'Para'} ${dataBR(i.data_item)}</span>` : ''}
+          ${['ALTA', 'URGENTE'].includes(prio) ? h`<span class="selo alerta">${prio === 'URGENTE' ? 'Urgente' : 'Alta'}</span>` : ''}</div>
+      </div>
+      ${props.length
+        ? h`<div class="tabela-caixa"><table class="cot-propostas"><thead><tr><th>Fornecedor</th><th class="num">Total</th><th>Prazo</th><th>Pagamento</th><th></th></tr></thead><tbody>${linhas}</tbody></table></div>`
+        : h`<p class="sub cot-sem">Nenhuma proposta ainda.</p>`}
+      <div class="cot-item-rod">${botoes}</div>
+    </section>`;
+  };
+  return h`<article class="cot-pedido">
+    <header class="cot-pedido-cab">
+      <div><h3><a href="#/pedido?id=${p.pedido_id}">${p.pedido_codigo}</a></h3>
+        <span class="sub">${centros} · ${p.solicitante_nome} · aguardando ${desde(maisAntigo)}</span></div>
+      <div class="cot-pedido-lado"><span class="selo info">${itens.length} ${itens.length > 1 ? 'itens' : 'item'}</span>
+        <a class="btn btn-pequeno" href="#/pedido?id=${p.pedido_id}">Ver pedido</a></div>
+    </header>
+    <div class="cot-pedido-corpo">${itens.map(itemHtml)}</div>
+  </article>`;
+}
+
 export const cotacoes = {
   titulo: 'Cotações',
   ver: () => pode('suprimentos'),
@@ -799,23 +846,21 @@ export const cotacoes = {
       <div data-abas></div><div class="filtros"><label>Buscar<input type="search" data-filtro="busca" placeholder="Item, pedido ou centro de custo"></label></div><div data-corpo></div>`.toString();
     const desenhar = () => {
       el.querySelector('[data-abas]').innerHTML = abas([['para_cotar', 'Para cotar', estado.pendencias.para_cotar], ['em_aprovacao', 'Em aprovação'], ['concluidos', 'Aprovados']], aba).toString();
+      // Itens agrupados por pedido: cada pedido vira um cartão com os seus itens e as propostas de cada um.
       const b = normal(busca);
-      const linhas = dados.filter((i) => !b || normal(`${i.nome} ${i.pedido_codigo} ${i.centro_codigo} ${i.centro_nome}`).includes(b));
-      el.querySelector('[data-corpo]').innerHTML = tabela({
-        linhas,
-        vazio: aba === 'para_cotar' ? 'Nada para cotar agora.' : 'Nenhum item.',
-        classeLinha: (i) => (i.estado === 'NOVA_COTACAO' ? 'destaque' : ''),
-        colunas: [
-          { titulo: 'Item', ordem: (i) => i.nome, valor: (i) => h`${nomeItem(i)}<span class="sub">${num(i.quantidade)} ${i.unidade} · ${i.categoria}</span>` },
-          { titulo: 'Pedido', ordem: (i) => i.pedido_codigo, valor: (i) => h`<a href="#/pedido?id=${i.pedido_id}">${i.pedido_codigo}</a><span class="sub">${i.centro_codigo || i.centro_nome} · ${i.solicitante_nome}</span>` },
-          { titulo: 'Situação', valor: (i) => h`${selo(ESTADOS_ITEM, i.estado)}<span class="sub">${desde(i.aguardando_desde)}</span>` },
-          aba === 'para_cotar'
-            ? { titulo: 'Propostas', classe: 'num', ordem: (i) => i.propostas, valor: (i) => String(i.propostas) }
-            : { titulo: 'Escolhida', classe: 'num', ordem: (i) => Number(i.cotacao_total), valor: (i) => h`${moeda(i.cotacao_total)}<span class="sub">${i.cotacao_fornecedor || ''}</span>` },
-          { titulo: 'Desejado para', ordem: (i) => i.data_desejada || '9999', valor: (i) => dataBR(i.data_desejada) || '—' },
-          { titulo: '', valor: (i) => (aba === 'para_cotar' ? acoes([{ acao: 'cotar', id: i.id, rotulo: 'Cotar', principal: true }]) : acoes([{ acao: 'detalhe', id: i.id, rotulo: 'Detalhes' }])) },
-        ],
-      }).toString();
+      const grupos = new Map();
+      for (const i of dados) {
+        if (!grupos.has(i.pedido_id)) grupos.set(i.pedido_id, []);
+        grupos.get(i.pedido_id).push(i);
+      }
+      const primeiraData = (itens) => itens.map((i) => i.data_item || '9999-12-31').sort()[0];
+      const lista = [...grupos.values()]
+        .filter((itens) => !b || normal([itens[0].pedido_codigo, itens[0].solicitante_nome, ...itens.flatMap((i) => [i.nome, i.centro_codigo, i.centro_nome])].join(' ')).includes(b))
+        .sort((x, y) => primeiraData(x).localeCompare(primeiraData(y)));
+      const vazio = { para_cotar: 'Nenhum item aguardando cotação. Itens aprovados na necessidade aparecem aqui.', em_aprovacao: 'Nenhum item em aprovação agora.', concluidos: 'Nenhum item aprovado ainda.' }[aba];
+      el.querySelector('[data-corpo]').innerHTML = (lista.length
+        ? h`${lista.map((itens) => cartaoPedidoCotacao(itens, aba))}`
+        : h`<div class="vazio-grande">${b ? 'Nenhum pedido encontrado com essa busca.' : vazio}</div>`).toString();
     };
     const carregar = async () => { dados = await api(`/api/cotacoes?aba=${aba}`); desenhar(); };
     aoDigitar(el, (_c, v) => { busca = v; desenhar(); });
