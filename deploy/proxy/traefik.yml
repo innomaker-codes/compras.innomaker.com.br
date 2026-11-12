@@ -1,3 +1,4 @@
+# ALTERNATIVA: só use se o Traefik NÃO ler as labels do Docker. O normal é o docker-compose.yml (labels).
 # Traefik (configuração dinâmica em arquivo) + Authelia já existente.
 http:
   middlewares:

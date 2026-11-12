@@ -1,75 +1,246 @@
-# Instalação no servidor da empresa
+# Colocar o sistema no ar (servidor naboserver)
 
-Para depois dos testes no computador. Quem for instalar precisa de acesso ao servidor
-e ao Authelia que vocês já usam.
+Tudo aqui é feito **do seu computador, pelo PowerShell**. Há dois jeitos de rodar os comandos do servidor:
 
-## O que vai rodar
+- **Entrar no servidor** e digitar lá:
+  ```powershell
+  ssh nabo@naboserver
+  ```
+  (se o nome não funcionar, use o IP: `ssh nabo@192.168.x.x`). Para sair do servidor: `exit`.
+- **Mandar um comando só**, sem entrar, direto do PowerShell:
+  ```powershell
+  ssh nabo@naboserver "docker ps"
+  ```
 
-- **app**: o sistema, só acessível pela própria máquina (`127.0.0.1:3000`).
-- **db**: PostgreSQL 16, com os dados num volume do Docker.
-- O **Authelia** e o **lldap** já existem e não fazem parte desta instalação.
-- O **proxy** (Caddy, Nginx ou Traefik) que já protege os outros sites recebe mais um endereço.
+Nos blocos abaixo, os marcados com `powershell` rodam no seu computador e os marcados com `bash` rodam **dentro do servidor**, depois do `ssh`.
 
-## Passo a passo
+O que vai rodar: **app** (o sistema) e **db** (PostgreSQL 16), num grupo Docker chamado `compras`.
+O **Traefik**, o **Authelia** e o **lldap** já existem no servidor e não são reinstalados.
 
-1. Baixe o projeto no servidor (uma vez só):
-   ```
-   cd ~/apps
-   git clone https://github.com/Inno-Processos/compras.innomaker.com.br.git compras
-   cd compras/deploy
-   ```
-   Todos os comandos `docker compose` rodam **dentro da pasta `deploy`**.
-2. Crie o arquivo de configuração a partir do exemplo e preencha:
-   ```
-   cp .env.producao.exemplo .env.producao
-   openssl rand -hex 24   # senha do banco
-   openssl rand -hex 32   # segredo do proxy
-   nano .env.producao
-   ```
-   - `POSTGRES_PASSWORD` e `DATABASE_URL`: a **mesma** senha nas duas linhas;
-   - `PROXY_SHARED_SECRET`: o segredo do proxy.
-   O `.env.producao` nunca vai para o GitHub (está no `.gitignore`). Não coloque senhas no `.env.producao.exemplo`.
-3. Suba o sistema:
-   ```
-   docker compose --env-file .env.producao up -d --build
-   ```
-4. Confira: `curl http://127.0.0.1:3000/healthz` deve responder `{"ok":true}`.
-5. No DNS de `innomaker.com.br`, crie o endereço `compras` apontando para o servidor
-   (ou para o Cloudflare Tunnel, se for esse o caminho escolhido).
-6. Descubra qual proxy vocês usam e copie a configuração correspondente de `deploy/proxy/`:
-   - `Caddyfile` para Caddy (o Caddy precisa da variável de ambiente `PROXY_SHARED_SECRET`);
-   - `nginx.conf` para Nginx;
-   - `traefik.yml` para Traefik.
-   Troque `authelia:9091` pelo endereço do Authelia de vocês e cole o segredo onde indicado.
-7. Peça a quem administra o Authelia para incluir a regra de `deploy/proxy/authelia-regra.yml`.
-8. Acesse https://compras.innomaker.com.br. As áreas vêm dos grupos do Authelia: `funcionarios` (obrigatório),
-   `sac_admin`, `Compras_Financeiro` e `Compras_Suprimentos`. Áreas extras, como Estoque, são dadas em **ADM > Acessos**.
+---
 
-## Por que o segredo do proxy
+## 1. Descobrir como o servidor está montado (só olhar, não muda nada)
 
-O app confia no e-mail que o proxy envia. Se alguém conseguisse falar direto com o app,
-poderia mandar um e-mail falso. O app já escuta só na própria máquina; o segredo é uma segunda trava:
-sem ele, o app recusa qualquer requisição.
+O jeito mais seguro é copiar a configuração de um app que já funciona com login pelo Authelia, como o **vagas**.
 
-## Backup
+```bash
+cd ~/apps
 
-`deploy/backup.sh` salva o banco e os anexos todo dia e apaga cópias com mais de 30 dias.
-Agende no servidor com `crontab -e`:
+# Containers rodando e redes do Docker
+docker ps --format "table {{.Names}}\t{{.Image}}\t{{.Status}}"
+docker network ls
 
-```
-30 2 * * * /caminho/para/deploy/backup.sh >> /var/log/backup-compras.log 2>&1
+# Como o "vagas" está ligado ao Traefik (rede, entrypoint, certresolver e middleware do Authelia)
+ls vagas
+grep -n "traefik\|networks\|external\|name:" vagas/docker-compose.y*ml
+
+# Labels do container do vagas já rodando (mostra tudo que o Traefik usa)
+docker inspect $(docker ps -q --filter "name=vagas" | head -1) --format '{{range $k, $v := .Config.Labels}}{{$k}} = {{$v}}{{println}}{{end}}' | grep traefik
+
+# Configuração do Traefik: entrypoints e certresolver
+ls Traefik
+grep -rn "entryPoints\|entrypoints\|certResolver\|certresolver\|websecure" Traefik --include=*.yml --include=*.yaml --include=*.toml
+
+# Middleware do Authelia (nome e se repassa Remote-Groups)
+grep -rn "forwardAuth\|forwardauth\|authResponseHeaders\|authresponseheaders" Traefik Authelia
+docker inspect $(docker ps -q --filter "name=authelia" | head -1) --format '{{range $k, $v := .Config.Labels}}{{$k}} = {{$v}}{{println}}{{end}}' | grep -i middleware
+
+# Versão do Authelia (4.38 ou mais nova usa /api/authz/forward-auth)
+docker exec $(docker ps -q --filter "name=authelia" | head -1) authelia --version
+
+# Regras de acesso do Authelia (onde entra a regra do compras)
+grep -rln "access_control" Authelia
 ```
 
-Depois, copie a pasta de backup para fora da empresa (Google Drive ou disco remoto)
-e faça um teste de restauração por mês.
+Anote:
+
+| O que | Onde aparece | Vai para o `.env.producao` |
+|---|---|---|
+| Rede do Traefik | `traefik.docker.network` do vagas, ou a rede `external` do compose | `TRAEFIK_REDE` |
+| Entrada HTTPS | `routers.*.entrypoints` (geralmente `websecure`) | `TRAEFIK_ENTRYPOINT` |
+| Certificado | `routers.*.tls.certresolver` (ex.: `letsencrypt`, `cloudflare`) | `TRAEFIK_CERTRESOLVER` |
+| Middleware do Authelia | `routers.*.middlewares` (ex.: `authelia@docker`) | `AUTHELIA_MIDDLEWARE` |
+
+**Confira se o middleware repassa os grupos.** Na configuração do middleware do Authelia, `authResponseHeaders`
+precisa ter `Remote-User,Remote-Groups,Remote-Name,Remote-Email`. Sem `Remote-Groups`, ninguém entra no sistema
+(todos precisam do grupo `funcionarios`).
+
+**Confira os grupos no lldap.** Os grupos `funcionarios`, `sac_admin`, `Compras_Financeiro` e `Compras_Suprimentos`
+precisam existir, com as pessoas certas. Se tiverem outro nome, ajuste `GRUPO_*` no `.env.producao`.
+
+## 2. Baixar o projeto (uma vez só)
+
+```bash
+cd ~/apps
+git clone https://github.com/Inno-Processos/compras.innomaker.com.br.git compras
+cd compras/deploy
+```
+
+Se a pasta `compras` já existe com uma cópia antiga: `cd ~/apps/compras && git pull && cd deploy`.
+
+Todos os comandos `docker compose` rodam **dentro de `~/apps/compras/deploy`**.
+
+## 3. Criar o `.env.producao`
+
+```bash
+cd ~/apps/compras/deploy
+cp .env.producao.exemplo .env.producao
+openssl rand -hex 24   # senha do banco: copie
+openssl rand -hex 32   # segredo do proxy: copie
+nano .env.producao
+```
+
+Preencha tudo que diz `TROQUE`:
+
+- `POSTGRES_PASSWORD` e `DATABASE_URL`: a **mesma** senha do banco nas duas linhas;
+- `PROXY_SHARED_SECRET`: o segredo do proxy;
+- `TRAEFIK_REDE`, `TRAEFIK_CERTRESOLVER`, `AUTHELIA_MIDDLEWARE` (e `TRAEFIK_ENTRYPOINT`, se não for `websecure`): o que você anotou no passo 1;
+- `SMTP_PASS`: a senha de app do Gmail de processos.innomaker@gmail.com
+  (Conta Google > Segurança > Verificação em duas etapas > Senhas de app). Sem ela, deixe `SMTP_HOST=` vazio e os e-mails ficam só registrados;
+- `PORTA_LOCAL`: uma porta livre. Para ver as portas em uso: `ss -tlnp | grep 127.0.0.1`.
+
+Salvar no nano: **Ctrl+O**, **Enter**, **Ctrl+X**.
+
+Se faltar alguma coisa, o sistema não sobe e diz o que falta (veja o passo 6).
+
+## 4. Liberar o endereço no Authelia e no DNS
+
+1. **Authelia**: inclua no `access_control.rules` a regra de `deploy/proxy/authelia-regra.yml`
+   (só entra quem está no grupo `funcionarios`). Depois reinicie o Authelia:
+   ```bash
+   cd ~/apps/Authelia && docker compose restart
+   ```
+2. **DNS** (Cloudflare ou onde estiver o domínio): crie `compras.innomaker.com.br` igual ao dos outros sites
+   (mesmo IP ou mesmo Cloudflare Tunnel do vagas).
+
+## 5. Subir o sistema
+
+```bash
+cd ~/apps/compras/deploy
+docker compose --env-file .env.producao up -d --build
+```
+
+## 6. Conferir
+
+```bash
+cd ~/apps/compras/deploy
+docker compose --env-file .env.producao ps                 # app e db "running" / "healthy"
+docker compose --env-file .env.producao logs --tail=50 app  # deve aparecer "Sistema Innomaker em ..."
+curl -s http://127.0.0.1:3080/healthz                       # {"ok":true}  (troque 3080 pela sua PORTA_LOCAL)
+```
+
+Abra https://compras.innomaker.com.br: o Authelia pede o login e o sistema abre.
+O banco de produção começa **vazio**: o ADM (grupo `sac_admin`) cadastra centros de custo, fornecedores, locais etc.
+
+### Se algo der errado
+
+| Sintoma | O que fazer |
+|---|---|
+| `couldn't find env file` | Você não está em `~/apps/compras/deploy`, ou o `.env.producao` não foi criado (passo 3). |
+| `defina XXX no .env.producao` | Falta a variável XXX no `.env.producao`. |
+| Log: `Configuração de produção incompleta` | O log diz o que falta. Corrija o `.env.producao` e suba de novo (passo 5). |
+| `network ... not found` | `TRAEFIK_REDE` errada. Veja `docker network ls`. |
+| Site responde 404 | Traefik não achou o app: confira `TRAEFIK_REDE`, `TRAEFIK_ENTRYPOINT` e os logs do Traefik: `docker logs --tail=50 $(docker ps -q --filter "name=traefik" | head -1)` |
+| `middleware ... does not exist` | `AUTHELIA_MIDDLEWARE` errado. Use o mesmo do vagas. |
+| Entra no Authelia e o sistema diz "não está no grupo funcionarios" | Inclua a pessoa no grupo no lldap, ou confira se o middleware repassa `Remote-Groups`. |
+| "Sessão não identificada" | O segredo não chegou: confira `PROXY_SHARED_SECRET` e se a linha `compras-segredo@docker` está no router. |
+| `port is already allocated` | Troque `PORTA_LOCAL` por outra porta livre. |
+
+## Comandos do dia a dia
+
+```bash
+cd ~/apps/compras/deploy
+docker compose --env-file .env.producao logs -f app       # ver o que está acontecendo (Ctrl+C sai)
+docker compose --env-file .env.producao restart app       # reiniciar o sistema
+docker compose --env-file .env.producao down              # parar tudo (os dados ficam)
+docker compose --env-file .env.producao exec db psql -U compras -d compras   # abrir o banco (\q sai)
+nano .env.producao                                          # mudar configurações (depois: up -d)
+```
+
+Do seu computador, sem entrar no servidor:
+
+```powershell
+ssh nabo@naboserver "cd ~/apps/compras/deploy && docker compose --env-file .env.producao ps"
+ssh nabo@naboserver "cd ~/apps/compras/deploy && docker compose --env-file .env.producao logs --tail=100 app"
+```
 
 ## Atualizar para uma versão nova
 
-```
+```bash
 cd ~/apps/compras
 git pull
 cd deploy
 docker compose --env-file .env.producao up -d --build
 ```
 
-As migrações do banco rodam sozinhas quando o app inicia.
+As migrações do banco rodam sozinhas quando o app inicia. Ou, direto do PowerShell:
+
+```powershell
+ssh nabo@naboserver "cd ~/apps/compras && git pull && cd deploy && docker compose --env-file .env.producao up -d --build"
+```
+
+## Backup
+
+`deploy/backup.sh` salva o banco e os anexos em `~/backups/compras` e apaga cópias com mais de 30 dias.
+
+```bash
+chmod +x ~/apps/compras/deploy/backup.sh
+~/apps/compras/deploy/backup.sh            # testar uma vez
+crontab -e                                  # agendar: cole a linha abaixo
+```
+
+```
+30 2 * * * /home/nabo/apps/compras/deploy/backup.sh >> /home/nabo/backup-compras.log 2>&1
+```
+
+Trazer os backups para o seu computador (PowerShell):
+
+```powershell
+scp -r nabo@naboserver:~/backups/compras "$env:USERPROFILE\Documents\backup-compras"
+```
+
+Restaurar um backup do banco (cuidado: substitui os dados atuais):
+
+```bash
+cd ~/apps/compras/deploy
+docker compose --env-file .env.producao exec -T db pg_restore -U compras -d compras --clean --if-exists < ~/backups/compras/banco-AAAA-MM-DD.dump
+```
+
+Copie a pasta de backup para fora da empresa (Google Drive, Nextcloud de outro local) e teste uma restauração por mês.
+
+---
+
+## No seu computador (PowerShell): achar e mudar as coisas no código
+
+```powershell
+cd C:\Users\rebec\Music\compras-innomaker
+
+npm run dev          # liga o sistema de teste (http://localhost:3080)
+npm test             # roda os testes automáticos
+
+# Achar onde um texto aparece no código (ex.: um rótulo de tela)
+Select-String -Path public\js\*.js, public\js\telas\*.js -Pattern "Contas a pagar"
+Select-String -Path src\**\*.js -Pattern "funcionarios"
+
+# Onde fica cada coisa
+code public\js\app.js                 # menu lateral
+code public\js\telas\compras.js       # telas de Compras (solicitação, aprovações, cotações…)
+code public\js\telas\cadastros.js     # fornecedores, centros de custo, acessos, configurações
+code public\css\app.css               # cores e aparência
+code src\routes                       # regras do servidor
+code deploy\.env.producao.exemplo     # modelo da configuração do servidor
+
+# Mandar suas mudanças para o GitHub
+git status
+git add -A
+git commit -m "Descreva a mudança"
+git push
+
+# Banco de teste do zero
+Remove-Item -Recurse -Force data\pglite; npm run setup
+
+# Quem está usando a porta 3080
+Get-NetTCPConnection -LocalPort 3080 -State Listen | Select-Object OwningProcess
+```
+
+Depois do `git push`, atualize o servidor com o comando de **Atualizar para uma versão nova**.

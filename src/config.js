@@ -50,3 +50,18 @@ if (!['proxy', 'dev'].includes(config.modoLogin)) {
 if (producao && modoDev) {
   throw new Error('AUTH_MODE=dev não pode ser usado em produção. Use AUTH_MODE=proxy.');
 }
+
+// Em produção, recusa iniciar com configuração faltando ou ainda com o texto do exemplo.
+if (producao) {
+  const problemas = [];
+  const vazio = (v) => !v || /TROQUE/i.test(v);
+  if (vazio(env.DATABASE_URL)) problemas.push('DATABASE_URL (senha do banco)');
+  if (vazio(config.segredoProxy)) problemas.push('PROXY_SHARED_SECRET (segredo do proxy)');
+  else if (config.segredoProxy.length < 32) problemas.push('PROXY_SHARED_SECRET muito curto (use openssl rand -hex 32)');
+  if (!env.URL_BASE || /localhost/.test(env.URL_BASE)) problemas.push('URL_BASE (endereço público do site)');
+  if (config.smtp.host && vazio(config.smtp.senha)) problemas.push('SMTP_PASS (senha de app do Gmail) ou deixe SMTP_HOST vazio');
+  if (problemas.length) {
+    console.error(['', 'Configuração de produção incompleta no .env.producao:', ...problemas.map((p) => `  - ${p}`), ''].join('\n'));
+    process.exit(1);
+  }
+}

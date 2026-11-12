@@ -1,6 +1,11 @@
-# Sistema no servidor: app + PostgreSQL.
-# O Authelia e o lldap já existem e NÃO estão aqui.
-# O app só escuta em 127.0.0.1:3000: só o proxy da própria máquina chega até ele.
+# Sistema no servidor: app + PostgreSQL, atrás do Traefik e do Authelia que já existem.
+# O Authelia, o lldap e o Traefik NÃO estão aqui.
+#
+# O Traefik encontra o app pelas "labels" abaixo, na rede Docker dele (TRAEFIK_REDE).
+# Toda requisição passa pelo Authelia (AUTHELIA_MIDDLEWARE) e recebe o segredo do proxy.
+# A porta local (127.0.0.1:PORTA_LOCAL) serve só para conferências e backups na própria máquina.
+name: compras
+
 services:
   db:
     image: postgres:16-alpine
@@ -9,8 +14,11 @@ services:
       POSTGRES_DB: compras
       POSTGRES_USER: compras
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?defina POSTGRES_PASSWORD no .env.producao}
+      TZ: America/Sao_Paulo
     volumes:
       - dados-postgres:/var/lib/postgresql/data
+    networks:
+      - interna
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U compras -d compras"]
       interval: 10s
@@ -20,15 +28,38 @@ services:
     build:
       context: ..
       dockerfile: deploy/Dockerfile
+    image: compras-innomaker:latest
     restart: unless-stopped
     env_file: .env.producao
+    environment:
+      TZ: America/Sao_Paulo
     depends_on:
       db:
         condition: service_healthy
     ports:
-      - "127.0.0.1:3000:3000"
+      - "127.0.0.1:${PORTA_LOCAL:-3080}:3000"
     volumes:
       - anexos:/app/data/anexos
+    networks:
+      - interna
+      - traefik
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=${TRAEFIK_REDE:?defina TRAEFIK_REDE no .env.producao}
+      - traefik.http.routers.compras.rule=Host(`${DOMINIO:-compras.innomaker.com.br}`)
+      - traefik.http.routers.compras.entrypoints=${TRAEFIK_ENTRYPOINT:-websecure}
+      - traefik.http.routers.compras.tls=true
+      - traefik.http.routers.compras.tls.certresolver=${TRAEFIK_CERTRESOLVER:?defina TRAEFIK_CERTRESOLVER no .env.producao}
+      # Primeiro o Authelia (login e grupos), depois o segredo que o app confere.
+      - traefik.http.routers.compras.middlewares=${AUTHELIA_MIDDLEWARE:?defina AUTHELIA_MIDDLEWARE no .env.producao},compras-segredo@docker
+      - traefik.http.middlewares.compras-segredo.headers.customrequestheaders.X-Proxy-Secret=${PROXY_SHARED_SECRET:?defina PROXY_SHARED_SECRET no .env.producao}
+      - traefik.http.services.compras.loadbalancer.server.port=3000
+
+networks:
+  interna:
+  traefik:
+    external: true
+    name: ${TRAEFIK_REDE:?defina TRAEFIK_REDE no .env.producao}
 
 volumes:
   dados-postgres:

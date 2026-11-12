@@ -1,3 +1,4 @@
+# Só para servidores com Caddy. No naboserver o proxy é o Traefik (labels no docker-compose.yml).
 # Caddy + Authelia já existente. Ajuste "authelia:9091" para o endereço do Authelia de vocês.
 compras.innomaker.com.br {
 	forward_auth authelia:9091 {

@@ -133,7 +133,11 @@ docs/                  decisões do projeto
 
 ## Colocar no servidor
 
-Veja [`deploy/LEIA-ME.md`](deploy/LEIA-ME.md). Fica para depois dos testes.
+Veja [`deploy/LEIA-ME.md`](deploy/LEIA-ME.md): passo a passo para o naboserver (Traefik + Authelia), com os comandos para o PowerShell.
+
+## Próximas melhorias
+
+[`docs/melhorias-mercado.md`](docs/melhorias-mercado.md): o que os sistemas de compras e inventário do mercado fazem e o que dá para trazer, por prioridade.
 
 Os dados atuais continuam sendo exemplos de teste. Os arquivos de código de referência não contêm o histórico real das planilhas; sua migração depende da disponibilização desses dados.
 
