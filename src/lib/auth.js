@@ -74,9 +74,22 @@ function lerCabecalho(v) {
   }
 }
 
+// Valor cru do cookie, como o vagas: o cookie do Authelia é repassado ao Authelia exatamente
+// como veio (decodificar quebrava com "URI malformed" e o login dava "Erro interno").
 function lerCookie(cabecalhoCookie, nome) {
-  const m = String(cabecalhoCookie || '').match(new RegExp(`(?:^|;\\s*)${nome}=([^;]*)`));
-  return m ? decodeURIComponent(m[1]) : '';
+  for (const parte of String(cabecalhoCookie || '').split(/;\s*/)) {
+    const i = parte.indexOf('=');
+    if (i > 0 && parte.slice(0, i).trim() === nome) return parte.slice(i + 1).trim();
+  }
+  return '';
+}
+
+function decodificar(v) {
+  try {
+    return decodeURIComponent(v);
+  } catch {
+    return '';
+  }
 }
 
 function iguais(a, b) {
@@ -107,7 +120,7 @@ async function consultarAuthelia(headers) {
 
   const destino = new URL(`${config.urlBase}/`);
   const cab = {
-    Cookie: `${config.authelia.cookie}=${encodeURIComponent(valorCookie)}`,
+    Cookie: `${config.authelia.cookie}=${valorCookie}`,
     Accept: 'application/json',
     // /api/authz/auth-request lê X-Original-*; /api/authz/forward-auth lê X-Forwarded-*.
     'X-Original-URL': destino.href,
@@ -166,7 +179,7 @@ async function consultarAuthelia(headers) {
 export async function identificar(headers) {
   if (modoAuthelia) return consultarAuthelia(headers);
   if (modoDev) {
-    const email = (lerCookie(headers.cookie, 'dev_email') || config.emailPadraoDev || config.emailsAdm[0] || '').toLowerCase();
+    const email = (decodificar(lerCookie(headers.cookie, 'dev_email')) || config.emailPadraoDev || config.emailsAdm[0] || '').toLowerCase();
     if (!email) return null;
     return { email, nome: '', grupos: [] };
   }
