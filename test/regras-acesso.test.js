@@ -1,6 +1,6 @@
 // Regras pedidas em 12/11/2026:
-// 1. Quem pede e é o aprovador da necessidade não aprova a si mesmo: a etapa antes da cotação é
-//    dispensada. Depois da cotação, a aprovação de valor continua com ele.
+// 1. Quem pede e é o Gerente do centro não aprova a si mesmo antes da cotação: essa etapa é dispensada.
+//    Depois da cotação (e a etapa do Diretor), tudo continua normal.
 // 2. Comprovante de pagamento de reembolso (dados bancários de quem recebe): só Financeiro e favorecido.
 // 3. CPF/CNPJ e contatos de fornecedores: só Suprimentos e Financeiro.
 import { test, before, after } from 'node:test';
@@ -66,9 +66,8 @@ test('Gerente que pede na própria área pula a aprovação de necessidade e vai
   assert.equal(outro.itens[0].estado, 'AGUARDANDO_NECESSIDADE');
 });
 
-test('Diretora que pede no projeto: Gerente aprova a necessidade e a etapa da Diretora é dispensada', async () => {
+test('Diretora que pede no projeto continua passando pelo Gerente e por ela mesma antes da cotação', async () => {
   const prj = ok(await chamar(P.diretora, 'GET', '/api/projetos')).find((p) => p.codigo === 'PRJ-101');
-  // Em projeto o pedido sai da lista de materiais; um material não previsto passa pela necessidade.
   const mat = ok(await chamar(P.diretora, 'POST', `/api/projetos/${prj.id}/materiais`, {
     lista: 'NAO_PREVISTA', importacao: 'NAC', categoria: 'Elétrica', nome: 'Disjuntor extra', quantidade: 1, unidade: 'un', preco: 50,
   }), 201);
@@ -76,7 +75,8 @@ test('Diretora que pede no projeto: Gerente aprova a necessidade e a etapa da Di
   const it = ped.itens[0];
   assert.equal(it.estado, 'AGUARDANDO_NECESSIDADE');
   ok(await chamar(P.gerente, 'POST', '/api/itens/decisoes', { decisoes: [{ item_id: it.id, versao: it.versao, resultado: 'APROVADO' }] }));
-  assert.equal(ok(await chamar(P.diretora, 'GET', `/api/itens/${it.id}`)).estado, 'NAO_ENVIADO');
+  // Só a etapa do Gerente pode ser dispensada; a do Diretor não.
+  assert.equal(ok(await chamar(P.diretora, 'GET', `/api/itens/${it.id}`)).estado, 'AGUARDANDO_DIRETOR_NECESSIDADE');
 });
 
 test('Gerente e Diretor sendo a mesma pessoa: necessidade dispensada, mas a cotação volta para ela aprovar', async () => {

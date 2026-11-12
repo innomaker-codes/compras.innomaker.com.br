@@ -148,28 +148,17 @@ async function classificarMaterial(q, material, quantidade) {
 
 const estadoAoEnviar = (tipo) => (tipo === 'PREVISTO' ? 'NAO_ENVIADO' : 'AGUARDANDO_NECESSIDADE');
 
-// Aprovação de necessidade (antes da cotação): se o aprovador da etapa é quem pediu, a etapa é
-// dispensada e o item segue. Depois da cotação, as aprovações de valor continuam normais.
+// Aprovação do Gerente antes da cotação: se quem pediu é o próprio Gerente do centro, essa etapa
+// é dispensada e o item segue. Só ela: depois da cotação, Gerente e Diretor aprovam normalmente.
 export async function dispensarNecessidadePropria(q, it, solicitanteId) {
-  if (!['AGUARDANDO_NECESSIDADE', 'AGUARDANDO_DIRETOR_NECESSIDADE'].includes(it.estado)) return it;
+  if (it.estado !== 'AGUARDANDO_NECESSIDADE') return it;
   const centro = await centroOu404(q, it.centro_id);
-  let { estado } = it;
-  const dispensadas = [];
-  if (estado === 'AGUARDANDO_NECESSIDADE' && centro.gerente_id === solicitanteId) {
-    dispensadas.push('NECESSIDADE_GERENTE');
-    estado = it.tipo === 'AREA' ? 'NAO_ENVIADO' : 'AGUARDANDO_DIRETOR_NECESSIDADE';
-  }
-  if (estado === 'AGUARDANDO_DIRETOR_NECESSIDADE' && centro.diretor_id === solicitanteId) {
-    dispensadas.push('NECESSIDADE_DIRETOR');
-    estado = 'NAO_ENVIADO';
-  }
-  if (!dispensadas.length) return it;
-  for (const etapa of dispensadas) {
-    await registrarDecisao(q, {
-      entidade: 'item', entidadeId: it.id, etapa, resultado: 'DISPENSADA',
-      motivo: 'Quem pediu é o aprovador desta etapa; a necessidade não precisa de aprovação dela mesma.', usuarioId: solicitanteId,
-    });
-  }
+  if (centro.gerente_id !== solicitanteId) return it;
+  const estado = it.tipo === 'AREA' ? 'NAO_ENVIADO' : 'AGUARDANDO_DIRETOR_NECESSIDADE';
+  await registrarDecisao(q, {
+    entidade: 'item', entidadeId: it.id, etapa: 'NECESSIDADE_GERENTE', resultado: 'DISPENSADA',
+    motivo: 'Quem pediu é o Gerente do centro de custo; a aprovação antes da cotação não precisa ser dele mesmo.', usuarioId: solicitanteId,
+  });
   return (await q.query(
     `update pedido_itens set estado = $2, aguardando_desde = now(), lembretes = 0, atualizado_em = now(), versao = versao + 1
       where id = $1 returning *`, [it.id, estado],
@@ -509,9 +498,6 @@ rotasPedidos.post('/itens/decisoes', mutacao(async (ctx, req) => {
     }
     let novo = await atualizarComVersao(q, 'pedido_itens', it.id, versao(d.versao), { estado, aguardando_desde: new Date(), lembretes: 0 });
     await registrarDecisao(q, { entidade: 'item', entidadeId: it.id, etapa: etapa.etapa, resultado, motivo: m, destino, usuarioId: user.id });
-    // Ex.: o Gerente aprovou a necessidade e o Diretor é quem pediu: a etapa do Diretor é dispensada.
-    const { solicitante_id: solicitanteId } = (await q.query('select solicitante_id from pedidos where id = $1', [it.pedido_id])).rows[0];
-    novo = await dispensarNecessidadePropria(q, novo, solicitanteId);
     await auditar('item', it.id, `Decisão: ${{ APROVADO: 'aprovado', RECUSADO: 'recusado', ALTERACAO: 'alteração pedida' }[resultado]}`,
       { estado: it.estado, rotulo: it.nome }, { estado }, m);
     mudados.push(novo);
