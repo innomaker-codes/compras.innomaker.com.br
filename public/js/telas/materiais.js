@@ -1,0 +1,417 @@
+// Lista de Materiais: projetos e a página de cada projeto (previstos, não previstos, pedidos, revisões e resumo).
+import {
+  api, h, avisar, formulario, dialogoEnvio, painel, verHistorico, tabela, acoes, aoClicar, aoDigitar, cabecalho, abas,
+  numeros, moeda, num, dataBR, dataHora, normal, selo, situacaoItem, selecionados, opcoesLista, mudarSituacao, confirmar,
+  ESTADOS_ITEM, hojeISO,
+} from '../ui.js';
+import { barrasComparadas, curvaS, ajustarBarras } from '../graficos.js';
+
+const SIT_LISTA = {
+  ABERTA: ['Lista prevista em edição', 'off'],
+  EM_APROVACAO: ['Lista prevista em aprovação', 'alerta'],
+  APROVADA: ['Lista prevista aprovada', ''],
+};
+const SIT_FECH = {
+  AGUARDANDO_GERENTE: ['Com o Gerente', 'alerta'], AGUARDANDO_DIRETOR: ['Com o Diretor', 'alerta'], APROVADO: ['Aprovada', ''],
+  RECUSADO: ['Recusada', 'perigo'], CANCELADO: ['Cancelada', 'off'],
+};
+const sitLista = (estadoFech) => {
+  if (!estadoFech) return 'ABERTA';
+  return estadoFech === 'APROVADO' ? 'APROVADA' : 'EM_APROVACAO';
+};
+const PRIORIDADE = { ALTA: ['Alta', 'perigo'], MEDIA: ['Média', 'off'], BAIXA: ['Baixa', 'off'] };
+const rev = (n) => `V${String(n).padStart(2, '0')}`;
+
+// =====================================================================
+export const projetos = {
+  titulo: 'Projetos',
+  entidades: ['material', 'fechamento', 'centro_custo', 'compra', 'reembolso', 'estoque'],
+  async montar(el) {
+    const f = { busca: '', situacao: 'ativos' };
+    let dados = [];
+    el.innerHTML = h`
+      ${cabecalho('Projetos', 'Lista de materiais de cada projeto, com o orçado aprovado e o realizado (compras, reembolsos e material retirado do estoque).')}
+      <div data-kpis></div>
+      <div class="filtros">
+        <label>Buscar<input type="search" data-filtro="busca" placeholder="Código, nome ou pessoa"></label>
+        <label>Situação<select data-filtro="situacao"><option value="ativos">Projetos ativos</option><option value="todos">Todos</option></select></label>
+      </div>
+      <div data-lista></div>`.toString();
+    const desenhar = () => {
+      const b = normal(f.busca);
+      const linhas = dados.filter((p) => (f.situacao === 'todos' || p.ativo)
+        && (!b || normal(`${p.codigo} ${p.nome} ${p.gerente_nome} ${p.diretor_nome} ${p.responsavel_nome}`).includes(b)));
+      const ativos = dados.filter((p) => p.ativo);
+      el.querySelector('[data-kpis]').innerHTML = numeros([
+        ['Projetos ativos', String(ativos.length)],
+        ['Orçado aprovado', moeda(ativos.reduce((s, p) => s + Number(p.orcado || 0), 0))],
+        ['Realizado', moeda(ativos.reduce((s, p) => s + Number(p.realizado || 0), 0))],
+        ['Listas em aprovação', String(ativos.filter((p) => sitLista(p.fechamento_estado) === 'EM_APROVACAO').length)],
+      ]).toString();
+      el.querySelector('[data-lista]').innerHTML = tabela({
+        linhas,
+        vazio: 'Nenhum projeto com esses filtros.',
+        classeLinha: (p) => (p.ativo ? 'clicavel' : 'inativo clicavel'),
+        colunas: [
+          { titulo: 'Projeto', ordem: (p) => p.codigo, valor: (p) => h`<a href="#/projeto?id=${p.id}" class="forte">${p.codigo} ${p.nome}</a><span class="sub">${p.materiais} materiais</span>` },
+          { titulo: 'Pessoas', valor: (p) => h`Gerente: ${p.gerente_nome || '—'}<span class="sub">Responsável: ${p.responsavel_nome || '—'}</span>` },
+          { titulo: 'Lista prevista', ordem: (p) => p.fechamento_estado || '', valor: (p) => h`${selo(SIT_LISTA, sitLista(p.fechamento_estado))}${p.revisao ? h`<span class="sub">${rev(p.revisao)}</span>` : ''}` },
+          { titulo: 'Orçado', classe: 'num', ordem: (p) => Number(p.orcado || 0), valor: (p) => (p.orcado == null ? h`<span class="sub">${moeda(p.previsto)} em edição</span>` : moeda(p.orcado)) },
+          { titulo: 'Não previsto', classe: 'num', ordem: (p) => Number(p.nao_previsto), valor: (p) => moeda(p.nao_previsto) },
+          { titulo: 'Realizado', classe: 'num', ordem: (p) => Number(p.realizado), valor: (p) => {
+            const pct = p.orcado ? Math.round((Number(p.realizado) / Number(p.orcado)) * 100) : null;
+            return h`${moeda(p.realizado)}${pct != null ? h`<span class="sub ${pct > 100 ? 'texto-perigo' : ''}">${pct}% do orçado</span>` : ''}`;
+          } },
+        ],
+      }).toString();
+    };
+    const carregar = async () => { dados = await api('/api/projetos'); desenhar(); };
+    aoDigitar(el, (c, v) => { f[c] = v; desenhar(); });
+    // A linha inteira abre o projeto.
+    el.addEventListener('click', (ev) => {
+      const tr = ev.target.closest('tr.clicavel');
+      if (tr && !ev.target.closest('a,button')) tr.querySelector('a')?.click();
+    });
+    await carregar();
+    return { recarregar: carregar };
+  },
+};
+
+// =====================================================================
+export const projeto = {
+  titulo: 'Projeto',
+  menu: 'projetos',
+  entidades: ['material', 'fechamento', 'pedido', 'compra', 'centro_custo', 'reembolso', 'estoque'],
+  async montar(el, params) {
+    const centroId = params.get('id');
+    let aba = params.get('aba') || 'PREVISTA';
+    const f = { busca: '', categoria: '', subproduto: '' };
+    let p;
+    let mats = [];
+    let pedidos = [];
+    let resumo = null;
+
+    const desenharTopo = () => {
+      const previsto = mats.filter((m) => m.ativo && m.lista === 'PREVISTA').reduce((s, m) => s + Number(m.total), 0);
+      const naoPrev = mats.filter((m) => m.ativo && m.lista === 'NAO_PREVISTA').reduce((s, m) => s + Number(m.total), 0);
+      const orcado = p.fechamento_vigente?.estado === 'APROVADO' ? Number(p.fechamento_vigente.total) : null;
+      const realizado = resumo ? resumo.por_origem.reduce((s, o) => s + Number(o.valor), 0) : null;
+      const sit = p.situacao_lista;
+      el.querySelector('[data-topo]').innerHTML = h`
+        ${cabecalho(`${p.codigo} ${p.nome}`, h`${selo(SIT_LISTA, sit)} Gerente: ${p.gerente_nome || '—'} · Diretor: ${p.diretor_nome || '—'} · Responsável: ${p.responsavel_nome || '—'}`,
+          h`${p.pode_editar && sit === 'ABERTA' ? h`<button class="btn" data-acao="fechar">Fechar lista prevista</button>` : ''}
+            ${p.pode_editar ? h`<button class="btn btn-principal" data-acao="solicitar">Solicitar compra</button>` : ''}`)}
+        ${numeros([
+          ['Orçado aprovado', orcado == null ? '—' : moeda(orcado), orcado == null ? `${moeda(previsto)} na lista em edição` : rev(p.fechamento_vigente.revisao)],
+          ['Não previsto', moeda(naoPrev)],
+          ['Realizado', realizado == null ? '…' : moeda(realizado)],
+          ['Saldo do orçado', orcado == null || realizado == null ? '—' : moeda(orcado + naoPrev - realizado), 'orçado + não previsto − realizado'],
+        ])}`.toString();
+    };
+
+    const podeLista = (lista) => p.pode_editar && (lista === 'PREVISTA' ? p.situacao_lista === 'ABERTA' : p.situacao_lista === 'APROVADA');
+    const emPedido = (m) => m.item_estado && !['RECUSADO', 'CANCELADO'].includes(m.item_estado);
+    const podePedir = (m) => p.pode_editar && m.ativo && !emPedido(m) && (m.lista === 'NAO_PREVISTA' || p.situacao_lista === 'APROVADA');
+
+    const desenharMateriais = (lista) => {
+      const b = normal(f.busca);
+      const todos = mats.filter((m) => m.lista === lista);
+      const linhas = todos.filter((m) => (!b || normal(`${m.codigo} ${m.nome} ${m.descricao}`).includes(b))
+        && (!f.categoria || m.categoria === f.categoria) && (!f.subproduto || m.subproduto === f.subproduto));
+      const total = linhas.filter((m) => m.ativo).reduce((s, m) => s + Number(m.total), 0);
+      const categorias = [...new Set(todos.map((m) => m.categoria))].sort();
+      const subprodutos = [...new Set(todos.map((m) => m.subproduto).filter(Boolean))].sort();
+      let aviso = '';
+      if (lista === 'PREVISTA' && p.situacao_lista === 'EM_APROVACAO') aviso = 'A lista prevista está em aprovação: os itens ficam bloqueados até a decisão.';
+      if (lista === 'PREVISTA' && p.situacao_lista === 'APROVADA') aviso = 'Lista prevista aprovada e protegida. Novos itens entram na lista não prevista.';
+      if (lista === 'NAO_PREVISTA' && p.situacao_lista !== 'APROVADA') aviso = 'A lista não prevista é liberada depois que a lista prevista for aprovada.';
+      return h`
+        ${aviso ? h`<p class="nota">${aviso}</p>` : ''}
+        <div class="filtros">
+          <label>Buscar<input type="search" data-filtro="busca" value="${f.busca}" placeholder="ID, nome ou descrição"></label>
+          <label>Categoria<select data-filtro="categoria"><option value="">Todas</option>${categorias.map((c) => h`<option ${c === f.categoria ? 'selected' : ''}>${c}</option>`)}</select></label>
+          ${subprodutos.length ? h`<label>Subproduto<select data-filtro="subproduto"><option value="">Todos</option>${subprodutos.map((c) => h`<option ${c === f.subproduto ? 'selected' : ''}>${c}</option>`)}</select></label>` : ''}
+          <span class="espaco"></span>
+          ${podeLista(lista) ? h`<button class="btn btn-principal" data-acao="novo" data-id="${lista}">Incluir material</button>` : ''}
+          <a class="btn" href="/api/exportar/materiais?centro_id=${p.id}">Excel</a>
+          <button class="btn" data-acao="imprimir">PDF</button>
+        </div>
+        ${tabela({
+          linhas,
+          vazio: todos.length ? 'Nenhum material com esses filtros.' : 'Nenhum material nesta lista ainda.',
+          classeLinha: (m) => (m.ativo ? '' : 'inativo'),
+          selecionar: p.pode_editar ? { habilitado: podePedir } : null,
+          colunas: [
+            { titulo: 'ID', ordem: (m) => m.codigo, valor: (m) => h`<span class="codigo">${m.codigo}</span>${m.ativo ? '' : h`<span class="sub">Cancelado</span>`}` },
+            { titulo: 'Material', ordem: (m) => m.nome, valor: (m) => h`${m.link ? h`<a href="${m.link}" target="_blank" rel="noopener noreferrer">${m.nome}</a>` : m.nome}<span class="sub">${[m.categoria, m.importacao === 'IMP' ? 'Importado' : '', m.subproduto, m.descricao].filter(Boolean).join(' · ')}</span>` },
+            { titulo: 'Qtd.', classe: 'num', ordem: (m) => Number(m.quantidade), valor: (m) => h`${num(m.quantidade)} ${m.unidade}${m.aprovado_quantidade != null && Number(m.aprovado_quantidade) !== Number(m.quantidade) ? h`<span class="sub">aprovado ${num(m.aprovado_quantidade)}</span>` : ''}` },
+            { titulo: 'Preço', classe: 'num', ordem: (m) => Number(m.preco), valor: (m) => h`${moeda(m.preco)}${Number(m.frete) ? h`<span class="sub">+ frete ${moeda(m.frete)}</span>` : ''}` },
+            { titulo: 'Total', classe: 'num', ordem: (m) => Number(m.total), valor: (m) => h`<strong>${moeda(m.total)}</strong>` },
+            { titulo: 'Prioridade', ordem: (m) => ({ ALTA: 1, MEDIA: 2, BAIXA: 3 }[m.prioridade]), valor: (m) => selo(PRIORIDADE, m.prioridade) },
+            { titulo: 'Compra', ordem: (m) => m.item_estado || '', valor: (m) => (m.item_id
+              ? h`${situacaoItem({ estado: m.item_estado, compra_situacao: m.compra_situacao, quem_paga: 'EMPRESA', pago_em: m.pago_em })}
+                  <span class="sub"><a href="#/pedido?id=${m.pedido_id}">${m.pedido_codigo}</a>${m.fornecedor ? ` · ${m.fornecedor}` : ''}${m.compra_valor ? ` · ${moeda(m.compra_valor)}` : ''}</span>`
+              : h`<span class="sub">Não pedido</span>`) },
+            { titulo: '', valor: (m) => acoes(
+              [podeLista(lista) && m.ativo && !emPedido(m) && { acao: 'editar', id: m.id, rotulo: 'Editar' }],
+              [podeLista(lista) && !emPedido(m) && { acao: 'situacao', id: m.id, rotulo: m.ativo ? 'Cancelar material' : 'Reativar', perigo: m.ativo },
+                { acao: 'historico', id: m.id, rotulo: 'Histórico' }],
+            ) },
+          ],
+        })}
+        <p class="contagem">${linhas.length} materiais · total ${moeda(total)}${p.pode_editar ? ' · marque os materiais e use "Solicitar compra"' : ''}</p>`;
+    };
+
+    const desenharPedidos = () => tabela({
+      linhas: pedidos,
+      vazio: 'Nenhum pedido deste projeto ainda.',
+      colunas: [
+        { titulo: 'Pedido', ordem: (x) => x.codigo, valor: (x) => h`<a href="#/pedido?id=${x.id}" class="forte">${x.codigo}</a><span class="sub">${dataHora(x.criado_em)}</span>` },
+        { titulo: 'Solicitante', valor: (x) => x.solicitante_nome },
+        { titulo: 'Itens', classe: 'num', valor: (x) => String(x.itens) },
+        { titulo: 'Situação', valor: (x) => resumoEstados(x) },
+        { titulo: 'Data desejada', ordem: (x) => x.data_desejada || '', valor: (x) => dataBR(x.data_desejada) || '—' },
+      ],
+    });
+
+    const desenharRevisoes = () => tabela({
+      linhas: p.fechamentos,
+      vazio: 'A lista prevista ainda não foi enviada para aprovação.',
+      colunas: [
+        { titulo: 'Revisão', valor: (x) => h`<span class="codigo">${rev(x.revisao)}</span>` },
+        { titulo: 'Enviada', valor: (x) => h`${dataHora(x.enviado_em)}<span class="sub">${x.enviado_por_nome || ''}</span>` },
+        { titulo: 'Total', classe: 'num', valor: (x) => moeda(x.total) },
+        { titulo: 'Situação', valor: (x) => selo(SIT_FECH, x.estado) },
+        { titulo: '', valor: (x) => acoes([{ acao: 'verFech', id: x.id, rotulo: 'Ver itens' }],
+          [p.pode_editar && ['AGUARDANDO_GERENTE', 'AGUARDANDO_DIRETOR'].includes(x.estado) && { acao: 'cancelarFech', id: x.id, rotulo: 'Cancelar fechamento', perigo: true }]) },
+      ],
+    });
+
+    const desenharResumo = () => {
+      if (!resumo) return h`<p class="carregando">Carregando…</p>`;
+      const cats = new Map();
+      resumo.orcado_por_categoria.forEach((c) => cats.set(c.categoria, { rotulo: c.categoria, orcado: Number(c.valor), realizado: 0 }));
+      resumo.por_categoria.forEach((c) => {
+        const x = cats.get(c.categoria) || { rotulo: c.categoria || 'Sem categoria', orcado: 0, realizado: 0 };
+        x.realizado = Number(c.valor);
+        cats.set(c.categoria, x);
+      });
+      const ORIGENS = { PREVISTO: 'Previsto', PREVISTO_ACIMA: 'Previsto acima do aprovado', NAO_PREVISTO: 'Não previsto', REEMBOLSO: 'Reembolsos', ESTOQUE: 'Material do estoque' };
+      return h`<div class="grade-2">
+        <section class="bloco"><h2>Orçado x realizado por categoria</h2>${barrasComparadas([...cats.values()].sort((a, b) => (b.orcado + b.realizado) - (a.orcado + a.realizado)))}</section>
+        <section class="bloco"><h2>Curva S</h2>${curvaS(resumo.por_mes, resumo.orcado)}</section>
+        <section class="bloco"><h2>Realizado por origem</h2>
+          ${tabela({ linhas: resumo.por_origem, vazio: 'Sem custos ainda.', colunas: [
+            { titulo: 'Origem', valor: (o) => ORIGENS[o.origem] || o.origem },
+            { titulo: 'Valor', classe: 'num', valor: (o) => moeda(o.valor) },
+          ] })}</section>
+      </div>`;
+    };
+
+    const desenharCorpo = () => {
+      const nPrev = mats.filter((m) => m.lista === 'PREVISTA' && m.ativo).length;
+      const nNao = mats.filter((m) => m.lista === 'NAO_PREVISTA' && m.ativo).length;
+      el.querySelector('[data-abas]').innerHTML = abas([
+        ['PREVISTA', 'Previstos', nPrev], ['NAO_PREVISTA', 'Não previstos', nNao], ['pedidos', 'Pedidos', pedidos.length],
+        ['revisoes', 'Revisões', p.fechamentos.length], ['resumo', 'Resumo'],
+      ], aba).toString();
+      const corpo = el.querySelector('[data-corpo]');
+      if (aba === 'PREVISTA' || aba === 'NAO_PREVISTA') corpo.innerHTML = desenharMateriais(aba).toString();
+      else if (aba === 'pedidos') corpo.innerHTML = desenharPedidos().toString();
+      else if (aba === 'revisoes') corpo.innerHTML = desenharRevisoes().toString();
+      else { corpo.innerHTML = desenharResumo().toString(); ajustarBarras(corpo); }
+    };
+
+    const carregar = async () => {
+      [p, mats, pedidos] = await Promise.all([
+        api(`/api/projetos/${centroId}`), api(`/api/projetos/${centroId}/materiais`), api(`/api/pedidos?escopo=todos&centro_id=${centroId}`),
+      ]);
+      document.title = `${p.codigo} ${p.nome} · Innomaker`;
+      desenharTopo();
+      desenharCorpo();
+      api(`/api/projetos/${centroId}/resumo`).then((r) => { resumo = r; desenharTopo(); if (aba === 'resumo') desenharCorpo(); }).catch(() => {});
+      const destaque = params.get('material');
+      if (destaque) {
+        const m = mats.find((x) => String(x.id) === destaque);
+        if (m && m.lista !== aba && ['PREVISTA', 'NAO_PREVISTA'].includes(aba)) { aba = m.lista; desenharCorpo(); }
+        if (m) { f.busca = m.codigo; desenharCorpo(); }
+      }
+    };
+
+    el.innerHTML = '<div data-topo></div><div data-abas></div><div data-corpo></div>';
+    aoDigitar(el, (c, v) => { f[c] = v; desenharCorpo(); el.querySelector(`[data-filtro="${c}"]`)?.focus(); });
+
+    const camposMaterial = async () => {
+      const [cats, unids] = await Promise.all([opcoesLista('CATEGORIA'), opcoesLista('UNIDADE')]);
+      return [
+        { nome: 'nome', rotulo: 'Nome', obrigatorio: true, max: 160, largo: true },
+        { nome: 'categoria', rotulo: 'Categoria', tipo: 'select', opcoes: cats, obrigatorio: true },
+        { nome: 'importacao', rotulo: 'Importação', tipo: 'select', vazio: false, opcoes: [{ valor: 'NAC', rotulo: 'Nacional' }, { valor: 'IMP', rotulo: 'Importado' }] },
+        { nome: 'quantidade', rotulo: 'Quantidade', tipo: 'decimal', obrigatorio: true, max: 20 },
+        { nome: 'unidade', rotulo: 'Unidade', tipo: 'select', opcoes: unids, obrigatorio: true },
+        { nome: 'preco', rotulo: 'Preço unitário (R$)', tipo: 'moeda', max: 20 },
+        { nome: 'frete', rotulo: 'Frete (R$)', tipo: 'moeda', max: 20 },
+        { nome: 'prioridade', rotulo: 'Prioridade', tipo: 'select', vazio: false, opcoes: [{ valor: 'ALTA', rotulo: 'Alta' }, { valor: 'MEDIA', rotulo: 'Média' }, { valor: 'BAIXA', rotulo: 'Baixa' }] },
+        { nome: 'subproduto', rotulo: 'Subproduto', max: 100, ajuda: 'Opcional. Permite a visão por subproduto.' },
+        { nome: 'link', rotulo: 'Link de referência', tipo: 'url', max: 1000, largo: true, placeholder: 'https://' },
+        { nome: 'descricao', rotulo: 'Descrição', tipo: 'textarea', max: 2000 },
+        { nome: 'observacoes', rotulo: 'Observações', tipo: 'textarea', max: 2000 },
+      ];
+    };
+
+    aoClicar(el, {
+      aba: (a) => { aba = a; desenharCorpo(); },
+      imprimir: () => window.print(),
+      novo: async (lista) => formulario({
+        titulo: `Incluir material ${lista === 'PREVISTA' ? 'previsto' : 'não previsto'}`,
+        descricao: 'O ID (ex.: PRJ-023-ELE-NAC-001) é gerado ao salvar e não muda depois.',
+        largo: true,
+        campos: await camposMaterial(),
+        valores: { importacao: 'NAC', prioridade: 'MEDIA', unidade: 'un' },
+        botao: 'Incluir',
+        aoEnviar: async (d, opId) => {
+          const r = await api(`/api/projetos/${p.id}/materiais`, { metodo: 'POST', dados: { ...d, lista }, opId });
+          avisar(`${r.codigo} incluído.`);
+          await carregar();
+          return r;
+        },
+      }),
+      editar: async (id) => {
+        const m = mats.find((x) => String(x.id) === id);
+        return formulario({
+          titulo: `Editar ${m.codigo}`,
+          descricao: 'O ID não muda, mesmo se a categoria mudar.',
+          largo: true,
+          campos: await camposMaterial(),
+          valores: m,
+          pedirMotivo: true,
+          aoEnviar: async (d, opId) => {
+            const r = await api(`/api/materiais/${m.id}`, { metodo: 'PUT', dados: { ...d, versao: m.versao }, opId });
+            avisar('Material alterado.');
+            await carregar();
+            return r;
+          },
+        });
+      },
+      situacao: (id) => {
+        const m = mats.find((x) => String(x.id) === id);
+        return mudarSituacao({ nome: m.codigo, ativo: m.ativo, url: `/api/materiais/${m.id}/situacao`, versao: m.versao, aoConcluir: carregar });
+      },
+      historico: (id) => { const m = mats.find((x) => String(x.id) === id); verHistorico('material', m.id, `${m.codigo} ${m.nome}`); },
+      fechar: () => {
+        const itens = mats.filter((m) => m.lista === 'PREVISTA' && m.ativo);
+        const total = itens.reduce((s, m) => s + Number(m.total), 0);
+        return confirmar({
+          titulo: `Fechar lista prevista (${rev(p.fechamentos.length ? Math.max(...p.fechamentos.map((x) => x.revisao)) + 1 : 1)})`,
+          descricao: `${itens.length} materiais, total de ${moeda(total)}. A lista vai para o Gerente e depois para o Diretor. Enquanto estiver em aprovação, os itens ficam bloqueados.`,
+          botao: 'Enviar para aprovação',
+          aoEnviar: async (_m, opId) => {
+            const r = await api(`/api/projetos/${p.id}/fechamentos`, { metodo: 'POST', dados: {}, opId });
+            avisar('Lista prevista enviada para aprovação.');
+            await carregar();
+            return r;
+          },
+        });
+      },
+      cancelarFech: (id) => {
+        const x = p.fechamentos.find((y) => String(y.id) === id);
+        return confirmar({
+          titulo: `Cancelar fechamento ${rev(x.revisao)}`, descricao: 'A lista prevista volta a ficar livre para edição.', motivo: true, perigo: true, botao: 'Cancelar fechamento',
+          aoEnviar: async (m, opId) => { await api(`/api/fechamentos/${x.id}/cancelar`, { metodo: 'POST', dados: { motivo: m, versao: x.versao }, opId }); avisar('Fechamento cancelado.'); await carregar(); return true; },
+        });
+      },
+      verFech: async (id) => verFechamento(id),
+      solicitar: () => {
+        const ids = selecionados(el);
+        if (!ids.length) {
+          avisar('Marque na lista os materiais que quer pedir.', 'erro');
+          if (aba !== 'PREVISTA' && aba !== 'NAO_PREVISTA') { aba = p.situacao_lista === 'APROVADA' ? 'PREVISTA' : 'NAO_PREVISTA'; desenharCorpo(); }
+          return null;
+        }
+        return solicitarCompra(p, mats.filter((m) => ids.includes(String(m.id))), carregar);
+      },
+    });
+
+    await carregar();
+    return { recarregar: carregar };
+  },
+};
+
+export function resumoEstados(x) {
+  if (x.cancelado) return h`<span class="selo off">Cancelado</span>`;
+  const est = x.estados || [];
+  if (x.entregues && x.entregues === x.itens) return h`<span class="selo">Entregue</span>`;
+  if (est.length === 1) return selo(ESTADOS_ITEM, est[0]);
+  return h`<span class="selo info">Parcial</span><span class="sub">${est.map((e) => ESTADOS_ITEM[e]?.[0] || e).join(', ')}</span>`;
+}
+
+export async function verFechamento(id) {
+  const f = await api(`/api/fechamentos/${id}`);
+  painel({
+    titulo: `${f.codigo} ${f.projeto_nome}: lista prevista ${rev(f.revisao)}`,
+    descricao: `${f.itens.length} itens · ${moeda(f.total)} · enviada por ${f.enviado_por_nome || '—'} em ${dataHora(f.enviado_em)}`,
+    lateral: true,
+    corpo: h`${tabela({
+      linhas: f.itens,
+      colunas: [
+        { titulo: 'ID', valor: (i) => h`<span class="codigo">${i.codigo}</span>` },
+        { titulo: 'Material', valor: (i) => h`${i.nome}<span class="sub">${i.categoria}</span>` },
+        { titulo: 'Qtd.', classe: 'num', valor: (i) => `${num(i.quantidade)} ${i.unidade}` },
+        { titulo: 'Total', classe: 'num', valor: (i) => moeda(i.total) },
+      ],
+    })}
+    <h3>Decisões</h3>
+    <ul class="historico">${f.decisoes.map((d) => h`<li><div class="quando">${dataHora(d.data)} · ${d.usuario_nome || ''}</div><strong>${d.etapa}: ${d.resultado}</strong>${d.motivo ? h`<div class="motivo">${d.motivo}</div>` : ''}</li>`)}</ul>`,
+  });
+}
+
+// Cria o pedido a partir dos materiais marcados. Mostra antes o que vai direto para cotação e o que precisa de aprovação.
+function solicitarCompra(p, materiais, aoConcluir) {
+  const linha = (m) => {
+    const aprovado = m.aprovado_quantidade != null ? Number(m.aprovado_quantidade) : null;
+    return h`<tr data-mat="${m.id}">
+      <td data-rotulo="Material"><span class="codigo">${m.codigo}</span><span class="sub">${m.nome}</span></td>
+      <td data-rotulo="Quantidade"><input class="qtd" name="q-${m.id}" inputmode="decimal" value="${String(m.quantidade).replace('.', ',')}" data-aprovado="${aprovado ?? ''}" aria-label="Quantidade de ${m.nome}"> ${m.unidade}</td>
+      <td data-rotulo="Caminho" data-caminho>${m.lista === 'NAO_PREVISTA' ? h`<span class="selo alerta">Gerente e Diretor aprovam</span>` : h`<span class="selo info">Direto para cotação</span>`}</td>
+    </tr>`;
+  };
+  return dialogoEnvio({
+    titulo: `Solicitar compra · ${p.codigo} ${p.nome}`,
+    descricao: 'Itens previstos dentro do aprovado vão direto para cotação. Não previstos, ou previstos acima do aprovado, passam pelo Gerente e pelo Diretor.',
+    largo: true,
+    botao: 'Enviar pedido',
+    corpo: h`<div class="tabela-caixa"><table><thead><tr><th>Material</th><th>Quantidade</th><th>Caminho</th></tr></thead><tbody>${materiais.map(linha)}</tbody></table></div>
+      <div class="campos">
+        <label class="campo"><span>Data desejada</span><input type="date" name="data_desejada" min="${hojeISO()}"></label>
+        <label class="campo largo"><span>Observações para Suprimentos</span><textarea name="observacoes" maxlength="2000"></textarea></label>
+      </div>`,
+    aoMontar: (dlg) => {
+      dlg.addEventListener('input', (ev) => {
+        const inp = ev.target.closest('.qtd');
+        if (!inp || inp.dataset.aprovado === '') return;
+        const v = Number(String(inp.value).replace(/\./g, '').replace(',', '.'));
+        const acima = v > Number(inp.dataset.aprovado);
+        inp.closest('tr').querySelector('[data-caminho]').innerHTML = (acima
+          ? h`<span class="selo alerta">Acima do aprovado (${num(inp.dataset.aprovado)}): Gerente e Diretor aprovam</span>`
+          : h`<span class="selo info">Direto para cotação</span>`).toString();
+      });
+    },
+    aoEnviar: async (form, opId) => {
+      const r = await api('/api/pedidos', {
+        metodo: 'POST',
+        opId,
+        dados: {
+          centro_id: p.id,
+          data_desejada: form.elements.data_desejada.value,
+          observacoes: form.elements.observacoes.value,
+          materiais: materiais.map((m) => ({ material_id: m.id, quantidade: form.elements[`q-${m.id}`].value })),
+        },
+      });
+      avisar(`Pedido ${r.codigo} enviado.`);
+      await aoConcluir();
+      location.hash = `#/pedido?id=${r.id}`;
+      return r;
+    },
+  });
+}
+

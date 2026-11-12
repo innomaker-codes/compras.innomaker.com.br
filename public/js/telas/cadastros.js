@@ -1,0 +1,556 @@
+// Cadastros e administração: centros de custo, fornecedores, locais, listas, acessos, configurações e auditoria.
+import {
+  estado, api, h, seguro, avisar, formulario, painel, mudarSituacao, verHistorico, tabela, acoes, aoClicar, aoDigitar,
+  cabecalho, abas, situacao, pode, nomeArea, dataHora, dataCurta, documentoFmt, mudancasHtml, normal, filtroSituacao,
+  passaSituacao, opcoesPessoas, opcoesLista, limparCache, numeros,
+} from '../ui.js';
+
+const ENTIDADES = {
+  centro_custo: 'Centro de custo', fornecedor: 'Fornecedor', local: 'Local', lista: 'Lista', usuario: 'Acesso',
+  configuracao: 'Configuração', material: 'Material', fechamento: 'Fechamento', pedido: 'Pedido', item: 'Item de pedido',
+  compra: 'Compra', inspecao: 'Inspeção', estoque: 'Estoque', reembolso: 'Reembolso', voucher: 'Voucher', email: 'E-mail',
+};
+export { ENTIDADES };
+
+// =====================================================================
+export const centros = {
+  titulo: 'Centros de custo',
+  entidades: ['centro_custo'],
+  async montar(el) {
+    const f = { tipo: '', situacao: 'ativos', busca: '' };
+    let dados = [];
+    const adm = estado.usuario.adm;
+
+    el.innerHTML = h`
+      ${cabecalho('Centros de custo', 'Projetos e áreas. Todo pedido, reembolso e baixa de estoque aponta para um deles; o Gerente e o Diretor cadastrados aqui aprovam.',
+        adm ? h`<button class="btn" data-acao="novaArea">Nova área</button><button class="btn btn-principal" data-acao="novoProjeto">Novo projeto</button>` : '')}
+      <div class="filtros">
+        <label>Buscar<input type="search" data-filtro="busca" placeholder="Nome, código ou pessoa"></label>
+        <label>Tipo<select data-filtro="tipo"><option value="">Projetos e áreas</option><option value="PROJETO">Projetos</option><option value="AREA">Áreas</option></select></label>
+        ${filtroSituacao(f.situacao)}
+      </div>
+      <div data-lista></div>`.toString();
+
+    const lista = el.querySelector('[data-lista]');
+    const desenhar = () => {
+      const b = normal(f.busca);
+      const linhas = dados.filter((c) => (!f.tipo || c.tipo === f.tipo) && passaSituacao(c.ativo, f.situacao)
+        && (!b || normal(`${c.nome} ${c.codigo} ${c.gerente_nome} ${c.diretor_nome}`).includes(b)));
+      lista.innerHTML = h`${tabela({
+        linhas,
+        vazio: 'Nenhum centro de custo com esses filtros.',
+        classeLinha: (c) => (c.ativo ? '' : 'inativo'),
+        colunas: [
+          { titulo: 'Código', ordem: (c) => c.codigo || 'ZZZ', valor: (c) => h`<span class="codigo">${c.codigo || '—'}</span>` },
+          { titulo: 'Nome', ordem: (c) => c.nome, valor: (c) => h`${c.tipo === 'PROJETO' ? h`<a href="#/projeto?id=${c.id}">${c.nome}</a>` : c.nome}<span class="sub">${c.tipo === 'PROJETO' ? 'Projeto' : 'Área'}</span>` },
+          { titulo: 'Aprovadores', ordem: (c) => c.gerente_nome, valor: (c) => h`${c.tipo === 'AREA' ? 'Gestor' : 'Gerente'}: ${c.gerente_nome || '—'}<span class="sub">Diretor: ${c.diretor_nome || '—'}</span>` },
+          { titulo: 'Responsável', valor: (c) => (c.tipo === 'PROJETO' ? c.responsavel_nome || '—' : '') },
+          { titulo: 'Etiqueta', valor: (c) => (c.etiqueta_obrigatoria ? h`<span class="selo alerta">Obrigatória</span>` : '—') },
+          { titulo: 'Situação', valor: (c) => situacao(c.ativo) },
+          {
+            titulo: '',
+            valor: (c) => acoes(
+              [adm && { acao: 'editar', id: c.id, rotulo: 'Editar' }],
+              [adm && { acao: 'situacao', id: c.id, rotulo: c.ativo ? 'Desativar' : 'Reativar', perigo: c.ativo }, { acao: 'historico', id: c.id, rotulo: 'Histórico' }],
+            ),
+          },
+        ],
+      })}<p class="contagem">${linhas.length} de ${dados.length}</p>`.toString();
+    };
+    const carregar = async () => { dados = await api('/api/centros'); desenhar(); };
+    aoDigitar(el, (campo, valor) => { f[campo] = valor; desenhar(); });
+
+    const campos = (pessoas, tipo, travado) => [
+      ...(tipo === 'PROJETO' ? [{ nome: 'numero', rotulo: 'Número do projeto', obrigatorio: true, max: 3, desabilitado: travado,
+        ajuda: travado ? 'Não pode mais mudar: já existem materiais com este número.' : 'De 1 a 999. Vira o código PRJ-023.' }] : []),
+      { nome: 'nome', rotulo: 'Nome', obrigatorio: true, max: 120 },
+      { nome: 'gerente_id', rotulo: tipo === 'PROJETO' ? 'Gerente' : 'Gestor da área', tipo: 'select', opcoes: pessoas, obrigatorio: true, ajuda: 'Aprova a necessidade e a cotação.' },
+      { nome: 'diretor_id', rotulo: 'Diretor', tipo: 'select', opcoes: pessoas, obrigatorio: true, ajuda: 'Faz a aprovação final das compras.' },
+      ...(tipo === 'PROJETO' ? [
+        { nome: 'responsavel_id', rotulo: 'Responsável pela lista de materiais', tipo: 'select', opcoes: pessoas, vazio: 'Nenhum' },
+        { nome: 'etiqueta_obrigatoria', rotulo: 'Exigir etiqueta com o nome do projeto na baixa de consumíveis', tipo: 'checkbox', largo: true },
+      ] : []),
+    ];
+
+    const novo = async (tipo) => {
+      const pessoas = await opcoesPessoas();
+      await formulario({
+        titulo: tipo === 'PROJETO' ? 'Novo projeto' : 'Nova área',
+        campos: campos(pessoas, tipo, false),
+        valores: { etiqueta_obrigatoria: tipo === 'PROJETO' },
+        botao: 'Criar',
+        aoEnviar: async (d, opId) => {
+          const r = await api('/api/centros', { metodo: 'POST', dados: { ...d, tipo }, opId });
+          avisar(`${r.codigo ? `${r.codigo} · ` : ''}${r.nome} criado.`);
+          limparCache();
+          await carregar();
+          return r;
+        },
+      });
+    };
+
+    aoClicar(el, {
+      novoProjeto: () => novo('PROJETO'),
+      novaArea: () => novo('AREA'),
+      editar: async (id) => {
+        const c = dados.find((x) => String(x.id) === id);
+        const pessoas = await opcoesPessoas();
+        await formulario({
+          titulo: `Editar ${c.codigo || c.nome}`,
+          campos: campos(pessoas, c.tipo, c.numero_travado),
+          valores: c,
+          pedirMotivo: true,
+          aoEnviar: async (d, opId) => {
+            const r = await api(`/api/centros/${c.id}`, { metodo: 'PUT', dados: { ...d, versao: c.versao }, opId });
+            avisar('Alterações salvas.');
+            limparCache();
+            await carregar();
+            return r;
+          },
+        });
+      },
+      situacao: (id) => {
+        const c = dados.find((x) => String(x.id) === id);
+        mudarSituacao({ nome: c.codigo || c.nome, ativo: c.ativo, url: `/api/centros/${c.id}/situacao`, versao: c.versao, aoConcluir: carregar });
+      },
+      historico: (id) => {
+        const c = dados.find((x) => String(x.id) === id);
+        verHistorico('centro_custo', c.id, c.codigo ? `${c.codigo} ${c.nome}` : c.nome);
+      },
+    });
+
+    await carregar();
+    return { recarregar: carregar };
+  },
+};
+
+// =====================================================================
+export const fornecedores = {
+  titulo: 'Fornecedores',
+  entidades: ['fornecedor'],
+  async montar(el, params) {
+    const f = { situacao: 'ativos', busca: params.get('q') || '' };
+    let dados = [];
+    const edita = pode('suprimentos');
+
+    el.innerHTML = h`
+      ${cabecalho('Fornecedores', 'Empresas e pessoas de quem compramos.',
+        edita ? h`<button class="btn btn-principal" data-acao="novo">Novo fornecedor</button>` : '')}
+      <div class="filtros">
+        <label>Buscar<input type="search" data-filtro="busca" value="${f.busca}" placeholder="Nome, razão social, CNPJ ou categoria"></label>
+        ${filtroSituacao(f.situacao)}
+      </div>
+      <div data-lista></div>`.toString();
+    const lista = el.querySelector('[data-lista]');
+
+    const desenhar = () => {
+      const b = normal(f.busca);
+      const bDig = f.busca.replace(/\D/g, '');
+      const linhas = dados.filter((x) => passaSituacao(x.ativo, f.situacao)
+        && (!b || normal(`${x.nome} ${x.razao_social} ${x.categorias} ${x.contato}`).includes(b) || (bDig && x.documento.includes(bDig))));
+      lista.innerHTML = h`${tabela({
+        linhas,
+        vazio: 'Nenhum fornecedor com esses filtros.',
+        classeLinha: (x) => (x.ativo ? '' : 'inativo'),
+        colunas: [
+          { titulo: 'Fornecedor', ordem: (x) => x.nome, valor: (x) => h`${x.nome}<span class="sub">${x.razao_social}</span>` },
+          { titulo: 'CPF/CNPJ', valor: (x) => h`<span class="nowrap">${documentoFmt(x.documento) || '—'}</span>` },
+          { titulo: 'Contato', valor: (x) => h`${x.contato || '—'}<span class="sub">${[x.email, x.telefone].filter(Boolean).join(' · ')}</span>` },
+          { titulo: 'Categorias', valor: (x) => x.categorias || '—' },
+          { titulo: 'Site', valor: (x) => (x.site ? h`<a href="${x.site}" target="_blank" rel="noopener noreferrer">Abrir</a>` : '—') },
+          { titulo: 'Compras', ordem: (x) => x.compras, valor: (x) => String(x.compras) },
+          { titulo: 'Situação', valor: (x) => situacao(x.ativo) },
+          {
+            titulo: '',
+            valor: (x) => acoes(
+              [edita && { acao: 'editar', id: x.id, rotulo: 'Editar' }],
+              [edita && { acao: 'situacao', id: x.id, rotulo: x.ativo ? 'Desativar' : 'Reativar', perigo: x.ativo }, { acao: 'historico', id: x.id, rotulo: 'Histórico' }],
+            ),
+          },
+        ],
+      })}<p class="contagem">${linhas.length} de ${dados.length}</p>`.toString();
+    };
+    const carregar = async () => { dados = await api('/api/fornecedores'); desenhar(); };
+    aoDigitar(el, (campo, valor) => { f[campo] = valor; desenhar(); });
+
+    const campos = [
+      { nome: 'nome', rotulo: 'Nome', obrigatorio: true, max: 140, ajuda: 'Como o fornecedor é conhecido.' },
+      { nome: 'razao_social', rotulo: 'Razão social', max: 180 },
+      { nome: 'documento', rotulo: 'CPF ou CNPJ', max: 20, ajuda: 'Conferido pelos dígitos verificadores.' },
+      { nome: 'contato', rotulo: 'Pessoa de contato', max: 120 },
+      { nome: 'email', rotulo: 'E-mail', tipo: 'email', max: 254 },
+      { nome: 'telefone', rotulo: 'Telefone', max: 40 },
+      { nome: 'site', rotulo: 'Site ou loja on-line', tipo: 'url', max: 1000, placeholder: 'https://' },
+      { nome: 'categorias', rotulo: 'Categorias fornecidas', max: 300, placeholder: 'Ex.: Elétrica, Ferramentas' },
+      { nome: 'observacoes', rotulo: 'Observações', tipo: 'textarea', max: 2000 },
+    ];
+
+    aoClicar(el, {
+      novo: () => formulario({
+        titulo: 'Novo fornecedor',
+        largo: true,
+        campos,
+        botao: 'Cadastrar',
+        aoEnviar: async (d, opId) => {
+          const r = await api('/api/fornecedores', { metodo: 'POST', dados: d, opId });
+          avisar(`${r.nome} cadastrado.`);
+          limparCache();
+          await carregar();
+          return r;
+        },
+      }),
+      editar: (id) => {
+        const x = dados.find((y) => String(y.id) === id);
+        return formulario({
+          titulo: `Editar ${x.nome}`,
+          largo: true,
+          campos,
+          valores: { ...x, documento: documentoFmt(x.documento) },
+          pedirMotivo: true,
+          aoEnviar: async (d, opId) => {
+            const r = await api(`/api/fornecedores/${x.id}`, { metodo: 'PUT', dados: { ...d, versao: x.versao }, opId });
+            avisar('Alterações salvas.');
+            limparCache();
+            await carregar();
+            return r;
+          },
+        });
+      },
+      situacao: (id) => {
+        const x = dados.find((y) => String(y.id) === id);
+        mudarSituacao({ nome: x.nome, ativo: x.ativo, url: `/api/fornecedores/${x.id}/situacao`, versao: x.versao, aoConcluir: carregar });
+      },
+      historico: (id) => {
+        const x = dados.find((y) => String(y.id) === id);
+        verHistorico('fornecedor', x.id, x.nome);
+      },
+    });
+
+    await carregar();
+    return { recarregar: carregar };
+  },
+};
+
+// =====================================================================
+export const locais = {
+  titulo: 'Locais de estoque',
+  entidades: ['local'],
+  async montar(el) {
+    let dados = [];
+    let fSit = 'ativos';
+    const edita = pode('estoque');
+    el.innerHTML = h`
+      ${cabecalho('Locais de estoque', 'Onde os materiais ficam guardados.',
+        edita ? h`<button class="btn btn-principal" data-acao="novo">Novo local</button>` : '')}
+      <div class="filtros">${filtroSituacao(fSit)}</div>
+      <div data-lista></div>`.toString();
+    const lista = el.querySelector('[data-lista]');
+    const desenhar = () => {
+      const linhas = dados.filter((l) => passaSituacao(l.ativo, fSit));
+      lista.innerHTML = tabela({
+        linhas,
+        vazio: 'Nenhum local com esse filtro.',
+        classeLinha: (l) => (l.ativo ? '' : 'inativo'),
+        colunas: [
+          { titulo: 'Local', ordem: (l) => l.nome, valor: (l) => l.nome },
+          { titulo: 'Descrição', valor: (l) => l.descricao || '—' },
+          { titulo: 'Situação', valor: (l) => situacao(l.ativo) },
+          {
+            titulo: '',
+            valor: (l) => acoes(
+              [edita && { acao: 'editar', id: l.id, rotulo: 'Editar' }],
+              [edita && { acao: 'situacao', id: l.id, rotulo: l.ativo ? 'Desativar' : 'Reativar', perigo: l.ativo }, { acao: 'historico', id: l.id, rotulo: 'Histórico' }],
+            ),
+          },
+        ],
+      }).toString();
+    };
+    const carregar = async () => { dados = await api('/api/locais'); desenhar(); };
+    aoDigitar(el, (c, v) => { if (c === 'situacao') { fSit = v; desenhar(); } });
+    const campos = [
+      { nome: 'nome', rotulo: 'Nome do local', obrigatorio: true, max: 100 },
+      { nome: 'descricao', rotulo: 'Descrição', max: 300 },
+    ];
+    aoClicar(el, {
+      novo: () => formulario({
+        titulo: 'Novo local', campos, botao: 'Criar',
+        aoEnviar: async (d, opId) => { const r = await api('/api/locais', { metodo: 'POST', dados: d, opId }); avisar(`${r.nome} criado.`); limparCache(); await carregar(); return r; },
+      }),
+      editar: (id) => {
+        const l = dados.find((x) => String(x.id) === id);
+        return formulario({
+          titulo: `Editar ${l.nome}`, campos, valores: l, pedirMotivo: true,
+          aoEnviar: async (d, opId) => { const r = await api(`/api/locais/${l.id}`, { metodo: 'PUT', dados: { ...d, versao: l.versao }, opId }); avisar('Alterações salvas.'); limparCache(); await carregar(); return r; },
+        });
+      },
+      situacao: (id) => {
+        const l = dados.find((x) => String(x.id) === id);
+        mudarSituacao({ nome: l.nome, ativo: l.ativo, url: `/api/locais/${l.id}/situacao`, versao: l.versao, aoConcluir: carregar });
+      },
+      historico: (id) => { const l = dados.find((x) => String(x.id) === id); verHistorico('local', l.id, l.nome); },
+    });
+    await carregar();
+    return { recarregar: carregar };
+  },
+};
+
+// =====================================================================
+export const listas = {
+  titulo: 'Categorias e unidades',
+  entidades: ['lista'],
+  async montar(el) {
+    const TIPOS = [
+      ['CATEGORIA', 'Categorias', 'Categorias de material. A sigla de 3 letras entra no ID do material (PRJ-023-ELE-NAC-001).'],
+      ['UNIDADE', 'Unidades', 'Unidades de medida. Unidades contáveis (un, caixa…) só aceitam quantidade inteira; m, kg e l aceitam fração.'],
+    ];
+    let tipo = 'CATEGORIA';
+    let dados = [];
+    const adm = estado.usuario.adm;
+    el.innerHTML = h`
+      ${cabecalho('Categorias e unidades', 'Opções que aparecem nos formulários. Itens em uso não são apagados: são desativados.',
+        adm ? h`<button class="btn btn-principal" data-acao="novo">Incluir</button>` : '')}
+      <div data-abas></div>
+      <p class="contagem" data-desc></p>
+      <div data-lista></div>`.toString();
+    const lista = el.querySelector('[data-lista]');
+    const desenhar = () => {
+      el.querySelector('[data-abas]').innerHTML = abas(TIPOS.map(([t, r]) => [t, r]), tipo).toString();
+      el.querySelector('[data-desc]').textContent = TIPOS.find((t) => t[0] === tipo)[2];
+      lista.innerHTML = tabela({
+        linhas: dados.filter((i) => i.tipo === tipo),
+        classeLinha: (i) => (i.ativo ? '' : 'inativo'),
+        colunas: [
+          { titulo: 'Valor', ordem: (i) => i.valor, valor: (i) => i.valor },
+          tipo === 'CATEGORIA'
+            ? { titulo: 'Sigla', valor: (i) => h`<span class="codigo">${i.sigla || '—'}</span>` }
+            : { titulo: 'Aceita fração', valor: (i) => (i.fracionavel ? 'Sim' : 'Não, só inteiro') },
+          { titulo: 'Ordem', ordem: (i) => i.ordem, valor: (i) => String(i.ordem) },
+          { titulo: 'Situação', valor: (i) => situacao(i.ativo) },
+          {
+            titulo: '',
+            valor: (i) => acoes(
+              [adm && { acao: 'editar', id: i.id, rotulo: 'Editar' }],
+              [adm && { acao: 'situacao', id: i.id, rotulo: i.ativo ? 'Desativar' : 'Reativar', perigo: i.ativo }, { acao: 'historico', id: i.id, rotulo: 'Histórico' }],
+            ),
+          },
+        ],
+      }).toString();
+    };
+    const carregar = async () => { dados = await api('/api/listas'); desenhar(); };
+    const campos = () => [
+      { nome: 'valor', rotulo: 'Valor', obrigatorio: true, max: 60 },
+      tipo === 'CATEGORIA'
+        ? { nome: 'sigla', rotulo: 'Sigla (3 letras)', obrigatorio: true, max: 3, ajuda: 'Entra no ID de novos materiais. IDs já gerados não mudam.' }
+        : { nome: 'fracionavel', rotulo: 'Aceita quantidade com fração (ex.: 2,5 m)', tipo: 'checkbox', largo: true },
+      { nome: 'ordem', rotulo: 'Ordem na lista', tipo: 'numero', min: 0, maxNum: 9999 },
+    ];
+    aoClicar(el, {
+      aba: (t) => { tipo = t; desenhar(); },
+      novo: () => formulario({
+        titulo: `Incluir em ${TIPOS.find((t) => t[0] === tipo)[1]}`, campos: campos(), botao: 'Incluir',
+        valores: { ordem: dados.filter((i) => i.tipo === tipo).length + 1 },
+        aoEnviar: async (d, opId) => { const r = await api('/api/listas', { metodo: 'POST', dados: { ...d, tipo }, opId }); avisar(`${r.valor} incluído.`); limparCache(); await carregar(); return r; },
+      }),
+      editar: (id) => {
+        const i = dados.find((x) => String(x.id) === id);
+        return formulario({
+          titulo: `Editar ${i.valor}`, campos: campos(), valores: i, pedirMotivo: true,
+          aoEnviar: async (d, opId) => { const r = await api(`/api/listas/${i.id}`, { metodo: 'PUT', dados: { ...d, versao: i.versao }, opId }); avisar('Alterações salvas.'); limparCache(); await carregar(); return r; },
+        });
+      },
+      situacao: (id) => {
+        const i = dados.find((x) => String(x.id) === id);
+        mudarSituacao({ nome: i.valor, ativo: i.ativo, url: `/api/listas/${i.id}/situacao`, versao: i.versao, aoConcluir: carregar });
+      },
+      historico: (id) => { const i = dados.find((x) => String(x.id) === id); verHistorico('lista', i.id, i.valor); },
+    });
+    await carregar();
+    return { recarregar: carregar };
+  },
+};
+
+// =====================================================================
+export const acessos = {
+  titulo: 'Acessos',
+  adm: true,
+  entidades: ['usuario', 'centro_custo'],
+  async montar(el) {
+    let dados = [];
+    const f = { situacao: 'ativos', busca: '' };
+    const opcoesAreas = estado.areas.map((a) => ({ valor: a.id, rotulo: a.nome }));
+    el.innerHTML = h`
+      ${cabecalho('Acessos', 'Quem entra pelo Authelia aparece aqui no primeiro acesso, com Solicitação e Minhas solicitações. Senhas ficam no Authelia; aqui se define o que cada pessoa pode fazer.',
+        h`<button class="btn btn-principal" data-acao="novo">Pré-cadastrar pessoa</button>`)}
+      <div class="filtros">
+        <label>Buscar<input type="search" data-filtro="busca" placeholder="Nome ou e-mail"></label>
+        ${filtroSituacao(f.situacao)}
+      </div>
+      <div data-lista></div>`.toString();
+    const lista = el.querySelector('[data-lista]');
+    const desenhar = () => {
+      const b = normal(f.busca);
+      const linhas = dados.filter((u) => passaSituacao(u.ativo, f.situacao) && (!b || normal(`${u.nome} ${u.email}`).includes(b)));
+      lista.innerHTML = h`${tabela({
+        linhas,
+        classeLinha: (u) => (u.ativo ? '' : 'inativo'),
+        colunas: [
+          { titulo: 'Pessoa', ordem: (u) => u.nome, valor: (u) => h`${u.nome}<span class="sub">${u.email}</span>` },
+          { titulo: 'Áreas', valor: (u) => h`<div class="chips">${u.permissoes.map((p) => h`<span class="selo ${p === 'adm' ? 'alerta' : ''}">${nomeArea(p)}</span>`)}</div>` },
+          { titulo: 'Aprova em', valor: (u) => {
+            if (!u.aprova_em) return '—';
+            const itens = u.aprova_em.split(', ');
+            return itens.length > 4 ? h`${itens.slice(0, 4).join(', ')}<span class="sub">e mais ${itens.length - 4}</span>` : u.aprova_em;
+          } },
+          { titulo: 'Último acesso', ordem: (u) => u.ultimo_acesso || '', valor: (u) => (u.ultimo_acesso ? dataHora(u.ultimo_acesso) : 'Ainda não entrou') },
+          { titulo: 'Situação', valor: (u) => situacao(u.ativo) },
+          { titulo: '', valor: (u) => acoes([{ acao: 'editar', id: u.id, rotulo: 'Editar' }], [{ acao: 'historico', id: u.id, rotulo: 'Histórico' }]) },
+        ],
+      })}<p class="contagem">${linhas.length} de ${dados.length}</p>`.toString();
+    };
+    const carregar = async () => { dados = await api('/api/usuarios'); desenhar(); };
+    aoDigitar(el, (c, v) => { f[c] = v; desenhar(); });
+    aoClicar(el, {
+      novo: () => formulario({
+        titulo: 'Pré-cadastrar pessoa',
+        descricao: 'Use para escolher alguém como Gerente ou Diretor antes do primeiro acesso. O e-mail deve ser o mesmo da conta no Authelia.',
+        campos: [
+          { nome: 'email', rotulo: 'E-mail', tipo: 'email', obrigatorio: true, max: 254 },
+          { nome: 'nome', rotulo: 'Nome', obrigatorio: true, max: 120 },
+          { nome: 'permissoes', rotulo: 'Áreas', tipo: 'checks', opcoes: opcoesAreas },
+        ],
+        valores: { permissoes: ['solicitacao', 'minhas'] },
+        botao: 'Cadastrar',
+        aoEnviar: async (d, opId) => { const r = await api('/api/usuarios', { metodo: 'POST', dados: d, opId }); avisar(`${r.nome} cadastrado.`); limparCache(); await carregar(); return r; },
+      }),
+      editar: (id) => {
+        const u = dados.find((x) => String(x.id) === id);
+        return formulario({
+          titulo: `Acesso de ${u.nome}`,
+          descricao: u.email,
+          campos: [
+            { nome: 'nome', rotulo: 'Nome', obrigatorio: true, max: 120, largo: true },
+            { nome: 'permissoes', rotulo: 'Áreas', tipo: 'checks', opcoes: opcoesAreas, ajuda: 'ADM pode tudo, inclusive mudar acessos.' },
+            { nome: 'ativo', rotulo: 'Acesso ativo', tipo: 'checkbox', largo: true },
+          ],
+          valores: u,
+          pedirMotivo: true,
+          aoEnviar: async (d, opId) => { const r = await api(`/api/usuarios/${u.id}`, { metodo: 'PUT', dados: { ...d, versao: u.versao }, opId }); avisar('Acesso atualizado.'); limparCache(); await carregar(); return r; },
+        });
+      },
+      historico: (id) => { const u = dados.find((x) => String(x.id) === id); verHistorico('usuario', u.id, u.nome); },
+    });
+    await carregar();
+    return { recarregar: carregar };
+  },
+};
+
+// =====================================================================
+export const configuracoes = {
+  titulo: 'Configurações',
+  adm: true,
+  entidades: ['configuracao'],
+  async montar(el) {
+    let dados = [];
+    el.innerHTML = h`${cabecalho('Configurações', 'Regras gerais do sistema. Toda alteração pede motivo e fica na auditoria.')}<div data-lista></div>`.toString();
+    const lista = el.querySelector('[data-lista]');
+    const mostrar = (c) => {
+      if (c.tipo === 'bool') return c.valor ? 'Ligado' : 'Desligado';
+      if (c.tipo === 'categorias') return c.valor?.length ? c.valor.join(', ') : 'Nenhuma';
+      if (c.tipo === 'email') return c.valor || 'Não informado';
+      return String(c.valor ?? '');
+    };
+    const desenhar = () => {
+      lista.innerHTML = tabela({
+        linhas: dados,
+        colunas: [
+          { titulo: 'Configuração', valor: (c) => h`${c.rotulo}<span class="sub">${c.ajuda}</span>` },
+          { titulo: 'Valor atual', valor: (c) => h`<strong>${mostrar(c)}</strong>` },
+          { titulo: 'Alterada', valor: (c) => (c.atualizado_por_nome ? h`${dataCurta(c.atualizado_em)}<span class="sub">${c.atualizado_por_nome}</span>` : 'Valor inicial') },
+          { titulo: '', valor: (c) => acoes([{ acao: 'alterar', id: c.chave, rotulo: 'Alterar' }], [{ acao: 'historico', id: c.chave, rotulo: 'Histórico' }]) },
+        ],
+      }).toString();
+    };
+    const carregar = async () => { dados = await api('/api/configuracoes'); desenhar(); };
+    aoClicar(el, {
+      alterar: async (chave) => {
+        const c = dados.find((x) => x.chave === chave);
+        let campo;
+        if (c.tipo === 'bool') campo = { nome: 'valor', rotulo: c.rotulo, tipo: 'checkbox', largo: true };
+        else if (c.tipo === 'inteiro') campo = { nome: 'valor', rotulo: c.rotulo, tipo: 'numero', min: c.min, maxNum: c.max, obrigatorio: true, ajuda: `De ${c.min} a ${c.max}.` };
+        else if (c.tipo === 'email') campo = { nome: 'valor', rotulo: c.rotulo, tipo: 'email', max: 254, largo: true };
+        else campo = { nome: 'valor', rotulo: c.rotulo, tipo: 'checks', opcoes: await opcoesLista('CATEGORIA') };
+        await formulario({
+          titulo: c.rotulo, descricao: c.ajuda, campos: [campo], valores: { valor: c.valor }, pedirMotivo: true,
+          aoEnviar: async (d, opId) => {
+            const r = await api(`/api/configuracoes/${c.chave}`, { metodo: 'PUT', dados: d, opId });
+            avisar('Configuração salva.');
+            await carregar();
+            return r;
+          },
+        });
+      },
+      historico: (chave) => { const c = dados.find((x) => x.chave === chave); verHistorico('configuracao', c.chave, c.rotulo); },
+    });
+    await carregar();
+    return { recarregar: carregar };
+  },
+};
+
+// =====================================================================
+export const auditoria = {
+  titulo: 'Auditoria',
+  adm: true,
+  entidades: [],
+  async montar(el) {
+    let dados = [];
+    let acabou = false;
+    const f = { entidade: '', q: '' };
+    el.innerHTML = h`
+      ${cabecalho('Auditoria', 'Tudo o que foi gravado no sistema, por quem e com qual motivo. Registros de auditoria não podem ser alterados.')}
+      <div class="filtros">
+        <label>Registro<select data-filtro="entidade"><option value="">Todos</option>${Object.entries(ENTIDADES).map(([k, v]) => h`<option value="${k}">${v}</option>`)}</select></label>
+        <label>Buscar<input type="search" data-filtro="q" placeholder="Pessoa, ação, registro ou motivo"></label>
+      </div>
+      <div data-lista></div>`.toString();
+    const lista = el.querySelector('[data-lista]');
+    const desenhar = () => {
+      lista.innerHTML = h`${tabela({
+        linhas: dados,
+        vazio: 'Nenhum registro encontrado.',
+        colunas: [
+          { titulo: 'Quando', valor: (a) => h`<span class="nowrap">${dataHora(a.data)}</span>` },
+          { titulo: 'Pessoa', valor: (a) => h`${a.usuario_nome || 'Sistema'}<span class="sub">${a.usuario_email}</span>` },
+          { titulo: 'Ação', valor: (a) => h`${a.acao}<span class="sub">${ENTIDADES[a.entidade] || a.entidade}: ${a.rotulo || a.entidade_id}</span>` },
+          { titulo: 'Motivo', valor: (a) => a.motivo || '—' },
+          { titulo: '', valor: (a) => h`<button class="btn btn-pequeno" data-acao="ver" data-id="${a.id}">Detalhes</button>` },
+        ],
+      })}${!acabou && dados.length ? h`<p><button class="btn" data-acao="mais">Carregar mais</button></p>` : ''}`.toString();
+    };
+    const buscar = async (continuar = false) => {
+      const p = new URLSearchParams({ limite: '100' });
+      if (f.entidade) p.set('entidade', f.entidade);
+      if (f.q) p.set('q', f.q);
+      if (continuar && dados.length) p.set('antes_de', String(dados.at(-1).id));
+      const novos = await api(`/api/auditoria?${p}`);
+      acabou = novos.length < 100;
+      dados = continuar ? [...dados, ...novos] : novos;
+      desenhar();
+    };
+    aoDigitar(el, (c, v) => { f[c] = v; buscar(); }, 350);
+    aoClicar(el, {
+      mais: () => buscar(true),
+      ver: (id) => {
+        const a = dados.find((x) => String(x.id) === id);
+        painel({
+          titulo: a.acao,
+          lateral: true,
+          descricao: `${dataHora(a.data)} · ${a.usuario_nome || 'Sistema'} (${a.usuario_email})`,
+          corpo: h`<p><strong>${ENTIDADES[a.entidade] || a.entidade}:</strong> ${a.rotulo || a.entidade_id}</p>${a.motivo ? h`<p>Motivo: ${a.motivo}</p>` : ''}${mudancasHtml(a.antes, a.depois) || h`<p class="vazio">Sem detalhes de campos.</p>`}`,
+        });
+      },
+    });
+    await buscar();
+    return { recarregar: () => buscar() };
+  },
+};
+

@@ -1,6 +1,8 @@
 // Funções de interface compartilhadas pelas telas.
 
-export const estado = { usuario: null, areas: [], modoTeste: false, dialogosAbertos: 0 };
+export const estado = {
+  usuario: null, areas: [], modoTeste: false, dialogosAbertos: 0, papeis: {}, pendencias: {},
+};
 
 // ---------- Texto seguro ----------
 const ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
@@ -52,6 +54,18 @@ export async function api(url, { metodo = 'GET', dados, opId } = {}) {
   return corpo;
 }
 
+// Envia um arquivo e devolve { id, nome }. O tipo real é conferido no servidor.
+export async function enviarArquivo(arquivo, tipo) {
+  if (arquivo.size > 10 * 1024 * 1024) throw new Error(`"${arquivo.name}" passa de 10 MB.`);
+  const conteudo = await new Promise((resolve, reject) => {
+    const fr = new FileReader();
+    fr.onload = () => resolve(String(fr.result).split(',')[1] || '');
+    fr.onerror = () => reject(new Error(`Não foi possível ler "${arquivo.name}".`));
+    fr.readAsDataURL(arquivo);
+  });
+  return api('/api/documentos', { metodo: 'POST', dados: { tipo, nome: arquivo.name, conteudo } });
+}
+
 // ---------- Avisos ----------
 export function avisar(texto, tipo = 'ok') {
   const caixa = document.getElementById('avisos');
@@ -65,6 +79,12 @@ export function avisar(texto, tipo = 'ok') {
 // ---------- Formatação ----------
 export const dataHora = (v) => (v ? new Date(v).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : '');
 export const dataCurta = (v) => (v ? new Date(v).toLocaleDateString('pt-BR') : '');
+// Datas AAAA-MM-DD (sem fuso).
+export const dataBR = (s) => (s ? String(s).slice(0, 10).split('-').reverse().join('/') : '');
+export const moeda = (v) => (v == null || v === '' ? '—' : Number(v).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }));
+export const num = (v) => (v == null || v === '' ? '—' : Number(v).toLocaleString('pt-BR', { maximumFractionDigits: 3 }));
+export const hojeISO = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+export const mesISO = () => hojeISO().slice(0, 7);
 export function documentoFmt(d) {
   if (!d) return '';
   if (d.length === 14) return d.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, '$1.$2.$3/$4-$5');
@@ -74,17 +94,57 @@ export function documentoFmt(d) {
 export const situacao = (ativo) => (ativo ? h`<span class="selo">Ativo</span>` : h`<span class="selo off">Desativado</span>`);
 export const pode = (...areas) => estado.usuario && (estado.usuario.adm || areas.some((a) => estado.usuario.permissoes.includes(a)));
 export const nomeArea = (id) => estado.areas.find((a) => a.id === id)?.nome || id;
+export const normal = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+
+// Rótulos e cores dos estados.
+export const ESTADOS_ITEM = {
+  RASCUNHO: ['Rascunho', 'off'],
+  AGUARDANDO_NECESSIDADE: ['Necessidade: Gerente', 'alerta'],
+  AGUARDANDO_DIRETOR_NECESSIDADE: ['Necessidade: Diretor', 'alerta'],
+  CORRECAO_SOLICITACAO: ['Devolvido ao solicitante', 'perigo'],
+  NAO_ENVIADO: ['Em cotação', 'info'],
+  NOVA_COTACAO: ['Nova cotação', 'info'],
+  AGUARDANDO_GESTOR: ['Cotação: Gerente', 'alerta'],
+  AGUARDANDO_DIRETOR: ['Cotação: Diretor', 'alerta'],
+  APROVADO: ['Aprovado para compra', ''],
+  RECUSADO: ['Recusado', 'off'],
+  CANCELADO: ['Cancelado', 'off'],
+};
+export const COMPRA = {
+  COMPRADO: ['Comprado', 'info'],
+  EM_TRANSPORTE: ['Em transporte', 'info'],
+  PARCIAL: ['Parcialmente recebido', 'alerta'],
+  AGUARDANDO_INSPECAO: ['Aguardando inspeção', 'alerta'],
+  ENTREGUE: ['Entregue', ''],
+  CANCELADO: ['Cancelado', 'off'],
+};
+export const TIPOS_ITEM = { PREVISTO: 'Previsto', PREVISTO_ACIMA: 'Previsto acima', NAO_PREVISTO: 'Não previsto', AREA: 'Área' };
+export const selo = (mapa, chave) => {
+  const [rotulo, cor] = mapa[chave] || [chave, 'off'];
+  return h`<span class="selo ${cor}">${rotulo}</span>`;
+};
+// Situação do item: depois da compra, vem do registro de compra.
+export function situacaoItem(i) {
+  if (i.compra_situacao) {
+    if (i.compra_situacao === 'COMPRADO' && i.quem_paga === 'EMPRESA' && !i.pago_em) return h`<span class="selo alerta">Aguardando pagamento</span>`;
+    return selo(COMPRA, i.compra_situacao);
+  }
+  return selo(ESTADOS_ITEM, i.estado);
+}
 
 // ---------- Diálogos ----------
-function abrirDialogo({ titulo, descricao, corpo, rodape, largo = false }) {
+function abrirDialogo({ titulo, descricao, corpo, rodape, largo = false, lateral = false }) {
   const dlg = document.createElement('dialog');
   if (largo) dlg.classList.add('largo');
+  if (lateral) dlg.classList.add('lateral-dlg');
   dlg.innerHTML = h`
-    <div class="dlg-topo"><h2>${titulo}</h2>${descricao ? h`<p>${descricao}</p>` : ''}</div>
+    <div class="dlg-topo"><div><h2>${titulo}</h2>${descricao ? h`<p>${descricao}</p>` : ''}</div>
+      <button type="button" class="fechar" data-x aria-label="Fechar">×</button></div>
     <div class="dlg-corpo">${corpo}</div>
     ${rodape ? h`<div class="dlg-rodape">${rodape}</div>` : ''}`.toString();
   document.body.append(dlg);
   estado.dialogosAbertos++;
+  dlg.querySelector('[data-x]').addEventListener('click', () => dlg.close());
   dlg.addEventListener('close', () => {
     estado.dialogosAbertos--;
     dlg.remove();
@@ -108,6 +168,7 @@ function campoHtml(c, valor) {
     return h`<fieldset class="campo largo grupo-marcas"><span>${c.rotulo}</span>${ajuda}
       <div class="marcas">${c.opcoes.map((o) => h`<label><input type="checkbox" name="${c.nome}" value="${o.valor}" ${marcados.has(o.valor) ? seguro('checked') : ''}${dis}> ${o.rotulo}</label>`)}</div></fieldset>`;
   }
+  if (c.tipo === 'html') return h`<div class="campo largo">${c.html}</div>`;
   let controle;
   if (c.tipo === 'select') {
     controle = h`<select name="${c.nome}" id="${idc}"${req}${dis}>
@@ -116,40 +177,45 @@ function campoHtml(c, valor) {
     </select>`;
   } else if (c.tipo === 'textarea') {
     controle = h`<textarea name="${c.nome}" id="${idc}" maxlength="${c.max || 4000}"${req}${dis}>${valor ?? ''}</textarea>`;
+  } else if (c.tipo === 'arquivo') {
+    controle = h`<input type="file" name="${c.nome}" id="${idc}" accept=".pdf,.png,.jpg,.jpeg,.webp,.xml"${req}${dis}>`;
   } else {
-    const tipo = { numero: 'number', email: 'email', url: 'url' }[c.tipo] || 'text';
-    controle = h`<input type="${tipo}" name="${c.nome}" id="${idc}" value="${valor ?? ''}" maxlength="${c.max || 200}"
+    const tipo = { numero: 'number', email: 'email', url: 'url', data: 'date', moeda: 'text', decimal: 'text' }[c.tipo] || 'text';
+    const modo = c.tipo === 'moeda' || c.tipo === 'decimal' ? seguro(' inputmode="decimal"') : '';
+    let v = valor ?? '';
+    if ((c.tipo === 'moeda' || c.tipo === 'decimal') && v !== '') v = String(v).replace('.', ',');
+    controle = h`<input type="${tipo}" name="${c.nome}" id="${idc}" value="${v}" maxlength="${c.max || 200}"${modo}
       ${c.min != null ? seguro(` min="${c.min}"`) : ''}${c.maxNum != null ? seguro(` max="${c.maxNum}"`) : ''}
-      ${c.placeholder ? h` placeholder="${c.placeholder}"` : ''}${req}${dis}>`;
+      ${c.placeholder ? h` placeholder="${c.placeholder}"` : ''}${c.lista ? h` list="${c.lista}"` : ''}${req}${dis}>`;
   }
   return h`<label class="campo${largo}" for="${idc}"><span>${c.rotulo}${c.obrigatorio ? ' *' : ''}</span>${controle}${ajuda}</label>`;
 }
 
-function lerFormulario(form, campos) {
+async function lerFormulario(form, campos) {
   const dados = {};
   for (const c of campos) {
-    if (c.desabilitado) continue;
+    if (c.desabilitado || c.tipo === 'html') continue;
     if (c.tipo === 'checkbox') dados[c.nome] = form.elements[c.nome].checked;
     else if (c.tipo === 'checks') dados[c.nome] = [...form.querySelectorAll(`input[name="${c.nome}"]:checked`)].map((i) => i.value);
-    else dados[c.nome] = form.elements[c.nome].value;
+    else if (c.tipo === 'arquivo') {
+      const arq = form.elements[c.nome].files[0];
+      dados[c.nome] = arq ? (await enviarArquivo(arq, c.docTipo || 'OUTRO')).id : null;
+    } else dados[c.nome] = form.elements[c.nome].value;
   }
   return dados;
 }
 
-// Formulário em diálogo. Se o servidor recusar, o erro aparece no próprio diálogo.
+// Diálogo de envio com corpo livre. Se o servidor recusar, o erro aparece no próprio diálogo.
 // O identificador da operação é mantido em falha de rede (o reenvio não duplica)
 // e trocado quando o servidor responde com erro (nada foi gravado).
-export function formulario({ titulo, descricao, campos, valores = {}, pedirMotivo = false, botao = 'Salvar', aoEnviar, largo }) {
+export function dialogoEnvio({ titulo, descricao, corpo, botao = 'Salvar', largo, perigo = false, aoMontar, validar, aoEnviar }) {
   return new Promise((resolve) => {
-    const todos = pedirMotivo
-      ? [...campos, { nome: 'motivo', rotulo: 'Motivo da alteração', tipo: 'texto', obrigatorio: true, largo: true, max: 500, ajuda: 'Fica registrado no histórico.' }]
-      : campos;
     const dlg = abrirDialogo({
       titulo,
       descricao,
       largo,
-      corpo: h`<form id="form-dlg" novalidate><div class="erro-dlg" hidden></div><div class="campos">${todos.map((c) => campoHtml(c, valores[c.nome]))}</div></form>`,
-      rodape: h`<button type="button" class="btn" data-fechar>Cancelar</button><button type="submit" form="form-dlg" class="btn btn-principal">${botao}</button>`,
+      corpo: h`<form id="form-dlg" novalidate><div class="erro-dlg" hidden></div>${corpo}</form>`,
+      rodape: h`<button type="button" class="btn" data-fechar>Cancelar</button><button type="submit" form="form-dlg" class="btn ${perigo ? 'btn-perigo-cheio' : 'btn-principal'}">${botao}</button>`,
     });
     const form = dlg.querySelector('form');
     const caixaErro = dlg.querySelector('.erro-dlg');
@@ -158,39 +224,74 @@ export function formulario({ titulo, descricao, campos, valores = {}, pedirMotiv
     let resultado = null;
     dlg.querySelector('[data-fechar]').addEventListener('click', () => dlg.close());
     dlg.addEventListener('close', () => resolve(resultado));
+    aoMontar?.(dlg, form);
     form.addEventListener('submit', async (ev) => {
       ev.preventDefault();
       caixaErro.hidden = true;
-      const faltando = todos.find((c) => c.obrigatorio && !c.desabilitado && c.tipo !== 'checkbox' && c.tipo !== 'checks' && !String(form.elements[c.nome].value).trim());
-      if (faltando) {
-        caixaErro.textContent = `Preencha o campo "${faltando.rotulo}".`;
+      const problema = validar?.(form);
+      if (problema) {
+        caixaErro.textContent = problema;
         caixaErro.hidden = false;
-        form.elements[faltando.nome].focus();
         return;
       }
       enviar.disabled = true;
       enviar.textContent = 'Salvando…';
       try {
-        resultado = await aoEnviar(lerFormulario(form, todos), opId);
+        resultado = await aoEnviar(form, opId);
         dlg.close();
       } catch (e) {
         if (!e.rede) opId = novoId();
         caixaErro.textContent = e.message;
         caixaErro.hidden = false;
+        caixaErro.scrollIntoView({ block: 'nearest' });
         if (e.status === 409) document.dispatchEvent(new CustomEvent('recarregar-pagina'));
       } finally {
         enviar.disabled = false;
         enviar.textContent = botao;
       }
     });
-    setTimeout(() => form.querySelector('input:not([disabled]),select:not([disabled]),textarea')?.focus(), 30);
+    setTimeout(() => form.querySelector('input:not([disabled]):not([type=hidden]),select:not([disabled]),textarea')?.focus(), 30);
   });
 }
 
-// Diálogo só de leitura, com conteúdo livre.
-export function painel({ titulo, descricao, corpo, largo = true }) {
-  const dlg = abrirDialogo({ titulo, descricao, corpo, largo, rodape: h`<button type="button" class="btn" data-fechar>Fechar</button>` });
-  dlg.querySelector('[data-fechar]').addEventListener('click', () => dlg.close());
+// Formulário a partir de uma lista de campos.
+export function formulario({ titulo, descricao, campos, valores = {}, pedirMotivo = false, botao = 'Salvar', aoEnviar, largo, perigo, aoMontar }) {
+  const todos = pedirMotivo
+    ? [...campos, { nome: 'motivo', rotulo: typeof pedirMotivo === 'string' ? pedirMotivo : 'Motivo da alteração', tipo: 'texto', obrigatorio: true, largo: true, max: 500, ajuda: 'Fica registrado no histórico.' }]
+    : campos;
+  return dialogoEnvio({
+    titulo,
+    descricao,
+    largo,
+    perigo,
+    botao,
+    aoMontar,
+    corpo: h`<div class="campos">${todos.map((c) => campoHtml(c, valores[c.nome]))}</div>`,
+    validar: (form) => {
+      const faltando = todos.find((c) => c.obrigatorio && !c.desabilitado && !['checkbox', 'checks', 'html'].includes(c.tipo)
+        && !(c.tipo === 'arquivo' ? form.elements[c.nome].files.length : String(form.elements[c.nome].value).trim()));
+      if (faltando) {
+        form.elements[faltando.nome]?.focus();
+        return `Preencha o campo "${faltando.rotulo}".`;
+      }
+      return null;
+    },
+    aoEnviar: async (form, opId) => aoEnviar(await lerFormulario(form, todos), opId),
+  });
+}
+
+export { campoHtml };
+
+// Pedido de confirmação simples, com motivo opcional.
+export function confirmar({ titulo, descricao, botao = 'Confirmar', motivo = false, perigo = false, aoEnviar }) {
+  return formulario({
+    titulo, descricao, botao, perigo, campos: [], pedirMotivo: motivo, aoEnviar: (d, opId) => aoEnviar(d.motivo, opId),
+  });
+}
+
+// Diálogo só de leitura, com conteúdo livre. lateral = painel de detalhes à direita.
+export function painel({ titulo, descricao, corpo, largo = true, lateral = false }) {
+  const dlg = abrirDialogo({ titulo, descricao, corpo, largo, lateral });
   return dlg;
 }
 
@@ -204,6 +305,7 @@ export function mudarSituacao({ nome, ativo, url, versao, aoConcluir }) {
       : 'O registro volta a aparecer nas escolhas.',
     campos: [],
     pedirMotivo: true,
+    perigo: desativar,
     botao: desativar ? 'Desativar' : 'Reativar',
     aoEnviar: async (dados, opId) => {
       const r = await api(url, { metodo: 'POST', dados: { ativo: !ativo, versao, motivo: dados.motivo }, opId });
@@ -219,24 +321,35 @@ const ROTULOS = {
   nome: 'Nome', numero: 'Número', codigo: 'Código', tipo: 'Tipo', gerente_id: 'Gerente', diretor_id: 'Diretor',
   responsavel_id: 'Responsável', etiqueta_obrigatoria: 'Etiqueta obrigatória', ativo: 'Situação', descricao: 'Descrição',
   razao_social: 'Razão social', documento: 'CPF/CNPJ', email: 'E-mail', telefone: 'Telefone', contato: 'Contato',
-  categorias: 'Categorias', observacoes: 'Observações', canal: 'Canal', vendedor: 'Nome na plataforma', url: 'Link',
-  valor: 'Valor', ordem: 'Ordem', permissoes: 'Permissões', canal_principal: 'Canal principal',
+  categorias: 'Categorias', observacoes: 'Observações', url: 'Link', site: 'Site', sigla: 'Sigla', fracionavel: 'Aceita fração',
+  valor: 'Valor', ordem: 'Ordem', permissoes: 'Permissões', estado: 'Situação', quantidade: 'Quantidade', preco: 'Preço',
+  frete: 'Frete', unidade: 'Unidade', categoria: 'Categoria', importacao: 'Importação', prioridade: 'Prioridade', link: 'Link',
+  subproduto: 'Subproduto', lista: 'Lista', total: 'Total', itens: 'Itens', fornecedor: 'Fornecedor', unitario: 'Unitário',
+  situacao: 'Situação', previsao_entrega: 'Previsão de entrega', rastreio: 'Rastreio', transportadora: 'Transporte',
+  numero_pedido_fornecedor: 'Pedido no fornecedor', local_id: 'Local', centro_id: 'Projeto', serie: 'Série', saldo: 'Saldo',
+  destino: 'Destino', centro: 'Centro de custo', aprovada: 'Aprovadas', reprovada: 'Reprovadas', tratativa: 'Tratativa',
+  estoque: 'Estoque', inspetor: 'Inspetor', dispensada: 'Sem inspeção', quem_paga: 'Quem paga', data: 'Data', forma: 'Forma',
+  saldo_inicial: 'Saldo inicial', inicio: 'Início', credito_mensal: 'Crédito mensal', para: 'Para', anulado: 'Anulado',
+  despesas: 'Despesas', anexos: 'Anexos', baixa: 'Baixa', revisao: 'Revisão',
 };
 
 function valorLegivel(chave, v) {
   if (v == null || v === '') return '—';
   if (chave === 'ativo') return v ? 'Ativo' : 'Desativado';
-  if (chave === 'tipo') return { PROJETO: 'Projeto', AREA: 'Área', CATEGORIA: 'Categoria', UNIDADE: 'Unidade', CANAL: 'Canal' }[v] || v;
+  if (chave === 'tipo') return { PROJETO: 'Projeto', AREA: 'Área', CATEGORIA: 'Categoria', UNIDADE: 'Unidade', ...TIPOS_ITEM }[v] || v;
+  if (chave === 'estado' && ESTADOS_ITEM[v]) return ESTADOS_ITEM[v][0];
+  if (chave === 'situacao' && COMPRA[v]) return COMPRA[v][0];
   if (typeof v === 'boolean') return v ? 'Sim' : 'Não';
   if (chave === 'permissoes' && Array.isArray(v)) return v.map(nomeArea).join(', ');
   if (Array.isArray(v)) return v.join(', ');
-  if (typeof v === 'object') return v.canal ? `${v.canal}${v.vendedor ? ` (${v.vendedor})` : ''}` : JSON.stringify(v);
+  if (typeof v === 'object') return JSON.stringify(v);
   return String(v);
 }
 
 export function mudancasHtml(antes, depois) {
   const chaves = [...new Set([...Object.keys(antes || {}), ...Object.keys(depois || {})])]
-    .filter((k) => !['id', 'criado_em', 'atualizado_em', 'versao', 'fornecedor_id', 'grupos', 'primeiro_acesso', 'ultimo_acesso', 'numero_travado'].includes(k));
+    .filter((k) => !['id', 'criado_em', 'atualizado_em', 'versao', 'fornecedor_id', 'grupos', 'primeiro_acesso', 'ultimo_acesso',
+      'numero_travado', 'rotulo', 'centro_id_num', 'criado_por', 'aguardando_desde', 'lembretes', 'pedido_id', 'seq', 'material_id'].includes(k));
   if (!chaves.length) return '';
   return h`<dl class="mudancas">${chaves.map((k) => {
     const a = antes ? valorLegivel(k, antes[k]) : null;
@@ -246,7 +359,7 @@ export function mudancasHtml(antes, depois) {
 }
 
 export async function verHistorico(entidade, id, nome) {
-  const dlg = painel({ titulo: `Histórico: ${nome}`, corpo: h`<p class="carregando">Carregando…</p>` });
+  const dlg = painel({ titulo: `Histórico: ${nome}`, corpo: h`<p class="carregando">Carregando…</p>`, lateral: true });
   try {
     const itens = await api(`/api/historico/${entidade}/${encodeURIComponent(id)}`);
     dlg.querySelector('.dlg-corpo').innerHTML = (itens.length
@@ -263,10 +376,141 @@ export async function verHistorico(entidade, id, nome) {
 }
 
 // ---------- Tabela ----------
-export function tabela({ colunas, linhas, vazio = 'Nada para mostrar.', classeLinha }) {
+// Colunas: { titulo, valor(l), ordem?(l) (valor para ordenar), classe? }.
+// No celular, cada linha vira um cartão (o título da coluna aparece ao lado do valor).
+// selecionar: { habilitado?(l) } cria uma caixa de seleção por linha (name="sel", value=id).
+export function tabela({ colunas, linhas, vazio = 'Nada para mostrar.', classeLinha, selecionar, chave = 'id' }) {
   if (!linhas.length) return h`<div class="tabela-caixa"><p class="vazio">${vazio}</p></div>`;
+  const cols = selecionar
+    ? [{ titulo: h`<input type="checkbox" data-sel-todos aria-label="Selecionar todos">`, sel: true, valor: (l) => ((selecionar.habilitado?.(l) ?? true)
+      ? h`<input type="checkbox" name="sel" value="${l[chave]}" aria-label="Selecionar">` : '') }, ...colunas]
+    : colunas;
   return h`<div class="tabela-caixa"><table>
-    <thead><tr>${colunas.map((c) => h`<th scope="col">${c.titulo}</th>`)}</tr></thead>
-    <tbody>${linhas.map((l) => h`<tr class="${classeLinha ? classeLinha(l) : ''}">${colunas.map((c) => h`<td>${c.valor(l)}</td>`)}</tr>`)}</tbody>
+    <thead><tr>${cols.map((c, i) => (c.ordem
+      ? h`<th scope="col" class="${c.classe || ''}"><button type="button" class="ordenar" data-ordenar="${i}">${c.titulo}</button></th>`
+      : h`<th scope="col" class="${c.sel ? 'col-sel' : ''} ${c.classe || ''}">${c.titulo}</th>`))}</tr></thead>
+    <tbody>${linhas.map((l) => h`<tr class="${classeLinha ? classeLinha(l) : ''}">${cols.map((c) => {
+      const titulo = c.sel || c.titulo instanceof Seguro ? '' : c.titulo;
+      return h`<td data-rotulo="${titulo}" class="${c.sel ? 'col-sel' : ''} ${c.classe || ''}"${c.ordem ? h` data-v="${c.ordem(l) ?? ''}"` : ''}>${c.valor(l)}</td>`;
+    })}</tr>`)}</tbody>
   </table></div>`;
 }
+
+// Ações de uma linha: as principais à vista, as demais num menu "Mais".
+export function acoes(principais = [], extras = []) {
+  const b = (a) => h`<button type="button" class="${a.menu ? 'item-menu' : 'btn btn-pequeno'} ${a.perigo ? 'btn-perigo' : ''} ${a.principal ? 'btn-principal' : ''}" data-acao="${a.acao}" data-id="${a.id}">${a.rotulo}</button>`;
+  const visiveis = principais.filter(Boolean);
+  const menu = extras.filter(Boolean);
+  return h`<div class="acoes">${visiveis.map(b)}${menu.length ? h`<details class="mais"><summary class="btn btn-pequeno" aria-label="Mais ações">⋯</summary>
+    <div class="menu">${menu.map((a) => b({ ...a, menu: true }))}</div></details>` : ''}</div>`;
+}
+
+// Ordenação por clique no título da coluna, para qualquer tabela.
+document.addEventListener('click', (ev) => {
+  const bt = ev.target.closest('[data-ordenar]');
+  if (bt) {
+    const th = bt.closest('th');
+    const tabelaEl = bt.closest('table');
+    const idx = [...th.parentElement.children].indexOf(th);
+    const asc = th.getAttribute('aria-sort') !== 'ascending';
+    tabelaEl.querySelectorAll('th').forEach((t) => t.removeAttribute('aria-sort'));
+    th.setAttribute('aria-sort', asc ? 'ascending' : 'descending');
+    const tbody = tabelaEl.tBodies[0];
+    const linhas = [...tbody.rows];
+    const val = (tr) => tr.cells[idx]?.dataset.v ?? '';
+    linhas.sort((a, b) => {
+      const x = val(a);
+      const y = val(b);
+      const nx = Number(x);
+      const ny = Number(y);
+      const r = x !== '' && y !== '' && !Number.isNaN(nx) && !Number.isNaN(ny) ? nx - ny : x.localeCompare(y, 'pt-BR', { numeric: true });
+      return asc ? r : -r;
+    });
+    tbody.append(...linhas);
+    return;
+  }
+  const todos = ev.target.closest('[data-sel-todos]');
+  if (todos) {
+    todos.closest('table').querySelectorAll('input[name="sel"]').forEach((c) => { c.checked = todos.checked; });
+    todos.closest('table').dispatchEvent(new Event('change', { bubbles: true }));
+  }
+  // Fecha menus "Mais" abertos ao clicar fora (ou depois de escolher uma ação).
+  document.querySelectorAll('details.mais[open]').forEach((d) => { if (!d.contains(ev.target) || ev.target.closest('.item-menu')) d.open = false; });
+});
+
+export const selecionados = (el) => [...el.querySelectorAll('input[name="sel"]:checked')].map((c) => c.value);
+
+// Liga cliques em botões com data-acao="nome" às funções informadas.
+export function aoClicar(el, acoesMapa) {
+  el.addEventListener('click', (ev) => {
+    const b = ev.target.closest('[data-acao]');
+    if (!b || !el.contains(b)) return;
+    const fn = acoesMapa[b.dataset.acao];
+    if (fn) {
+      ev.preventDefault();
+      Promise.resolve(fn(b.dataset.id, b)).catch((e) => avisar(e.message, 'erro'));
+    }
+  });
+}
+
+export const cabecalho = (titulo, texto, acoesHtml = '') =>
+  h`<div class="cabecalho"><div><h1>${titulo}</h1>${texto ? h`<p>${texto}</p>` : ''}</div>${acoesHtml ? h`<div class="acoes">${acoesHtml}</div>` : ''}</div>`;
+
+export function abas(lista, atual) {
+  return h`<div class="abas" role="tablist">${lista.map(([id, rotulo, n]) => h`<button type="button" role="tab" data-acao="aba" data-id="${id}" aria-selected="${String(id === atual)}">${rotulo}${n ? h`<span class="cont">${n}</span>` : ''}</button>`)}</div>`;
+}
+
+export const numeros = (lista) => h`<div class="kpis">${lista.filter(Boolean).map(([rotulo, valor, sub, link]) => (link
+  ? h`<a class="kpi" href="#/${link}"><span>${rotulo}</span><strong>${valor}</strong>${sub ? h`<small>${sub}</small>` : ''}</a>`
+  : h`<div class="kpi"><span>${rotulo}</span><strong>${valor}</strong>${sub ? h`<small>${sub}</small>` : ''}</div>`))}</div>`;
+
+// Busca com atraso curto, para não redesenhar a cada tecla.
+export function aoDigitar(el, fn, espera = 150) {
+  let t;
+  el.addEventListener('input', (ev) => {
+    if (!ev.target.dataset.filtro) return;
+    clearTimeout(t);
+    t = setTimeout(() => fn(ev.target.dataset.filtro, ev.target.value, ev.target), ev.target.type === 'search' ? espera : 0);
+  });
+}
+
+export const filtroSituacao = (valor) => h`<label>Situação
+  <select data-filtro="situacao">
+    <option value="ativos" ${valor === 'ativos' ? seguro('selected') : ''}>Ativos</option>
+    <option value="inativos" ${valor === 'inativos' ? seguro('selected') : ''}>Desativados</option>
+    <option value="todos" ${valor === 'todos' ? seguro('selected') : ''}>Todos</option>
+  </select></label>`;
+export const passaSituacao = (ativo, f) => f === 'todos' || (f === 'ativos' ? ativo : !ativo);
+
+// Parâmetros da rota atual (#/projeto?id=3).
+export const parametros = () => new URLSearchParams(location.hash.split('?')[1] || '');
+
+// Listas usadas em vários formulários (guardadas por alguns segundos).
+const cache = new Map();
+export async function emCache(url, ms = 15000) {
+  const c = cache.get(url);
+  if (c && Date.now() - c.t < ms) return c.v;
+  const v = await api(url);
+  cache.set(url, { t: Date.now(), v });
+  return v;
+}
+export const limparCache = () => cache.clear();
+export async function opcoesLista(tipo) {
+  const lista = await emCache(`/api/listas?tipo=${tipo}`);
+  return lista.filter((i) => i.ativo).map((i) => ({ valor: i.valor, rotulo: i.valor, fracionavel: i.fracionavel }));
+}
+export async function opcoesPessoas() {
+  return (await emCache('/api/usuarios/opcoes')).map((p) => ({ valor: p.id, rotulo: `${p.nome} (${p.email})` }));
+}
+export async function opcoesCentros(tipo) {
+  const lista = await emCache('/api/centros');
+  return lista.filter((c) => c.ativo && (!tipo || c.tipo === tipo)).map((c) => ({ valor: c.id, rotulo: c.codigo ? `${c.codigo} ${c.nome}` : c.nome, tipo: c.tipo }));
+}
+export async function opcoesLocais() {
+  return (await emCache('/api/locais')).filter((l) => l.ativo).map((l) => ({ valor: l.id, rotulo: l.nome }));
+}
+export async function opcoesFornecedores() {
+  return (await emCache('/api/fornecedores')).filter((f) => f.ativo).map((f) => ({ valor: f.id, rotulo: f.nome }));
+}
+
+export const linkAnexo = (d) => h`<a href="/api/documentos/${d.id}" target="_blank" rel="noopener">${d.nome || 'Anexo'}</a>`;

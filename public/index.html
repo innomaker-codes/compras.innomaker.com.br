@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&display=swap">
   <link rel="stylesheet" href="/css/app.css">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2341a639'/%3E%3Cpath d='M10 9h4v14h-4zM18 9h4v14h-4z' fill='white'/%3E%3C/svg%3E">
+  <script src="/js/tema.js"></script>
 </head>
 <body>
   <div class="estrutura">
@@ -19,6 +20,7 @@
       </div>
       <nav class="nav" id="nav"></nav>
     </aside>
+    <div class="cortina" id="cortina" hidden></div>
 
     <div class="principal">
       <div class="faixa-teste" id="faixa-teste" hidden>
@@ -28,8 +30,23 @@
       </div>
       <header class="topo">
         <button class="btn btn-pequeno menu" id="abrir-menu" aria-controls="lateral" aria-expanded="false">Menu</button>
-        <div class="pessoa" id="pessoa"></div>
-        <span class="conexao" id="conexao" title="Atualização em tempo real"></span>
+        <div class="busca-global">
+          <label for="busca-global" class="sr-only">Buscar pedido, material, fornecedor ou ID de estoque</label>
+          <input type="search" id="busca-global" placeholder="Buscar pedido, material, fornecedor ou estoque" autocomplete="off">
+          <div class="resultados" id="resultados-busca" hidden></div>
+        </div>
+        <div class="topo-direita">
+          <button class="icone" id="tema" type="button" title="Tema claro ou escuro" aria-label="Trocar tema">◐</button>
+          <div class="sino-caixa">
+            <button class="icone" id="sino" type="button" aria-label="Avisos" aria-expanded="false">
+              <svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true"><path fill="currentColor" d="M12 22a2.5 2.5 0 0 0 2.45-2h-4.9A2.5 2.5 0 0 0 12 22Zm7-6V11a7 7 0 0 0-5.5-6.84V3.5a1.5 1.5 0 0 0-3 0v.66A7 7 0 0 0 5 11v5l-2 2v1h18v-1Z"/></svg>
+              <span class="bolinha" id="sino-n" hidden></span>
+            </button>
+            <div class="avisos-lista" id="avisos-lista" hidden></div>
+          </div>
+          <div class="pessoa" id="pessoa"></div>
+          <span class="conexao" id="conexao" title="Atualização em tempo real"></span>
+        </div>
       </header>
       <main class="conteudo" id="conteudo" tabindex="-1">
         <p class="carregando">Carregando…</p>
@@ -38,6 +55,7 @@
   </div>
 
   <div class="avisos" id="avisos" role="status" aria-live="polite"></div>
+  <div id="impressao"></div>
 
   <script src="/socket.io/socket.io.js"></script>
   <script type="module" src="/js/app.js"></script>
