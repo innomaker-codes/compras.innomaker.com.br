@@ -6,6 +6,7 @@ import { estoque, estoqueItem, etiquetas } from './telas/estoque.js';
 import { pagamentos, reembolsos, meusReembolsos, vouchers } from './telas/financeiro.js';
 import { inicio, indicadores, emails, manual } from './telas/painel.js';
 import { emprestimosLava } from './telas/emprestimos.js';
+import { importacoes } from './telas/importacoes.js';
 
 export const PAGINAS = {
   inicio, projetos, projeto, solicitar, aprovacoes, minhas, pedido, cotacoes, comprar,
@@ -16,4 +17,5 @@ export const PAGINAS = {
   centros: cadastros.centros, fornecedores: cadastros.fornecedores, locais: cadastros.locais,
   listas: cadastros.listas, acessos: cadastros.acessos, configuracoes: cadastros.configuracoes,
   auditoria: cadastros.auditoria,
+  importacoes,
 };

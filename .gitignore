@@ -3,3 +3,11 @@ data/
 .env
 deploy/.env.producao
 *.log
+
+# Dados exportados das planilhas (pessoais e financeiros): nunca no Git.
+deploy/*.txt
+deploy/*.xlsx
+deploy/*.csv
+# Instalador antigo por pacote de código (substituído por deploy/importacao/importar-dados.sh).
+deploy/importacao/aplicar-sc.*
+scripts/montar-implantacao-sc.mjs

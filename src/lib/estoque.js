@@ -67,7 +67,7 @@ export async function criarItensEstoque(q, d) {
     )).rows[0];
     await q.query(
       `insert into estoque_movimentos (item_id, tipo, quantidade, data, observacao, usuario_id) values ($1, 'ENTRADA', $2, $3, $4, $5)`,
-      [item.id, l.quantidade, d.data, d.origem === 'COMPRA' ? 'Entrada após inspeção' : 'Chegada avulsa', d.usuarioId],
+      [item.id, l.quantidade, d.data, d.observacaoMovimento || (d.origem === 'COMPRA' ? 'Entrada após inspeção' : 'Chegada avulsa'), d.usuarioId],
     );
     criados.push(item);
   }

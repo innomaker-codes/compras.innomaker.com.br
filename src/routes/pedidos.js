@@ -28,7 +28,7 @@ export const SELECT_ITENS = `
          (select cc.canal || case when cc.vendedor <> '' then ' · ' || cc.vendedor else '' end from fornecedor_canais cc where cc.id = ct.canal_id) as cotacao_canal,
          ${TOTAL_COT} as cotacao_total, ct.prazo_dias as cotacao_prazo,
          co.id as compra_id, co.situacao as compra_situacao, co.valor_total as compra_valor, co.data_compra,
-         co.previsao_entrega, co.pago_em, co.quem_paga, co.forma_pagamento, coalesce(fo.nome, co.fornecedor_nome) as compra_fornecedor
+         co.previsao_entrega, co.pago_em, co.pago_legado, co.quem_paga, co.forma_pagamento, coalesce(fo.nome, co.fornecedor_nome) as compra_fornecedor
     from pedido_itens i
     join pedidos p on p.id = i.pedido_id
     join usuarios s on s.id = p.solicitante_id

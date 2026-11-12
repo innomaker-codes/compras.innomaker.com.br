@@ -58,7 +58,7 @@ export async function detalheItem(id) {
         { titulo: 'Link', valor: (c) => h`${c.link ? h`<a href="${c.link}" target="_blank" rel="noopener noreferrer">Abrir</a>` : ''} ${(c.anexos || []).map(linkAnexo)}` },
       ] }) : h`<p class="vazio">Sem propostas.</p>`}
       ${i.compras.length ? h`<h3>Compra</h3>${i.compras.map((c) => h`<dl class="ficha ${c.situacao === 'CANCELADO' ? 'inativo' : ''}">
-        <dt>Situação</dt><dd>${selo(COMPRA, c.situacao)} ${c.quem_paga === 'FUNCIONARIO' ? h`<span class="selo off">Pago por ${c.funcionario_nome}</span>` : (c.pago_em ? h`<span class="selo">Pago em ${dataBR(c.pago_em)}</span>` : h`<span class="selo alerta">Aguardando pagamento</span>`)}</dd>
+        <dt>Situação</dt><dd>${selo(COMPRA, c.situacao)} ${c.quem_paga === 'FUNCIONARIO' ? h`<span class="selo off">Pago por ${c.funcionario_nome}</span>` : (c.pago_em ? h`<span class="selo">Pago em ${dataBR(c.pago_em)}</span>` : c.pago_legado ? h`<span class="selo">Pago no histórico · data não informada</span>` : h`<span class="selo alerta">Aguardando pagamento</span>`)}</dd>
         <dt>Fornecedor</dt><dd>${c.fornecedor}${c.numero_pedido_fornecedor ? ` · pedido ${c.numero_pedido_fornecedor}` : ''}</dd>
         <dt>Valor</dt><dd>${moeda(c.valor_total)}${Number(c.valor_total) > Number(c.valor_aprovado) + 0.009 ? h` <span class="selo alerta">acima do aprovado (${moeda(c.valor_aprovado)})</span>` : ''}${Number(c.devolvido) ? ` · devolvido ${moeda(c.devolvido)}` : ''}</dd>
         <dt>Datas</dt><dd>Compra ${dataBR(c.data_compra)}${c.previsao_entrega ? ` · previsão ${dataBR(c.previsao_entrega)}` : ''}</dd>
@@ -918,7 +918,7 @@ export const acompanhamento = {
         colunas: [
           { titulo: 'Item', ordem: (c) => c.nome, valor: (c) => h`<a href="#" data-item="${c.item_id}" class="forte">${c.nome}</a><span class="sub"><a href="#/pedido?id=${c.pedido_id}">${c.pedido_codigo}</a> · ${c.centro_codigo || c.centro_nome}</span>` },
           { titulo: 'Fornecedor', ordem: (c) => c.fornecedor, valor: (c) => h`${c.fornecedor}<span class="sub">${c.numero_pedido_fornecedor || ''}</span>` },
-          { titulo: 'Valor', classe: 'num', ordem: (c) => Number(c.valor_total), valor: (c) => h`${moeda(c.valor_total)}<span class="sub">${c.quem_paga === 'FUNCIONARIO' ? `pago por ${c.funcionario_nome}` : (c.pago_em ? `pago em ${dataBR(c.pago_em)}` : 'aguardando pagamento')}</span>` },
+          { titulo: 'Valor', classe: 'num', ordem: (c) => Number(c.valor_total), valor: (c) => h`${moeda(c.valor_total)}<span class="sub">${c.quem_paga === 'FUNCIONARIO' ? `pago por ${c.funcionario_nome}` : (c.pago_em ? `pago em ${dataBR(c.pago_em)}` : c.pago_legado ? 'pago no histórico · data não informada' : 'aguardando pagamento')}</span>` },
           { titulo: 'Situação', ordem: (c) => c.situacao, valor: (c) => h`${selo(COMPRA, c.situacao)}<span class="sub">${num(Number(c.recebido) - Number(c.reprovado))} de ${num(Number(c.quantidade) - Number(c.quantidade_cancelada))} ${c.unidade} aceitos</span>` },
           { titulo: 'Previsão', ordem: (c) => c.previsao_entrega || '9999', valor: (c) => h`${dataBR(c.previsao_entrega) || '—'}${atrasada(c) ? h`<span class="sub texto-perigo">atrasada</span>` : ''}${c.rastreio ? h`<span class="sub">${c.transportadora} ${c.rastreio}</span>` : ''}` },
           { titulo: '', valor: (c) => (edita && !['CANCELADO'].includes(c.situacao) ? acoes(
@@ -1223,7 +1223,7 @@ const consultaProdutos = {
       el.querySelector('[data-kpis]').innerHTML = numeros([
         ['Itens', String(dados.length)],
         ['Comprado', moeda(dados.reduce((s, i) => s + Number(i.compra_valor || 0), 0))],
-        ['Pago', moeda(dados.filter((i) => i.pago_em).reduce((s, i) => s + Number(i.compra_valor || 0), 0))],
+        ['Pago', moeda(dados.filter((i) => i.pago_em || i.pago_legado).reduce((s, i) => s + Number(i.compra_valor || 0), 0))],
       ]).toString();
       el.querySelector('[data-corpo]').innerHTML = h`${tabela({
         linhas: dados.slice(0, 500),
@@ -1234,7 +1234,7 @@ const consultaProdutos = {
           { titulo: 'Situação', ordem: (i) => i.compra_situacao || i.estado, valor: (i) => situacaoItem(i) },
           { titulo: 'Fornecedor', valor: (i) => i.compra_fornecedor || i.cotacao_fornecedor || '—' },
           { titulo: 'Valor', classe: 'num', ordem: (i) => Number(i.compra_valor ?? i.cotacao_total ?? 0), valor: (i) => moeda(i.compra_valor ?? i.cotacao_total) },
-          { titulo: 'Compra', ordem: (i) => i.data_compra || '', valor: (i) => h`${dataBR(i.data_compra) || '—'}${i.pago_em ? h`<span class="sub">pago ${dataBR(i.pago_em)}</span>` : ''}` },
+          { titulo: 'Compra', ordem: (i) => i.data_compra || '', valor: (i) => h`${dataBR(i.data_compra) || '—'}${i.pago_em ? h`<span class="sub">pago ${dataBR(i.pago_em)}</span>` : i.pago_legado ? h`<span class="sub">pago no histórico · data não informada</span>` : ''}` },
         ],
       })}${dados.length > 500 ? h`<p class="contagem">Mostrando 500 de ${dados.length}. Use os filtros ou exporte para Excel.</p>` : ''}`.toString();
     };

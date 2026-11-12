@@ -159,7 +159,7 @@ O fluxo é local ao novo sistema; não sincroniza automaticamente os Apps Script
 
 [`docs/melhorias-mercado.md`](docs/melhorias-mercado.md): o que os sistemas de compras e inventário do mercado fazem e o que dá para trazer, por prioridade.
 
-Os dados atuais continuam sendo exemplos de teste. Os arquivos de código de referência não contêm o histórico real das planilhas; sua migração depende da disponibilização desses dados.
+Os dados locais de demonstração continuam sendo exemplos de teste. A carga real da planilha de compras e reembolsos tem preparação, backup, importação e conferência documentados em [`docs/importacao-sc.md`](docs/importacao-sc.md). Os testes em memória não confirmam a aplicação no servidor.
 
 `npm test` verifica as regras e os renderizadores das telas contra um servidor e banco isolados.
 Esses testes não substituem a revisão visual no navegador, especialmente da impressão A4 e do uso no celular.

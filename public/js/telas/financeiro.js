@@ -19,9 +19,9 @@ async function pagar(r, reembolso, aoConcluir) {
 
 function tabelaPagamentos(linhas) {
   return tabela({ linhas, vazio: 'Nenhum pagamento registrado.', classeLinha: (p) => p.anulado ? 'inativo' : '', colunas: [
-    { titulo: 'Data', valor: (p) => dataBR(p.data) }, { titulo: 'Valor', classe: 'num', valor: (p) => moeda(p.valor) },
+    { titulo: 'Data', valor: (p) => dataBR(p.data) || 'Não informada' }, { titulo: 'Valor', classe: 'num', valor: (p) => moeda(p.valor) },
     { titulo: 'Forma', valor: (p) => FORMAS.find((f) => f.valor === p.forma)?.rotulo || p.forma },
-    { titulo: 'Comprovante', valor: (p) => (p.comprovante_id ? linkAnexo({ id: p.comprovante_id, nome: 'Abrir comprovante' }) : 'Só com o Financeiro e quem recebe') },
+    { titulo: 'Comprovante', valor: (p) => (p.comprovante_id ? linkAnexo({ id: p.comprovante_id, nome: 'Abrir comprovante' }) : p.legado_id && pode('financeiro') ? 'Não consta no histórico importado' : 'Só com o Financeiro e quem recebe') },
     { titulo: '', valor: (p) => p.anulado ? 'Anulado' : pode('financeiro') ? h`<button class="btn btn-pequeno" data-anular="${p.id}">Anular</button>` : '' },
   ] });
 }
@@ -50,7 +50,7 @@ export const pagamentos = {
         { titulo: 'Fornecedor', valor: (r) => r.fornecedor }, { titulo: 'Total', classe: 'num', valor: (r) => moeda(r.valor_total) },
         { titulo: 'Pago / Pendente', classe: 'num', valor: (r) => h`${moeda(r.pago)}<span class="sub">${moeda(saldo(r))} pendente</span>` },
         { titulo: 'Documentos', valor: (r) => h`${(r.documentos || []).map((d) => h`${linkAnexo(d)} `)}` },
-        { titulo: '', valor: (r) => h`<div class="acoes">${!r.pago_em ? h`<button class="btn btn-principal btn-pequeno" data-acao="pagar" data-id="${r.id}">Registrar pagamento</button>` : ''}<button class="btn btn-pequeno" data-acao="historico" data-id="${r.id}">Pagamentos</button></div>` },
+        { titulo: '', valor: (r) => h`<div class="acoes">${!r.pago_em && !r.pago_legado ? h`<button class="btn btn-principal btn-pequeno" data-acao="pagar" data-id="${r.id}">Registrar pagamento</button>` : ''}<button class="btn btn-pequeno" data-acao="historico" data-id="${r.id}">Pagamentos</button></div>` },
       ] }).toString();
     };
     const carregar = async () => { dados = await api(`/api/financeiro/compras?aba=${aba}`); desenhar(); };

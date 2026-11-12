@@ -1,0 +1,32 @@
+{
+  "projetos": [
+    { "numero": "000", "nome": "Basal" },
+    { "numero": "001", "nome": "Innoboat", "aliases": ["Innoboat"] },
+    { "numero": "004", "nome": "LAVA", "aliases": ["LAVA"] },
+    { "numero": "016", "nome": "Marinha - USV" },
+    { "numero": "019", "nome": "DGS VSNT_Marinha" },
+    { "numero": "020", "nome": "Bicicleta FINEP Daniel" },
+    { "numero": "021", "nome": "Vela F-Boat", "aliases": ["Sailwing - Fboat"] },
+    { "numero": "022", "nome": "Software ERP" },
+    { "numero": "023", "nome": "UFRJ Painel Elétrico LAFAE", "aliases": ["UFRJ Painel Elétrico LAFAE"] },
+    { "numero": "024", "nome": "SAILWING-DHITEC" },
+    { "numero": "029", "nome": "Adaptações Mesa André Belem" },
+    { "numero": "100", "nome": "NAB", "aliases": ["NAB"], "numeroAtribuido": true },
+    { "numero": "101", "nome": "Adaptações da SABESP", "aliases": ["Adaptações da SABESP"], "numeroAtribuido": true },
+    { "numero": "102", "nome": "Linave", "aliases": ["Linave"], "numeroAtribuido": true },
+    { "numero": "103", "nome": "Bike Innomaker", "aliases": ["Bike Innomaker"], "ativo": false, "numeroAtribuido": true },
+    { "numero": "104", "nome": "Innoboat V3", "aliases": ["Innoboat V3"], "ativo": false, "numeroAtribuido": true },
+    { "numero": "105", "nome": "(LAVA) Adaptações da SABESP", "aliases": ["(LAVA) Adaptações da SABESP"], "ativo": false, "numeroAtribuido": true }
+  ],
+  "areas": [
+    { "nome": "Operações", "aliases": ["Operações"] },
+    { "nome": "Manutenção", "aliases": ["Manutenção"] },
+    { "nome": "Operação", "aliases": ["Operação"], "ativo": false },
+    { "nome": "Marketing", "aliases": ["Marketing"] },
+    { "nome": "Administração", "aliases": ["Administração"] },
+    { "nome": "Serviços", "aliases": ["Serviços"] },
+    { "nome": "Teste Operacionais", "aliases": ["Teste Operacionais"] },
+    { "nome": "Festas", "aliases": ["Festas"] },
+    { "nome": "Outros", "aliases": ["Outros", "OUTROS"] }
+  ]
+}

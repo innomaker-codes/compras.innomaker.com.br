@@ -28,6 +28,7 @@ const MENU = [
   { rota: 'vouchers', rotulo: 'Vouchers', ver: () => estado.usuario.adm },
   { rota: 'projetos', rotulo: 'Projetos', ver: () => estado.usuario.adm },
   { rota: 'acessos', rotulo: 'Acessos', ver: () => estado.usuario.adm },
+  { rota: 'importacoes', rotulo: 'Importações', ver: () => estado.usuario.adm },
   { rota: 'configuracoes', rotulo: 'Configurações', ver: () => estado.usuario.adm, n: ['emails_erro'], alerta: true },
   // Consulta é um link direto, sem grupo.
   { rota: 'consulta', rotulo: 'Consulta', topo: true, ver: () => pode('consulta', 'suprimentos', 'financeiro') },

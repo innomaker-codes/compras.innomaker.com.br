@@ -507,6 +507,7 @@ input[type="checkbox"] { accent-color: var(--verde-forte); min-width: 16px; min-
   .tabela-documento th, .tabela-documento td { padding: 6px; }
 }
 @media print { .principal > .rodape { display: none; } }
+.historico-json { white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* =====================================================================
    Redesenho 2026: casco azul-petróleo, papel frio, verde Innomaker nas ações

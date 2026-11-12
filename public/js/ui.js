@@ -141,7 +141,7 @@ export const selo = (mapa, chave) => {
 // Situação do item: depois da compra, vem do registro de compra.
 export function situacaoItem(i) {
   if (i.compra_situacao) {
-    if (i.compra_situacao === 'COMPRADO' && i.quem_paga === 'EMPRESA' && !i.pago_em) return h`<span class="selo alerta">Aguardando pagamento</span>`;
+    if (i.compra_situacao === 'COMPRADO' && i.quem_paga === 'EMPRESA' && !i.pago_em && !i.pago_legado) return h`<span class="selo alerta">Aguardando pagamento</span>`;
     return selo(COMPRA, i.compra_situacao);
   }
   return selo(ESTADOS_ITEM, i.estado);

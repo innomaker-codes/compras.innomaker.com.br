@@ -81,6 +81,14 @@ rotasDocumentos.get('/documentos/:id', async (req, res) => {
   const d = (await db.query('select * from documentos where id = $1 and ativo', [id(req.params.id)])).rows[0];
   if (!d) throw erro(404, 'Anexo não encontrado.');
   if (!(await podeBaixar(db, req.user, d))) throw erro(403, 'Você não tem acesso a este anexo.');
+  // Arquivos do histórico continuam no Drive, com a permissão do registro e do próprio Drive.
+  if (d.origem_url) {
+    const origem = new URL(d.origem_url);
+    if (origem.protocol !== 'https:' || origem.hostname !== 'drive.google.com'
+      || !/^\/file\/d\/[a-zA-Z0-9_-]+(?:\/|$)/.test(origem.pathname)) throw erro(404, 'Referência de documento inválida.');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    return res.redirect(303, origem.href);
+  }
   const base = path.resolve(config.pastaAnexos);
   const caminho = path.resolve(base, d.caminho);
   if (!caminho.startsWith(base + path.sep) || !fs.existsSync(caminho)) throw erro(404, 'Arquivo não encontrado no servidor.');

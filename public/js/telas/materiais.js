@@ -149,7 +149,7 @@ export const projeto = {
             { titulo: 'Total', classe: 'num', ordem: (m) => Number(m.total), valor: (m) => h`<strong>${moeda(m.total)}</strong>` },
             { titulo: 'Prioridade', ordem: (m) => ({ ALTA: 1, MEDIA: 2, BAIXA: 3 }[m.prioridade]), valor: (m) => selo(PRIORIDADE, m.prioridade) },
             { titulo: 'Compra', ordem: (m) => m.item_estado || '', valor: (m) => (m.item_id
-              ? h`${situacaoItem({ estado: m.item_estado, compra_situacao: m.compra_situacao, quem_paga: 'EMPRESA', pago_em: m.pago_em })}
+              ? h`${situacaoItem({ estado: m.item_estado, compra_situacao: m.compra_situacao, quem_paga: 'EMPRESA', pago_em: m.pago_em, pago_legado: m.pago_legado })}
                   <span class="sub"><a href="#/pedido?id=${m.pedido_id}">${m.pedido_codigo}</a>${m.fornecedor ? ` · ${m.fornecedor}` : ''}${m.compra_valor ? ` · ${moeda(m.compra_valor)}` : ''}</span>`
               : h`<span class="sub">Não pedido</span>`) },
             { titulo: '', valor: (m) => acoes(

@@ -35,11 +35,11 @@ rotasFinanceiro.get('/financeiro/compras', exigir('financeiro'), async (req, res
            (select json_agg(json_build_object('id', d.id, 'nome', d.nome, 'tipo', d.tipo)) from documentos d
              where d.entidade = 'compra' and d.entidade_id = co.id and d.ativo) as documentos,
            (select json_agg(json_build_object('id', pg.id, 'valor', pg.valor, 'data', pg.data, 'forma', pg.forma, 'anulado', pg.anulado,
-                    'comprovante_id', pg.comprovante_id, 'versao', pg.versao) order by pg.id)
+                    'comprovante_id', pg.comprovante_id, 'legado_id', pg.legado_id, 'versao', pg.versao) order by pg.id)
               from pagamentos pg where pg.compra_id = co.id) as pagamentos
       from compras co join pedido_itens i on i.id = co.item_id join pedidos p on p.id = i.pedido_id
       join centros_custo c on c.id = i.centro_id left join fornecedores f on f.id = co.fornecedor_id
-     where co.quem_paga = 'EMPRESA' and co.situacao <> 'CANCELADO' and ${pagas ? 'co.pago_em is not null' : 'co.pago_em is null'}
+     where co.quem_paga = 'EMPRESA' and co.situacao <> 'CANCELADO' and ${pagas ? '(co.pago_em is not null or co.pago_legado)' : '(co.pago_em is null and not co.pago_legado)'}
      order by co.data_compra, co.id limit 500`);
   res.json(r.rows);
 });
@@ -48,7 +48,7 @@ rotasFinanceiro.post('/compras/:id/pagamentos', exigir('financeiro'), mutacao(as
   const co = await buscarOu404(q, 'compras', id(req.params.id));
   if (co.situacao === 'CANCELADO') throw erro(400, 'Compra cancelada.');
   if (co.quem_paga !== 'EMPRESA') throw erro(400, 'Compra paga por funcionário: o pagamento é feito pelo reembolso.');
-  if (co.pago_em) throw erro(409, 'Esta compra já está paga.');
+  if (co.pago_em || co.pago_legado) throw erro(409, 'Esta compra já está paga.');
   const forma = opcao(req.body.forma || co.forma_pagamento, FORMAS, 'Forma de pagamento');
   const valor = decimal(req.body.valor, 'Valor pago', { min: 0.01 });
   const data = dataISO(req.body.data || hojeISO(), 'Data do pagamento');
@@ -86,7 +86,7 @@ rotasFinanceiro.post('/pagamentos/:id/anular', exigir('financeiro'), mutacao(asy
   const m = motivo(req.body.motivo);
   const novo = await atualizarComVersao(q, 'pagamentos', pg.id, versao(req.body.versao), { anulado: true, motivo_anulacao: m });
   if (pg.compra_id) {
-    await q.query('update compras set pago_em = null, atualizado_em = now(), versao = versao + 1 where id = $1', [pg.compra_id]);
+    await q.query('update compras set pago_em = null, pago_legado = false, atualizado_em = now(), versao = versao + 1 where id = $1', [pg.compra_id]);
     await auditar('compra', pg.compra_id, 'Pagamento anulado', { rotulo: `Compra ${pg.compra_id}`, valor: Number(pg.valor) }, { anulado: true }, m);
     avisar('compra', pg.compra_id);
   } else {

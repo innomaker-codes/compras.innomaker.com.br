@@ -75,7 +75,7 @@ rotasMateriais.get('/projetos/:id/materiais', async (req, res) => {
            fi.quantidade as aprovado_quantidade, fi.total as aprovado_total,
            i.id as item_id, i.estado as item_estado, p.codigo as pedido_codigo, p.id as pedido_id,
            co.situacao as compra_situacao, co.valor_total as compra_valor, co.data_compra, co.previsao_entrega,
-           co.pago_em, coalesce(fo.nome, co.fornecedor_nome) as fornecedor
+           co.pago_em, co.pago_legado, coalesce(fo.nome, co.fornecedor_nome) as fornecedor
       from materiais m
       left join fechamentos f on f.centro_id = m.centro_id and f.estado = 'APROVADO'
       left join fechamento_itens fi on fi.fechamento_id = f.id and fi.material_id = m.id

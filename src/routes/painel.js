@@ -41,7 +41,7 @@ rotasPainel.get('/painel', async (req, res) => {
     p.inspecoes_todas = await n(`select count(*)::int as n from inspecoes where estado = 'PENDENTE'`);
   }
   if (pode(u, 'financeiro')) {
-    p.a_pagar = await n(`select count(*)::int as n from compras where quem_paga = 'EMPRESA' and situacao <> 'CANCELADO' and pago_em is null`);
+    p.a_pagar = await n(`select count(*)::int as n from compras where quem_paga = 'EMPRESA' and situacao <> 'CANCELADO' and pago_em is null and not pago_legado`);
     p.reembolsos_aprovar = await n(`select count(*)::int as n from reembolsos where estado = 'AGUARDANDO_APROVACAO'`);
     p.reembolsos_pagar = await n(`select count(*)::int as n from reembolsos where estado = 'APROVADO'`);
   }
@@ -101,7 +101,7 @@ rotasPainel.get('/busca', async (req, res) => {
   forn.rows.forEach((f) => out.push({ tipo: 'Fornecedor', titulo: f.nome, sub: f.documento, link: `fornecedores?q=${encodeURIComponent(f.nome)}` }));
   if (pode(u, 'estoque', 'suprimentos', 'consulta')) {
     const est = await db.query(
-      `select id, codigo, nome, serie from estoque_itens where lower(codigo) like $1 or lower(nome) like $1 or lower(serie) like $1 order by codigo limit 10`, [like],
+      `select id, codigo, nome, serie from estoque_itens where lower(codigo) like $1 or lower(nome) like $1 or lower(serie) like $1 or lower(codigo_antigo) like $1 order by codigo limit 10`, [like],
     );
     est.rows.forEach((e) => out.push({ tipo: 'Estoque', titulo: e.codigo, sub: `${e.nome}${e.serie ? ` · série ${e.serie}` : ''}`, link: `estoque-item?id=${e.id}` }));
   }
@@ -230,7 +230,7 @@ const EXPORTS = {
       ['Produto', 'nome'], ['Categoria', 'categoria'], ['Quantidade', (l) => Number(l.quantidade)], ['Unidade', 'unidade'], ['Tipo', 'tipo'],
       ['Situação', 'estado'], ['Solicitante', 'solicitante_nome'], ['Fornecedor', (l) => l.compra_fornecedor || l.cotacao_fornecedor],
       ['Valor cotado', (l) => (l.cotacao_total == null ? '' : Number(l.cotacao_total))], ['Valor comprado', (l) => (l.compra_valor == null ? '' : Number(l.compra_valor))],
-      ['Compra', 'compra_situacao'], ['Data da compra', 'data_compra'], ['Previsão', 'previsao_entrega'], ['Pago em', 'pago_em']],
+      ['Compra', 'compra_situacao'], ['Data da compra', 'data_compra'], ['Previsão', 'previsao_entrega'], ['Pago em', 'pago_em'], ['Quitado no histórico', (l) => l.pago_legado ? 'Sim' : '']],
   },
   estoque: {
     areas: ['estoque', 'suprimentos', 'consulta'],

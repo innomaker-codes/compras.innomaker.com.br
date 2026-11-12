@@ -126,7 +126,7 @@ curl -s http://127.0.0.1:3080/healthz                       # {"ok":true}  (troq
 ```
 
 Abra https://compras.innomaker.com.br: o Authelia pede o login e o sistema abre.
-O banco de produção começa **vazio**: o ADM (grupo `sac_admin`) cadastra centros de custo, fornecedores, locais etc.
+O banco de produção começa **vazio**. Para preencher com o histórico da planilha SC, veja a **carga completa** em [`../docs/importacao-sc.md`](../docs/importacao-sc.md). O instalador inclui os centros definidos, pedidos, compras, reembolsos, quitações e demais vínculos, com backup e conferência. Cadastros novos continuam pelo ADM (grupo `sac_admin`).
 
 ### Se algo der errado
 

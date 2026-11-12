@@ -24,6 +24,7 @@ import { rotasEstoque } from './routes/estoque.js';
 import { rotasEmprestimos } from './routes/emprestimos.js';
 import { rotasDocumentos } from './routes/documentos.js';
 import { rotasPainel } from './routes/painel.js';
+import { rotasImportacoes } from './routes/importacoes.js';
 import { iniciarRotinas } from './lib/rotinas.js';
 
 const raiz = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -113,6 +114,7 @@ export async function criarServidor() {
   api.use('/configuracoes', rotasConfig);
   api.use('/auditoria', rotasAuditoria);
   api.use('/historico', rotasHistorico);
+  api.use('/importacoes-sc', rotasImportacoes);
   api.use(rotasMateriais);
   api.use(rotasPedidos);
   api.use(rotasCompras);
