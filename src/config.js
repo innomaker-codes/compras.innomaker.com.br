@@ -14,7 +14,11 @@ export const config = {
   emailsAdm: lista(env.ADMIN_EMAILS),
   segredoProxy: env.PROXY_SHARED_SECRET || '',
   authelia: {
+    // Endereço público: para onde o navegador vai para fazer login e sair.
     url: (env.AUTHELIA_URL || 'https://auth.innomaker.com.br').replace(/\/+$/, ''),
+    // Endereço que o servidor usa para consultar a sessão. No Docker, o ideal é a rede interna
+    // (ex.: http://authelia:9091), porque o servidor nem sempre alcança o próprio endereço público.
+    urlInterna: (env.AUTHELIA_URL_INTERNA || env.AUTHELIA_URL || 'https://auth.innomaker.com.br').replace(/\/+$/, ''),
     caminho: env.AUTHELIA_AUTHZ_PATH || '/api/authz/auth-request',
     cookie: env.AUTHELIA_COOKIE || 'authelia_session',
   },

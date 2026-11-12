@@ -145,7 +145,7 @@ export async function iniciar() {
     console.log(`Sistema Innomaker em http://${config.host === '0.0.0.0' ? 'localhost' : config.host}:${config.porta}`);
     console.log(`Banco: ${config.banco.driver}${config.banco.driver === 'pglite' ? ` (${config.banco.pastaPglite})` : ''}`);
     if (modoDev) console.log('Modo de TESTE: a pessoa é escolhida no topo da tela (sem Authelia).');
-    if (modoAuthelia) console.log(`Login: Authelia ${config.authelia.url}`);
+    if (modoAuthelia) console.log(`Login: Authelia ${config.authelia.url} (consulta em ${config.authelia.urlInterna})`);
   });
   if (config.rotinas) iniciarRotinas();
   const encerrar = async () => {

@@ -8,7 +8,7 @@ Consulta executada pelo usuário no servidor em 12/11/2026: migrações `001` a
 `007` aplicadas; `pedidos`, `pedido_itens`, `compras`, `reembolsos`, `pagamentos`
 e `centros_custo` com zero registros. As demais tabelas não foram contadas nessa
 consulta. Isso confirma que será necessário cadastrar os centros reais antes
-dos pedidos; não há centros existentes para associar aos identificadores legados.
+  dos pedidos; não há centros existentes para associar aos identificadores legados.
 
 ## Fonte e extração
 
@@ -45,9 +45,9 @@ abas de reembolso antes de considerar a cobertura completa.
 
 - Fazer backup do banco e dos anexos antes de qualquer gravação e conferir as
   tabelas ainda não contadas (usuários, fornecedores, documentos e estoque).
-- Cadastrar cada projeto legado com seu número real. A planilha não informa os
-  números reais de três dígitos exigidos pelo esquema novo. Os IDs antigos
-  `PRJ-...` não são esses números; não utilizar números fictícios do seed.
+- Aplicar a carga de centros definida abaixo. A numeração foi fornecida pelo
+  usuário após o diagnóstico; os projetos restantes receberam 100 a 105 com sua
+  autorização. Os IDs legados continuam preservados no diagnóstico.
 - Um pedido aponta para um projeto que não consta da coleção de projetos.
   Seu ID está em `data/importacao-sc/diagnostico.json`.
 - Os vínculos de compras com pedidos, itens e fornecedores, recebimentos com
@@ -93,3 +93,55 @@ Get-Content -Raw scripts/inspecionar-importacao.sql | ssh nabo@192.168.0.201 "cd
 
 Essa consulta usa uma transação somente de leitura e não mostra senhas ou dados
 bancários. O resultado permite conferir os centros reais e os registros existentes.
+
+## Carga de centros com a numeração definida
+
+`deploy/importacao/centros-sc.json` registra os onze projetos informados pelo
+usuário, de `000 Basal` a `029 Adaptações Mesa André Belem`, preservando seus números.
+Os demais projetos históricos recebem:
+
+| Número | Projeto histórico |
+|---|---|
+| 100 | NAB |
+| 101 | Adaptações da SABESP |
+| 102 | Linave |
+| 103 | Bike Innomaker (inativo na origem) |
+| 104 | Innoboat V3 (inativo na origem) |
+| 105 | (LAVA) Adaptações da SABESP (inativo na origem) |
+
+O nome antigo `Sailwing - Fboat` está associado a `021 Vela F-Boat`.
+`024 SAILWING-DHITEC` permanece um projeto separado, assim como `020 Bicicleta
+FINEP Daniel` e o histórico `103 Bike Innomaker`. Os nove centros operacionais
+continuam como áreas, sem número de projeto. Os 19 centros da origem têm associação
+definida. Gerentes e diretores não são atribuídos nessa etapa: dependem da
+conciliação dos usuários pelo e-mail na carga de identidades.
+
+Gerar e verificar localmente:
+
+```powershell
+node scripts/gerar-centros-sc.mjs
+node scripts/preparar-importacao-sc.mjs
+node --test test/importacao-centros.test.js
+```
+
+O SQL gerado é `deploy/importacao/001-centros-sc.sql`, contendo 17 projetos e 9
+áreas. Ele roda em transação, registra auditoria dos novos centros, preserva
+registros existentes e não duplica cadastros/auditoria em reexecuções. Um conflito
+entre nome, tipo ou código interrompe toda a carga antes de inserir centros.
+
+**No PowerShell do computador**, na pasta do projeto, envie os dois arquivos:
+
+```powershell
+scp deploy/importacao/001-centros-sc.sql deploy/importacao/importar-centros-sc.sh nabo@192.168.0.201:/tmp/
+```
+
+**No terminal Linux do servidor**, onde o usuário já está conectado:
+
+```bash
+sh /tmp/importar-centros-sc.sh
+```
+
+O script salva um backup PostgreSQL em `~/backups/compras`, exige sucesso no
+backup e aplica o SQL com `ON_ERROR_STOP`. Não depende de publicar código no
+GitHub ou reiniciar o app. Essa carga cadastra somente centros: pedidos, compras,
+reembolsos, pagamentos, documentos e usuários ainda exigem a carga histórica.

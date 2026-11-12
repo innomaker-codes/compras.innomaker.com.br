@@ -123,10 +123,11 @@ async function consultarAuthelia(headers) {
 
   let r;
   try {
-    r = await fetch(config.authelia.url + config.authelia.caminho, {
+    r = await fetch(config.authelia.urlInterna + config.authelia.caminho, {
       method: 'GET', redirect: 'manual', headers: cab, signal: AbortSignal.timeout(8000),
     });
-  } catch {
+  } catch (e) {
+    console.error(`[login] Authelia em ${config.authelia.urlInterna} não respondeu: ${e.cause?.code || e.cause?.message || e.message}`);
     throw new ErroAuthelia('Não foi possível falar com o servidor de login (Authelia). Tente de novo em instantes.');
   }
 
