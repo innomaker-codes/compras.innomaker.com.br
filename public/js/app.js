@@ -1,6 +1,6 @@
 // Início da aplicação: carrega quem está logado, monta o menu, navega entre telas,
 // mantém a conexão de tempo real, a busca única e o sino de avisos.
-import { estado, api, h, esc, avisar, nomeArea, pode, dataHora, limparCache } from './ui.js';
+import { estado, api, h, seguro, esc, avisar, nomeArea, pode, dataHora, limparCache } from './ui.js';
 import { PAGINAS } from './paginas.js';
 
 // ver(): quem vê o item. n: chave da contagem de pendências mostrada ao lado.
@@ -27,40 +27,87 @@ const MENU = [
   { rota: 'projetos', rotulo: 'Projetos', ver: () => estado.usuario.adm },
   { rota: 'acessos', rotulo: 'Acessos', ver: () => estado.usuario.adm },
   { rota: 'configuracoes', rotulo: 'Configurações', ver: () => estado.usuario.adm, n: ['emails_erro'], alerta: true },
-  { grupo: 'Consulta', ver: () => pode('consulta', 'suprimentos', 'financeiro') },
-  { rota: 'consulta', rotulo: 'Todos os pedidos', ver: () => pode('consulta', 'suprimentos', 'financeiro') },
+  // Consulta é um link direto, sem grupo.
+  { rota: 'consulta', rotulo: 'Consulta', topo: true, ver: () => pode('consulta', 'suprimentos', 'financeiro') },
 ];
 
 let paginaAtual = null;
 let recarregarPendente = false;
 
+// Grupos do menu em lista suspensa (abre e fecha). Os grupos abertos ficam guardados neste navegador.
+const CHAVE_MENU = 'menu-aberto';
+function gruposAbertos() {
+  try { return new Set(JSON.parse(localStorage.getItem(CHAVE_MENU) || '["Minhas"]')); } catch { return new Set(['Minhas']); }
+}
+function guardarAbertos(set) {
+  try { localStorage.setItem(CHAVE_MENU, JSON.stringify([...set])); } catch { /* sem armazenamento */ }
+}
+
 function montarMenu() {
   const nav = document.getElementById('nav');
   const p = estado.pendencias || {};
-  // Esconde grupos sem nenhum item visível.
-  const visiveis = MENU.filter((m) => !m.ver || m.ver());
-  const html = [];
-  visiveis.forEach((m, i) => {
-    if (m.grupo) {
-      const prox = visiveis[i + 1];
-      if (!prox || prox.grupo) return;
-      html.push(h`<div class="nav-grupo">${m.grupo}</div>`);
-      return;
-    }
-    const n = (m.n || []).reduce((s, k) => s + (Number(p[k]) || 0), 0);
-    html.push(h`<a href="#/${m.rota}" data-rota="${m.rota}">${m.rotulo}${n ? h`<span class="cont ${m.alerta ? 'alerta' : ''}">${n}</span>` : ''}</a>`);
+  const contagem = (m) => (m.n || []).reduce((s, k) => s + (Number(p[k]) || 0), 0);
+  const link = (m) => {
+    const n = contagem(m);
+    return h`<a href="#/${m.rota}" data-rota="${m.rota}" class="${m.topo ? 'nav-topo' : ''}">${m.rotulo}${n ? h`<span class="cont ${m.alerta ? 'alerta' : ''}">${n}</span>` : ''}</a>`;
+  };
+  // Monta as seções: cada grupo com seus itens visíveis; grupos sem itens visíveis somem.
+  const secoes = [];
+  let atual = null;
+  for (const m of MENU) {
+    if (m.grupo) { atual = { grupo: m.grupo, ver: m.ver, itens: [] }; secoes.push(atual); continue; }
+    if (m.topo) { atual = null; secoes.push({ topo: m }); continue; }
+    if (atual) atual.itens.push(m);
+  }
+  const abertos = gruposAbertos();
+  const html = secoes.map((s) => {
+    if (s.topo) return (!s.topo.ver || s.topo.ver()) ? link(s.topo) : '';
+    if (s.ver && !s.ver()) return '';
+    const itens = s.itens.filter((m) => !m.ver || m.ver());
+    if (!itens.length) return '';
+    const aberto = abertos.has(s.grupo);
+    const total = itens.reduce((t, m) => t + contagem(m), 0);
+    const idg = `grupo-${normalId(s.grupo)}`;
+    return h`<div class="nav-secao">
+      <button type="button" class="nav-grupo" data-grupo="${s.grupo}" aria-expanded="${String(aberto)}" aria-controls="${idg}">
+        <span>${s.grupo}</span>${total && !aberto ? h`<span class="cont">${total}</span>` : ''}<span class="seta" aria-hidden="true"></span>
+      </button>
+      <div class="nav-itens" id="${idg}" ${aberto ? '' : seguro('hidden')}>${itens.map(link)}</div>
+    </div>`;
   });
   nav.innerHTML = html.join('');
   marcarAtual();
 }
+const normalId = (s) => String(s).normalize('NFD').replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
+
+// Clique no nome do grupo abre ou fecha a lista.
+document.getElementById('nav').addEventListener('click', (ev) => {
+  const bt = ev.target.closest('[data-grupo]');
+  if (!bt) return;
+  const abertos = gruposAbertos();
+  if (abertos.has(bt.dataset.grupo)) abertos.delete(bt.dataset.grupo); else abertos.add(bt.dataset.grupo);
+  guardarAbertos(abertos);
+  montarMenu();
+});
 
 function marcarAtual() {
   const rota = rotaAtual();
   const pai = PAGINAS[rota]?.menu || rota;
-  document.querySelectorAll('#nav a').forEach((a) => {
-    if (a.dataset.rota === pai) a.setAttribute('aria-current', 'page');
-    else a.removeAttribute('aria-current');
+  let fechado = null;
+  document.querySelectorAll('#nav a').forEach((el) => {
+    if (el.dataset.rota === pai) {
+      el.setAttribute('aria-current', 'page');
+      // A tela aberta sempre mostra o seu grupo aberto.
+      const lista = el.closest('.nav-itens');
+      if (lista?.hidden) fechado = el.closest('.nav-secao').querySelector('[data-grupo]').dataset.grupo;
+    } else el.removeAttribute('aria-current');
   });
+  if (fechado) {
+    const abertos = gruposAbertos();
+    abertos.add(fechado);
+    guardarAbertos(abertos);
+    montarMenu();
+  }
 }
 
 function rotaAtual() {
