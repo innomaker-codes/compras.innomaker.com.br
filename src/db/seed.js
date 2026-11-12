@@ -7,16 +7,17 @@ import { migrar } from './migrate.js';
 import { proximo } from '../lib/codigos.js';
 import { criarItensEstoque } from '../lib/estoque.js';
 
-const P = ['solicitacao', 'minhas'];
+// Grupos simulados do Authelia. Todo mundo tem "funcionarios"; os demais liberam as áreas.
+const F = 'funcionarios';
 
 const PESSOAS = [
-  { email: 'rebecacarvalho.innomaker@gmail.com', nome: 'Rebeca Carvalho', permissoes: [...P, 'consulta', 'adm'] },
-  { email: 'gerente.teste@innomaker.test', nome: 'Gerente de Teste', permissoes: [...P] },
-  { email: 'diretora.teste@innomaker.test', nome: 'Diretora de Teste', permissoes: [...P] },
-  { email: 'suprimentos.teste@innomaker.test', nome: 'Suprimentos de Teste', permissoes: [...P, 'suprimentos', 'consulta'] },
-  { email: 'financeiro.teste@innomaker.test', nome: 'Financeiro de Teste', permissoes: [...P, 'financeiro', 'consulta'] },
-  { email: 'estoque.teste@innomaker.test', nome: 'Estoque de Teste', permissoes: [...P, 'estoque'] },
-  { email: 'solicitante.teste@innomaker.test', nome: 'Solicitante de Teste', permissoes: [...P] },
+  { email: 'rebecacarvalho.innomaker@gmail.com', nome: 'Rebeca Carvalho', grupos: [F, 'sac_admin'], permissoes: [] },
+  { email: 'gerente.teste@innomaker.test', nome: 'Gerente de Teste', grupos: [F], permissoes: [] },
+  { email: 'diretora.teste@innomaker.test', nome: 'Diretora de Teste', grupos: [F], permissoes: [] },
+  { email: 'suprimentos.teste@innomaker.test', nome: 'Suprimentos de Teste', grupos: [F, 'Compras_Suprimentos'], permissoes: [] },
+  { email: 'financeiro.teste@innomaker.test', nome: 'Financeiro de Teste', grupos: [F, 'Compras_Financeiro'], permissoes: [] },
+  { email: 'estoque.teste@innomaker.test', nome: 'Estoque de Teste', grupos: [F], permissoes: ['estoque'] },
+  { email: 'solicitante.teste@innomaker.test', nome: 'Solicitante de Teste', grupos: [F], permissoes: [] },
 ];
 
 // Nomes reais dos projetos (vindos do Inventário); NÚMEROS FICTÍCIOS, só para teste.
@@ -89,9 +90,9 @@ export async function semear() {
   await db.tx(async (q) => {
     for (const p of PESSOAS) {
       await q.query(
-        `insert into usuarios (email, nome, permissoes) values ($1, $2, $3)
+        `insert into usuarios (email, nome, permissoes, grupos) values ($1, $2, $3, $4)
          on conflict ((lower(email))) do nothing`,
-        [p.email, p.nome, p.permissoes],
+        [p.email, p.nome, p.permissoes, p.grupos],
       );
     }
     const idDe = async (email) => (await q.query('select id from usuarios where lower(email) = $1', [email])).rows[0].id;

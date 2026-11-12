@@ -1,7 +1,7 @@
 // Centros de custo: projetos (com número e código PRJ-023) e áreas.
 // Ler: qualquer pessoa logada. Criar e alterar: ADM direto; Financeiro pede e o ADM aprova.
 import { Router } from 'express';
-import { exigir } from '../lib/auth.js';
+import { exigir, idsComArea } from '../lib/auth.js';
 import { mutacao, atualizarComVersao, buscarOu404 } from '../lib/mutacao.js';
 import { obterBanco } from '../db/index.js';
 import { texto, id, idOpcional, bool, motivo, versao, opcao, erro } from '../lib/http.js';
@@ -195,7 +195,7 @@ async function registrarPedido(ctx, { acao, centroId = null, body, versaoCentro 
     [centroId, acao, JSON.stringify(dadosDoPedido(body)), m || '', versaoCentro, user.id],
   )).rows[0];
   await auditar('centro_custo', centroId || `pedido-${a.id}`, `Pedido de ${ROTULO_ACAO[acao]} enviado ao ADM`, null, { rotulo, ...dadosDoPedido(body) }, m);
-  const adms = (await q.query(`select id from usuarios where ativo and 'adm' = any(permissoes)`)).rows.map((r) => r.id);
+  const adms = await idsComArea(q, 'adm');
   await ctx.notificar(adms, {
     titulo: `Centro de custo ${rotulo}: ${ROTULO_ACAO[acao]} aguarda sua aprovação`,
     texto: `Pedido de ${user.nome}.${m ? ` Motivo: ${m}` : ''}`,

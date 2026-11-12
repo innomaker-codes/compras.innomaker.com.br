@@ -8,6 +8,7 @@ import { obterBanco } from '../db/index.js';
 import { processarFilaEmails } from './email.js';
 import { notificar } from './avisos.js';
 import { emitirPara } from './realtime.js';
+import { idsComArea } from './auth.js';
 
 const agoraBrasilia = () => new Date(Date.now() - 3 * 3600 * 1000);
 const diaBrasilia = () => agoraBrasilia().toISOString().slice(0, 10);
@@ -46,7 +47,7 @@ export async function enviarLembretes() {
   const maximo = Number(await config(db, 'lembrete_maximo', 5));
   const avisados = new Set();
   await db.tx(async (q) => {
-    const adms = (await q.query(`select id from usuarios where ativo and 'adm' = any(permissoes)`)).rows.map((r) => r.id);
+    const adms = await idsComArea(q, 'adm');
     const itens = (await q.query(`
       select i.id, i.nome, i.estado, i.aguardando_desde, i.lembretes, p.codigo, p.solicitante_id, c.gerente_id, c.diretor_id, c.responsavel_id
         from pedido_itens i join pedidos p on p.id = i.pedido_id join centros_custo c on c.id = i.centro_id
@@ -98,7 +99,7 @@ export async function enviarPendenciasSemana() {
         (select count(*)::int from pedido_itens i where estado = 'APROVADO' and not exists (select 1 from compras co where co.item_id = i.id and co.situacao <> 'CANCELADO')) as comprar,
         (select count(*)::int from compras where situacao in ('COMPRADO', 'EM_TRANSPORTE', 'PARCIAL') and previsao_entrega < current_date) as atrasadas`)).rows[0];
     if (sup.cotar + sup.comprar + sup.atrasadas > 0) {
-      const ids = (await q.query(`select id from usuarios where ativo and ('suprimentos' = any(permissoes) or 'adm' = any(permissoes))`)).rows.map((r) => r.id);
+      const ids = [...new Set([...await idsComArea(q, 'suprimentos'), ...await idsComArea(q, 'adm')])];
       await notificar(q, ids, {
         titulo: `Pendências da semana em Suprimentos: ${sup.cotar} para cotar, ${sup.comprar} para comprar, ${sup.atrasadas} entregas atrasadas`,
         link: 'cotacoes',

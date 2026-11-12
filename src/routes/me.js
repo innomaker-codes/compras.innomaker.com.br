@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { modoDev } from '../config.js';
-import { AREAS } from '../lib/auth.js';
+import { AREAS, permissoesEfetivas } from '../lib/auth.js';
 import { obterBanco } from '../db/index.js';
 import { email as validarEmail, erro } from '../lib/http.js';
 
@@ -20,8 +20,11 @@ rotasDev.use((_req, _res, next) => {
 
 rotasDev.get('/pessoas', async (_req, res) => {
   const db = await obterBanco();
-  const r = await db.query('select email, nome, permissoes, ativo from usuarios order by nome');
-  res.json(r.rows);
+  const r = await db.query(`select u.email, u.nome, u.permissoes, u.grupos, u.ativo,
+      exists (select 1 from centros_custo c where c.ativo and (c.gerente_id = u.id or c.diretor_id = u.id)) as aprova
+    from usuarios u order by u.nome`);
+  // O seletor mostra as áreas efetivas (grupos simulados do Authelia + extras).
+  res.json(r.rows.map((u) => ({ ...u, permissoes: permissoesEfetivas(u, u.aprova) })));
 });
 
 rotasDev.post('/entrar', (req, res) => {

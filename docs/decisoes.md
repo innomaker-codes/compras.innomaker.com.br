@@ -23,7 +23,7 @@ Nenhuma parte do sistema novo depende de planilhas. Elas são lidas uma única v
 | --- | --- |
 | Login | O Authelia (já existente) autentica. O app recebe `Remote-Email`, `Remote-Name` e `Remote-Groups` e não guarda senha. |
 | Contas e 2FA | Ficam no Authelia e no lldap, administrados à parte. |
-| Permissões | Por área, no banco do app (ADM > Acessos). Primeiro acesso: Solicitação + Minhas solicitações. |
+| Permissões | Pelos grupos do Authelia (Remote-Groups): `funcionarios` é obrigatório para entrar e libera Minhas; `sac_admin` libera ADM; `Compras_Financeiro` libera Financeiro e Consulta; `Compras_Suprimentos` libera Suprimentos e Consulta. Gerente ou Diretor de um centro de custo (pelo e-mail) ganha Consulta. Áreas extras (ex.: Estoque) são dadas em ADM > Acessos. Os nomes dos grupos podem ser trocados no `.env`. |
 | Endereço | `compras.innomaker.com.br` |
 | Servidor | Servidor próprio da empresa, com Docker. |
 | Proxy | Funciona com Caddy, Nginx ou Traefik (configurações em `deploy/proxy`). |
@@ -39,8 +39,9 @@ Nenhuma parte do sistema novo depende de planilhas. Elas são lidas uma única v
 | IDs de estoque | `ATI`, `TEC`, `CON` + código curto + sequencial (ex.: `CON-CABRED-0001`). |
 | Histórico | Migrar tudo, preservando os IDs atuais. Acesso às planilhas: rebecacarvalho.innomaker@gmail.com. |
 | Canais de compra | Cadastrados na própria tela de Fornecedores (canal, nome na plataforma e link), junto com o site do fornecedor. A proposta de cotação indica o canal. |
-| Menu lateral | Grupos em lista suspensa (abre e fecha): Minhas (Solicitações com Rascunhos, Aprovações, Reembolsos e Inspeções da pessoa), Suprimentos (Cotações, Comprar, Acompanhamento, Inspeções, Calendário, Fornecedores), Financeiro (Contas a pagar, Reembolsos, Centros de custo), ADM (Indicadores, Vouchers, Projetos, Acessos, Configurações); Consulta é um link direto (todos os pedidos). Categorias e unidades, Locais, E-mails, Auditoria e Como usar ficam em Configurações; Estoque e Etiquetas, em Suprimentos > Inspeções. |
+| Menu lateral | Grupos em lista suspensa (abre e fecha): Minhas (Solicitações com Rascunhos, Aprovações, Reembolsos e Inspeções da pessoa), Suprimentos (Cotações, Comprar, Acompanhamento, Inspeções, Calendário, Fornecedores), Financeiro (Contas a pagar, Reembolsos, Centros de custo), ADM (Indicadores, Vouchers, Projetos, Acessos, Configurações); Consulta é um link direto (todos os pedidos). Categorias e unidades, Locais, E-mails, Auditoria e Como usar ficam em Configurações; Inventário (estoque) fica em Suprimentos, com Etiquetas dentro dele. |
 | Centros de custo | O Financeiro cria, altera e ativa/desativa, mas a mudança fica pendente até o ADM aprovar. O ADM altera direto. |
+| Ícone e marca | Ícone da aba verde e preto no tema claro e branco no tema escuro; logo branco no menu. Originais em `docs/marca`. |
 
 ## Regras gerais
 

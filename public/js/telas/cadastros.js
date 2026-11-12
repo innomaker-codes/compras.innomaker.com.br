@@ -533,9 +533,19 @@ export const acessos = {
     let dados = [];
     const f = { situacao: 'ativos', busca: '' };
     const opcoesAreas = estado.areas.map((a) => ({ valor: a.id, rotulo: a.nome }));
-    el.innerHTML = h`
-      ${cabecalho('Acessos', 'Quem entra pelo Authelia aparece aqui no primeiro acesso, com Solicitação e Minhas solicitações. Senhas ficam no Authelia; aqui se define o que cada pessoa pode fazer.',
+    const { grupos: GRUPOS, modoTeste } = await api('/api/usuarios/grupos');
+    const areasDoGrupo = (g) => GRUPOS.find((x) => x.grupo.toLowerCase() === String(g).toLowerCase())?.areas || [];
+    const topo = h`
+      ${cabecalho('Acessos', 'As áreas vêm dos grupos do Authelia. Todo mundo precisa do grupo funcionarios para entrar; Gerentes e Diretores de centros de custo ganham Consulta. Aqui dá para liberar áreas extras, como Estoque.',
         h`<button class="btn btn-principal" data-acao="novo">Pré-cadastrar pessoa</button>`)}
+      <section class="bloco"><h2>Grupos do Authelia</h2>${tabela({
+        linhas: GRUPOS,
+        colunas: [
+          { titulo: 'Grupo', valor: (g) => h`<span class="codigo">${g.grupo}</span>${g.obrigatorio ? h`<span class="sub">Obrigatório para entrar</span>` : ''}` },
+          { titulo: 'Libera', valor: (g) => h`<div class="chips">${g.areas.map((a) => h`<span class="selo">${nomeArea(a)}</span>`)}</div>` },
+        ],
+      })}</section>`;
+    el.innerHTML = h`${topo}
       <div class="filtros">
         <label>Buscar<input type="search" data-filtro="busca" placeholder="Nome ou e-mail"></label>
         ${filtroSituacao(f.situacao)}
@@ -544,13 +554,16 @@ export const acessos = {
     const lista = el.querySelector('[data-lista]');
     const desenhar = () => {
       const b = normal(f.busca);
-      const linhas = dados.filter((u) => passaSituacao(u.ativo, f.situacao) && (!b || normal(`${u.nome} ${u.email}`).includes(b)));
+      const linhas = dados.filter((u) => passaSituacao(u.ativo, f.situacao) && (!b || normal(`${u.nome} ${u.email} ${(u.grupos || []).join(' ')}`).includes(b)));
       lista.innerHTML = h`${tabela({
         linhas,
         classeLinha: (u) => (u.ativo ? '' : 'inativo'),
         colunas: [
           { titulo: 'Pessoa', ordem: (u) => u.nome, valor: (u) => h`${u.nome}<span class="sub">${u.email}</span>` },
-          { titulo: 'Áreas', valor: (u) => h`<div class="chips">${u.permissoes.map((p) => h`<span class="selo ${p === 'adm' ? 'alerta' : ''}">${nomeArea(p)}</span>`)}</div>` },
+          { titulo: 'Grupos do Authelia', valor: (u) => (u.grupos?.length
+            ? h`<div class="chips">${u.grupos.map((g) => h`<span class="selo ${areasDoGrupo(g).length ? 'info' : 'off'}">${g}</span>`)}</div>`
+            : h`<span class="selo perigo">Sem grupo: não entra</span>`) },
+          { titulo: 'Áreas', valor: (u) => h`<div class="chips">${u.efetivas.map((p) => h`<span class="selo ${p === 'adm' ? 'alerta' : ''}" title="${u.extras.includes(p) ? 'Área extra, dada aqui' : 'Pelo grupo do Authelia'}">${nomeArea(p)}${u.extras.includes(p) ? ' (extra)' : ''}</span>`)}</div>` },
           { titulo: 'Aprova em', valor: (u) => {
             if (!u.aprova_em) return '—';
             const itens = u.aprova_em.split(', ');
@@ -571,9 +584,9 @@ export const acessos = {
         campos: [
           { nome: 'email', rotulo: 'E-mail', tipo: 'email', obrigatorio: true, max: 254 },
           { nome: 'nome', rotulo: 'Nome', obrigatorio: true, max: 120 },
-          { nome: 'permissoes', rotulo: 'Áreas', tipo: 'checks', opcoes: opcoesAreas },
+          { nome: 'permissoes', rotulo: 'Áreas extras (além dos grupos do Authelia)', tipo: 'checks', opcoes: opcoesAreas },
         ],
-        valores: { permissoes: ['solicitacao', 'minhas'] },
+        valores: { permissoes: [] },
         botao: 'Cadastrar',
         aoEnviar: async (d, opId) => { const r = await api('/api/usuarios', { metodo: 'POST', dados: d, opId }); avisar(`${r.nome} cadastrado.`); limparCache(); await carregar(); return r; },
       }),
@@ -584,10 +597,12 @@ export const acessos = {
           descricao: u.email,
           campos: [
             { nome: 'nome', rotulo: 'Nome', obrigatorio: true, max: 120, largo: true },
-            { nome: 'permissoes', rotulo: 'Áreas', tipo: 'checks', opcoes: opcoesAreas, ajuda: 'ADM pode tudo, inclusive mudar acessos.' },
+            ...(modoTeste ? [{ nome: 'grupos', rotulo: 'Grupos do Authelia (simulação do modo de teste)', tipo: 'checks', opcoes: GRUPOS.map((g) => ({ valor: g.grupo.toLowerCase(), rotulo: g.grupo })), ajuda: 'No servidor, os grupos vêm do Authelia e não são editados aqui.' }] : []),
+            { nome: 'permissoes', rotulo: 'Áreas extras (além dos grupos do Authelia)', tipo: 'checks', opcoes: opcoesAreas,
+              ajuda: `Pelos grupos: ${(u.grupos || []).flatMap(areasDoGrupo).map(nomeArea).join(', ') || 'nenhuma'}. Marque só o que faltar, por exemplo Estoque.` },
             { nome: 'ativo', rotulo: 'Acesso ativo', tipo: 'checkbox', largo: true },
           ],
-          valores: u,
+          valores: { ...u, permissoes: u.extras, grupos: (u.grupos || []).map((g) => g.toLowerCase()) },
           pedirMotivo: true,
           aoEnviar: async (d, opId) => { const r = await api(`/api/usuarios/${u.id}`, { metodo: 'PUT', dados: { ...d, versao: u.versao }, opId }); avisar('Acesso atualizado.'); limparCache(); await carregar(); return r; },
         });

@@ -11,12 +11,12 @@ const camposInventario = [
 ];
 
 export const estoque = {
-  titulo: 'Estoque', menu: 'inspecoes', ver: () => pode('estoque', 'suprimentos', 'consulta'), entidades: ['estoque', 'local', 'centro_custo'],
+  titulo: 'Inventário', ver: () => pode('estoque', 'suprimentos', 'consulta'), entidades: ['estoque', 'local', 'centro_custo'],
   async montar(el, params) {
     let dados = [];
     const f = { busca: params.get('q') || '', prefixo: '', local: '', centro: '', saldo: 'disponivel' };
     const [locais, centros] = await Promise.all([opcoesLocais(), opcoesCentros()]);
-    el.innerHTML = h`${cabecalho('Estoque', 'Inventário de ativos, equipamentos e consumíveis, com histórico de entradas e baixas.', h`<a class="btn" href="/api/exportar/estoque">Excel</a>${pode('estoque') ? h`<button class="btn btn-principal" data-acao="chegada">Registrar chegada</button>` : ''}`)}
+    el.innerHTML = h`${cabecalho('Inventário', 'Ativos, equipamentos e consumíveis em estoque, com histórico de entradas e baixas.', h`${pode('estoque') ? h`<a class="btn" href="#/etiquetas">Etiquetas</a>` : ''}<a class="btn" href="/api/exportar/estoque">Excel</a>${pode('estoque') ? h`<button class="btn btn-principal" data-acao="chegada">Registrar chegada</button>` : ''}`)}
       <div data-kpis></div><div class="filtros">
       <label>Buscar<input type="search" data-filtro="busca" value="${f.busca}" placeholder="ID, produto ou série"></label>
       <label>Classificação<select data-filtro="prefixo"><option value="">Todas</option>${options(classes)}</select></label>
@@ -117,7 +117,7 @@ async function baixar(e, aoConcluir) {
 }
 
 export const estoqueItem = {
-  titulo: 'Item de estoque', menu: 'inspecoes', ver: estoque.ver, entidades: ['estoque'],
+  titulo: 'Item do inventário', menu: 'estoque', ver: estoque.ver, entidades: ['estoque'],
   async montar(el, params) {
     let e;
     const carregar = async () => {
@@ -161,7 +161,7 @@ export function gradeEtiquetas(qtd, texto) {
 }
 
 export const etiquetas = {
-  titulo: 'Etiquetas', menu: 'inspecoes', ver: () => pode('estoque'), entidades: [],
+  titulo: 'Etiquetas', menu: 'estoque', ver: () => pode('estoque'), entidades: [],
   async montar(el, params) {
     const projetos = await opcoesCentros('PROJETO');
     el.innerHTML = h`${cabecalho('Etiquetas de projeto', 'Folha A4 com até 100 etiquetas. O texto impresso contém apenas o nome do projeto.')}

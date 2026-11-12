@@ -1,6 +1,7 @@
 // Administração: acessos das pessoas, configurações gerais, auditoria e histórico de registros.
 import { Router } from 'express';
-import { exigir, pode, IDS_AREAS } from '../lib/auth.js';
+import { exigir, pode, IDS_AREAS, permissoesEfetivas, GRUPOS_CONHECIDOS } from '../lib/auth.js';
+import { modoDev, config } from '../config.js';
 import { mutacao, atualizarComVersao, buscarOu404 } from '../lib/mutacao.js';
 import { obterBanco } from '../db/index.js';
 import { texto, id, inteiro, bool, email, motivo, versao, erro } from '../lib/http.js';
@@ -21,7 +22,19 @@ rotasUsuarios.get('/', exigir('adm'), async (_req, res) => {
       (select string_agg(coalesce(c.codigo, c.nome), ', ' order by c.tipo desc, coalesce(c.codigo, c.nome)) from centros_custo c
         where c.ativo and (c.gerente_id = u.id or c.diretor_id = u.id)) as aprova_em
     from usuarios u order by u.ativo desc, u.nome`);
-  res.json(r.rows);
+  // Áreas efetivas: grupos do Authelia + extras + Consulta para quem aprova.
+  res.json(r.rows.map((u) => ({ ...u, efetivas: permissoesEfetivas(u, Boolean(u.aprova_em)), extras: u.permissoes })));
+});
+
+// Grupos do Authelia que o sistema reconhece e o que cada um libera.
+rotasUsuarios.get('/grupos', exigir('adm'), (_req, res) => {
+  const g = config.grupos;
+  res.json({ modoTeste: modoDev, grupos: [
+    { grupo: g.funcionarios, areas: ['solicitacao', 'minhas'], obrigatorio: true },
+    { grupo: g.admin, areas: ['adm'] },
+    { grupo: g.financeiro, areas: ['financeiro', 'consulta'] },
+    { grupo: g.suprimentos, areas: ['suprimentos', 'consulta'] },
+  ] });
 });
 
 function lerPermissoes(lista) {
@@ -35,7 +48,7 @@ function lerPermissoes(lista) {
 rotasUsuarios.post('/', exigir('adm'), mutacao(async ({ q, auditar, avisar }, req) => {
   const e = email(req.body.email, 'E-mail', { obrigatorio: true });
   const nome = texto(req.body.nome, 'Nome', { max: 120, obrigatorio: true });
-  const permissoes = lerPermissoes(req.body.permissoes ?? ['solicitacao', 'minhas']);
+  const permissoes = lerPermissoes(req.body.permissoes ?? []);
   const existe = (await q.query('select nome from usuarios where lower(email) = $1', [e])).rows[0];
   if (existe) throw erro(409, `Este e-mail já está cadastrado (${existe.nome}).`);
   const novo = (await q.query(
@@ -54,11 +67,20 @@ rotasUsuarios.put('/:id', exigir('adm'), mutacao(async ({ q, auditar, avisar }, 
   const nome = texto(req.body.nome ?? atual.nome, 'Nome', { max: 120, obrigatorio: true });
   const m = motivo(req.body.motivo);
 
-  const perdeAdm = atual.ativo && atual.permissoes.includes('adm') && (!ativo || !permissoes.includes('adm'));
-  if (perdeAdm) {
-    const outros = (await q.query(
-      `select count(*)::int as n from usuarios where ativo and 'adm' = any(permissoes) and id <> $1`, [usuarioId],
-    )).rows[0].n;
+  // Grupos: vêm do Authelia. Só no modo de teste o ADM pode simulá-los aqui.
+  let { grupos } = atual;
+  if (modoDev && Array.isArray(req.body.grupos)) {
+    const conhecidos = GRUPOS_CONHECIDOS();
+    // Guarda com o nome como está no Authelia.
+    const original = Object.fromEntries(Object.values(config.grupos).map((g) => [g.toLowerCase(), g]));
+    grupos = [...new Set(req.body.grupos.map((g) => String(g).toLowerCase()))].filter((g) => conhecidos.includes(g)).map((g) => original[g]);
+  }
+  // ADM vem do grupo do Authelia ou de área extra; nunca fica sem nenhum administrador ativo.
+  const eraAdm = atual.ativo && permissoesEfetivas(atual).includes('adm');
+  const seraAdm = ativo && permissoesEfetivas({ grupos, permissoes }).includes('adm');
+  if (eraAdm && !seraAdm) {
+    const outros = (await q.query('select id, grupos, permissoes from usuarios where ativo and id <> $1', [usuarioId])).rows
+      .filter((u) => permissoesEfetivas(u).includes('adm')).length;
     if (!outros) throw erro(400, 'Não é possível remover o último administrador ativo.');
   }
   if (atual.ativo && !ativo) {
@@ -70,7 +92,7 @@ rotasUsuarios.put('/:id', exigir('adm'), mutacao(async ({ q, auditar, avisar }, 
       throw erro(400, `Esta pessoa aprova em ${aprova.join(', ')}. Troque o responsável nesses centros de custo antes de desativar.`);
     }
   }
-  const novo = await atualizarComVersao(q, 'usuarios', usuarioId, versao(req.body.versao), { nome, permissoes, ativo });
+  const novo = await atualizarComVersao(q, 'usuarios', usuarioId, versao(req.body.versao), { nome, permissoes, ativo, grupos });
   await auditar('usuario', usuarioId, 'Acesso alterado', atual, novo, m);
   avisar('usuario', usuarioId);
   return { corpo: novo };

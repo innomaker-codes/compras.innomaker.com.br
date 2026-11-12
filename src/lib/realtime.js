@@ -1,6 +1,6 @@
 // Tempo real: quando algo é gravado, as telas abertas recebem um aviso e se atualizam.
 import { Server } from 'socket.io';
-import { identificar, carregarUsuario } from './auth.js';
+import { identificar, carregarUsuario, temFuncionarios } from './auth.js';
 
 let io = null;
 
@@ -12,6 +12,7 @@ export function iniciarTempoReal(httpServer) {
       if (!ident) return next(new Error('nao_autenticado'));
       const u = await carregarUsuario(ident);
       if (!u.ativo) return next(new Error('acesso_desativado'));
+      if (!temFuncionarios(u.grupos)) return next(new Error('sem_grupo_funcionarios'));
       socket.data.usuarioId = u.id;
       next();
     } catch (e) {

@@ -1,6 +1,14 @@
 # Trecho para quem administra o Authelia: liberar o novo endereço.
 # Fica dentro de access_control.rules, na configuração do Authelia.
+# Só entra quem está no grupo "funcionarios" (o sistema também confere isso).
+# Os grupos chegam ao sistema pelo cabeçalho Remote-Groups e liberam as áreas:
+#   funcionarios        -> Minhas (obrigatório)
+#   sac_admin           -> ADM
+#   Compras_Financeiro  -> Financeiro e Consulta
+#   Compras_Suprimentos -> Suprimentos e Consulta
 access_control:
   rules:
     - domain: compras.innomaker.com.br
       policy: one_factor   # ou two_factor, se quiserem exigir o código do celular
+      subject:
+        - 'group:funcionarios'

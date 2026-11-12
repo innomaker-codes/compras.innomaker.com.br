@@ -10,12 +10,13 @@ const MENU = [
   { rota: 'aprovacoes', rotulo: 'Aprovações', n: ['aprovacoes'] },
   { rota: 'meus-reembolsos', rotulo: 'Reembolsos', n: ['meus_reembolsos'] },
   { rota: 'minhas-inspecoes', rotulo: 'Inspeções', n: ['inspecoes'] },
-  { grupo: 'Suprimentos', ver: () => pode('suprimentos') },
+  { grupo: 'Suprimentos', ver: () => pode('suprimentos', 'estoque') },
   { rota: 'cotacoes', rotulo: 'Cotações', ver: () => pode('suprimentos'), n: ['para_cotar'] },
   { rota: 'comprar', rotulo: 'Comprar', ver: () => pode('suprimentos'), n: ['comprar'] },
   { rota: 'acompanhamento', rotulo: 'Acompanhamento', ver: () => pode('suprimentos'), n: ['atrasadas'], alerta: true },
   { rota: 'inspecoes', rotulo: 'Inspeções', ver: () => pode('suprimentos'), n: ['inspecoes_todas'] },
   { rota: 'calendario', rotulo: 'Calendário', ver: () => pode('suprimentos') },
+  { rota: 'estoque', rotulo: 'Inventário', ver: () => pode('suprimentos', 'estoque') },
   { rota: 'fornecedores', rotulo: 'Fornecedores', ver: () => pode('suprimentos') },
   { grupo: 'Financeiro', ver: () => pode('financeiro') },
   { rota: 'pagamentos', rotulo: 'Contas a pagar', ver: () => pode('financeiro'), n: ['a_pagar'] },
@@ -268,6 +269,7 @@ function montarTema() {
       : matchMedia('(prefers-color-scheme: dark)').matches;
     const novo = escuroAgora ? 'light' : 'dark';
     document.documentElement.dataset.theme = novo;
+    window.aplicarIcone?.();
     try { localStorage.setItem('tema', novo === 'light' ? 'claro' : 'escuro'); } catch { /* sem armazenamento */ }
   });
 }

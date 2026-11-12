@@ -82,9 +82,10 @@ a { color: var(--verde-forte); }
   height: 100vh;
   overflow-y: auto;
 }
-.marca { display: block; text-decoration: none; color: inherit; padding: 22px 20px 18px; border-bottom: 1px solid rgb(255 255 255 / 8%); }
+.marca { display: flex; align-items: center; gap: 12px; text-decoration: none; color: inherit; padding: 20px 20px 16px; border-bottom: 1px solid rgb(255 255 255 / 8%); }
 .marca strong { display: block; color: #fff; font-size: 18px; font-weight: 600; letter-spacing: 0.01em; }
-.marca span { font-size: 13px; opacity: 0.75; }
+.marca-texto > span { display: block; font-size: 13px; opacity: 0.75; }
+.marca img { flex: none; }
 
 .nav { padding: 12px 10px 24px; display: flex; flex-direction: column; gap: 2px; }
 /* Grupos do menu em lista suspensa. */

@@ -28,6 +28,5 @@ export async function emailsSuprimentos(q) {
   return cfg?.valor || '';
 }
 
-export async function idsComArea(q, area) {
-  return (await q.query(`select id from usuarios where ativo and $1 = any(permissoes)`, [area])).rows.map((r) => r.id);
-}
+// Pessoas com a área (pelos grupos do Authelia ou como extra).
+export { idsComArea } from './auth.js';

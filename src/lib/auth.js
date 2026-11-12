@@ -5,7 +5,12 @@
 // O app NUNCA pode ficar acessível sem passar pelo proxy; para reforçar, o proxy pode
 // enviar um segredo (PROXY_SHARED_SECRET) que o app confere em toda requisição.
 //
-// Teste (AUTH_MODE=dev): a pessoa é escolhida num seletor na tela (cookie "dev_email").
+// Teste (AUTH_MODE=dev): a pessoa é escolhida num seletor na tela (cookie "dev_email");
+// os grupos do Authelia são simulados pelo campo "grupos" de cada pessoa.
+//
+// Áreas de cada pessoa = áreas dos grupos do Authelia + áreas extras dadas em ADM > Acessos
+// + Consulta para quem é Gerente ou Diretor de algum centro de custo ativo.
+// Sem o grupo "funcionarios", a pessoa não entra.
 import crypto from 'node:crypto';
 import { config, modoDev } from '../config.js';
 import { obterBanco } from '../db/index.js';
@@ -21,7 +26,39 @@ export const AREAS = [
   { id: 'adm', nome: 'ADM' },
 ];
 export const IDS_AREAS = AREAS.map((a) => a.id);
-const PADRAO = ['solicitacao', 'minhas'];
+
+// Áreas liberadas por cada grupo do Authelia.
+export function areasDosGrupos() {
+  const g = config.grupos;
+  return {
+    [g.funcionarios.toLowerCase()]: ['solicitacao', 'minhas'],
+    [g.admin.toLowerCase()]: ['adm'],
+    [g.financeiro.toLowerCase()]: ['financeiro', 'consulta'],
+    [g.suprimentos.toLowerCase()]: ['suprimentos', 'consulta'],
+  };
+}
+export const GRUPOS_CONHECIDOS = () => Object.keys(areasDosGrupos());
+
+const normalGrupos = (grupos) => (grupos || []).map((x) => String(x).trim().toLowerCase());
+export const temFuncionarios = (grupos) => normalGrupos(grupos).includes(config.grupos.funcionarios.toLowerCase());
+
+// Áreas efetivas da pessoa, na ordem das áreas.
+export function permissoesEfetivas(u, aprova = false) {
+  const mapa = areasDosGrupos();
+  const set = new Set(u.permissoes || []);
+  for (const g of normalGrupos(u.grupos)) (mapa[g] || []).forEach((a) => set.add(a));
+  if (aprova) set.add('consulta');
+  return IDS_AREAS.filter((a) => set.has(a));
+}
+
+// Pessoas ativas com uma área (pelos grupos ou extra). Usada para avisos.
+export async function idsComArea(q, area) {
+  const r = await q.query('select id, grupos, permissoes from usuarios where ativo');
+  return r.rows.filter((u) => permissoesEfetivas(u).includes(area)).map((u) => u.id);
+}
+
+// No primeiro acesso: só as áreas extras (o resto vem dos grupos). ADMIN_EMAILS recebe ADM como extra.
+const PADRAO = [];
 
 // Cabeçalhos HTTP chegam como latin1; o Authelia envia UTF-8 (nomes com acento).
 function lerCabecalho(v) {
@@ -70,6 +107,8 @@ export async function carregarUsuario(ident) {
   if (!u) {
     const perms = ehAdmInicial ? [...PADRAO, 'adm'] : PADRAO;
     const nome = ident.nome || ident.email.split('@')[0];
+    // No teste, quem entra pela primeira vez recebe o grupo funcionarios simulado.
+    if (modoDev && !ident.grupos.length) ident.grupos = [config.grupos.funcionarios];
     u = (await db.query(
       `insert into usuarios (email, nome, permissoes, grupos, primeiro_acesso, ultimo_acesso)
        values ($1, $2, $3, $4, now(), now())
@@ -94,16 +133,29 @@ export async function carregarUsuario(ident) {
   return u;
 }
 
-export function publico(u) {
+export function publico(u, aprova = false) {
+  const permissoes = permissoesEfetivas(u, aprova);
   return {
     id: u.id,
     email: u.email,
     nome: u.nome,
-    permissoes: u.permissoes,
-    adm: u.permissoes.includes('adm'),
+    permissoes,
+    extras: u.permissoes,
+    grupos: u.grupos || [],
+    adm: permissoes.includes('adm'),
     ativo: u.ativo,
   };
 }
+
+// Gerente ou Diretor de algum centro de custo ativo (ganha Consulta).
+export async function ehAprovador(usuarioId) {
+  const db = await obterBanco();
+  return Boolean((await db.query(
+    'select 1 from centros_custo where ativo and (gerente_id = $1 or diretor_id = $1) limit 1', [usuarioId],
+  )).rows[0]);
+}
+
+export const MSG_SEM_GRUPO = () => `Seu usuário não está no grupo "${config.grupos.funcionarios}" do Authelia. Peça ao administrador para incluir você nesse grupo.`;
 
 export async function autenticar(req, _res, next) {
   const ident = identificar(req.headers);
@@ -114,7 +166,9 @@ export async function autenticar(req, _res, next) {
   }
   const u = await carregarUsuario(ident);
   if (!u.ativo) throw erro(403, 'Seu acesso ao sistema está desativado. Fale com o administrador.');
-  req.user = publico(u);
+  // Todo mundo precisa do grupo funcionarios; os demais grupos vão liberando as outras áreas.
+  if (!temFuncionarios(u.grupos)) throw erro(403, MSG_SEM_GRUPO(), { semGrupo: true });
+  req.user = publico(u, await ehAprovador(u.id));
   next();
 }
 

@@ -13,6 +13,13 @@ export const config = {
   emailsAdm: lista(env.ADMIN_EMAILS),
   segredoProxy: env.PROXY_SHARED_SECRET || '',
   emailPadraoDev: (env.DEV_EMAIL || '').toLowerCase(),
+  // Grupos do Authelia (lldap) que liberam as áreas. Os nomes podem ser trocados no .env.
+  grupos: {
+    funcionarios: env.GRUPO_FUNCIONARIOS || 'funcionarios',
+    admin: env.GRUPO_ADMIN || 'sac_admin',
+    financeiro: env.GRUPO_FINANCEIRO || 'Compras_Financeiro',
+    suprimentos: env.GRUPO_SUPRIMENTOS || 'Compras_Suprimentos',
+  },
   // Endereço público do site, usado nos links dos e-mails.
   urlBase: (env.URL_BASE || `http://localhost:${env.PORT || 3000}`).replace(/\/+$/, ''),
   // Pasta dos anexos (comprovantes, notas fiscais). Fica fora da pasta public.

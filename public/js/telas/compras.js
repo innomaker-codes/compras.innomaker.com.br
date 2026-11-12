@@ -859,7 +859,7 @@ const telaInspecoes = (soMinhas) => ({
     const minhas = soMinhas;
     let dados = [];
     el.innerHTML = h`${cabecalho(soMinhas ? 'Minhas inspeções' : 'Inspeções', soMinhas ? 'Inspeções atribuídas a você. Confira o que chegou: só a quantidade aprovada entra no estoque.' : 'Todas as inspeções. Só a quantidade aprovada entra no estoque; as unidades com defeito seguem a tratativa (troca, devolução ou nova cotação).',
-      !soMinhas && pode('estoque', 'suprimentos', 'consulta') ? h`<a class="btn" href="#/estoque">Itens em estoque</a>${pode('estoque') ? h`<a class="btn" href="#/etiquetas">Etiquetas</a>` : ''}` : '')}
+      '')}
       <div data-abas></div><div data-corpo></div>`.toString();
     const desenhar = () => {
       el.querySelector('[data-abas]').innerHTML = abas([['pendentes', 'Pendentes'], ['concluidas', 'Concluídas']], aba).toString();

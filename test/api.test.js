@@ -87,7 +87,7 @@ test('alteração sem motivo é recusada', async () => {
 });
 
 test('não remove o último administrador', async () => {
-  const r = await chamar(ADM, 'PUT', '/api/usuarios/1', { permissoes: ['solicitacao'], ativo: true, versao: 1, motivo: 'remover adm' });
+  const r = await chamar(ADM, 'PUT', '/api/usuarios/1', { permissoes: [], ativo: false, versao: 1, motivo: 'desativar a única administradora' });
   assert.equal(r.status, 400);
 });
 

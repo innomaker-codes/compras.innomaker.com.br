@@ -57,6 +57,9 @@ Para parar o sistema, clique no terminal e aperte **Ctrl + C**.
 
 ## O que testar
 
+- [ ] Em ADM > Acessos, ver os grupos do Authelia de cada pessoa. No modo de teste, editar os grupos simulados e conferir no seletor o que muda (sem `funcionarios`, a pessoa não entra).
+- [ ] Abrir Suprimentos > Inventário e trocar o tema claro/escuro para ver o ícone da aba mudar.
+
 - [ ] Conferir o menu lateral de cada pessoa de teste: Minhas, Suprimentos, Financeiro, ADM e Consulta.
 - [ ] Em Minhas > Solicitações, usar "Solicitar", salvar um rascunho e achá-lo na aba Rascunhos salvos.
 - [ ] Como Financeiro, alterar um centro de custo; como ADM, aprovar ou recusar em Financeiro > Centros de custo.

@@ -1,0 +1,86 @@
+// Permissões pelos grupos do Authelia, como em produção: o proxy repassa Remote-Email e Remote-Groups.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+
+process.env.AUTH_MODE = 'proxy';
+process.env.PGLITE_DIR = 'memory://';
+process.env.DB_DRIVER = 'pglite';
+process.env.ADMIN_EMAILS = '';
+process.env.ROTINAS = 'off';
+
+const { criarServidor } = await import('../src/server.js');
+const { migrar } = await import('../src/db/migrate.js');
+const { obterBanco } = await import('../src/db/index.js');
+
+let base;
+let servidor;
+
+before(async () => {
+  await migrar({ silencioso: true });
+  ({ server: servidor } = await criarServidor());
+  await new Promise((r) => servidor.listen(0, '127.0.0.1', r));
+  base = `http://127.0.0.1:${servidor.address().port}`;
+});
+after(() => new Promise((r) => servidor.close(r)));
+
+async function chamar(email, grupos, metodo, url, dados) {
+  const headers = { 'Remote-Email': email, 'Remote-Name': email.split('@')[0], 'Remote-Groups': grupos, Accept: 'application/json' };
+  if (metodo !== 'GET') {
+    headers['Content-Type'] = 'application/json';
+    headers['X-Request-Id'] = crypto.randomUUID();
+  }
+  const r = await fetch(base + url, { method: metodo, headers, body: dados ? JSON.stringify(dados) : undefined });
+  return { status: r.status, corpo: await r.json() };
+}
+const areas = async (email, grupos) => (await chamar(email, grupos, 'GET', '/api/me')).corpo.usuario?.permissoes;
+
+test('sem o grupo funcionarios ninguém entra', async () => {
+  const r = await chamar('visitante@innomaker.com.br', 'Compras_Suprimentos', 'GET', '/api/me');
+  assert.equal(r.status, 403);
+  assert.match(r.corpo.erro, /funcionarios/);
+  assert.equal((await chamar('outro@innomaker.com.br', '', 'GET', '/api/me')).status, 403);
+});
+
+test('funcionarios libera Minhas; os demais grupos liberam suas áreas', async () => {
+  assert.deepEqual(await areas('ana@innomaker.com.br', 'funcionarios'), ['solicitacao', 'minhas']);
+  assert.deepEqual(await areas('bia@innomaker.com.br', 'funcionarios,Compras_Suprimentos'), ['solicitacao', 'minhas', 'suprimentos', 'consulta']);
+  assert.deepEqual(await areas('caio@innomaker.com.br', 'funcionarios, Compras_Financeiro'), ['solicitacao', 'minhas', 'financeiro', 'consulta']);
+  assert.deepEqual(await areas('rebeca@innomaker.com.br', 'funcionarios,sac_admin'), ['solicitacao', 'minhas', 'adm']);
+});
+
+test('trocar o grupo no Authelia muda o acesso no próximo acesso', async () => {
+  assert.ok((await areas('dani@innomaker.com.br', 'funcionarios,Compras_Financeiro')).includes('financeiro'));
+  const depois = await areas('dani@innomaker.com.br', 'funcionarios');
+  assert.ok(!depois.includes('financeiro'));
+  assert.equal((await chamar('dani@innomaker.com.br', 'funcionarios', 'GET', '/api/financeiro/compras')).status, 403);
+});
+
+test('Gerente ou Diretor de um centro de custo ganha Consulta', async () => {
+  const adm = ['rebeca@innomaker.com.br', 'funcionarios,sac_admin'];
+  await areas('gil@innomaker.com.br', 'funcionarios');
+  await areas('helo@innomaker.com.br', 'funcionarios');
+  const pessoas = (await chamar(...adm, 'GET', '/api/usuarios/opcoes')).corpo;
+  const gil = pessoas.find((p) => p.email === 'gil@innomaker.com.br');
+  const helo = pessoas.find((p) => p.email === 'helo@innomaker.com.br');
+  assert.ok(!(await areas('gil@innomaker.com.br', 'funcionarios')).includes('consulta'));
+  const r = await chamar(...adm, 'POST', '/api/centros', { tipo: 'AREA', nome: 'Oficina Naval', gerente_id: gil.id, diretor_id: helo.id });
+  assert.equal(r.status, 201);
+  assert.ok((await areas('gil@innomaker.com.br', 'funcionarios')).includes('consulta'));
+  assert.ok((await areas('helo@innomaker.com.br', 'funcionarios')).includes('consulta'));
+  assert.equal((await chamar('gil@innomaker.com.br', 'funcionarios', 'GET', '/api/consulta/itens')).status, 200);
+});
+
+test('ADM pelo grupo sac_admin; o último administrador não é desativado', async () => {
+  const adm = ['rebeca@innomaker.com.br', 'funcionarios,sac_admin'];
+  const lista = (await chamar(...adm, 'GET', '/api/usuarios')).corpo;
+  const rebeca = lista.find((u) => u.email === 'rebeca@innomaker.com.br');
+  assert.deepEqual(rebeca.grupos, ['funcionarios', 'sac_admin']);
+  assert.ok(rebeca.efetivas.includes('adm'));
+  const r = await chamar(...adm, 'PUT', `/api/usuarios/${rebeca.id}`, { permissoes: [], ativo: false, versao: rebeca.versao, motivo: 'teste do último administrador' });
+  assert.equal(r.status, 400);
+  // Quem não está no sac_admin não chega às telas de ADM.
+  assert.equal((await chamar('ana@innomaker.com.br', 'funcionarios', 'GET', '/api/usuarios')).status, 403);
+  const db = await obterBanco();
+  assert.ok(db);
+});
