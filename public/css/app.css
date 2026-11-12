@@ -24,6 +24,8 @@
   --sombra: 0 1px 2px rgb(24 36 28 / 6%), 0 8px 24px rgb(24 36 28 / 8%);
   --raio: 8px;
   --fonte: "IBM Plex Sans", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --serie-orcado: #3a6fb5;
+  --serie-realizado: #2f8a2a;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -47,6 +49,8 @@
     --vermelho-fundo: #3a1714;
     --foco: #7fb2ff;
     --sombra: 0 1px 2px rgb(0 0 0 / 30%), 0 8px 24px rgb(0 0 0 / 35%);
+    --serie-orcado: #5a88cc;
+    --serie-realizado: #3f9a37;
   }
 }
 
@@ -223,7 +227,7 @@ dialog::backdrop { background: rgb(10 20 12 / 45%); }
 
 /* ---------- Celular ---------- */
 @media (max-width: 860px) {
-  .estrutura { grid-template-columns: 1fr; }
+  .estrutura { grid-template-columns: minmax(0, 1fr); }
   .lateral { position: fixed; inset: 0 auto 0 0; width: 270px; z-index: 40; transform: translateX(-100%); transition: transform 0.2s; }
   .lateral.aberta { transform: none; box-shadow: var(--sombra); }
   .topo .menu { display: inline-flex; }
@@ -251,6 +255,7 @@ td .acoes { flex-wrap: nowrap; }
   --tinta: #18241c; --tinta-2: #536257; --papel: #f3f6f2; --superficie: #fff;
   --linha: #d9e2d7; --linha-forte: #b9c7b6; --ambar: #8a5a00; --ambar-fundo: #fbf1dc;
   --vermelho: #b3261e; --vermelho-fundo: #fbe9e7; --foco: #1d6fd1;
+  --serie-orcado: #3a6fb5; --serie-realizado: #2f8a2a;
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
@@ -259,6 +264,7 @@ td .acoes { flex-wrap: nowrap; }
   --tinta: #e5ece6; --tinta-2: #a2b2a6; --papel: #101612; --superficie: #172019;
   --linha: #2a362d; --linha-forte: #3c4b3f; --ambar: #e3b155; --ambar-fundo: #33270f;
   --vermelho: #f08b84; --vermelho-fundo: #3a1714; --foco: #7fb2ff;
+  --serie-orcado: #5a88cc; --serie-realizado: #3f9a37;
 }
 .btn-principal { background: var(--verde-forte); border-color: var(--verde-forte); color: var(--superficie); }
 .btn-principal:hover { filter: brightness(.93); }
@@ -374,8 +380,10 @@ input[type="checkbox"] { accent-color: var(--verde-forte); min-width: 16px; min-
 .barra-linha { display: grid; grid-template-columns: minmax(80px, 1fr) minmax(60px, 1.5fr) minmax(75px, auto); gap: 10px; align-items: center; font-size: 13px; }
 .barra-pista { background: var(--papel); border-radius: 3px; overflow: hidden; }
 .barra { min-height: 8px; width: 0; }
-.s-orcado { background: var(--linha-forte); }
-.s-realizado { background: var(--verde); }
+.barra-pista .barra + .barra { margin-top: 2px; }
+.s-orcado { background: var(--serie-orcado); }
+.s-realizado { background: var(--serie-realizado); }
+.legenda i.tracejado { height: 0; border-top: 2px dashed var(--serie-orcado); background: none; vertical-align: middle; }
 .barra-valor { text-align: right; font-size: 12px; }
 .barra-valor small { display: block; color: var(--tinta-2); }
 .legenda { display: flex; gap: 12px; font-size: 12px; color: var(--tinta-2); }
@@ -383,9 +391,9 @@ input[type="checkbox"] { accent-color: var(--verde-forte); min-width: 16px; min-
 .grafico { width: 100%; height: auto; }
 .grafico .grade { stroke: var(--linha); }
 .grafico .eixo { fill: var(--tinta-2); font-size: 11px; }
-.linha-realizado { fill: none; stroke: var(--verde); stroke-width: 3px; }
-.ref-orcado { stroke: var(--tinta-2); stroke-width: 2px; stroke-dasharray: 5 4; }
-.grafico .marca { fill: var(--verde); }
+.linha-realizado { fill: none; stroke: var(--serie-realizado); stroke-width: 2px; }
+.ref-orcado { stroke: var(--serie-orcado); stroke-width: 2px; stroke-dasharray: 5 4; }
+.grafico .marca { fill: var(--serie-realizado); stroke: var(--superficie); stroke-width: 2px; }
 .alvo { fill: transparent; }
 .ponto:hover .marca { r: 6; }
 .ver-tabela { margin-top: 14px; font-size: 12px; }
@@ -421,6 +429,30 @@ input[type="checkbox"] { accent-color: var(--verde-forte); min-width: 16px; min-
   .calendario .dia { min-height: 80px; }
   .conteudo { padding-top: 20px; }
 }
+/* Fundo escuro atrás do menu aberto no celular. */
+.cortina { position: fixed; inset: 0; background: rgb(10 20 12 / 45%); z-index: 39; }
+
+/* Celular: cada linha de tabela vira um cartão, com o nome da coluna ao lado do valor. */
+@media (max-width: 640px) {
+  .tabela-caixa { border: 0; background: none; overflow: visible; }
+  .tabela-caixa table, .tabela-caixa tbody, .tabela-caixa tr, .tabela-caixa td { display: block; width: 100%; }
+  .tabela-caixa thead { display: none; }
+  .tabela-caixa tr { position: relative; background: var(--superficie); border: 1px solid var(--linha); border-radius: 8px; margin-bottom: 10px; padding: 10px 14px; }
+  .tabela-caixa tr.inativo { opacity: .8; }
+  .tabela-caixa td { border: 0; padding: 3px 0; text-align: left; }
+  .tabela-caixa td[data-rotulo]:not([data-rotulo=""]) { position: relative; padding-left: 112px; min-height: 26px; overflow-wrap: anywhere; }
+  .tabela-caixa td[data-rotulo]:not([data-rotulo=""])::before { content: attr(data-rotulo); position: absolute; left: 0; top: 4px; width: 100px; color: var(--tinta-2); font-size: 12.5px; }
+  .tabela-caixa td.col-sel { position: absolute; top: 10px; right: 12px; width: auto; padding: 0; }
+  .tabela-caixa tr:has(td.col-sel) td:nth-child(2) { padding-right: 34px; }
+  .tabela-caixa td .acoes { flex-wrap: wrap; padding-top: 6px; }
+  .tabela-caixa td .acoes:empty { display: none; }
+  .tabela-caixa .num { text-align: left; }
+  .tabela-caixa .vazio { background: var(--superficie); border: 1px solid var(--linha); border-radius: 8px; }
+  .mais[open] .menu { transform: none; right: 0; left: auto; }
+  .faixa-teste span { flex-basis: 100%; }
+  .cabecalho > .acoes { width: 100%; }
+}
+
 @media print {
   @page { size: A4; margin: 10mm; }
   body { background: #fff; color: #000; font-size: 10pt; }
