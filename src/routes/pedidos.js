@@ -70,7 +70,7 @@ rotasPedidos.get('/pedidos', async (req, res) => {
            (select count(*)::int from compras co join pedido_itens i on i.id = co.item_id where i.pedido_id = p.id and co.situacao = 'ENTREGUE') as entregues
       from pedidos p join centros_custo c on c.id = p.centro_id join usuarios s on s.id = p.solicitante_id
      ${where.length ? `where ${where.join(' and ')}` : ''}
-     order by p.id desc limit 500`, params);
+     order by p.id desc limit 3000`, params);
   res.json(r.rows);
 });
 

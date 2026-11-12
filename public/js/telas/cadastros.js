@@ -2,7 +2,7 @@
 import {
   estado, api, h, seguro, avisar, formulario, painel, mudarSituacao, verHistorico, tabela, acoes, aoClicar, aoDigitar,
   cabecalho, abas, situacao, pode, nomeArea, dataHora, dataCurta, documentoFmt, mudancasHtml, normal, filtroSituacao,
-  passaSituacao, opcoesPessoas, opcoesLista, limparCache, numeros,
+  passaSituacao, opcoesPessoas, opcoesLista, limparCache, numeros, selo, confirmar,
 } from '../ui.js';
 
 const ENTIDADES = {
@@ -19,17 +19,69 @@ export const centros = {
   async montar(el) {
     const f = { tipo: '', situacao: 'ativos', busca: '' };
     let dados = [];
+    let pedidos = [];
     const adm = estado.usuario.adm;
+    // ADM altera direto; Financeiro altera, mas a mudança só vale depois da aprovação do ADM.
+    const edita = pode('financeiro');
+    const pendente = (c) => pedidos.find((a) => a.estado === 'PENDENTE' && a.centro_id === c.id);
 
     el.innerHTML = h`
-      ${cabecalho('Centros de custo', 'Projetos e áreas. Todo pedido, reembolso e baixa de estoque aponta para um deles; o Gerente e o Diretor cadastrados aqui aprovam.',
-        adm ? h`<button class="btn" data-acao="novaArea">Nova área</button><button class="btn btn-principal" data-acao="novoProjeto">Novo projeto</button>` : '')}
+      ${cabecalho('Centros de custo', adm
+        ? 'Projetos e áreas. O Gerente e o Diretor cadastrados aqui aprovam as compras. Alterações pedidas pelo Financeiro aparecem abaixo para sua aprovação.'
+        : 'Projetos e áreas. O Gerente e o Diretor cadastrados aqui aprovam as compras. As alterações que você fizer só valem depois da aprovação do ADM.',
+      edita ? h`<button class="btn" data-acao="novaArea">Nova área</button><button class="btn btn-principal" data-acao="novoProjeto">Novo projeto</button>` : '')}
+      <div data-pedidos></div>
       <div class="filtros">
         <label>Buscar<input type="search" data-filtro="busca" placeholder="Nome, código ou pessoa"></label>
         <label>Tipo<select data-filtro="tipo"><option value="">Projetos e áreas</option><option value="PROJETO">Projetos</option><option value="AREA">Áreas</option></select></label>
         ${filtroSituacao(f.situacao)}
       </div>
       <div data-lista></div>`.toString();
+
+    const ACAO = { CRIAR: 'Criar', ALTERAR: 'Alterar', SITUACAO: 'Ativar/desativar' };
+    const SIT_PEDIDO = { PENDENTE: ['Aguardando ADM', 'alerta'], APROVADA: ['Aprovada', ''], RECUSADA: ['Recusada', 'perigo'], CANCELADA: ['Cancelada', 'off'] };
+    const nomePessoa = async (idp) => (idp ? (await opcoesPessoas()).find((p) => String(p.valor) === String(idp))?.rotulo || `#${idp}` : '—');
+    // Mostra o que muda: valor atual → valor pedido.
+    const resumoPedido = async (a) => {
+      const c = dados.find((x) => x.id === a.centro_id);
+      if (a.acao === 'SITUACAO') return a.dados.ativo ? 'Reativar o centro de custo' : 'Desativar o centro de custo';
+      const campos = [['numero', 'Número'], ['nome', 'Nome'], ['gerente_id', 'Gerente/Gestor'], ['diretor_id', 'Diretor'], ['responsavel_id', 'Responsável'], ['etiqueta_obrigatoria', 'Etiqueta obrigatória']];
+      const linhas = [];
+      for (const [k, rot] of campos) {
+        if (a.dados[k] === undefined) continue;
+        let novo = a.dados[k];
+        let atual = c ? c[k] : undefined;
+        if (k.endsWith('_id')) { novo = await nomePessoa(novo); atual = c ? await nomePessoa(atual) : undefined; }
+        if (k === 'etiqueta_obrigatoria') { novo = novo ? 'Sim' : 'Não'; atual = c ? (atual ? 'Sim' : 'Não') : undefined; }
+        if (k === 'numero' && c && String(Number(novo)).padStart(3, '0') === c.numero) continue;
+        if (c && String(atual ?? '') === String(novo ?? '')) continue;
+        linhas.push(h`<li><strong>${rot}:</strong> ${c ? h`<del>${atual ?? '—'}</del> → ` : ''}<ins>${novo || '—'}</ins></li>`);
+      }
+      return linhas.length ? h`<ul class="lista-simples">${linhas}</ul>` : 'Sem diferença nos dados.';
+    };
+
+    const desenharPedidos = async () => {
+      const caixa = el.querySelector('[data-pedidos]');
+      const abertos = pedidos.filter((a) => a.estado === 'PENDENTE');
+      const recentes = pedidos.filter((a) => a.estado !== 'PENDENTE').slice(0, 5);
+      if (!abertos.length && !recentes.length) { caixa.innerHTML = ''; return; }
+      const linhas = await Promise.all([...abertos, ...(adm ? [] : recentes)].map(async (a) => ({ ...a, resumo: await resumoPedido(a) })));
+      caixa.innerHTML = h`<section class="bloco pedidos-centros">
+        <h2>${adm ? `Alterações aguardando sua aprovação (${abertos.length})` : 'Seus pedidos de alteração'}</h2>
+        ${tabela({
+          linhas,
+          vazio: 'Nenhum pedido pendente.',
+          colunas: [
+            { titulo: 'Centro de custo', valor: (a) => h`<strong>${a.codigo || a.centro_nome || a.dados.nome || 'Novo'}</strong><span class="sub">${ACAO[a.acao]}${a.acao === 'CRIAR' ? (a.dados.tipo === 'PROJETO' ? ' projeto' : ' área') : ''}</span>` },
+            { titulo: 'O que muda', valor: (a) => a.resumo },
+            { titulo: 'Pedido por', valor: (a) => h`${a.solicitante_nome}<span class="sub">${dataHora(a.criado_em)}</span>${a.motivo ? h`<span class="sub">Motivo: ${a.motivo}</span>` : ''}` },
+            { titulo: 'Situação', valor: (a) => h`${selo(SIT_PEDIDO, a.estado)}${a.motivo_decisao ? h`<span class="sub">${a.motivo_decisao}</span>` : ''}` },
+            { titulo: '', valor: (a) => (a.estado !== 'PENDENTE' ? '' : adm
+              ? acoes([{ acao: 'aprovarPedido', id: a.id, rotulo: 'Aprovar', principal: true }], [{ acao: 'recusarPedido', id: a.id, rotulo: 'Recusar', perigo: true }])
+              : (a.solicitante_id === estado.usuario.id ? acoes([], [{ acao: 'cancelarPedido', id: a.id, rotulo: 'Cancelar pedido', perigo: true }]) : '')) },
+          ],
+        })}</section>`.toString();
+    };
 
     const lista = el.querySelector('[data-lista]');
     const desenhar = () => {
@@ -46,19 +98,31 @@ export const centros = {
           { titulo: 'Aprovadores', ordem: (c) => c.gerente_nome, valor: (c) => h`${c.tipo === 'AREA' ? 'Gestor' : 'Gerente'}: ${c.gerente_nome || '—'}<span class="sub">Diretor: ${c.diretor_nome || '—'}</span>` },
           { titulo: 'Responsável', valor: (c) => (c.tipo === 'PROJETO' ? c.responsavel_nome || '—' : '') },
           { titulo: 'Etiqueta', valor: (c) => (c.etiqueta_obrigatoria ? h`<span class="selo alerta">Obrigatória</span>` : '—') },
-          { titulo: 'Situação', valor: (c) => situacao(c.ativo) },
+          { titulo: 'Situação', valor: (c) => h`${situacao(c.ativo)}${pendente(c) ? h` <span class="selo alerta">Alteração aguardando ADM</span>` : ''}` },
           {
             titulo: '',
             valor: (c) => acoes(
-              [adm && { acao: 'editar', id: c.id, rotulo: 'Editar' }],
-              [adm && { acao: 'situacao', id: c.id, rotulo: c.ativo ? 'Desativar' : 'Reativar', perigo: c.ativo }, { acao: 'historico', id: c.id, rotulo: 'Histórico' }],
+              [edita && !pendente(c) && { acao: 'editar', id: c.id, rotulo: 'Editar' }],
+              [edita && !pendente(c) && { acao: 'situacao', id: c.id, rotulo: c.ativo ? 'Desativar' : 'Reativar', perigo: c.ativo }, { acao: 'historico', id: c.id, rotulo: 'Histórico' }],
             ),
           },
         ],
       })}<p class="contagem">${linhas.length} de ${dados.length}</p>`.toString();
     };
-    const carregar = async () => { dados = await api('/api/centros'); desenhar(); };
+    const carregar = async () => {
+      [dados, pedidos] = await Promise.all([api('/api/centros'), edita ? api('/api/centros/alteracoes') : []]);
+      desenhar();
+      await desenharPedidos();
+    };
     aoDigitar(el, (campo, valor) => { f[campo] = valor; desenhar(); });
+
+    // Resposta do servidor: 202 = ficou pendente para o ADM.
+    const concluir = async (r, feito) => {
+      avisar(r?.pendente ? 'Pedido enviado ao ADM. A alteração vale depois da aprovação.' : feito);
+      limparCache();
+      await carregar();
+      return r;
+    };
 
     const campos = (pessoas, tipo, travado) => [
       ...(tipo === 'PROJETO' ? [{ nome: 'numero', rotulo: 'Número do projeto', obrigatorio: true, max: 3, desabilitado: travado,
@@ -76,18 +140,26 @@ export const centros = {
       const pessoas = await opcoesPessoas();
       await formulario({
         titulo: tipo === 'PROJETO' ? 'Novo projeto' : 'Nova área',
-        campos: campos(pessoas, tipo, false),
+        descricao: adm ? '' : 'O pedido vai para o ADM; o centro de custo só é criado depois da aprovação.',
+        campos: [...campos(pessoas, tipo, false), ...(adm ? [] : [{ nome: 'motivo', rotulo: 'Motivo', max: 500, largo: true, ajuda: 'Ajuda o ADM a decidir.' }])],
         valores: { etiqueta_obrigatoria: tipo === 'PROJETO' },
-        botao: 'Criar',
-        aoEnviar: async (d, opId) => {
-          const r = await api('/api/centros', { metodo: 'POST', dados: { ...d, tipo }, opId });
-          avisar(`${r.codigo ? `${r.codigo} · ` : ''}${r.nome} criado.`);
-          limparCache();
-          await carregar();
-          return r;
-        },
+        botao: adm ? 'Criar' : 'Enviar para o ADM',
+        aoEnviar: async (d, opId) => concluir(await api('/api/centros', { metodo: 'POST', dados: { ...d, tipo }, opId }), `${d.nome} criado.`),
       });
     };
+
+    const pedidoDe = (id) => pedidos.find((a) => String(a.id) === id);
+    const decidir = (a, resultado) => formulario({
+      titulo: `${resultado === 'APROVADO' ? 'Aprovar' : 'Recusar'} pedido de ${a.solicitante_nome}`,
+      descricao: `${ACAO[a.acao]}: ${a.codigo || a.centro_nome || a.dados.nome}`,
+      campos: [{ nome: 'motivo', rotulo: resultado === 'APROVADO' ? 'Comentário (opcional)' : 'Motivo da recusa', tipo: 'textarea', obrigatorio: resultado !== 'APROVADO', max: 500 }],
+      botao: resultado === 'APROVADO' ? 'Aprovar e aplicar' : 'Recusar',
+      perigo: resultado !== 'APROVADO',
+      aoEnviar: async (d, opId) => concluir(
+        await api(`/api/centros/alteracoes/${a.id}/decisao`, { metodo: 'POST', dados: { resultado, motivo: d.motivo, versao: a.versao }, opId }),
+        resultado === 'APROVADO' ? 'Alteração aprovada e aplicada.' : 'Pedido recusado.',
+      ),
+    });
 
     aoClicar(el, {
       novoProjeto: () => novo('PROJETO'),
@@ -97,25 +169,41 @@ export const centros = {
         const pessoas = await opcoesPessoas();
         await formulario({
           titulo: `Editar ${c.codigo || c.nome}`,
+          descricao: adm ? '' : 'A alteração vai para o ADM e só vale depois da aprovação.',
           campos: campos(pessoas, c.tipo, c.numero_travado),
           valores: c,
           pedirMotivo: true,
-          aoEnviar: async (d, opId) => {
-            const r = await api(`/api/centros/${c.id}`, { metodo: 'PUT', dados: { ...d, versao: c.versao }, opId });
-            avisar('Alterações salvas.');
-            limparCache();
-            await carregar();
-            return r;
-          },
+          botao: adm ? 'Salvar' : 'Enviar para o ADM',
+          aoEnviar: async (d, opId) => concluir(await api(`/api/centros/${c.id}`, { metodo: 'PUT', dados: { ...d, versao: c.versao }, opId }), 'Alterações salvas.'),
         });
       },
       situacao: (id) => {
         const c = dados.find((x) => String(x.id) === id);
-        mudarSituacao({ nome: c.codigo || c.nome, ativo: c.ativo, url: `/api/centros/${c.id}/situacao`, versao: c.versao, aoConcluir: carregar });
+        return formulario({
+          titulo: `${c.ativo ? 'Desativar' : 'Reativar'} ${c.codigo || c.nome}`,
+          descricao: adm ? (c.ativo ? 'O centro deixa de aparecer nas escolhas, mas continua no histórico.' : 'O centro volta a aparecer nas escolhas.') : 'O pedido vai para o ADM e só vale depois da aprovação.',
+          campos: [],
+          pedirMotivo: true,
+          perigo: c.ativo,
+          botao: adm ? (c.ativo ? 'Desativar' : 'Reativar') : 'Enviar para o ADM',
+          aoEnviar: async (d, opId) => concluir(
+            await api(`/api/centros/${c.id}/situacao`, { metodo: 'POST', dados: { ativo: !c.ativo, versao: c.versao, motivo: d.motivo }, opId }),
+            c.ativo ? `${c.codigo || c.nome} desativado.` : `${c.codigo || c.nome} reativado.`,
+          ),
+        });
       },
       historico: (id) => {
         const c = dados.find((x) => String(x.id) === id);
         verHistorico('centro_custo', c.id, c.codigo ? `${c.codigo} ${c.nome}` : c.nome);
+      },
+      aprovarPedido: (id) => decidir(pedidoDe(id), 'APROVADO'),
+      recusarPedido: (id) => decidir(pedidoDe(id), 'RECUSADO'),
+      cancelarPedido: (id) => {
+        const a = pedidoDe(id);
+        return confirmar({
+          titulo: 'Cancelar pedido de alteração', descricao: `${ACAO[a.acao]}: ${a.codigo || a.centro_nome || a.dados.nome}`, perigo: true, botao: 'Cancelar pedido',
+          aoEnviar: async (_m, opId) => concluir(await api(`/api/centros/alteracoes/${a.id}/cancelar`, { metodo: 'POST', dados: {}, opId }), 'Pedido cancelado.'),
+        });
       },
     });
 
@@ -299,6 +387,7 @@ export const fornecedores = {
 // =====================================================================
 export const locais = {
   titulo: 'Locais de estoque',
+  menu: 'configuracoes',
   entidades: ['local'],
   async montar(el) {
     let dados = [];
@@ -362,6 +451,7 @@ export const locais = {
 // =====================================================================
 export const listas = {
   titulo: 'Categorias e unidades',
+  menu: 'configuracoes',
   entidades: ['lista'],
   async montar(el) {
     const TIPOS = [
@@ -516,7 +606,15 @@ export const configuracoes = {
   entidades: ['configuracao'],
   async montar(el) {
     let dados = [];
-    el.innerHTML = h`${cabecalho('Configurações', 'Regras gerais do sistema. Toda alteração pede motivo e fica na auditoria.')}<div data-lista></div>`.toString();
+    el.innerHTML = h`${cabecalho('Configurações', 'Regras gerais do sistema. Toda alteração pede motivo e fica na auditoria.')}
+      <section class="bloco atalhos-config"><h2>Outros cadastros e registros</h2><div class="atalhos">
+        <a href="#/listas"><strong>Categorias e unidades</strong><span>Siglas das categorias e unidades de medida</span></a>
+        <a href="#/locais"><strong>Locais de estoque</strong><span>Onde os materiais ficam guardados</span></a>
+        <a href="#/emails"><strong>E-mails</strong><span>Fila de envio, erros e reenvio</span></a>
+        <a href="#/auditoria"><strong>Auditoria</strong><span>Tudo o que foi gravado, por quem e por quê</span></a>
+        <a href="#/manual"><strong>Como usar</strong><span>Orientações para cada etapa</span></a>
+      </div></section>
+      <div data-lista></div>`.toString();
     const lista = el.querySelector('[data-lista]');
     const mostrar = (c) => {
       if (c.tipo === 'bool') return c.valor ? 'Ligado' : 'Desligado';
@@ -564,6 +662,7 @@ export const configuracoes = {
 // =====================================================================
 export const auditoria = {
   titulo: 'Auditoria',
+  menu: 'configuracoes',
   adm: true,
   entidades: [],
   async montar(el) {

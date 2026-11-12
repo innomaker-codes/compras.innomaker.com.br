@@ -1,5 +1,5 @@
 // Centros de custo: projetos (com número e código PRJ-023) e áreas.
-// Ler: qualquer pessoa logada. Criar e alterar: ADM.
+// Ler: qualquer pessoa logada. Criar e alterar: ADM direto; Financeiro pede e o ADM aprova.
 import { Router } from 'express';
 import { exigir } from '../lib/auth.js';
 import { mutacao, atualizarComVersao, buscarOu404 } from '../lib/mutacao.js';
@@ -34,6 +34,20 @@ rotasCentros.get('/', async (req, res) => {
     `${SELECT} ${where.length ? `where ${where.join(' and ')}` : ''}
      order by c.ativo desc, c.tipo desc, c.codigo nulls last, c.nome`,
     params,
+  );
+  res.json(r.rows);
+});
+
+// Pedidos de alteração feitos pelo Financeiro (pendentes e decididos).
+rotasCentros.get('/alteracoes', exigir('financeiro'), async (req, res) => {
+  const db = await obterBanco();
+  const r = await db.query(
+    `select a.*, c.codigo, c.nome as centro_nome, c.tipo as centro_tipo, s.nome as solicitante_nome, d.nome as decidido_por_nome
+       from centros_alteracoes a
+       left join centros_custo c on c.id = a.centro_id
+       join usuarios s on s.id = a.solicitante_id
+       left join usuarios d on d.id = a.decidido_por
+      order by (a.estado = 'PENDENTE') desc, a.id desc limit 200`,
   );
   res.json(r.rows);
 });
@@ -103,10 +117,12 @@ async function conferirDuplicados(q, nome, codigo, idAtual = 0) {
   }
 }
 
-rotasCentros.post('/', exigir('adm'), mutacao(async ({ q, auditar, avisar }, req) => {
-  const tipo = opcao(req.body.tipo, ['PROJETO', 'AREA'], 'Tipo');
-  const dados = lerDados(req.body);
-  const numero = tipo === 'PROJETO' ? lerNumero(req.body.numero) : null;
+// ---------------- Gravação ----------------
+// As três funções abaixo aplicam a mudança: na hora, quando é o ADM; na aprovação, quando o Financeiro pediu.
+async function aplicarCriacao({ q, auditar, avisar }, body) {
+  const tipo = opcao(body.tipo, ['PROJETO', 'AREA'], 'Tipo');
+  const dados = lerDados(body);
+  const numero = tipo === 'PROJETO' ? lerNumero(body.numero) : null;
   const codigo = numero ? `PRJ-${numero}` : null;
   await conferirDuplicados(q, dados.nome, codigo);
   await conferirPessoas(q, dados, true, tipo);
@@ -117,17 +133,15 @@ rotasCentros.post('/', exigir('adm'), mutacao(async ({ q, auditar, avisar }, req
   )).rows[0];
   await auditar('centro_custo', novo.id, 'Centro de custo criado', null, await legivel(q, novo));
   avisar('centro_custo', novo.id);
-  return { status: 201, corpo: novo };
-}));
+  return novo;
+}
 
-rotasCentros.put('/:id', exigir('adm'), mutacao(async ({ q, auditar, avisar }, req) => {
-  const centroId = id(req.params.id);
+async function aplicarAlteracao({ q, auditar, avisar }, centroId, body, versaoLida, m) {
   const atual = await buscarOu404(q, 'centros_custo', centroId);
-  const dados = lerDados(req.body);
-  const m = motivo(req.body.motivo);
+  const dados = lerDados(body);
   let { numero, codigo } = atual;
-  if (atual.tipo === 'PROJETO' && req.body.numero !== undefined) {
-    const novoNumero = lerNumero(req.body.numero);
+  if (atual.tipo === 'PROJETO' && body.numero !== undefined) {
+    const novoNumero = lerNumero(body.numero);
     if (novoNumero !== atual.numero) {
       if (atual.numero_travado) throw erro(400, 'O número deste projeto não pode mais mudar: já existem IDs de materiais gerados com ele.');
       numero = novoNumero;
@@ -136,22 +150,136 @@ rotasCentros.put('/:id', exigir('adm'), mutacao(async ({ q, auditar, avisar }, r
   }
   await conferirDuplicados(q, dados.nome, codigo, centroId);
   await conferirPessoas(q, dados, atual.ativo, atual.tipo);
-  const novo = await atualizarComVersao(q, 'centros_custo', centroId, versao(req.body.versao), {
-    ...dados, numero, codigo,
-  });
+  const novo = await atualizarComVersao(q, 'centros_custo', centroId, versaoLida, { ...dados, numero, codigo });
   await auditar('centro_custo', centroId, 'Centro de custo alterado', await legivel(q, atual), await legivel(q, novo), m);
   avisar('centro_custo', centroId);
+  return novo;
+}
+
+async function aplicarSituacao({ q, auditar, avisar }, centroId, ativo, versaoLida, m) {
+  const atual = await buscarOu404(q, 'centros_custo', centroId);
+  if (ativo) await conferirPessoas(q, atual, true, atual.tipo);
+  const novo = await atualizarComVersao(q, 'centros_custo', centroId, versaoLida, { ativo });
+  await auditar('centro_custo', centroId, ativo ? 'Centro de custo reativado' : 'Centro de custo desativado', atual, novo, m);
+  avisar('centro_custo', centroId);
+  return novo;
+}
+
+// Confere o pedido do Financeiro com as mesmas regras, sem gravar nada (desfaz ao final).
+async function simular(q, fn) {
+  await q.query('savepoint simulacao');
+  try {
+    await fn({ q, auditar: async () => {}, avisar: () => {} });
+  } finally {
+    await q.query('rollback to savepoint simulacao');
+  }
+}
+
+// Dados guardados no pedido: só os campos que o formulário envia.
+function dadosDoPedido(body) {
+  const campos = ['tipo', 'numero', 'nome', 'gerente_id', 'diretor_id', 'responsavel_id', 'etiqueta_obrigatoria', 'ativo'];
+  return Object.fromEntries(campos.filter((k) => body[k] !== undefined).map((k) => [k, body[k]]));
+}
+
+const ROTULO_ACAO = { CRIAR: 'criação', ALTERAR: 'alteração', SITUACAO: 'mudança de situação' };
+
+async function registrarPedido(ctx, { acao, centroId = null, body, versaoCentro = null, m, rotulo }) {
+  const { q, user, auditar, avisar } = ctx;
+  if (centroId) {
+    const pend = (await q.query(`select 1 from centros_alteracoes where centro_id = $1 and estado = 'PENDENTE'`, [centroId])).rows[0];
+    if (pend) throw erro(409, 'Já existe um pedido de alteração pendente para este centro de custo. Aguarde a decisão do ADM.');
+  }
+  const a = (await q.query(
+    `insert into centros_alteracoes (centro_id, acao, dados, motivo, versao_centro, solicitante_id)
+     values ($1, $2, $3, $4, $5, $6) returning *`,
+    [centroId, acao, JSON.stringify(dadosDoPedido(body)), m || '', versaoCentro, user.id],
+  )).rows[0];
+  await auditar('centro_custo', centroId || `pedido-${a.id}`, `Pedido de ${ROTULO_ACAO[acao]} enviado ao ADM`, null, { rotulo, ...dadosDoPedido(body) }, m);
+  const adms = (await q.query(`select id from usuarios where ativo and 'adm' = any(permissoes)`)).rows.map((r) => r.id);
+  await ctx.notificar(adms, {
+    titulo: `Centro de custo ${rotulo}: ${ROTULO_ACAO[acao]} aguarda sua aprovação`,
+    texto: `Pedido de ${user.nome}.${m ? ` Motivo: ${m}` : ''}`,
+    link: 'centros',
+  });
+  avisar('centro_custo', centroId || 0);
+  return { status: 202, corpo: { pendente: true, alteracao: a } };
+}
+
+rotasCentros.post('/', exigir('financeiro'), mutacao(async (ctx, req) => {
+  if (ctx.user.adm) return { status: 201, corpo: await aplicarCriacao(ctx, req.body) };
+  await simular(ctx.q, (c) => aplicarCriacao(c, req.body));
+  return registrarPedido(ctx, { acao: 'CRIAR', body: req.body, rotulo: String(req.body.nome || '').trim(), m: texto(req.body.motivo, 'Motivo', { max: 500 }) });
+}));
+
+rotasCentros.put('/:id', exigir('financeiro'), mutacao(async (ctx, req) => {
+  const centroId = id(req.params.id);
+  const m = motivo(req.body.motivo);
+  const v = versao(req.body.versao);
+  if (ctx.user.adm) return { corpo: await aplicarAlteracao(ctx, centroId, req.body, v, m) };
+  await simular(ctx.q, (c) => aplicarAlteracao(c, centroId, req.body, v, m));
+  const atual = await buscarOu404(ctx.q, 'centros_custo', centroId);
+  return registrarPedido(ctx, { acao: 'ALTERAR', centroId, body: req.body, versaoCentro: v, m, rotulo: atual.codigo || atual.nome });
+}));
+
+rotasCentros.post('/:id/situacao', exigir('financeiro'), mutacao(async (ctx, req) => {
+  const centroId = id(req.params.id);
+  const ativo = bool(req.body.ativo);
+  const m = motivo(req.body.motivo);
+  const v = versao(req.body.versao);
+  if (ctx.user.adm) return { corpo: await aplicarSituacao(ctx, centroId, ativo, v, m) };
+  await simular(ctx.q, (c) => aplicarSituacao(c, centroId, ativo, v, m));
+  const atual = await buscarOu404(ctx.q, 'centros_custo', centroId);
+  return registrarPedido(ctx, { acao: 'SITUACAO', centroId, body: { ativo }, versaoCentro: v, m, rotulo: atual.codigo || atual.nome });
+}));
+
+// Decisão do ADM sobre o pedido do Financeiro. Aprovar aplica a mudança com as regras de sempre.
+rotasCentros.post('/alteracoes/:id/decisao', exigir('adm'), mutacao(async (ctx, req) => {
+  const { q, user, auditar, avisar } = ctx;
+  const a = await buscarOu404(q, 'centros_alteracoes', id(req.params.id));
+  if (a.estado !== 'PENDENTE') throw erro(409, 'Este pedido já foi decidido.');
+  if (a.versao !== versao(req.body.versao)) throw erro(409, 'Este pedido mudou enquanto você olhava. A tela foi atualizada.');
+  const resultado = opcao(req.body.resultado, ['APROVADO', 'RECUSADO'], 'Decisão');
+  const m = resultado === 'RECUSADO' ? motivo(req.body.motivo) : texto(req.body.motivo, 'Comentário', { max: 500 });
+  let centro = null;
+  if (resultado === 'APROVADO') {
+    const motivoTxt = `${a.motivo}${a.motivo ? ' · ' : ''}aprovado por ${user.nome}`;
+    try {
+      if (a.acao === 'CRIAR') centro = await aplicarCriacao(ctx, a.dados);
+      else if (a.acao === 'ALTERAR') centro = await aplicarAlteracao(ctx, a.centro_id, a.dados, a.versao_centro, motivoTxt);
+      else centro = await aplicarSituacao(ctx, a.centro_id, a.dados.ativo === true, a.versao_centro, motivoTxt);
+    } catch (e) {
+      if (e.status === 409 && a.acao !== 'CRIAR') {
+        throw erro(409, 'O centro de custo foi alterado depois deste pedido. Recuse o pedido e peça para o Financeiro refazer com os dados atuais.');
+      }
+      throw e;
+    }
+  }
+  const novo = (await q.query(
+    `update centros_alteracoes set estado = $2, decidido_por = $3, decidido_em = now(), motivo_decisao = $4,
+       centro_id = coalesce(centro_id, $5), atualizado_em = now(), versao = versao + 1 where id = $1 returning *`,
+    [a.id, resultado === 'APROVADO' ? 'APROVADA' : 'RECUSADA', user.id, m, centro?.id ?? null],
+  )).rows[0];
+  const rotulo = centro ? (centro.codigo || centro.nome) : (a.dados.nome || `pedido ${a.id}`);
+  await auditar('centro_custo', novo.centro_id || `pedido-${a.id}`, resultado === 'APROVADO' ? 'Pedido de alteração aprovado pelo ADM' : 'Pedido de alteração recusado pelo ADM',
+    { estado: 'PENDENTE', rotulo }, { estado: novo.estado }, m);
+  await ctx.notificar([a.solicitante_id], {
+    titulo: `Centro de custo ${rotulo}: ${ROTULO_ACAO[a.acao]} ${resultado === 'APROVADO' ? 'aprovada' : 'recusada'} pelo ADM`,
+    texto: m ? `Comentário: ${m}` : '',
+    link: 'centros',
+  });
+  avisar('centro_custo', novo.centro_id || 0);
   return { corpo: novo };
 }));
 
-rotasCentros.post('/:id/situacao', exigir('adm'), mutacao(async ({ q, auditar, avisar }, req) => {
-  const centroId = id(req.params.id);
-  const atual = await buscarOu404(q, 'centros_custo', centroId);
-  const ativo = bool(req.body.ativo);
-  const m = motivo(req.body.motivo);
-  if (ativo) await conferirPessoas(q, atual, true, atual.tipo);
-  const novo = await atualizarComVersao(q, 'centros_custo', centroId, versao(req.body.versao), { ativo });
-  await auditar('centro_custo', centroId, ativo ? 'Centro de custo reativado' : 'Centro de custo desativado', atual, novo, m);
-  avisar('centro_custo', centroId);
+// Quem pediu pode desistir enquanto o pedido está pendente.
+rotasCentros.post('/alteracoes/:id/cancelar', exigir('financeiro'), mutacao(async ({ q, user, auditar, avisar }, req) => {
+  const a = await buscarOu404(q, 'centros_alteracoes', id(req.params.id));
+  if (a.estado !== 'PENDENTE') throw erro(409, 'Este pedido já foi decidido.');
+  if (a.solicitante_id !== user.id && !user.adm) throw erro(403, 'Só quem pediu pode cancelar o pedido.');
+  const novo = (await q.query(
+    `update centros_alteracoes set estado = 'CANCELADA', atualizado_em = now(), versao = versao + 1 where id = $1 returning *`, [a.id],
+  )).rows[0];
+  await auditar('centro_custo', a.centro_id || `pedido-${a.id}`, 'Pedido de alteração cancelado', { estado: 'PENDENTE' }, { estado: 'CANCELADA' });
+  avisar('centro_custo', a.centro_id || 0);
   return { corpo: novo };
 }));

@@ -39,6 +39,8 @@ Nenhuma parte do sistema novo depende de planilhas. Elas são lidas uma única v
 | IDs de estoque | `ATI`, `TEC`, `CON` + código curto + sequencial (ex.: `CON-CABRED-0001`). |
 | Histórico | Migrar tudo, preservando os IDs atuais. Acesso às planilhas: rebecacarvalho.innomaker@gmail.com. |
 | Canais de compra | Cadastrados na própria tela de Fornecedores (canal, nome na plataforma e link), junto com o site do fornecedor. A proposta de cotação indica o canal. |
+| Menu lateral | Só os grupos Minhas (Solicitações com Rascunhos, Aprovações, Reembolsos e Inspeções da pessoa), Suprimentos (Cotações, Comprar, Acompanhamento, Inspeções, Calendário, Fornecedores), Financeiro (Contas a pagar, Reembolsos, Centros de custo), ADM (Indicadores, Vouchers, Projetos, Acessos, Configurações) e Consulta (todos os pedidos). Categorias e unidades, Locais, E-mails, Auditoria e Como usar ficam em Configurações; Estoque e Etiquetas, em Suprimentos > Inspeções. |
+| Centros de custo | O Financeiro cria, altera e ativa/desativa, mas a mudança fica pendente até o ADM aprovar. O ADM altera direto. |
 
 ## Regras gerais
 

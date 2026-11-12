@@ -36,10 +36,10 @@ function ligarAnulacao(dlg, pagamentos, aoConcluir) {
 }
 
 export const pagamentos = {
-  titulo: 'Pagamentos', ver: () => pode('financeiro'), entidades: ['compra', 'pagamento'],
+  titulo: 'Contas a pagar', ver: () => pode('financeiro'), entidades: ['compra', 'pagamento'],
   async montar(el) {
     let aba = 'a_pagar'; let dados = []; let busca = '';
-    el.innerHTML = h`${cabecalho('Pagamentos de compras', 'Registre pagamentos totais ou parciais com comprovante. Notas fiscais e boletos ficam vinculados à compra.')}<div data-abas></div>
+    el.innerHTML = h`${cabecalho('Contas a pagar', 'Compras pagas pela empresa. Registre pagamentos totais ou parciais com comprovante; notas fiscais e boletos ficam vinculados à compra.')}<div data-abas></div>
       <div class="filtros"><label>Buscar<input type="search" data-filtro="busca" placeholder="Produto, fornecedor ou pedido"></label></div><div data-kpis></div><div data-lista></div>`.toString();
     const desenhar = () => {
       el.querySelector('[data-abas]').innerHTML = abas([['a_pagar', 'A pagar'], ['pagas', 'Pagas']], aba).toString();
@@ -64,18 +64,22 @@ export const pagamentos = {
   },
 };
 
-export const reembolsos = {
-  titulo: 'Reembolsos', entidades: ['reembolso', 'pagamento'],
+// Duas telas com o mesmo conteúdo: a do Financeiro (todos os reembolsos, por situação)
+// e a de cada pessoa (os reembolsos que ela pediu ou vai receber).
+const telaReembolsos = (financeiro) => ({
+  titulo: financeiro ? 'Reembolsos' : 'Meus reembolsos',
+  ...(financeiro ? { ver: () => pode('financeiro') } : {}),
+  entidades: ['reembolso', 'pagamento'],
   async montar(el, params) {
-    let aba = pode('financeiro') ? 'a_aprovar' : 'meus'; let dados = []; let busca = '';
+    let aba = financeiro ? 'a_aprovar' : 'meus'; let dados = []; let busca = '';
     const opcoes = await api('/api/reembolsos/opcoes');
-    el.innerHTML = h`${cabecalho('Reembolsos', 'Despesas por centro de custo, com comprovantes e acompanhamento do pagamento.', opcoes.centros.length ? h`<button class="btn btn-principal" data-acao="novo">Solicitar reembolso</button>` : '')}
+    el.innerHTML = h`${cabecalho(financeiro ? 'Reembolsos' : 'Meus reembolsos', financeiro ? 'Todos os reembolsos: aprovar, pagar e acompanhar.' : 'Reembolsos que você pediu ou que vai receber.', opcoes.centros.length ? h`<button class="btn btn-principal" data-acao="novo">Solicitar reembolso</button>` : '')}
       <div data-abas></div><div class="filtros"><label>Buscar<input type="search" data-filtro="busca" placeholder="Código, favorecido ou projeto"></label></div><div data-kpis></div><div data-lista></div>`.toString();
     const carregar = async () => {
       dados = await api(`/api/reembolsos?aba=${aba}`); desenhar();
     };
     const desenhar = () => {
-      el.querySelector('[data-abas]').innerHTML = abas([['meus', 'Meus reembolsos'], ...(pode('financeiro') ? [['a_aprovar', 'A aprovar'], ['a_pagar', 'A pagar'], ['pagos', 'Pagos'], ['encerrados', 'Encerrados']] : [])], aba).toString();
+      el.querySelector('[data-abas]').innerHTML = financeiro ? abas([['a_aprovar', 'A aprovar'], ['a_pagar', 'A pagar'], ['pagos', 'Pagos'], ['encerrados', 'Encerrados']], aba).toString() : '';
       const linhas = dados.filter((r) => normal(`${r.codigo} ${r.favorecido_nome} ${r.centro_nome}`).includes(normal(busca)));
       el.querySelector('[data-kpis]').innerHTML = numeros([['Reembolsos', String(linhas.length)], ['Valor solicitado', moeda(linhas.reduce((s, r) => s + Number(r.total), 0))], ['Pago', moeda(linhas.reduce((s, r) => s + Number(r.pago), 0))]]).toString();
       el.querySelector('[data-lista]').innerHTML = tabela({ linhas, vazio: 'Nenhum reembolso nesta aba.', colunas: [
@@ -92,7 +96,9 @@ export const reembolsos = {
     await carregar(); if (params.get('id')) await abrirReembolso(params.get('id'), carregar);
     return { recarregar: carregar };
   },
-};
+});
+export const reembolsos = telaReembolsos(true);
+export const meusReembolsos = telaReembolsos(false);
 
 async function abrirReembolso(id, aoConcluir) {
   const r = await api(`/api/reembolsos/${id}`);

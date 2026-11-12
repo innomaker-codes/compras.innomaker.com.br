@@ -11,7 +11,7 @@ const camposInventario = [
 ];
 
 export const estoque = {
-  titulo: 'Estoque', ver: () => pode('estoque', 'suprimentos', 'consulta'), entidades: ['estoque', 'local', 'centro_custo'],
+  titulo: 'Estoque', menu: 'inspecoes', ver: () => pode('estoque', 'suprimentos', 'consulta'), entidades: ['estoque', 'local', 'centro_custo'],
   async montar(el, params) {
     let dados = [];
     const f = { busca: params.get('q') || '', prefixo: '', local: '', centro: '', saldo: 'disponivel' };
@@ -117,7 +117,7 @@ async function baixar(e, aoConcluir) {
 }
 
 export const estoqueItem = {
-  titulo: 'Item de estoque', menu: 'estoque', ver: estoque.ver, entidades: ['estoque'],
+  titulo: 'Item de estoque', menu: 'inspecoes', ver: estoque.ver, entidades: ['estoque'],
   async montar(el, params) {
     let e;
     const carregar = async () => {
@@ -161,7 +161,7 @@ export function gradeEtiquetas(qtd, texto) {
 }
 
 export const etiquetas = {
-  titulo: 'Etiquetas', ver: () => pode('estoque'), entidades: [],
+  titulo: 'Etiquetas', menu: 'inspecoes', ver: () => pode('estoque'), entidades: [],
   async montar(el, params) {
     const projetos = await opcoesCentros('PROJETO');
     el.innerHTML = h`${cabecalho('Etiquetas de projeto', 'Folha A4 com até 100 etiquetas. O texto impresso contém apenas o nome do projeto.')}

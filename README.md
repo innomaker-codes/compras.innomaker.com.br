@@ -57,6 +57,11 @@ Para parar o sistema, clique no terminal e aperte **Ctrl + C**.
 
 ## O que testar
 
+- [ ] Conferir o menu lateral de cada pessoa de teste: Minhas, Suprimentos, Financeiro, ADM e Consulta.
+- [ ] Em Minhas > Solicitações, usar "Solicitar", salvar um rascunho e achá-lo na aba Rascunhos salvos.
+- [ ] Como Financeiro, alterar um centro de custo; como ADM, aprovar ou recusar em Financeiro > Centros de custo.
+- [ ] Em Consulta, ver todos os pedidos, inclusive cancelados, recusados e em aprovação.
+
 - [ ] Em **Projetos**, conferir previstos, não previstos, pedidos, revisões, resumo, visão do cliente e subprodutos.
 - [ ] Fechar uma lista prevista e aprová-la como Gerente e depois Diretora.
 - [ ] Solicitar materiais, cotar, aprovar comercialmente e registrar a compra.

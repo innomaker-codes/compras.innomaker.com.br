@@ -50,7 +50,7 @@ export const indicadores = {
 };
 
 export const emails = {
-  titulo: 'E-mails', adm: true, entidades: ['email'],
+  titulo: 'E-mails', menu: 'configuracoes', adm: true, entidades: ['email'],
   async montar(el) {
     let dados = []; let filtro = '';
     el.innerHTML = h`${cabecalho('Fila de e-mails', 'Acompanhe entregas e erros de envio. Sem SMTP configurado, os envios ficam marcados como simulados.')}
@@ -121,7 +121,7 @@ const GUIAS = [
 ];
 
 export const manual = {
-  titulo: 'Como usar', entidades: [],
+  titulo: 'Como usar', menu: 'configuracoes', entidades: [],
   async montar(el) {
     el.innerHTML = h`${cabecalho('Como usar o sistema', 'Do material previsto à baixa para o projeto, acompanhe cada etapa sem trocar de planilha.')}
       <div class="filtros"><label>Buscar no manual<input type="search" data-busca placeholder="Ex.: baixa, reembolso ou aprovação"></label><button class="btn" data-imprimir>Imprimir manual</button></div>

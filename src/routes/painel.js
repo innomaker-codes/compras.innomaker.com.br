@@ -24,7 +24,10 @@ rotasPainel.get('/painel', async (req, res) => {
       + await n(`select count(*)::int as n from fechamentos f join centros_custo c on c.id = f.centro_id
         where (f.estado = 'AGUARDANDO_GERENTE' and c.gerente_id = $1) or (f.estado = 'AGUARDANDO_DIRETOR' and c.diretor_id = $1)`, [u.id]),
     correcoes: await n(`select count(*)::int as n from pedido_itens i join pedidos p on p.id = i.pedido_id
-        where p.solicitante_id = $1 and i.estado in ('CORRECAO_SOLICITACAO', 'RASCUNHO')`, [u.id]),
+        where p.solicitante_id = $1 and i.estado = 'CORRECAO_SOLICITACAO'`, [u.id]),
+    rascunhos: await n(`select count(distinct p.id)::int as n from pedido_itens i join pedidos p on p.id = i.pedido_id
+        where p.solicitante_id = $1 and i.estado = 'RASCUNHO'`, [u.id]),
+    meus_reembolsos: await n(`select count(*)::int as n from reembolsos where favorecido_id = $1 and estado in ('AGUARDANDO_APROVACAO', 'APROVADO')`, [u.id]),
     inspecoes: await n(`select count(*)::int as n from inspecoes where estado = 'PENDENTE' and inspetor_id = $1`, [u.id]),
     notificacoes: await n('select count(*)::int as n from notificacoes where usuario_id = $1 and not lida', [u.id]),
   };
@@ -41,7 +44,10 @@ rotasPainel.get('/painel', async (req, res) => {
     p.reembolsos_aprovar = await n(`select count(*)::int as n from reembolsos where estado = 'AGUARDANDO_APROVACAO'`);
     p.reembolsos_pagar = await n(`select count(*)::int as n from reembolsos where estado = 'APROVADO'`);
   }
-  if (u.adm) p.emails_erro = await n(`select count(*)::int as n from fila_emails where estado = 'ERRO'`);
+  if (u.adm) {
+    p.emails_erro = await n(`select count(*)::int as n from fila_emails where estado = 'ERRO'`);
+    p.centros_pendentes = await n(`select count(*)::int as n from centros_alteracoes where estado = 'PENDENTE'`);
+  }
   // Papéis que dependem de cadastro (não de área): aprovador e quem pode pedir reembolso.
   const papeis = (await db.query(
     `select bool_or(gerente_id = $1 or diretor_id = $1) as aprova,
