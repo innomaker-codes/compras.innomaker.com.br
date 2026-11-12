@@ -5,6 +5,7 @@ const classes = Object.entries(CLASSES).map(([valor, rotulo]) => ({ valor, rotul
 const decimal = (s) => Number(String(s).replace(/\./g, '').replace(',', '.'));
 const options = (lista) => lista.map((c) => h`<option value="${c.valor}">${c.rotulo}</option>`);
 const camposInventario = [
+  { nome: 'emprestavel_lava', rotulo: 'Disponibilizar para empréstimos de equipamentos LAVA', tipo: 'checkbox', largo: true },
   { nome: 'referencia', rotulo: 'Modelo / referência', max: 200 },
   { nome: 'responsavel', rotulo: 'Responsável pelo recebimento ou item', max: 160 },
   { nome: 'manual', rotulo: 'Manual: link, referência ou localização', max: 1000, largo: true },
@@ -22,21 +23,21 @@ export const estoque = {
       <label>Classificação<select data-filtro="prefixo"><option value="">Todas</option>${options(classes)}</select></label>
       <label>Local<select data-filtro="local"><option value="">Todos</option>${options(locais)}</select></label>
       <label>Destino<select data-filtro="centro"><option value="">Todos</option><option value="geral">Uso geral</option>${options(centros)}</select></label>
-      <label>Saldo<select data-filtro="saldo"><option value="disponivel">Com saldo</option><option value="zerado">Sem saldo</option><option value="todos">Todos</option></select></label>
+      <label>Disponibilidade<select data-filtro="saldo"><option value="disponivel">Com saldo disponível</option><option value="zerado">Sem saldo disponível</option><option value="todos">Todos</option></select></label>
       </div><div data-lista></div>`.toString();
     const desenhar = () => {
       const b = normal(f.busca);
       const linhas = dados.filter((e) => (!b || normal(`${e.codigo} ${e.nome} ${e.serie} ${e.categoria} ${e.referencia} ${e.responsavel}`).includes(b)) && (!f.prefixo || e.prefixo === f.prefixo)
         && (!f.local || String(e.local_id) === f.local) && (!f.centro || (f.centro === 'geral' ? !e.centro_id : String(e.centro_id) === f.centro))
         && (f.saldo === 'todos' || (f.saldo === 'zerado' ? Number(e.saldo) <= 0 : Number(e.saldo) > 0)));
-      el.querySelector('[data-kpis]').innerHTML = numeros([['Itens encontrados', String(linhas.length)], ['Valor em estoque', moeda(linhas.reduce((s, e) => s + Number(e.saldo) * Number(e.unitario), 0))], ['Unidades sem série', String(linhas.filter((e) => e.manutencao && !e.serie && Number(e.saldo) > 0).length)]]).toString();
+      el.querySelector('[data-kpis]').innerHTML = numeros([['Itens encontrados', String(linhas.length)], ['Valor dos itens encontrados', moeda(linhas.reduce((s, e) => s + Number(e.saldo_total) * Number(e.unitario), 0))], ['Unidades sem série', String(linhas.filter((e) => e.manutencao && !e.serie && Number(e.saldo_total) > 0).length)]]).toString();
       el.querySelector('[data-lista]').innerHTML = tabela({ linhas, vazio: 'Nenhum item com esses filtros. Registre uma chegada para começar.', colunas: [
         { titulo: 'ID / Produto', ordem: (e) => e.codigo, valor: (e) => h`<a class="forte" href="#/estoque-item?id=${e.id}">${e.codigo}</a><span class="sub">${e.nome}</span>` },
         { titulo: 'Classificação', valor: (e) => h`${CLASSES[e.prefixo]}<span class="sub">${e.categoria}</span>` },
         { titulo: 'Série', valor: (e) => e.serie || (e.manutencao ? h`<span class="selo alerta">Sem número de série</span>` : '—') },
-        { titulo: 'Saldo', classe: 'num', ordem: (e) => Number(e.saldo), valor: (e) => h`<strong>${num(e.saldo)}</strong> ${e.unidade}` },
+        { titulo: 'Disponível', classe: 'num', ordem: (e) => Number(e.saldo), valor: (e) => h`<strong>${num(e.saldo)}</strong> ${e.unidade}${e.emprestavel_lava ? h`<span class="sub">${num(e.em_posse_lava)} em posse · ${num(e.em_manutencao_lava)} em manutenção</span>` : ''}` },
         { titulo: 'Local / Destino', valor: (e) => h`${e.local_nome || '—'}<span class="sub">${e.centro_nome || 'Uso geral'}</span>` },
-        { titulo: 'Valor', classe: 'num', valor: (e) => moeda(Number(e.saldo) * Number(e.unitario)) },
+        { titulo: 'Valor total', classe: 'num', valor: (e) => moeda(Number(e.saldo_total) * Number(e.unitario)) },
         { titulo: '', valor: (e) => pode('estoque') && Number(e.saldo) > 0 ? h`<button class="btn btn-pequeno" data-acao="baixa" data-id="${e.id}">Dar baixa</button>` : '' },
       ] }).toString();
     };
@@ -78,6 +79,9 @@ async function chegadaAvulsa(aoConcluir) {
     aoMontar: (dlg, form) => {
       const atualizar = () => {
         const cls = form.elements.classificacao.value;
+        const emprestavel = form.elements.emprestavel_lava;
+        emprestavel.disabled = cls === 'CON';
+        if (cls === 'CON') emprestavel.checked = false;
         dlg.querySelector('[data-manut]').hidden = cls !== 'ATI';
         const individual = cls === 'TEC' || (cls === 'ATI' && form.elements.manutencao.checked);
         const caixa = dlg.querySelector('[data-series]'); caixa.hidden = !individual;
@@ -94,7 +98,7 @@ async function chegadaAvulsa(aoConcluir) {
       return individual && (!Number.isInteger(qtd) || qtd < 1 || qtd > 200) ? 'Itens com manutenção: informe de 1 a 200 unidades inteiras.' : null;
     },
     aoEnviar: async (form, opId) => {
-      const d = Object.fromEntries(campos.map((c) => [c.nome, form.elements[c.nome].value]));
+      const d = Object.fromEntries(campos.map((c) => [c.nome, c.tipo === 'checkbox' ? form.elements[c.nome].checked : form.elements[c.nome].value]));
       const r = await api('/api/estoque', { metodo: 'POST', opId, dados: { ...d, unitario: d.unitario || '0', manutencao: form.elements.manutencao.checked, series: [...form.querySelectorAll('input[name="serie"]')].map((i) => i.value) } });
       avisar(`Entrada registrada: ${r.criados.slice(0, 3).map((e) => e.codigo).join(', ')}${r.criados.length > 3 ? '…' : ''}`);
       if (r.sem_serie) avisar(`${r.sem_serie} unidade(s) sem número de série.`);
@@ -123,7 +127,8 @@ export const estoqueItem = {
     const carregar = async () => {
       e = await api(`/api/estoque/${params.get('id')}`);
       el.innerHTML = h`<a class="voltar" href="#/estoque">Voltar ao estoque</a>${cabecalho(e.codigo, e.nome, h`${pode('estoque') ? h`<button class="btn" data-acao="editar">Editar</button>${Number(e.saldo) > 0 ? h`<button class="btn btn-principal" data-acao="baixa">Dar baixa</button>` : ''}` : ''}<button class="btn" data-acao="historico">Histórico</button>`)}
-        ${numeros([['Saldo', `${num(e.saldo)} ${e.unidade}`], ['Valor em estoque', moeda(Number(e.saldo) * Number(e.unitario))], ['Local', e.local_nome || '—'], ['Destino', e.centro_nome || 'Uso geral']])}
+        ${numeros([['Disponível', `${num(e.saldo)} ${e.unidade}`], ['Em posse LAVA', num(e.em_posse_lava)], ['Em manutenção LAVA', num(e.em_manutencao_lava)], ['Valor total do item', moeda(Number(e.saldo_total) * Number(e.unitario))], ['Local', e.local_nome || '—'], ['Destino', e.centro_nome || 'Uso geral']])}
+        ${e.emprestavel_lava ? h`<p class="nota">Este equipamento integra o <a href="#/emprestimos-lava">catálogo de empréstimos LAVA</a>. Quantidade total: ${num(e.saldo_total)} ${e.unidade}. Os equipamentos em posse ou manutenção ficam fora do disponível.</p>` : ''}
         <section class="bloco"><h2>Dados do item</h2><dl class="ficha"><dt>Classificação</dt><dd>${CLASSES[e.prefixo]}</dd><dt>Categoria</dt><dd>${e.categoria}</dd><dt>Manutenção</dt><dd>${e.manutencao ? 'Controle individual por unidade' : 'Controle por quantidade'}</dd><dt>Série</dt><dd>${e.serie || (e.manutencao ? 'Unidade sem número de série' : 'Não se aplica')}</dd><dt>Descrição</dt><dd>${e.descricao || '—'}</dd><dt>Observações</dt><dd>${e.observacoes || '—'}</dd></dl>
         <dl class="ficha"><dt>Modelo / referência</dt><dd>${e.referencia || '—'}</dd><dt>Responsável</dt><dd>${e.responsavel || '—'}</dd><dt>Manual</dt><dd>${/^https?:\/\//i.test(e.manual) ? h`<a href="${e.manual}" target="_blank" rel="noopener noreferrer">Abrir manual</a>` : e.manual || '—'}</dd></dl>
         ${e.origem_compra ? h`<p>Origem: <a href="#/pedido?id=${e.origem_compra.pedido_id}">${e.origem_compra.pedido_codigo}</a>, ${e.origem_compra.fornecedor}. Inspeção por ${e.origem_compra.inspetor_nome || '—'} em ${dataBR(e.origem_compra.concluida_em)}.</p>` : h`<p class="sub">Origem: chegada avulsa.</p>`}</section>

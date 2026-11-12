@@ -135,6 +135,25 @@ docs/                  decisões do projeto
 
 Veja [`deploy/LEIA-ME.md`](deploy/LEIA-ME.md): passo a passo para o naboserver (Traefik + Authelia), com os comandos para o PowerShell.
 
+## Empréstimos de equipamentos LAVA
+
+Em **Minhas > Empréstimos LAVA**, funcionários escolhem equipamentos e registram sua retirada
+por 2 ou 6 horas, 1 ou 3 dias, ou 1 semana. A confirmação inicia o prazo e registra os itens em posse.
+O empréstimo permite devoluções parciais, informa atrasos e preserva o histórico de cada devolução.
+
+O **Estoque** monta o catálogo com **Disponibilizar equipamento** ou pela opção
+**Disponibilizar para empréstimos de equipamentos LAVA** ao cadastrar/editar um ativo ou equipamento técnico.
+Os registros existentes não entram automaticamente no catálogo. Não é necessário cadastrar senhas novas.
+
+As quantidades emprestadas e as devolvidas com problema são descontadas do disponível para novas
+retiradas e baixas, sem virar consumo ou custo de projeto. A quantidade total e o valor dos equipamentos
+permanecem no inventário. Estoque/Suprimentos libera unidades após reparo ou reposição, com justificativa.
+
+Uma devolução atrasada impede novas retiradas por padrão. O ADM pode permitir a exceção em Configurações.
+Com as rotinas habilitadas, o sistema avisa 30 minutos antes do prazo e uma vez por dia de atraso.
+O envio por e-mail depende do SMTP; sem SMTP, os e-mails ficam como simulados.
+O fluxo é local ao novo sistema; não sincroniza automaticamente os Apps Script ou o aplicativo externo de manutenção.
+
 ## Próximas melhorias
 
 [`docs/melhorias-mercado.md`](docs/melhorias-mercado.md): o que os sistemas de compras e inventário do mercado fazem e o que dá para trazer, por prioridade.

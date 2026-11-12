@@ -8,14 +8,17 @@ import {
   texto, textoLongo, id, idOpcional, bool, motivo, versao, opcao, decimal, dataISO, erro, hojeISO,
 } from '../lib/http.js';
 import { centroOu404, conferirQuantidade, conferirCategoria } from '../lib/regras.js';
-import { criarItensEstoque, manutencaoDe, saldoItem, SALDO_SQL, CLASSIFICACOES } from '../lib/estoque.js';
+import { criarItensEstoque, manutencaoDe, saldoItem, SALDO_SQL, SALDO_TOTAL_SQL, CLASSIFICACOES } from '../lib/estoque.js';
 
 export const rotasEstoque = Router();
 
 const VER = ['estoque', 'suprimentos', 'consulta'];
 
 const SELECT_ESTOQUE = `
-  select e.*, ${SALDO_SQL} as saldo, l.nome as local_nome, c.codigo as centro_codigo, c.nome as centro_nome
+  select e.*, ${SALDO_SQL} as saldo, ${SALDO_TOTAL_SQL} as saldo_total,
+    (select coalesce(sum(li.quantidade - li.devolvida), 0) from emprestimo_lava_itens li where li.estoque_id = e.id) as em_posse_lava,
+    (select coalesce(sum(lm.quantidade), 0) from emprestimo_lava_manutencoes lm where lm.estoque_id = e.id and lm.concluida_em is null) as em_manutencao_lava,
+    l.nome as local_nome, c.codigo as centro_codigo, c.nome as centro_nome
     from estoque_itens e
     left join locais l on l.id = e.local_id
     left join centros_custo c on c.id = e.centro_id`;
@@ -30,13 +33,13 @@ rotasEstoque.get('/estoque/resumo', exigir(...VER), async (_req, res) => {
   const db = await obterBanco();
   const [porLocal, porCentro, porClasse] = await Promise.all([
     db.query(`select coalesce(l.nome, 'Sem local') as nome, count(*)::int as itens, sum(s.saldo * e.unitario) as valor
-                from estoque_itens e left join locais l on l.id = e.local_id, lateral (select ${SALDO_SQL} as saldo) s
+                from estoque_itens e left join locais l on l.id = e.local_id, lateral (select ${SALDO_TOTAL_SQL} as saldo) s
                where s.saldo > 0 group by 1 order by 1`),
     db.query(`select coalesce(c.codigo || ' ' || c.nome, c.nome, 'Uso geral') as nome, count(*)::int as itens, sum(s.saldo * e.unitario) as valor
-                from estoque_itens e left join centros_custo c on c.id = e.centro_id, lateral (select ${SALDO_SQL} as saldo) s
+                from estoque_itens e left join centros_custo c on c.id = e.centro_id, lateral (select ${SALDO_TOTAL_SQL} as saldo) s
                where s.saldo > 0 group by 1 order by 1`),
     db.query(`select e.prefixo, count(*)::int as itens, sum(s.saldo * e.unitario) as valor
-                from estoque_itens e, lateral (select ${SALDO_SQL} as saldo) s where s.saldo > 0 group by 1 order by 1`),
+                from estoque_itens e, lateral (select ${SALDO_TOTAL_SQL} as saldo) s where s.saldo > 0 group by 1 order by 1`),
   ]);
   res.json({ por_local: porLocal.rows, por_centro: porCentro.rows, por_classe: porClasse.rows });
 });
@@ -67,6 +70,8 @@ rotasEstoque.get('/estoque/:id', exigir(...VER), async (req, res) => {
 // Chegada avulsa (material antigo, doação, sobra): preenchimento manual e entrada direta.
 rotasEstoque.post('/estoque', exigir('estoque'), mutacao(async ({ q, user, auditar, avisar }, req) => {
   const prefixo = opcao(req.body.classificacao, ['ATI', 'TEC', 'CON'], 'Classificação');
+  const emprestavel = bool(req.body.emprestavel_lava);
+  if (emprestavel && prefixo === 'CON') throw erro(400, 'Somente ativos e equipamentos técnicos podem ser emprestados.');
   const categoria = texto(req.body.categoria, 'Categoria', { max: 60, obrigatorio: true });
   await conferirCategoria(q, categoria);
   const unidade = texto(req.body.unidade, 'Unidade', { max: 30, obrigatorio: true });
@@ -98,6 +103,8 @@ rotasEstoque.post('/estoque', exigir('estoque'), mutacao(async ({ q, user, audit
     usuarioId: user.id,
   });
   for (const c of criados) {
+    if (emprestavel) await q.query('update estoque_itens set emprestavel_lava = true where id = $1', [c.id]);
+    c.emprestavel_lava = emprestavel;
     await auditar('estoque', c.id, 'Chegada avulsa no estoque', null, { rotulo: `${c.codigo} ${c.nome}`, serie: c.serie, local_id: c.local_id, referencia: c.referencia, responsavel: c.responsavel, manual: c.manual });
   }
   avisar('estoque', criados[0].id);
@@ -120,7 +127,9 @@ rotasEstoque.put('/estoque/:id', exigir('estoque'), mutacao(async ({ q, auditar,
     referencia: texto(req.body.referencia ?? e.referencia, 'Modelo / referência', { max: 200 }),
     responsavel: texto(req.body.responsavel ?? e.responsavel, 'Responsável', { max: 160 }),
     manual: texto(req.body.manual ?? e.manual, 'Manual', { max: 1000 }),
+    emprestavel_lava: req.body.emprestavel_lava == null ? e.emprestavel_lava : bool(req.body.emprestavel_lava),
   };
+  if (dados.emprestavel_lava && e.prefixo === 'CON') throw erro(400, 'Consumíveis não podem ser disponibilizados para empréstimo.');
   if (e.manutencao) {
     dados.serie = texto(req.body.serie, 'Número de série', { max: 80 });
     if (dados.serie && dados.serie.toLowerCase() !== e.serie.toLowerCase()) {
@@ -136,7 +145,8 @@ rotasEstoque.put('/estoque/:id', exigir('estoque'), mutacao(async ({ q, auditar,
 
 // Baixa: quantidade até o saldo, destino e data. Linha de uma unidade só tem baixa da unidade inteira.
 rotasEstoque.post('/estoque/:id/baixas', exigir('estoque'), mutacao(async ({ q, user, auditar, avisar }, req) => {
-  const e = await buscarOu404(q, 'estoque_itens', id(req.params.id));
+  const e = (await q.query('select * from estoque_itens where id = $1 for update', [id(req.params.id)])).rows[0];
+  if (!e) throw erro(404, 'Item de estoque não encontrado.');
   if (e.versao !== versao(req.body.versao)) throw erro(409, 'Outra pessoa alterou este item. A tela foi atualizada.');
   const saldo = await saldoItem(q, e.id);
   if (saldo <= 0) throw erro(400, 'Item sem saldo.');

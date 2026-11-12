@@ -10,13 +10,17 @@ export const CLASSIFICACOES = {
   CON: 'Consumível / Uso e Consumo',
 };
 
-export const SALDO_SQL = `(select coalesce(sum(case when mv.tipo = 'BAIXA' then -mv.quantidade else mv.quantidade end), 0)
+// Disponível para retirada/baixa: movimentos físicos menos itens em posse e
+// devoluções com problema ainda não liberadas. Empréstimos não geram custo.
+export const SALDO_TOTAL_SQL = `(select coalesce(sum(case when mv.tipo = 'BAIXA' then -mv.quantidade else mv.quantidade end), 0)
                              from estoque_movimentos mv where mv.item_id = e.id)`;
+export const SALDO_SQL = `(${SALDO_TOTAL_SQL}
+  - (select coalesce(sum(li.quantidade - li.devolvida), 0) from emprestimo_lava_itens li where li.estoque_id = e.id)
+  - (select coalesce(sum(lm.quantidade), 0) from emprestimo_lava_manutencoes lm where lm.estoque_id = e.id and lm.concluida_em is null))`;
 
 export async function saldoItem(q, itemId) {
   const r = await q.query(
-    `select coalesce(sum(case when tipo = 'BAIXA' then -quantidade else quantidade end), 0) as saldo
-       from estoque_movimentos where item_id = $1`, [itemId],
+    `select ${SALDO_SQL} as saldo from estoque_itens e where e.id = $1`, [itemId],
   );
   return Number(r.rows[0].saldo);
 }

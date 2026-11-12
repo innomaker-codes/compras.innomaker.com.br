@@ -21,6 +21,7 @@ import { rotasPedidos } from './routes/pedidos.js';
 import { rotasCompras } from './routes/compras.js';
 import { rotasFinanceiro } from './routes/financeiro.js';
 import { rotasEstoque } from './routes/estoque.js';
+import { rotasEmprestimos } from './routes/emprestimos.js';
 import { rotasDocumentos } from './routes/documentos.js';
 import { rotasPainel } from './routes/painel.js';
 import { iniciarRotinas } from './lib/rotinas.js';
@@ -101,6 +102,7 @@ export async function criarServidor() {
   api.use(rotasCompras);
   api.use(rotasFinanceiro);
   api.use(rotasEstoque);
+  api.use(rotasEmprestimos);
   api.use(rotasDocumentos);
   api.use(rotasPainel);
   api.use((_req, res) => res.status(404).json({ erro: 'Rota não encontrada.' }));

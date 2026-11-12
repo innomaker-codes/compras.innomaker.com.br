@@ -8,6 +8,7 @@ export const inicio = {
       const [painelDados, projetos, avisos] = await Promise.all([api('/api/painel'), api('/api/projetos'), api('/api/notificacoes')]);
       const p = painelDados.pendencias;
       const tarefas = [
+        ['Empréstimos LAVA atrasados', p.emprestimos_atrasados, 'emprestimos-lava'],
         ['Aprovações aguardando você', p.aprovacoes, 'aprovacoes'], ['Solicitações para corrigir', p.correcoes, 'minhas'],
         ['Itens para cotar', p.para_cotar, 'cotacoes'], ['Liberados para compra', p.comprar, 'comprar'],
         ['Compras a pagar', p.a_pagar, 'pagamentos'], ['Reembolsos a aprovar', p.reembolsos_aprovar, 'reembolsos'],
@@ -72,6 +73,13 @@ export const emails = {
 };
 
 const GUIAS = [
+  ['emprestimos-lava', 'Empréstimos de equipamentos LAVA', 'emprestimos-lava', [
+    'Em Minhas > Empréstimos LAVA, abra Equipamentos, marque os itens e escolha Solicitar empréstimo. Informe as quantidades e o prazo: 2 ou 6 horas, 1 ou 3 dias, ou 1 semana. A confirmação registra a retirada e os equipamentos passam a ficar em sua posse.',
+    'Meus empréstimos mostra os prazos e as quantidades pendentes. Atrasos bloqueiam novas retiradas, a menos que o ADM permita em Configurações. O sino avisa quando o prazo está próximo e sobre atrasos.',
+    'Abra um empréstimo para devolver tudo ou parte dos itens. Informe a condição, a quantidade com problema e a descrição do defeito. Só as unidades em boas condições voltam à disponibilidade.',
+    'Estoque e Suprimentos acompanham todos os empréstimos e as pendências de manutenção. Depois de conferir o reparo ou a reposição, use Liberar equipamento com uma justificativa para devolver as unidades à disponibilidade.',
+    'O Estoque escolhe quais ativos e equipamentos técnicos do inventário integram o catálogo LAVA. Empréstimos não geram consumo nem custo para os projetos; os saldos descontam o que está em posse ou separado para manutenção.',
+  ]],
   ['materiais', 'Lista de materiais do projeto', 'projetos', [
     'Abra Projetos e escolha o centro de custo. Na aba Previstos, inclua nome, categoria, origem nacional ou importada, quantidade, unidade, preço, frete e prioridade. O ID do material é permanente.',
     'Use Fechar lista prevista para enviar a revisão ao Gerente e depois ao Diretor. Durante a aprovação, os materiais ficam bloqueados. Uma recusa permite corrigir e enviar uma nova revisão.',

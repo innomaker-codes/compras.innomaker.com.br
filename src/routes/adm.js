@@ -100,6 +100,7 @@ rotasUsuarios.put('/:id', exigir('adm'), mutacao(async ({ q, auditar, avisar }, 
 
 // ---------------- Configurações ----------------
 export const CONFIGS = {
+  emprestimos_lava_permitir_atraso: { rotulo: 'Permitir nova retirada LAVA com devolução atrasada', ajuda: 'Quando desligado, a pessoa precisa devolver os equipamentos atrasados antes de retirar outros.', tipo: 'bool' },
   email_suprimentos: { rotulo: 'E-mail de Suprimentos', ajuda: 'Recebe os avisos de itens liberados para cotação.', tipo: 'email' },
   margem_dias_prazo: { rotulo: 'Margem de dias no prazo de compra', ajuda: 'Dias de folga subtraídos da data desejada para calcular a data limite de compra.', tipo: 'inteiro', min: 0, max: 30 },
   exigir_nfe_para_pagar: { rotulo: 'Exigir nota fiscal antes de registrar pagamento', ajuda: 'Quando ligado, o Financeiro só registra pagamento de compra com a NFe anexada.', tipo: 'bool' },

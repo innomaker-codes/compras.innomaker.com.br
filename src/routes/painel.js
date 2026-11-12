@@ -6,7 +6,7 @@ import { mutacao } from '../lib/mutacao.js';
 import { obterBanco } from '../db/index.js';
 import { texto, id, erro } from '../lib/http.js';
 import { CUSTOS_SQL } from '../lib/regras.js';
-import { SALDO_SQL } from '../lib/estoque.js';
+import { SALDO_SQL, SALDO_TOTAL_SQL } from '../lib/estoque.js';
 import { SELECT_ITENS } from './pedidos.js';
 import { processarFilaEmails } from '../lib/email.js';
 
@@ -30,6 +30,7 @@ rotasPainel.get('/painel', async (req, res) => {
     meus_reembolsos: await n(`select count(*)::int as n from reembolsos where favorecido_id = $1 and estado in ('AGUARDANDO_APROVACAO', 'APROVADO')`, [u.id]),
     inspecoes: await n(`select count(*)::int as n from inspecoes where estado = 'PENDENTE' and inspetor_id = $1`, [u.id]),
     notificacoes: await n('select count(*)::int as n from notificacoes where usuario_id = $1 and not lida', [u.id]),
+    emprestimos_atrasados: await n('select count(*)::int as n from emprestimos_lava where usuario_id = $1 and devolvido_em is null and prazo_em < now()', [u.id]),
   };
   if (pode(u, 'suprimentos')) {
     p.para_cotar = await n(`select count(*)::int as n from pedido_itens where estado in ('NAO_ENVIADO', 'NOVA_COTACAO')`);
@@ -230,11 +231,11 @@ const EXPORTS = {
   estoque: {
     areas: ['estoque', 'suprimentos', 'consulta'],
     async dados(db) {
-      return (await db.query(`select e.*, ${SALDO_SQL} as saldo, l.nome as local_nome, c.codigo as centro_codigo, c.nome as centro_nome
+      return (await db.query(`select e.*, ${SALDO_SQL} as saldo, ${SALDO_TOTAL_SQL} as saldo_total, l.nome as local_nome, c.codigo as centro_codigo, c.nome as centro_nome
         from estoque_itens e left join locais l on l.id = e.local_id left join centros_custo c on c.id = e.centro_id order by e.codigo`)).rows;
     },
     colunas: [['ID', 'codigo'], ['Nome', 'nome'], ['Classificação', 'prefixo'], ['Categoria', 'categoria'], ['Série', 'serie'],
-      ['Saldo', (l) => Number(l.saldo)], ['Unidade', 'unidade'], ['Local', 'local_nome'], ['Projeto', (l) => l.centro_codigo || l.centro_nome],
+      ['Saldo disponível', (l) => Number(l.saldo)], ['Quantidade total', (l) => Number(l.saldo_total)], ['Empréstimo LAVA habilitado', (l) => l.emprestavel_lava ? 'Sim' : 'Não'], ['Unidade', 'unidade'], ['Local', 'local_nome'], ['Projeto', (l) => l.centro_codigo || l.centro_nome],
       ['Valor unitário', (l) => Number(l.unitario)], ['Origem', 'origem'], ['Modelo / referência', 'referencia'], ['Responsável', 'responsavel'], ['Manual', 'manual']],
   },
   materiais: {

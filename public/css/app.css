@@ -372,6 +372,11 @@ input[type="checkbox"] { accent-color: var(--verde-forte); min-width: 16px; min-
 .texto-ok { color: var(--verde-forte); }
 .vazio-grande { padding: 45px 20px; text-align: center; color: var(--tinta-2); background: var(--superficie); border: 1px solid var(--linha); border-radius: 8px; }
 .qtd { max-width: 110px; padding: 6px; border: 1px solid var(--linha-forte); border-radius: 4px; background: var(--superficie); }
+.emprestimos-acoes { margin: 0 0 16px; }
+.emprestimo-linha { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 16px 0; border-bottom: 1px solid var(--linha); }
+.emprestimo-linha .sub { display: block; }
+.emprestimo-linha > .campo { width: 150px; flex: none; }
+@media (max-width: 520px) { .emprestimo-linha { flex-wrap: wrap; } .emprestimo-linha > .campo { width: 100%; } }
 .mes-atual { align-self: center; min-width: 85px; text-align: center; }
 .ev-entrega { background: var(--verde); }
 .ev-desejada { background: var(--linha-forte); }

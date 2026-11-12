@@ -9,6 +9,7 @@ import { processarFilaEmails } from './email.js';
 import { notificar } from './avisos.js';
 import { emitirPara } from './realtime.js';
 import { idsComArea } from './auth.js';
+import { enviarAvisosEmprestimos } from './emprestimos.js';
 
 const agoraBrasilia = () => new Date(Date.now() - 3 * 3600 * 1000);
 const diaBrasilia = () => agoraBrasilia().toISOString().slice(0, 10);
@@ -115,6 +116,7 @@ async function limpar() {
 
 async function tique() {
   try {
+    await enviarAvisosEmprestimos();
     await processarFilaEmails();
     const db = await obterBanco();
     const agora = agoraBrasilia();

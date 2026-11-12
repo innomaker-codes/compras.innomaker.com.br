@@ -326,6 +326,7 @@ const ROTULOS = {
   frete: 'Frete', unidade: 'Unidade', categoria: 'Categoria', importacao: 'Importação', prioridade: 'Prioridade', link: 'Link',
   subproduto: 'Subproduto', lista: 'Lista', total: 'Total', itens: 'Itens', fornecedor: 'Fornecedor', unitario: 'Unitário',
   referencia: 'Modelo / referência', responsavel: 'Responsável', manual: 'Manual',
+  emprestavel_lava: 'Disponível para empréstimo LAVA', prazo_em: 'Prazo de devolução', pendente: 'Quantidade pendente',
   situacao: 'Situação', previsao_entrega: 'Previsão de entrega', rastreio: 'Rastreio', transportadora: 'Transporte',
   numero_pedido_fornecedor: 'Pedido no fornecedor', local_id: 'Local', centro_id: 'Projeto', serie: 'Série', saldo: 'Saldo',
   destino: 'Destino', centro: 'Centro de custo', aprovada: 'Aprovadas', reprovada: 'Reprovadas', tratativa: 'Tratativa',

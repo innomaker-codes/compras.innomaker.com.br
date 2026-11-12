@@ -5,12 +5,14 @@ import { solicitar, aprovacoes, minhas, pedido, cotacoes, comprar, acompanhament
 import { estoque, estoqueItem, etiquetas } from './telas/estoque.js';
 import { pagamentos, reembolsos, meusReembolsos, vouchers } from './telas/financeiro.js';
 import { inicio, indicadores, emails, manual } from './telas/painel.js';
+import { emprestimosLava } from './telas/emprestimos.js';
 
 export const PAGINAS = {
   inicio, projetos, projeto, solicitar, aprovacoes, minhas, pedido, cotacoes, comprar,
   acompanhamento, calendario, inspecoes, 'minhas-inspecoes': minhasInspecoes, consulta, pagamentos, reembolsos,
   'meus-reembolsos': meusReembolsos, vouchers,
   estoque, 'estoque-item': estoqueItem, etiquetas, indicadores, emails, manual,
+  'emprestimos-lava': emprestimosLava,
   centros: cadastros.centros, fornecedores: cadastros.fornecedores, locais: cadastros.locais,
   listas: cadastros.listas, acessos: cadastros.acessos, configuracoes: cadastros.configuracoes,
   auditoria: cadastros.auditoria,

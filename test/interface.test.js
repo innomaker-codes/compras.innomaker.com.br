@@ -45,6 +45,14 @@ before(async () => {
   assert.equal(resposta.status, 201);
   const pedido = await resposta.json();
   ids = { projeto: (await json('/api/projetos'))[0].id, pedido: pedido.id, estoque: (await json('/api/estoque'))[0].id };
+  const gravar = async (url, dados) => {
+    const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Request-Id': crypto.randomUUID() }, body: JSON.stringify(dados) });
+    assert.ok(r.ok, await r.clone().text()); return r.json();
+  };
+  const entrada = await gravar('/api/estoque', { classificacao: 'ATI', nome: 'Equipamento LAVA da interface', categoria: 'Ferramentas', unidade: 'un', quantidade: 3, local_id: (await json('/api/locais'))[0].id, emprestavel_lava: true });
+  const em = await gravar('/api/emprestimos-lava', { prazo_horas: 24, itens: [{ estoque_id: entrada.criados[0].id, quantidade: 2 }] });
+  const detalhes = await json(`/api/emprestimos-lava/${em.id}`);
+  await gravar(`/api/emprestimos-lava/${em.id}/devolucoes`, { versao: em.versao, itens: [{ item_id: detalhes.itens[0].id, quantidade: 1, condicao: 'DANIFICADO', quantidade_problema: 1, descricao: 'Teste de renderização da pendência' }] });
 });
 after(async () => { globalThis.fetch = fetchOriginal; await new Promise((r) => server.close(r)); });
 
@@ -115,6 +123,15 @@ test('exportação de materiais aplica o filtro de subproduto e a visão do clie
   assert.ok(csv.includes('Material para relatório')); assert.ok(!csv.includes('Observação interna'));
   const vazio = await (await fetch(`/api/exportar/materiais?centro_id=${projeto.id}&subproduto=inexistente`)).text();
   assert.ok(!vazio.includes('Material para relatório'));
+});
+
+test('abas LAVA exibem empréstimos e pendências de manutenção com dados reais', async () => {
+  for (const aba of ['catalogo', 'meus', 'todos', 'manutencoes']) {
+    const el = new Saida();
+    await PAGINAS['emprestimos-lava'].montar(el, new URLSearchParams({ aba }));
+    assert.ok(el.querySelector('[data-corpo]').innerHTML.includes('Equipamento LAVA da interface'), aba);
+    assert.ok(!el.texto().includes('[object Object]'), aba);
+  }
 });
 
 test('perfis de solicitante não liberam financeiro, estoque ou administração', async () => {

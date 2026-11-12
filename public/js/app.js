@@ -10,6 +10,7 @@ const MENU = [
   { rota: 'aprovacoes', rotulo: 'Aprovações', n: ['aprovacoes'] },
   { rota: 'meus-reembolsos', rotulo: 'Reembolsos', n: ['meus_reembolsos'] },
   { rota: 'minhas-inspecoes', rotulo: 'Inspeções', n: ['inspecoes'] },
+  { rota: 'emprestimos-lava', rotulo: 'Empréstimos LAVA', ver: () => pode('solicitacao', 'estoque', 'suprimentos'), n: ['emprestimos_atrasados'], alerta: true },
   { grupo: 'Suprimentos', ver: () => pode('suprimentos', 'estoque') },
   { rota: 'cotacoes', rotulo: 'Cotações', ver: () => pode('suprimentos'), n: ['para_cotar'] },
   { rota: 'comprar', rotulo: 'Comprar', ver: () => pode('suprimentos'), n: ['comprar'] },
