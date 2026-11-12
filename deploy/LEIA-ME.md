@@ -162,12 +162,18 @@ ssh nabo@naboserver "cd ~/apps/compras/deploy && docker compose --env-file .env.
 
 ## Atualizar para uma versão nova
 
+No computador, altere o código no VS Code e envie para o GitHub (Controle de Código-Fonte: Commit e Push).
+Depois, no servidor:
+
 ```bash
 cd ~/apps/compras
 git pull
-cd deploy
-docker compose --env-file .env.producao up -d --build
+docker compose up -d --build
 ```
+
+O `compose.yaml` da raiz aponta para `deploy/docker-compose.yml` e lê as senhas de `deploy/.env.producao`.
+Conferir: `docker compose ps` (app "healthy") e `docker compose logs --tail=20 app`.
+Planilhas e exportações com dados de pessoas nunca vão para o Git (`deploy/*.txt`, `*.xlsx`, `*.csv` e `data/` são ignorados).
 
 As migrações do banco rodam sozinhas quando o app inicia. Ou, direto do PowerShell:
 

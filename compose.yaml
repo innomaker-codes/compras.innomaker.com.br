@@ -1,0 +1,11 @@
+# Atalho para o servidor: na pasta do projeto (~/apps/compras), basta
+#   git pull
+#   docker compose up -d --build
+# A configuração real fica em deploy/docker-compose.yml, com as senhas em deploy/.env.producao
+# (que só existe no servidor e nunca vai para o Git).
+# O nome do projeto precisa ser "compras": é ele que liga o sistema ao banco já existente
+# (volume compras_dados-postgres). Outro nome criaria um banco novo e vazio.
+name: compras
+include:
+  - path: deploy/docker-compose.yml
+    env_file: deploy/.env.producao
