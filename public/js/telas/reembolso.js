@@ -2,7 +2,7 @@
 // funcionários, com data, centro de custo e comprovante únicos ou por despesa. Um envio pode
 // gerar vários reembolsos (um por favorecido e centro de custo). Depois de enviar, o formulário
 // volta limpo para a próxima solicitação.
-import { estado, api, h, avisar, formulario, painel, tabela, moeda, normal, enviarArquivo, novoId } from '../ui.js';
+import { api, h, avisar, formulario, painel, tabela, moeda, normal, enviarArquivo, novoId } from '../ui.js';
 
 const LIXEIRA = h`<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"></path></svg>`;
 const opcoes = (lista, vazio) => h`<option value="">${vazio}</option>${lista.map((o) => (typeof o === 'string'
@@ -66,8 +66,7 @@ function montarFormulario(el, d, recarregar) {
     <div class="rb-grid2">
       <div class="rb-card"><b class="rb-label">Tipo de reembolso</b>
         <div class="rb-radios"><label><input type="radio" name="tipo" value="MIM" checked> Para mim</label><label><input type="radio" name="tipo" value="EQUIPE"> Funcionários</label></div>
-        <div class="rb-mine" data-rb-mine>${meuTxt ? `Dados bancários: ${meuTxt}` : h`<span class="rb-warn">Seus dados bancários não estão cadastrados. Você pode enviar, mas o Financeiro vai pedir os dados antes de pagar.</span>`}
-          <button type="button" class="link" data-rb-banco>${meuTxt ? 'alterar' : 'cadastrar agora'}</button></div>
+        <div class="rb-mine" data-rb-mine>${meuTxt ? `Dados bancários: ${meuTxt}` : h`<span class="rb-warn">Seus dados bancários não estão cadastrados. Você pode enviar, mas peça ao ADM para cadastrá-los antes do pagamento.</span>`}</div>
         <div class="rb-team" data-rb-team hidden><input type="search" placeholder="Buscar funcionário" data-rb-search aria-label="Buscar funcionário">
           <div class="rb-team-list">${d.funcionarios.map((f) => h`<label data-name="${normal(f.nome)}"><input type="checkbox" data-rb-fav="${f.id}"> ${f.nome}</label>`)}</div></div>
       </div>
@@ -166,7 +165,6 @@ function montarFormulario(el, d, recarregar) {
   });
   form.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') e.preventDefault(); });
   form.addEventListener('click', (e) => {
-    if (e.target.closest('[data-rb-banco]')) { editarBanco(d, recarregar); return; }
     const add = e.target.closest('[data-rb-add]');
     if (add) { novaLinha(add.closest('[data-rb-block]')); return; }
     const del = e.target.closest('[data-rb-del]');
@@ -287,22 +285,3 @@ function preparar(form, d, tipo, recarregar) {
   });
 }
 
-// Banco e PIX da própria pessoa (aparecem mascarados para os outros).
-function editarBanco(d, aoConcluir) {
-  return formulario({
-    titulo: 'Meus dados bancários',
-    descricao: 'Usados para o Financeiro pagar seus reembolsos. Os outros veem só o banco e o final da chave PIX.',
-    campos: [
-      { nome: 'banco', rotulo: 'Banco', max: 120, placeholder: 'Ex.: 260 - Nubank', largo: true },
-      { nome: 'pix', rotulo: 'Chave PIX', max: 140, largo: true },
-    ],
-    valores: { banco: d.meu_banco?.banco || '', pix: d.meu_banco?.pix || '' },
-    botao: 'Salvar',
-    aoEnviar: async (dados, opId) => {
-      const r = await api(`/api/usuarios/${estado.usuario.id}/dados-bancarios`, { metodo: 'PUT', opId, dados });
-      avisar('Dados bancários salvos.');
-      await aoConcluir();
-      return r;
-    },
-  });
-}

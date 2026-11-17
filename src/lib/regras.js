@@ -40,14 +40,21 @@ export async function projetoOu404(q, centroId) {
 // Pode editar a lista de materiais: responsável, Gerente ou Diretor do projeto, ou ADM.
 export const editaLista = (user, c) => user.adm || [c.gerente_id, c.diretor_id, c.responsavel_id].includes(user.id);
 
-// Quem pode pedir para um centro de custo. Área: qualquer funcionário. Projeto: quem está no grupo
-// do Authelia "Projeto_<nome do projeto>" (ou no grupo informado no cadastro), além do Responsável,
-// Gerente, Diretor e ADM. Maiúsculas, acentos e espaços não importam.
+// Quem pode pedir compra para um centro de custo: qualquer funcionário, em qualquer área ou projeto
+// ativo. Item digitado num projeto entra como não previsto e passa pela aprovação do Gerente e do
+// Diretor; puxar itens da lista de materiais continua só para quem cuida do projeto (editaLista).
+export function podePedirNoCentro(_user, c) {
+  return Boolean(c.ativo ?? true);
+}
+
+// Pedir itens da lista prevista do projeto: quem está no grupo do Authelia "Projeto_<nome do projeto>"
+// (ou no grupo informado no cadastro), além do Responsável, Gerente, Diretor e ADM.
+// Maiúsculas, acentos e espaços no nome do grupo não importam.
 const normalizarGrupo = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '')
   .toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 export const grupoDoProjeto = (c) => c.grupo_acesso || `Projeto_${c.nome}`;
-export function podePedirNoCentro(user, c) {
-  if (c.tipo !== 'PROJETO') return true;
+export function podeUsarListaPrevista(user, c) {
+  if (c.tipo !== 'PROJETO') return false;
   if (editaLista(user, c)) return true;
   const alvo = normalizarGrupo(grupoDoProjeto(c));
   return (user.grupos || []).some((g) => normalizarGrupo(g) === alvo);

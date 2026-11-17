@@ -110,7 +110,7 @@ test('números do projeto e histórico ficam só para quem pode ver o registro',
   assert.ok(h.corpo.length && h.corpo.every((x) => !('usuario_email' in x)));
 });
 
-test('pedido livre em projeto: só quem está no grupo Projeto_<nome>; entra como não previsto', async () => {
+test('pedido livre em projeto: qualquer pessoa vê e pede em todos os projetos; entra como não previsto', async () => {
   const adm = ['rebeca@innomaker.com.br', 'funcionarios,sac_admin'];
   const lia = ['lia@innomaker.com.br', 'funcionarios,Projeto_Barco Solar'];
   const caio = ['caio2@innomaker.com.br', 'funcionarios'];
@@ -118,11 +118,11 @@ test('pedido livre em projeto: só quem está no grupo Projeto_<nome>; entra com
   await areas(...caio);
   const projeto = (await chamar(...adm, 'GET', '/api/projetos')).corpo.find((p) => p.nome === 'Barco Solar');
   assert.ok(projeto, 'o teste anterior cria o projeto Barco Solar');
-  // A lista da tela mostra o projeto só para quem está no grupo.
+  // Todos os projetos aparecem para qualquer pessoa, com ou sem o grupo do projeto.
   assert.ok((await chamar(...lia, 'GET', '/api/solicitacao/centros')).corpo.some((c) => c.id === projeto.id));
-  assert.ok(!(await chamar(...caio, 'GET', '/api/solicitacao/centros')).corpo.some((c) => c.id === projeto.id));
+  assert.ok((await chamar(...caio, 'GET', '/api/solicitacao/centros')).corpo.some((c) => c.id === projeto.id));
   const item = { nome: 'Cabo 6mm', descricao: 'Rolo de 50 m', categoria: 'Elétrica', quantidade: 1, unidade: 'un', data_desejada: '2030-03-01', prioridade: 'ALTA' };
-  assert.equal((await chamar(...caio, 'POST', '/api/pedidos', { centro_id: projeto.id, itens: [item] })).status, 403);
+  assert.equal((await chamar(...caio, 'POST', '/api/pedidos', { centro_id: projeto.id, itens: [item] })).status, 201);
   const r = await chamar(...lia, 'POST', '/api/pedidos', { centro_id: projeto.id, itens: [item] });
   assert.equal(r.status, 201, JSON.stringify(r.corpo));
   const it = r.corpo.itens[0];
@@ -140,4 +140,29 @@ test('pedido livre em projeto: só quem está no grupo Projeto_<nome>; entra com
   // Sem prioridade ou data desejada não passa.
   assert.equal((await chamar(...lia, 'POST', '/api/pedidos', { centro_id: projeto.id, itens: [{ ...item, prioridade: '' }] })).status, 400);
   assert.equal((await chamar(...lia, 'POST', '/api/pedidos', { centro_id: projeto.id, itens: [{ ...item, data_desejada: '' }] })).status, 400);
+});
+
+test('lista prevista: só o grupo do projeto, quem cuida dele e o ADM; avulsos para todos', async () => {
+  const adm = ['rebeca@innomaker.com.br', 'funcionarios,sac_admin'];
+  const lia = ['lia@innomaker.com.br', 'funcionarios,Projeto_Barco Solar'];
+  const caio = ['caio2@innomaker.com.br', 'funcionarios'];
+  const projeto = (await chamar(...adm, 'GET', '/api/projetos')).corpo.find((p) => p.nome === 'Barco Solar');
+  const mat = await chamar(...adm, 'POST', `/api/projetos/${projeto.id}/materiais`, {
+    lista: 'PREVISTA', importacao: 'NAC', categoria: 'Elétrica', nome: 'Inversor 3kW', quantidade: 1, unidade: 'un', preco: 2500,
+  });
+  assert.equal(mat.status, 201, JSON.stringify(mat.corpo));
+  const usa = async (quem) => (await chamar(...quem, 'GET', '/api/solicitacao/centros')).corpo.find((c) => c.id === projeto.id).usa_lista;
+  assert.equal(await usa(lia), true);
+  assert.equal(await usa(adm), true);
+  assert.equal(await usa(caio), false);
+  // Quem está no grupo vê a lista prevista, mas sem preço (preço é para quem vê os números do projeto).
+  const lista = await chamar(...lia, 'GET', `/api/solicitacao/centros/${projeto.id}/lista`);
+  assert.equal(lista.status, 200);
+  const m = lista.corpo.find((x) => x.id === mat.corpo.id);
+  assert.ok(m);
+  assert.equal(m.preco, null);
+  assert.ok((await chamar(...adm, 'GET', `/api/solicitacao/centros/${projeto.id}/lista`)).corpo.find((x) => x.id === mat.corpo.id).preco > 0);
+  // Fora do grupo: não vê nem pede pela lista prevista.
+  assert.equal((await chamar(...caio, 'GET', `/api/solicitacao/centros/${projeto.id}/lista`)).status, 403);
+  assert.equal((await chamar(...caio, 'POST', '/api/pedidos', { centro_id: projeto.id, materiais: [{ material_id: mat.corpo.id }] })).status, 403);
 });

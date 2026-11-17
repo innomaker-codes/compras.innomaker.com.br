@@ -149,6 +149,28 @@ test('Cotações mostra quem aprova e reenvia só para a etapa atual, uma vez a 
   assert.ok(depois.ultimo_lembrete);
 });
 
+test('quem fez o pedido adiciona itens e o Gestor é avisado da adição', async () => {
+  const centros = ok(await chamar(P.sol, 'GET', '/api/centros'));
+  const manut = centros.find((c) => c.nome === 'Manutenção');
+  const item = (nome) => ({ nome, descricao: 'Teste de adição', categoria: 'Consumíveis', unidade: 'un', quantidade: 1, data_desejada: '2030-02-01', prioridade: 'MEDIA' });
+  const ped = ok(await chamar(P.sol, 'POST', '/api/pedidos', { centro_id: manut.id, itens: [item('Lixa 120')] }), 201);
+  // Outra pessoa não adiciona.
+  assert.equal((await chamar(P.sup, 'POST', `/api/pedidos/${ped.id}/itens`, { itens: [item('Lixa 220')] })).status, 403);
+  const r = ok(await chamar(P.sol, 'POST', `/api/pedidos/${ped.id}/itens`, { itens: [item('Lixa 220'), item('Lixa 400')] }), 201);
+  assert.equal(r.itens.length, 2);
+  assert.deepEqual(r.itens.map((i) => i.seq), [2, 3]);
+  assert.ok(r.itens.every((i) => i.estado === 'AGUARDANDO_NECESSIDADE'));
+  const det = ok(await chamar(P.sol, 'GET', `/api/pedidos/${ped.id}`));
+  assert.equal(det.itens.length, 3);
+  const hist = ok(await chamar(P.sol, 'GET', `/api/itens/${r.itens[0].id}`));
+  assert.ok(hist.decisoes.some((d) => d.etapa === 'ADICAO'));
+  const avisos = ok(await chamar(P.gerente, 'GET', '/api/notificacoes'));
+  assert.ok(avisos.some((a) => a.titulo === `${ped.codigo}: 2 itens foram adicionados ao pedido`));
+  // Pedido cancelado não recebe itens.
+  ok(await chamar(P.sup, 'POST', `/api/pedidos/${ped.id}/cancelar`, { motivo: 'Teste' }));
+  assert.equal((await chamar(P.sol, 'POST', `/api/pedidos/${ped.id}/itens`, { itens: [item('Lixa 600')] })).status, 400);
+});
+
 test('excluir pessoa que aprova exige substituto e passa os centros e as aprovações pendentes para ele', async () => {
   const ADM = 'rebecacarvalho.innomaker@gmail.com';
   const { it } = await itemAprovado('Cola epóxi', 'AGUARDANDO_GESTOR');

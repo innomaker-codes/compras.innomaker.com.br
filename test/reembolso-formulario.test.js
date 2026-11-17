@@ -19,6 +19,7 @@ let servidor;
 const GER = 'gerente.teste@innomaker.test';
 const SOL = 'solicitante.teste@innomaker.test';
 const FIN = 'financeiro.teste@innomaker.test';
+const ADM = 'rebecacarvalho.innomaker@gmail.com';
 const PDF = Buffer.from('%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF').toString('base64');
 
 before(async () => {
@@ -53,9 +54,10 @@ test('formulário: quem pode, departamentos, centros e dados bancários mascarad
   assert.ok(f.departamentos.includes('Engenharia'));
   assert.ok(f.centros.length >= 2);
   assert.equal(f.meu_banco, null);
-  // A própria pessoa cadastra; outra pessoa (sem ser Financeiro) não altera.
-  ok(await chamar(GER, 'PUT', `/api/usuarios/${f.eu.id}/dados-bancarios`, { banco: '260 - Nubank', pix: '21999990706' }));
-  assert.equal((await chamar(SOL, 'PUT', `/api/usuarios/${f.eu.id}/dados-bancarios`, { banco: 'x', pix: 'y' })).status, 403);
+  // Só o ADM cadastra: nem a própria pessoa nem o Financeiro.
+  assert.equal((await chamar(GER, 'PUT', `/api/usuarios/${f.eu.id}/dados-bancarios`, { banco: 'x', pix: 'y' })).status, 403);
+  assert.equal((await chamar(FIN, 'PUT', `/api/usuarios/${f.eu.id}/dados-bancarios`, { banco: 'x', pix: 'y' })).status, 403);
+  ok(await chamar(ADM, 'PUT', `/api/usuarios/${f.eu.id}/dados-bancarios`, { banco: '260 - Nubank', pix: '21999990706' }));
   const f2 = ok(await chamar(GER, 'GET', '/api/reembolsos/formulario'));
   assert.equal(f2.meu_banco.texto, '260 - Nubank | PIX ***0706');
   assert.equal(f2.funcionarios.find((p) => p.id === f.eu.id).banco, '260 - Nubank | PIX ***0706');

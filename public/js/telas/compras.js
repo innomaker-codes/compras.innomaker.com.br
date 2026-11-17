@@ -23,9 +23,9 @@ const FORMAS = [['PIX', 'Pix'], ['BOLETO', 'Boleto'], ['CARTAO', 'Cartão'], ['T
 const NOME_ETAPA = {
   ENVIO: 'Enviado', REENVIO: 'Reenviado', NECESSIDADE_GERENTE: 'Necessidade (Gerente)', NECESSIDADE_DIRETOR: 'Necessidade (Diretor)',
   COTACAO: 'Cotação enviada', COMERCIAL_GERENTE: 'Comercial (Gerente)', COMERCIAL_DIRETOR: 'Comercial (Diretor)', COMPRA: 'Compra',
-  CANCELAMENTO: 'Cancelamento', LEMBRETE: 'Pedido de aprovação reenviado', TROCA_CENTRO: 'Centro de custo trocado', INSPECAO: 'Inspeção',
+  CANCELAMENTO: 'Cancelamento', LEMBRETE: 'Pedido de aprovação reenviado', ADICAO: 'Item adicionado ao pedido', TROCA_CENTRO: 'Centro de custo trocado', INSPECAO: 'Inspeção',
 };
-const RESULTADO = { DISPENSADA: 'dispensada (quem pediu é o Gerente)', APROVADO: 'aprovado', RECUSADO: 'recusado', ALTERACAO: 'alteração pedida', ENVIADO: '', CANCELADO: 'cancelado', COMPRADO: 'comprado', CANCELADA: 'compra cancelada', RECOTACAO: 'nova cotação' };
+const RESULTADO = { DISPENSADA: 'dispensada (quem pediu é o Gerente)', APROVADO: 'aprovado', RECUSADO: 'recusado', ALTERACAO: 'alteração pedida', ENVIADO: '', CANCELADO: 'cancelado', COMPRADO: 'comprado', CANCELADA: 'compra cancelada', RECOTACAO: 'nova cotação', ADICIONADO: '' };
 const tipoSelo = (t) => h`<span class="selo ${t === 'PREVISTO' ? 'off' : 'alerta'}">${TIPOS_ITEM[t] || t}</span>`;
 const diasDesde = (d) => Math.max(0, Math.floor((Date.now() - new Date(d).getTime()) / 86400000));
 const desde = (d) => {
@@ -101,7 +101,7 @@ const nomeItem = (i) => h`<a href="#" data-item="${i.id}" class="forte">${i.nome
 
 // =====================================================================
 // Nova solicitação de compra: itens digitados para qualquer área ou projeto do qual a pessoa
-// participa (grupo "Projeto_<nome>" no login) e, para quem cuida do projeto, itens da lista de materiais.
+// (todos os ativos, para qualquer pessoa) e, para quem cuida do projeto, itens da lista de materiais.
 // O formulário fica guardado no navegador enquanto é preenchido.
 export const OPCOES_PRIORIDADE = [
   { valor: 'BAIXA', rotulo: 'Baixa' }, { valor: 'MEDIA', rotulo: 'Média' },
@@ -128,15 +128,20 @@ export const solicitar = {
   menu: 'minhas',
   ver: () => pode('solicitacao'),
   entidades: [],
-  async montar(el) {
-    const [centros, cats, unids] = await Promise.all([api('/api/solicitacao/centros'), opcoesLista('CATEGORIA'), opcoesLista('UNIDADE')]);
-    const chave = `solicitacao:${estado.usuario.id}`;
+  async montar(el, params) {
+    // ?pedido=ID: adicionar itens a um pedido já feito (o centro de custo é o do pedido).
+    const pedidoId = params?.get('pedido') || '';
+    const [centros, cats, unids, pedidoAtual] = await Promise.all([api('/api/solicitacao/centros'), opcoesLista('CATEGORIA'), opcoesLista('UNIDADE'),
+      pedidoId ? api(`/api/pedidos/${pedidoId}`) : null]);
+    const adicionando = Boolean(pedidoAtual);
+    const chave = adicionando ? `solicitacao:${estado.usuario.id}:pedido:${pedidoAtual.id}` : `solicitacao:${estado.usuario.id}`;
     const ler = () => { try { return JSON.parse(localStorage.getItem(chave) || 'null'); } catch { return null; } };
     const esquecer = () => { try { localStorage.removeItem(chave); } catch { /* sem armazenamento */ } };
     const salvo = ler();
     let f = salvo && Array.isArray(salvo.itens) && salvo.itens.length ? salvo : { centro_id: '', observacoes: '', itens: [itemVazio()] };
     const guardar = () => { try { localStorage.setItem(chave, JSON.stringify(f)); } catch { /* sem armazenamento */ } };
     f.itens.forEach((it) => { if (!it.id) it.id = crypto.randomUUID(); });
+    if (adicionando) f.centro_id = String(pedidoAtual.centro_id);
     if (f.centro_id && !centros.some((c) => String(c.id) === String(f.centro_id))) f.centro_id = '';
     let opId = crypto.randomUUID();
 
@@ -185,7 +190,9 @@ export const solicitar = {
     };
 
     el.innerHTML = h`
-      ${cabecalho('Nova solicitação de compra', 'Preencha os itens e envie. O Gestor do centro de custo aprova a necessidade, Suprimentos faz a cotação e você acompanha tudo em Minhas solicitações.')}
+      ${adicionando
+        ? cabecalho(`Adicionar itens ao pedido ${pedidoAtual.codigo}`, h`Os itens novos entram no mesmo pedido e seguem o fluxo normal. O Gestor de ${pedidoAtual.centro_nome} é avisado de que houve adição de itens. <a href="#/pedido?id=${pedidoAtual.id}">Voltar ao pedido</a>`)
+        : cabecalho('Nova solicitação de compra', 'Preencha os itens e envie. O Gestor do centro de custo aprova a necessidade, Suprimentos faz a cotação e você acompanha tudo em Minhas solicitações.')}
       <form class="solicitacao" novalidate>
         <div class="erro-dlg" hidden role="alert"></div>
         <section class="bloco sol-cabeca">
@@ -193,12 +200,11 @@ export const solicitar = {
             <label class="campo"><span>Solicitante</span><input value="${estado.usuario.nome}" readonly></label>
             <label class="campo"><span>E-mail</span><input value="${estado.usuario.email}" readonly></label>
             <label class="campo sol-centro"><span>Projeto ou centro de custo *</span>
-              <select name="centro_id">
+              <select name="centro_id" ${adicionando ? seguro('disabled') : ''}>
                 <option value="">Selecione…</option>
                 ${projetos.length ? h`<optgroup label="Projetos">${projetos.map((c) => h`<option value="${c.id}" ${String(c.id) === String(f.centro_id) ? 'selected' : ''}>${c.nome}</option>`)}</optgroup>` : ''}
                 <optgroup label="Áreas">${areasCC.map((c) => h`<option value="${c.id}" ${String(c.id) === String(f.centro_id) ? 'selected' : ''}>${c.nome}</option>`)}</optgroup>
               </select>
-              ${projetos.length ? '' : h`<small>Para pedir para um projeto, peça ao administrador para incluir você no grupo "Projeto_" dele no login da Innomaker.</small>`}
             </label>
           </div>
           <div class="sol-total" aria-live="polite">
@@ -235,8 +241,8 @@ export const solicitar = {
           <label class="campo sol-obs"><span>Observações para Suprimentos (opcional)</span><textarea name="observacoes" maxlength="2000" rows="2">${f.observacoes || ''}</textarea></label>
           <div class="sol-rodape">
             <span class="sol-total-mini">Total previsto <strong data-soma>R$ 0,00</strong></span>
-            <button type="button" class="btn" data-rascunho>Salvar rascunho</button>
-            <button type="submit" class="btn btn-principal">Enviar ao Gestor</button>
+            ${adicionando ? '' : h`<button type="button" class="btn" data-rascunho>Salvar rascunho</button>`}
+            <button type="submit" class="btn btn-principal">${adicionando ? 'Adicionar ao pedido' : 'Enviar ao Gestor'}</button>
           </div>
         </section>
       </form>`.toString();
@@ -316,8 +322,8 @@ export const solicitar = {
 
     async function escolherDaLista() {
       const c = centroAtual();
-      const mats = (await api(`/api/projetos/${c.id}/materiais`))
-        .filter((m) => m.ativo && (!m.item_estado || ['RECUSADO', 'CANCELADO'].includes(m.item_estado)) && !f.itens.some((x) => x.material_id === m.id));
+      // Só os materiais que a pessoa pode pedir e que não estão em outro pedido em andamento.
+      const mats = (await api(`/api/solicitacao/centros/${c.id}/lista`)).filter((m) => !f.itens.some((x) => x.material_id === m.id));
       const dlg = painel({
         titulo: `Lista de materiais de ${c.nome}`,
         descricao: 'Marque os materiais que quer pedir. Os que já estão em outro pedido não aparecem.',
@@ -375,7 +381,7 @@ export const solicitar = {
       const botoes = form.querySelectorAll('button');
       botoes.forEach((b) => { b.disabled = true; });
       try {
-        const r = await api('/api/pedidos', {
+        const r = await api(adicionando ? `/api/pedidos/${pedidoAtual.id}/itens` : '/api/pedidos', {
           metodo: 'POST',
           opId,
           dados: {
@@ -392,6 +398,11 @@ export const solicitar = {
           },
         });
         esquecer();
+        if (adicionando) {
+          avisar(`${r.itens.length > 1 ? `${r.itens.length} itens adicionados` : 'Item adicionado'} ao pedido ${pedidoAtual.codigo}. O Gestor foi avisado.`);
+          location.hash = `#/pedido?id=${pedidoAtual.id}`;
+          return;
+        }
         avisar(enviarAgora ? `Solicitação ${r.codigo} enviada.` : `Rascunho ${r.codigo} salvo em Minhas solicitações.`);
         location.hash = `#/pedido?id=${r.id}`;
       } catch (e) {
@@ -404,7 +415,7 @@ export const solicitar = {
       }
     };
     form.addEventListener('submit', (ev) => { ev.preventDefault(); enviar(true); });
-    form.querySelector('[data-rascunho]').addEventListener('click', () => enviar(false));
+    form.querySelector('[data-rascunho]')?.addEventListener('click', () => enviar(false));
     return null;
   },
 };
@@ -712,6 +723,7 @@ export const pedido = {
       el.innerHTML = h`
         ${cabecalho(`Pedido ${p.codigo}`, h`${p.centro_nome} · ${p.solicitante_nome} · ${dataHora(p.criado_em)}${p.cancelado ? h` <span class="selo off">Cancelado</span>` : ''}`,
           h`${meu() && rascunhos.length ? h`<button class="btn btn-principal" data-acao="enviar">Enviar ${rascunhos.length} ${rascunhos.length === 1 ? 'item' : 'itens'}</button>` : ''}
+            ${(meu() || estado.usuario.adm) && !p.cancelado ? h`<a class="btn" href="#/solicitar?pedido=${p.id}">Adicionar itens</a>` : ''}
             ${pode('suprimentos') && !p.cancelado ? h`<button class="btn btn-perigo" data-acao="cancelarPedido">Cancelar pedido</button>` : ''}`)}
         ${numeros([
           ['Itens', String(p.itens.length)],

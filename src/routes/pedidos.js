@@ -11,7 +11,7 @@ import { codigoPedido, pad } from '../lib/codigos.js';
 import { enfileirarEmail, emailsSuprimentos, idsComArea } from '../lib/avisos.js';
 import {
   ETAPAS_ITEM, ESTADOS_ITEM, ESTADOS_FINAIS, centroOu404, editaLista, registrarDecisao, idAprovador,
-  conferirQuantidade, conferirCategoria, podePedirNoCentro, APROVADOR_REEMBOLSO_SQL,
+  conferirQuantidade, conferirCategoria, podePedirNoCentro, podeUsarListaPrevista, veProjeto, APROVADOR_REEMBOLSO_SQL,
 } from '../lib/regras.js';
 import { SELECT_REEMBOLSOS } from './financeiro.js';
 import { cancelarCompra, conferirCancelavel, efeitosCancelarCompra } from '../lib/cascata.js';
@@ -254,38 +254,54 @@ function lerItemAvulso(b, n = '') {
   return d;
 }
 
-// Centros de custo para a tela de solicitação: áreas para todos; projetos só para quem está no
-// grupo "Projeto_<nome>" do Authelia (ou cuida do projeto). Diz também se a pessoa pode puxar
-// itens da lista de materiais.
+// Centros de custo para a tela de solicitação: todas as áreas e todos os projetos ativos, para
+// qualquer pessoa. usa_lista: a pessoa pode puxar itens da lista prevista (grupo do projeto,
+// Responsável, Gerente, Diretor ou ADM).
 rotasPedidos.get('/solicitacao/centros', async (req, res) => {
   const db = await obterBanco();
-  const r = await db.query(`select id, tipo, codigo, nome, gerente_id, diretor_id, responsavel_id, grupo_acesso
+  const r = await db.query(`select id, tipo, codigo, nome, ativo, gerente_id, diretor_id, responsavel_id, grupo_acesso
                               from centros_custo where ativo order by tipo desc, nome`);
   res.json(r.rows.filter((c) => podePedirNoCentro(req.user, c)).map((c) => ({
-    id: c.id, tipo: c.tipo, codigo: c.codigo, nome: c.nome, usa_lista: c.tipo === 'PROJETO' && editaLista(req.user, c),
+    id: c.id, tipo: c.tipo, codigo: c.codigo, nome: c.nome, usa_lista: podeUsarListaPrevista(req.user, c),
   })));
 });
 
-rotasPedidos.post('/pedidos', mutacao(async (ctx, req) => {
-  const { q, user, auditar, avisar } = ctx;
-  const centro = await centroOu404(q, id(req.body.centro_id, 'Centro de custo'));
-  if (!centro.ativo) throw erro(400, 'Centro de custo desativado.');
-  if (!podePedirNoCentro(user, centro)) {
-    throw erro(403, `Você não está no grupo do projeto ${centro.nome} no login da Innomaker. Peça ao administrador para incluir você.`);
+// Materiais que a pessoa pode pedir pela lista do projeto: os da lista prevista (para o grupo do
+// projeto) e também os não previstos já cadastrados (para quem cuida do projeto). Só os que não
+// estão em outro pedido em andamento. Preço só para quem vê os números do projeto.
+rotasPedidos.get('/solicitacao/centros/:id/lista', async (req, res) => {
+  const db = await obterBanco();
+  const c = await centroOu404(db, id(req.params.id));
+  if (!podeUsarListaPrevista(req.user, c)) {
+    throw erro(403, `A lista prevista de ${c.nome} é pedida por quem está no grupo do projeto no login da Innomaker, pelo Responsável, Gerente, Diretor ou ADM.`);
   }
-  const enviar = req.body.enviar !== false;
-  const dataDesejada = dataISO(req.body.data_desejada, 'Data desejada', { obrigatorio: false });
-  const observacoes = textoLongo(req.body.observacoes, 'Observações', { max: 2000 });
-  const linhas = [];
+  const cuida = editaLista(req.user, c);
+  const r = await db.query(
+    `select m.id, m.codigo, m.nome, m.descricao, m.categoria, m.quantidade, m.unidade, m.lista, m.link, m.prioridade, m.preco, m.frete
+       from materiais m
+      where m.centro_id = $1 and m.ativo and ($2 or m.lista = 'PREVISTA')
+        and not exists (select 1 from pedido_itens i where i.material_id = m.id and i.estado not in ('RECUSADO', 'CANCELADO'))
+      order by m.lista, m.codigo`, [c.id, cuida],
+  );
+  const vePreco = veProjeto(req.user, c);
+  res.json(r.rows.map((m) => (vePreco ? m : { ...m, preco: null, frete: null })));
+});
 
-  const mats = Array.isArray(req.body.materiais) ? req.body.materiais : [];
-  const avulsos = Array.isArray(req.body.itens) ? req.body.itens : [];
+// Lê e confere os itens enviados (da lista de materiais e digitados), do jeito que entram no pedido.
+async function lerLinhas(q, user, centro, body) {
+  const linhas = [];
+  const mats = Array.isArray(body.materiais) ? body.materiais : [];
+  const avulsos = Array.isArray(body.itens) ? body.itens : [];
   if (!mats.length && !avulsos.length) throw erro(400, 'Inclua ao menos um item.');
   if (avulsos.length > 100) throw erro(400, 'Itens demais num pedido só.');
   if (mats.length && centro.tipo !== 'PROJETO') throw erro(400, 'Lista de materiais existe só para projetos.');
   if (mats.length) {
-    // Itens da lista de materiais do projeto (previstos ou não previstos já cadastrados).
-    if (!editaLista(user, centro)) throw erro(403, 'Pedidos pela lista de materiais são feitos pelo responsável, Gerente ou Diretor do projeto.');
+    // Itens da lista do projeto: a lista prevista para o grupo do projeto; os não previstos já
+    // cadastrados só para Responsável, Gerente, Diretor e ADM.
+    if (!podeUsarListaPrevista(user, centro)) {
+      throw erro(403, 'Itens da lista prevista são pedidos por quem está no grupo do projeto no login da Innomaker, pelo Responsável, Gerente, Diretor ou ADM.');
+    }
+    const cuida = editaLista(user, centro);
     if (mats.length > 200) throw erro(400, 'Materiais demais num pedido só.');
     const vistos = new Set();
     for (const sel of mats) {
@@ -295,6 +311,7 @@ rotasPedidos.post('/pedidos', mutacao(async (ctx, req) => {
       const m = (await q.query('select * from materiais where id = $1', [materialId])).rows[0];
       if (!m || m.centro_id !== centro.id) throw erro(400, 'Material não pertence a este projeto.');
       if (!m.ativo) throw erro(400, `O material ${m.codigo} está cancelado.`);
+      if (m.lista !== 'PREVISTA' && !cuida) throw erro(403, `O material ${m.codigo} não é da lista prevista; peça como item digitado.`);
       const quantidade = decimal(sel.quantidade ?? m.quantidade, `Quantidade de ${m.codigo}`, { min: 0.001, casas: 3 });
       await conferirQuantidade(q, m.unidade, quantidade);
       const em = (await q.query(
@@ -321,6 +338,46 @@ rotasPedidos.post('/pedidos', mutacao(async (ctx, req) => {
     await conferirQuantidade(q, d.unidade, d.quantidade);
     linhas.push({ ...d, tipo: centro.tipo === 'PROJETO' ? 'NAO_PREVISTO' : 'AREA', motivoAcima: '' });
   }
+  return linhas;
+}
+
+// Grava os itens no pedido, a partir da sequência informada. Enviados já seguem para a primeira etapa.
+async function inserirItens(q, { pedido, centro, linhas, enviar, seqInicial, dataPadrao, etapa = 'ENVIO', usuarioId }) {
+  const criados = [];
+  let seq = seqInicial;
+  for (const l of linhas) {
+    seq += 1;
+    const estado = enviar ? estadoAoEnviar(l.tipo) : 'RASCUNHO';
+    let it = (await q.query(
+      `insert into pedido_itens (pedido_id, seq, material_id, centro_id, tipo, motivo_acima, categoria, nome, descricao,
+         unidade, quantidade, preco_estimado, link_referencia, estado, frete, prioridade, data_desejada)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17) returning *`,
+      [pedido.id, seq, l.material?.id || null, centro.id, l.tipo, l.motivoAcima, l.categoria, l.nome, l.descricao,
+        l.unidade, l.quantidade, l.preco_estimado, l.link_referencia, estado, Number(l.frete) || 0,
+        l.prioridade || (l.material?.prioridade) || 'MEDIA', l.data_desejada || dataPadrao],
+    )).rows[0];
+    // A referência informada pelo solicitante vira a proposta inicial.
+    await criarCotacaoReferencia(q, it.id, { preco: l.preco_estimado, frete: l.frete, link: l.link_referencia }, usuarioId);
+    if (etapa === 'ADICAO') {
+      await registrarDecisao(q, { entidade: 'item', entidadeId: it.id, etapa: 'ADICAO', resultado: 'ADICIONADO', usuarioId });
+    }
+    if (enviar) {
+      await registrarDecisao(q, { entidade: 'item', entidadeId: it.id, etapa: 'ENVIO', resultado: 'ENVIADO', usuarioId });
+      it = await dispensarNecessidadePropria(q, it, usuarioId);
+    }
+    criados.push(it);
+  }
+  return criados;
+}
+
+rotasPedidos.post('/pedidos', mutacao(async (ctx, req) => {
+  const { q, user, auditar, avisar } = ctx;
+  const centro = await centroOu404(q, id(req.body.centro_id, 'Centro de custo'));
+  if (!centro.ativo || !podePedirNoCentro(user, centro)) throw erro(400, 'Centro de custo desativado.');
+  const enviar = req.body.enviar !== false;
+  const dataDesejada = dataISO(req.body.data_desejada, 'Data desejada', { obrigatorio: false });
+  const observacoes = textoLongo(req.body.observacoes, 'Observações', { max: 2000 });
+  const linhas = await lerLinhas(q, user, centro, req.body);
   // Data desejada do pedido: a mais próxima entre os itens (usada nos avisos de atraso).
   const datasItens = linhas.map((l) => l.data_desejada).filter(Boolean).sort();
   const dataDoPedido = dataDesejada || datasItens[0] || null;
@@ -331,32 +388,52 @@ rotasPedidos.post('/pedidos', mutacao(async (ctx, req) => {
      values ($1, $2, $3, $4, $5, $6) returning *`,
     [codigo, centro.id, centro.tipo === 'PROJETO' ? 'PROJETO' : 'AREA', user.id, observacoes, dataDoPedido],
   )).rows[0];
-  const criados = [];
-  let seq = 0;
-  for (const l of linhas) {
-    seq += 1;
-    const estado = enviar ? estadoAoEnviar(l.tipo) : 'RASCUNHO';
-    let it = (await q.query(
-      `insert into pedido_itens (pedido_id, seq, material_id, centro_id, tipo, motivo_acima, categoria, nome, descricao,
-         unidade, quantidade, preco_estimado, link_referencia, estado, frete, prioridade, data_desejada)
-       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17) returning *`,
-      [pedido.id, seq, l.material?.id || null, centro.id, l.tipo, l.motivoAcima, l.categoria, l.nome, l.descricao,
-        l.unidade, l.quantidade, l.preco_estimado, l.link_referencia, estado, Number(l.frete) || 0,
-        l.prioridade || (l.material?.prioridade) || 'MEDIA', l.data_desejada || dataDoPedido],
-    )).rows[0];
-    // A referência informada pelo solicitante vira a proposta inicial.
-    await criarCotacaoReferencia(q, it.id, { preco: l.preco_estimado, frete: l.frete, link: l.link_referencia }, user.id);
-    if (enviar) {
-      await registrarDecisao(q, { entidade: 'item', entidadeId: it.id, etapa: 'ENVIO', resultado: 'ENVIADO', usuarioId: user.id });
-      it = await dispensarNecessidadePropria(q, it, user.id);
-    }
-    criados.push(it);
-  }
+  const criados = await inserirItens(q, { pedido, centro, linhas, enviar, seqInicial: 0, dataPadrao: dataDoPedido, usuarioId: user.id });
   await auditar('pedido', pedido.id, enviar ? 'Pedido enviado' : 'Pedido salvo como rascunho', null,
     { rotulo: `${codigo} ${centro.nome}`, itens: criados.map((i) => `${i.nome} (${i.quantidade} ${i.unidade})`) });
   if (enviar) await avisarItens(ctx, criados);
   avisar('pedido', pedido.id);
   return { status: 201, corpo: { ...pedido, itens: criados } };
+}));
+
+// Adicionar itens a um pedido já feito: quem fez o pedido (ou o ADM), enquanto ele não foi cancelado.
+// Os itens novos seguem o mesmo fluxo (rascunho, se o pedido ainda é rascunho). O Gestor do centro
+// de custo é avisado de que houve adição de itens.
+rotasPedidos.post('/pedidos/:id/itens', mutacao(async (ctx, req) => {
+  const { q, user, auditar, avisar, notificar } = ctx;
+  const pedido = await buscarOu404(q, 'pedidos', id(req.params.id));
+  if (pedido.solicitante_id !== user.id && !user.adm) throw erro(403, 'Só quem fez o pedido pode adicionar itens.');
+  if (pedido.cancelado) throw erro(400, 'O pedido foi cancelado. Faça uma nova solicitação.');
+  const centro = await centroOu404(q, pedido.centro_id);
+  if (!centro.ativo) throw erro(400, 'Centro de custo desativado. Faça uma nova solicitação em outro centro.');
+  const linhas = await lerLinhas(q, user, centro, req.body);
+  const info = (await q.query(
+    `select coalesce(max(seq), 0) as seq, bool_or(estado <> 'RASCUNHO') as enviado from pedido_itens where pedido_id = $1`, [pedido.id],
+  )).rows[0];
+  // Pedido ainda todo em rascunho: os itens novos também ficam em rascunho, para enviar tudo junto.
+  const enviar = Boolean(info.enviado);
+  const criados = await inserirItens(q, {
+    pedido, centro, linhas, enviar, seqInicial: Number(info.seq), dataPadrao: pedido.data_desejada, etapa: 'ADICAO', usuarioId: user.id,
+  });
+  // A data desejada do pedido acompanha o item mais urgente.
+  const maisCedo = criados.map((i) => i.data_desejada).filter(Boolean).map((d) => String(d instanceof Date ? d.toISOString() : d).slice(0, 10)).sort()[0];
+  if (maisCedo && (!pedido.data_desejada || maisCedo < String(pedido.data_desejada).slice(0, 10))) {
+    await q.query('update pedidos set data_desejada = $2, atualizado_em = now(), versao = versao + 1 where id = $1', [pedido.id, maisCedo]);
+  }
+  const nomes = criados.map((i) => `${i.nome} (${Number(i.quantidade)} ${i.unidade})`);
+  await auditar('pedido', pedido.id, `${criados.length} ${criados.length > 1 ? 'itens adicionados' : 'item adicionado'} ao pedido`, null,
+    { rotulo: `${pedido.codigo} ${centro.nome}`, itens: nomes });
+  if (enviar) await avisarItens(ctx, criados);
+  // Aviso ao Gestor (Gerente do centro): houve adição de itens.
+  if (enviar) {
+    await notificar([centro.gerente_id], {
+      titulo: `${pedido.codigo}: ${criados.length > 1 ? `${criados.length} itens foram adicionados` : '1 item foi adicionado'} ao pedido`,
+      texto: `${user.nome} adicionou: ${nomes.slice(0, 10).join(', ')}${nomes.length > 10 ? '…' : ''}.`,
+      link: `pedido?id=${pedido.id}`,
+    });
+  }
+  avisar('pedido', pedido.id);
+  return { status: 201, corpo: { pedido_id: pedido.id, itens: criados } };
 }));
 
 rotasPedidos.post('/pedidos/:id/enviar', mutacao(async (ctx, req) => {

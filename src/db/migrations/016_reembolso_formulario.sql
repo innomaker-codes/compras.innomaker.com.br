@@ -1,6 +1,7 @@
 -- Formulário de reembolso igual ao da Central de Suprimentos: departamento, vários favorecidos e
 -- centros de custo num envio só (cada favorecido + centro vira um reembolso, ligados pelo lote) e
--- dados bancários de cada pessoa (mostrados mascarados; completos só para o Financeiro e o ADM).
+-- dados bancários de cada pessoa (só o ADM cadastra; mostrados mascarados, completos só para o
+-- Financeiro, o ADM e a própria pessoa).
 alter table reembolsos add column departamento text not null default '';
 alter table reembolsos add column lote text;
 create index reembolsos_lote_idx on reembolsos (lote) where lote is not null;
@@ -15,11 +16,8 @@ create table dados_bancarios (
 
 alter table dados_bancarios enable row level security;
 create policy ler on dados_bancarios for select to compras_app using (app_logado());
-create policy incluir on dados_bancarios for insert to compras_app
-  with check (usuario_id = app_usuario() or app_tem_area('financeiro', 'adm'));
-create policy alterar on dados_bancarios for update to compras_app
-  using (usuario_id = app_usuario() or app_tem_area('financeiro', 'adm'))
-  with check (usuario_id = app_usuario() or app_tem_area('financeiro', 'adm'));
+create policy incluir on dados_bancarios for insert to compras_app with check (app_tem_area('adm'));
+create policy alterar on dados_bancarios for update to compras_app using (app_tem_area('adm')) with check (app_tem_area('adm'));
 grant select, insert, update on dados_bancarios to compras_app;
 
 insert into configuracoes (chave, valor)

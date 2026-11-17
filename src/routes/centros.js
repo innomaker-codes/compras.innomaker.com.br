@@ -179,7 +179,7 @@ async function simular(q, fn) {
 
 // Dados guardados no pedido: só os campos que o formulário envia.
 function dadosDoPedido(body) {
-  const campos = ['tipo', 'numero', 'nome', 'gerente_id', 'diretor_id', 'responsavel_id', 'etiqueta_obrigatoria', 'ativo'];
+  const campos = ['tipo', 'numero', 'nome', 'gerente_id', 'diretor_id', 'responsavel_id', 'etiqueta_obrigatoria', 'grupo_acesso', 'ativo'];
   return Object.fromEntries(campos.filter((k) => body[k] !== undefined).map((k) => [k, body[k]]));
 }
 

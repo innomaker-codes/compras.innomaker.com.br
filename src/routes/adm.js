@@ -162,10 +162,9 @@ rotasUsuarios.delete('/:id', exigir('adm'), mutacao(async ({ q, user, auditar, a
   return { corpo: { apagado, centros_transferidos: substitutoId ? centros.length : 0 } };
 }));
 
-// Dados bancários (banco e PIX) usados no reembolso: a própria pessoa, o Financeiro ou o ADM alteram.
-rotasUsuarios.put('/:id/dados-bancarios', mutacao(async ({ q, user, auditar, avisar }, req) => {
+// Dados bancários (banco e PIX) usados no reembolso: só o ADM cadastra e altera, de todas as pessoas.
+rotasUsuarios.put('/:id/dados-bancarios', exigir('adm'), mutacao(async ({ q, user, auditar, avisar }, req) => {
   const usuarioId = id(req.params.id);
-  if (usuarioId !== user.id && !pode(user, 'financeiro')) throw erro(403, 'Só a própria pessoa, o Financeiro ou o ADM alteram os dados bancários.');
   const alvo = await buscarOu404(q, 'usuarios', usuarioId);
   const banco = texto(req.body.banco, 'Banco', { max: 120 });
   const pix = texto(req.body.pix, 'Chave PIX', { max: 140 });
