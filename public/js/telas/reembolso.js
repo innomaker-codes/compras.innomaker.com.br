@@ -32,6 +32,7 @@ const linhaHtml = (d) => h`<div class="rb-row" data-rb-row>
 
 export const reembolso = {
   titulo: 'Solicitar reembolso',
+  menu: 'minhas',
   entidades: [],
   async montar(el) {
     const carregar = async () => {

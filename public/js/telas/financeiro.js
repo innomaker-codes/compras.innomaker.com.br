@@ -97,7 +97,7 @@ const telaReembolsos = (financeiro) => ({
     const [opcoes, filtros] = await Promise.all([api('/api/reembolsos/opcoes'), filtrosReembolso()]);
     const botaoNovo = opcoes.centros.length ? h`<button class="btn btn-principal" data-acao="novo">Solicitar reembolso</button>` : '';
     el.innerHTML = h`${semCabecalho
-      ? (botaoNovo ? h`<div class="acoes barra-direita">${botaoNovo}</div>` : '')
+      ? ''
       : cabecalho(financeiro ? 'Reembolsos' : 'Meus reembolsos', financeiro ? 'Reembolsos aprovados pelo Gerente do centro: pagar e acompanhar.' : 'Reembolsos que você pediu ou que vai receber.', botaoNovo)}
       <div data-abas></div><div data-filtros></div><div data-kpis></div><div data-lista></div>`.toString();
     const carregar = async () => {
