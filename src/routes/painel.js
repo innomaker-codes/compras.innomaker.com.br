@@ -5,7 +5,7 @@ import { exigir, pode } from '../lib/auth.js';
 import { mutacao } from '../lib/mutacao.js';
 import { obterBanco, comoSistema } from '../db/index.js';
 import { texto, id, erro } from '../lib/http.js';
-import { CUSTOS_SQL, projetoOu404, exigirVerProjeto, APROVADOR_REEMBOLSO_SQL } from '../lib/regras.js';
+import { CUSTOS_SQL, projetoOu404, exigirVerProjeto, exigirAcessoProjeto, APROVADOR_REEMBOLSO_SQL } from '../lib/regras.js';
 import { SALDO_SQL, SALDO_TOTAL_SQL } from '../lib/estoque.js';
 import { SELECT_ITENS } from './pedidos.js';
 import { processarFilaEmails } from '../lib/email.js';
@@ -331,8 +331,9 @@ const EXPORTS = {
     areas: null,
     async dados(db, query, user) {
       const valores = [id(query.centro_id, 'Projeto')];
-      // As listas saem para qualquer pessoa; a visão do cliente só para quem vê os números do projeto.
+      // As listas saem para quem vê o projeto; a visão do cliente só para quem vê os números.
       const projeto = await projetoOu404(db, valores[0]);
+      exigirAcessoProjeto(user, projeto);
       if (query.visao === 'cliente') exigirVerProjeto(user, projeto);
       const filtros = ['m.centro_id = $1'];
       for (const campo of ['lista', 'categoria', 'subproduto']) {

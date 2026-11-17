@@ -94,17 +94,23 @@ test('números do projeto e histórico ficam só para quem pode ver o registro',
   const r = await chamar(...adm, 'POST', '/api/centros', { tipo: 'PROJETO', numero: 77, nome: 'Barco Solar', gerente_id: ivo.id, diretor_id: ivo.id });
   assert.equal(r.status, 201, JSON.stringify(r.corpo));
   const projeto = r.corpo.id;
-  // Jade não cuida do projeto nem tem Consulta/Financeiro/Suprimentos.
+  // Jade não cuida do projeto nem está no grupo dele: não vê o projeto em Serviços nem abre.
   const jade = ['jade@innomaker.com.br', 'funcionarios'];
-  // Ela abre o projeto e as listas (Minhas › Serviços), mas não os números, o resumo nem a visão do cliente.
   assert.equal((await chamar(...jade, 'GET', `/api/projetos/${projeto}/resumo`)).status, 403);
-  assert.equal((await chamar(...jade, 'GET', `/api/projetos/${projeto}/materiais`)).status, 200);
-  const det = (await chamar(...jade, 'GET', `/api/projetos/${projeto}`)).corpo;
+  assert.equal((await chamar(...jade, 'GET', `/api/projetos/${projeto}`)).status, 403);
+  assert.equal((await chamar(...jade, 'GET', `/api/projetos/${projeto}/materiais`)).status, 403);
+  assert.ok(!(await chamar(...jade, 'GET', '/api/projetos')).corpo.some((p) => p.id === projeto));
+  // Quem está no grupo do projeto vê tudo, menos os números, o resumo e a visão do cliente.
+  const kai = ['kai@innomaker.com.br', 'funcionarios,Projeto_Barco Solar'];
+  assert.equal((await chamar(...kai, 'GET', `/api/projetos/${projeto}/materiais`)).status, 200);
+  const det = (await chamar(...kai, 'GET', `/api/projetos/${projeto}`)).corpo;
   assert.equal(det.ve_numeros, false);
   assert.equal(det.pode_editar, false);
+  assert.equal((await chamar(...kai, 'GET', `/api/projetos/${projeto}/resumo`)).status, 403);
+  assert.equal((await chamar(...kai, 'GET', '/api/projetos')).corpo.find((p) => p.id === projeto).realizado, null);
+  // O Gerente do projeto vê tudo, inclusive os números; o ADM vê todos os projetos.
   assert.equal((await chamar('ivo@innomaker.com.br', 'funcionarios', 'GET', `/api/projetos/${projeto}`)).corpo.ve_numeros, true);
-  const lista = (await chamar(...jade, 'GET', '/api/projetos')).corpo.find((p) => p.id === projeto);
-  assert.equal(lista.realizado, null);
+  assert.ok((await chamar(...adm, 'GET', '/api/projetos')).corpo.some((p) => p.id === projeto));
   assert.equal((await chamar(...jade, 'GET', '/api/historico/estoque/1')).status, 403);
   assert.equal((await chamar(...jade, 'GET', '/api/historico/item/1')).status, 403);
   // O Gerente do projeto vê.

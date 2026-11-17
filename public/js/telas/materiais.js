@@ -30,7 +30,7 @@ export const projetos = {
     const f = { busca: '', situacao: 'ativos' };
     let dados = [];
     el.innerHTML = h`
-      ${cabecalho('Serviços', 'Todos os projetos, com a lista de materiais de cada um. Quem cuida do projeto, Gerentes e Diretores também veem o orçado e o realizado.')}
+      ${cabecalho('Serviços', 'Os projetos em que você está: pelo grupo do projeto no login da Innomaker ou como Responsável, Gerente ou Diretor. Quem cuida do projeto vê também o orçado e o realizado.')}
       <div data-kpis></div>
       <div class="filtros">
         <label>Buscar<input type="search" data-filtro="busca" placeholder="Código, nome ou pessoa"></label>

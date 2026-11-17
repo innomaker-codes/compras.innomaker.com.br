@@ -60,6 +60,15 @@ export function podeUsarListaPrevista(user, c) {
   return (user.grupos || []).some((g) => normalizarGrupo(g) === alvo);
 }
 
+// Quem vê o projeto em Minhas › Serviços: o ADM (todos), o Responsável, o Gerente e o Diretor do
+// projeto e quem está no grupo do projeto no login da Innomaker. Os números ficam para veProjeto.
+export const acessaProjeto = (user, c) => podeUsarListaPrevista(user, c);
+export function exigirAcessoProjeto(user, c) {
+  if (!acessaProjeto(user, c)) {
+    throw erro(403, `Você não está no grupo do projeto ${c.nome} no login da Innomaker. Peça ao administrador para incluir você.`);
+  }
+}
+
 // Orçamento, preços e gastos do projeto: quem cuida dele e as áreas Consulta, Financeiro e Suprimentos.
 const AREAS_VEEM_PROJETO = ['consulta', 'financeiro', 'suprimentos'];
 export const veProjeto = (user, c) => editaLista(user, c) || AREAS_VEEM_PROJETO.some((a) => user.permissoes?.includes(a));

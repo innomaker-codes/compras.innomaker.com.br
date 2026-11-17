@@ -58,7 +58,9 @@ const ctx = {};
 test('lista prevista aprovada fica protegida; não prevista abre', async () => {
   const proj = ok(await chamar(P.sol, 'GET', '/api/projetos'));
   ctx.lava = proj.find((p) => p.codigo === 'PRJ-101');
-  ctx.nab = proj.find((p) => p.codigo === 'PRJ-102');
+  // O NAB não é do Solicitante (nem pelo grupo): quem o vê é o Gerente.
+  assert.ok(!proj.some((p) => p.codigo === 'PRJ-102'));
+  ctx.nab = ok(await chamar(P.gerente, 'GET', '/api/projetos')).find((p) => p.codigo === 'PRJ-102');
   assert.equal(ctx.lava.fechamento_estado, 'APROVADO');
   const mats = ok(await chamar(P.sol, 'GET', `/api/projetos/${ctx.lava.id}/materiais`));
   ctx.mats = mats;

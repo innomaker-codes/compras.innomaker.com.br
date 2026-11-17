@@ -10,7 +10,7 @@ import {
 import { proximo, pad } from '../lib/codigos.js';
 import {
   projetoOu404, editaLista, situacaoLista, registrarDecisao, CUSTOS_SQL, conferirQuantidade, conferirCategoria,
-  veProjeto, exigirVerProjeto,
+  veProjeto, exigirVerProjeto, acessaProjeto, exigirAcessoProjeto,
 } from '../lib/regras.js';
 
 export const rotasMateriais = Router();
@@ -22,7 +22,7 @@ rotasMateriais.get('/projetos', async (req, res) => {
   const db = await obterBanco();
   const r = await db.query(`
     with custos as (${CUSTOS_SQL})
-    select c.id, c.codigo, c.nome, c.ativo, c.gerente_id, c.diretor_id, c.responsavel_id,
+    select c.id, c.tipo, c.codigo, c.nome, c.ativo, c.gerente_id, c.diretor_id, c.responsavel_id, c.grupo_acesso,
            g.nome as gerente_nome, d.nome as diretor_nome, r.nome as responsavel_nome,
            f.estado as fechamento_estado, f.revisao, f.total as orcado,
            (select count(*)::int from materiais m where m.centro_id = c.id and m.ativo) as materiais,
@@ -36,17 +36,18 @@ rotasMateriais.get('/projetos', async (req, res) => {
       left join fechamentos f on f.centro_id = c.id and f.estado in ('AGUARDANDO_GERENTE', 'AGUARDANDO_DIRETOR', 'APROVADO')
      where c.tipo = 'PROJETO'
      order by c.ativo desc, c.codigo`);
-  // A lista de projetos serve a todos (ex.: escolher o projeto na solicitação), mas os valores
-  // só vão para quem pode ver os números de cada projeto.
-  res.json(r.rows.map((p) => (veProjeto(req.user, p) ? p
+  // Só os projetos da pessoa (grupo do projeto, Responsável, Gerente, Diretor; o ADM vê todos).
+  // Os valores só vão para quem pode ver os números de cada projeto.
+  res.json(r.rows.filter((p) => acessaProjeto(req.user, p)).map((p) => (veProjeto(req.user, p) ? p
     : { ...p, orcado: null, previsto: null, nao_previsto: null, realizado: null })));
 });
 
 rotasMateriais.get('/projetos/:id', async (req, res) => {
   const db = await obterBanco();
-  // Qualquer pessoa abre o projeto (Minhas › Serviços). Os números (orçado, realizado, resumo e
-  // visão do cliente) ficam para quem cuida do projeto, Gerentes/Diretores (Consulta), Financeiro e Suprimentos.
+  // Abre o projeto quem está no grupo dele, o Responsável, o Gerente, o Diretor e o ADM. Os números
+  // (orçado, realizado, resumo e visão do cliente) ficam para quem pode ver os números (veProjeto).
   const c = await projetoOu404(db, id(req.params.id));
+  exigirAcessoProjeto(req.user, c);
   const pessoas =(await db.query('select id, nome from usuarios where id = any($1)', [[c.gerente_id, c.diretor_id, c.responsavel_id].filter(Boolean)])).rows;
   const nome = (i) => pessoas.find((p) => p.id === i)?.nome || '';
   const sit = await situacaoLista(db, c.id);
@@ -71,7 +72,7 @@ rotasMateriais.get('/projetos/:id', async (req, res) => {
 rotasMateriais.get('/projetos/:id/materiais', async (req, res) => {
   const db = await obterBanco();
   const centroId = id(req.params.id);
-  await projetoOu404(db, centroId);
+  exigirAcessoProjeto(req.user, await projetoOu404(db, centroId));
   const r = await db.query(`
     select m.*, ${TOTAL} as total,
            fi.quantidade as aprovado_quantidade, fi.total as aprovado_total,
@@ -194,7 +195,7 @@ rotasMateriais.get('/fechamentos/:id', async (req, res) => {
       where f.id = $1`, [id(req.params.id)],
   )).rows[0];
   if (!f) throw erro(404, 'Fechamento não encontrado.');
-  await projetoOu404(db, f.centro_id);
+  exigirAcessoProjeto(req.user, await projetoOu404(db, f.centro_id));
   f.itens = (await db.query(
     `select fi.*, m.codigo, m.nome, m.categoria, m.unidade from fechamento_itens fi join materiais m on m.id = fi.material_id
       where fi.fechamento_id = $1 order by m.codigo`, [f.id],

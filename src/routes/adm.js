@@ -5,6 +5,7 @@ import { modoDev, config } from '../config.js';
 import { mutacao, atualizarComVersao, buscarOu404 } from '../lib/mutacao.js';
 import { obterBanco } from '../db/index.js';
 import { texto, id, idOpcional, inteiro, bool, email, motivo, versao, erro } from '../lib/http.js';
+import { acessaProjeto } from '../lib/regras.js';
 
 // ---------------- Acessos ----------------
 export const rotasUsuarios = Router();
@@ -302,7 +303,12 @@ async function podeVerHistorico(db, user, entidade, registro) {
           where i.id = $1 and $2 in (p.solicitante_id, c.gerente_id, c.diretor_id, c.responsavel_id) limit 1`;
     return Boolean((await db.query(sql, [n, user.id])).rows[0]);
   }
-  // Materiais e revisões da lista: todo mundo vê os projetos (Minhas › Serviços).
-  if (entidade === 'material' || entidade === 'fechamento') return Number.isInteger(n);
+  // Materiais e revisões da lista: quem vê o projeto (grupo, Responsável, Gerente, Diretor, ADM).
+  if (entidade === 'material' || entidade === 'fechamento') {
+    if (!Number.isInteger(n)) return false;
+    const tabela = entidade === 'material' ? 'materiais' : 'fechamentos';
+    const c = (await db.query(`select c.* from ${tabela} x join centros_custo c on c.id = x.centro_id where x.id = $1`, [n])).rows[0];
+    return Boolean(c && acessaProjeto(user, c));
+  }
   return true; // cadastros (centro de custo, local, fornecedor, lista): leitura liberada
 }
