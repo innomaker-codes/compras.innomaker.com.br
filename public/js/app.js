@@ -11,6 +11,8 @@ const MENU = [
   // Aprovações tem duas abas: Compras e Reembolsos (o Gerente do centro aprova os reembolsos).
   { rota: 'aprovacoes', rotulo: 'Aprovações', n: ['aprovacoes'] },
   { rota: 'minhas-inspecoes', rotulo: 'Inspeções', n: ['inspecoes'] },
+  // Serviços: todos os projetos, para qualquer pessoa (os números só para quem pode ver).
+  { rota: 'projetos', rotulo: 'Serviços' },
   { rota: 'emprestimos-lava', rotulo: 'Empréstimos LAVA', ver: () => pode('solicitacao', 'estoque', 'suprimentos'), n: ['emprestimos_atrasados'], alerta: true },
   { grupo: 'Suprimentos', ver: () => pode('suprimentos', 'estoque') },
   { rota: 'cotacoes', rotulo: 'Cotações', ver: () => pode('suprimentos'), n: ['para_cotar'] },
@@ -28,7 +30,6 @@ const MENU = [
   { grupo: 'ADM', ver: () => estado.usuario.adm },
   { rota: 'indicadores', rotulo: 'Indicadores', ver: () => estado.usuario.adm },
   { rota: 'vouchers', rotulo: 'Vouchers', ver: () => estado.usuario.adm },
-  { rota: 'projetos', rotulo: 'Projetos', ver: () => estado.usuario.adm },
   { rota: 'centros', rotulo: 'Centros de custo', ver: () => estado.usuario.adm, n: ['centros_pendentes'], alerta: true },
   { rota: 'acessos', rotulo: 'Acessos', ver: () => estado.usuario.adm },
   { rota: 'importacoes', rotulo: 'Importações', ver: () => estado.usuario.adm },

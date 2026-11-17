@@ -649,7 +649,7 @@ export const minhas = {
       { nome: 'situacao', rotulo: 'Situação', opcoes: Object.entries(GRUPOS_PEDIDO), todos: 'Todas' },
     ] });
     el.innerHTML = h`${cabecalho('Minhas solicitações', 'Seus pedidos de compra e seus reembolsos, com a situação de cada um.',
-      h`${estado.usuario.adm || estado.papeis?.pede_reembolso ? h`<a class="btn" href="#/reembolso">Solicitar reembolso</a>` : ''}<button class="btn btn-principal" data-acao="solicitar">Solicitar compra</button>`)}<div data-tipo></div><div data-compras><div class="segmentos" data-abas></div><div data-filtros></div><div data-corpo></div></div><div data-reembolsos hidden></div>`.toString();
+      h`<a class="btn" href="#/reembolso">Solicitar reembolso</a><button class="btn btn-principal" data-acao="solicitar">Solicitar compra</button>`)}<div data-tipo></div><div data-compras><div class="segmentos" data-abas></div><div data-filtros></div><div data-corpo></div></div><div data-reembolsos hidden></div>`.toString();
     const concluido = (p) => p.cancelado || (p.itens && (p.entregues === p.itens || (p.estados || []).every((e) => ['RECUSADO', 'CANCELADO'].includes(e))));
     // Rascunho salvo: pedido que ainda tem itens não enviados.
     const rascunho = (p) => !p.cancelado && (p.estados || []).includes('RASCUNHO');

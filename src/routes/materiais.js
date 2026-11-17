@@ -44,8 +44,9 @@ rotasMateriais.get('/projetos', async (req, res) => {
 
 rotasMateriais.get('/projetos/:id', async (req, res) => {
   const db = await obterBanco();
+  // Qualquer pessoa abre o projeto (Minhas › Serviços). Os números (orçado, realizado, resumo e
+  // visão do cliente) ficam para quem cuida do projeto, Gerentes/Diretores (Consulta), Financeiro e Suprimentos.
   const c = await projetoOu404(db, id(req.params.id));
-  exigirVerProjeto(req.user, c);
   const pessoas =(await db.query('select id, nome from usuarios where id = any($1)', [[c.gerente_id, c.diretor_id, c.responsavel_id].filter(Boolean)])).rows;
   const nome = (i) => pessoas.find((p) => p.id === i)?.nome || '';
   const sit = await situacaoLista(db, c.id);
@@ -62,6 +63,7 @@ rotasMateriais.get('/projetos/:id', async (req, res) => {
     fechamento_vigente: sit.vigente,
     fechamentos,
     pode_editar: editaLista(req.user, c) && c.ativo,
+    ve_numeros: veProjeto(req.user, c),
   });
 });
 
@@ -69,7 +71,7 @@ rotasMateriais.get('/projetos/:id', async (req, res) => {
 rotasMateriais.get('/projetos/:id/materiais', async (req, res) => {
   const db = await obterBanco();
   const centroId = id(req.params.id);
-  exigirVerProjeto(req.user, await projetoOu404(db, centroId));
+  await projetoOu404(db, centroId);
   const r = await db.query(`
     select m.*, ${TOTAL} as total,
            fi.quantidade as aprovado_quantidade, fi.total as aprovado_total,
@@ -192,7 +194,7 @@ rotasMateriais.get('/fechamentos/:id', async (req, res) => {
       where f.id = $1`, [id(req.params.id)],
   )).rows[0];
   if (!f) throw erro(404, 'Fechamento não encontrado.');
-  exigirVerProjeto(req.user, await projetoOu404(db, f.centro_id));
+  await projetoOu404(db, f.centro_id);
   f.itens = (await db.query(
     `select fi.*, m.codigo, m.nome, m.categoria, m.unidade from fechamento_itens fi join materiais m on m.id = fi.material_id
       where fi.fechamento_id = $1 order by m.codigo`, [f.id],

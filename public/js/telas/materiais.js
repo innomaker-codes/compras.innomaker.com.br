@@ -24,13 +24,13 @@ const rev = (n) => `V${String(n).padStart(2, '0')}`;
 
 // =====================================================================
 export const projetos = {
-  titulo: 'Projetos',
+  titulo: 'Serviços',
   entidades: ['material', 'fechamento', 'centro_custo', 'compra', 'reembolso', 'estoque'],
   async montar(el) {
     const f = { busca: '', situacao: 'ativos' };
     let dados = [];
     el.innerHTML = h`
-      ${cabecalho('Projetos', 'Lista de materiais de cada projeto, com o orçado aprovado e o realizado (compras, reembolsos e material retirado do estoque).')}
+      ${cabecalho('Serviços', 'Todos os projetos, com a lista de materiais de cada um. Quem cuida do projeto, Gerentes e Diretores também veem o orçado e o realizado.')}
       <div data-kpis></div>
       <div class="filtros">
         <label>Buscar<input type="search" data-filtro="busca" placeholder="Código, nome ou pessoa"></label>
@@ -42,12 +42,15 @@ export const projetos = {
       const linhas = dados.filter((p) => (f.situacao === 'todos' || p.ativo)
         && (!b || normal(`${p.codigo} ${p.nome} ${p.gerente_nome} ${p.diretor_nome} ${p.responsavel_nome}`).includes(b)));
       const ativos = dados.filter((p) => p.ativo);
+      // Números só para quem pode ver (o servidor manda os valores vazios para os demais).
+      const veNumeros = dados.some((p) => p.realizado != null);
       el.querySelector('[data-kpis]').innerHTML = numeros([
         ['Projetos ativos', String(ativos.length)],
-        ['Orçado aprovado', moeda(ativos.reduce((s, p) => s + Number(p.orcado || 0), 0))],
-        ['Realizado', moeda(ativos.reduce((s, p) => s + Number(p.realizado || 0), 0))],
+        veNumeros && ['Orçado aprovado', moeda(ativos.reduce((s, p) => s + Number(p.orcado || 0), 0))],
+        veNumeros && ['Realizado', moeda(ativos.reduce((s, p) => s + Number(p.realizado || 0), 0))],
         ['Listas em aprovação', String(ativos.filter((p) => sitLista(p.fechamento_estado) === 'EM_APROVACAO').length)],
       ]).toString();
+      const colNumeros = (c) => (veNumeros ? c : null);
       el.querySelector('[data-lista]').innerHTML = tabela({
         linhas,
         vazio: 'Nenhum projeto com esses filtros.',
@@ -56,13 +59,14 @@ export const projetos = {
           { titulo: 'Projeto', ordem: (p) => p.codigo, valor: (p) => h`<a href="#/projeto?id=${p.id}" class="forte">${p.nome}</a><span class="sub">${p.codigo} · ${p.materiais} materiais</span>` },
           { titulo: 'Pessoas', valor: (p) => h`Gerente: ${p.gerente_nome || '—'}<span class="sub">Responsável: ${p.responsavel_nome || '—'}</span>` },
           { titulo: 'Lista prevista', ordem: (p) => p.fechamento_estado || '', valor: (p) => h`${selo(SIT_LISTA, sitLista(p.fechamento_estado))}${p.revisao ? h`<span class="sub">${rev(p.revisao)}</span>` : ''}` },
-          { titulo: 'Orçado', classe: 'num', ordem: (p) => Number(p.orcado || 0), valor: (p) => (p.orcado == null ? h`<span class="sub">${moeda(p.previsto)} em edição</span>` : moeda(p.orcado)) },
-          { titulo: 'Não previsto', classe: 'num', ordem: (p) => Number(p.nao_previsto), valor: (p) => moeda(p.nao_previsto) },
-          { titulo: 'Realizado', classe: 'num', ordem: (p) => Number(p.realizado), valor: (p) => {
+          colNumeros({ titulo: 'Orçado', classe: 'num', ordem: (p) => Number(p.orcado || 0), valor: (p) => (p.realizado == null ? '—' : p.orcado == null ? h`<span class="sub">${moeda(p.previsto)} em edição</span>` : moeda(p.orcado)) }),
+          colNumeros({ titulo: 'Não previsto', classe: 'num', ordem: (p) => Number(p.nao_previsto || 0), valor: (p) => (p.realizado == null ? '—' : moeda(p.nao_previsto)) }),
+          colNumeros({ titulo: 'Realizado', classe: 'num', ordem: (p) => Number(p.realizado || 0), valor: (p) => {
+            if (p.realizado == null) return '—';
             const pct = p.orcado ? Math.round((Number(p.realizado) / Number(p.orcado)) * 100) : null;
             return h`${moeda(p.realizado)}${pct != null ? h`<span class="sub ${pct > 100 ? 'texto-perigo' : ''}">${pct}% do orçado</span>` : ''}`;
-          } },
-        ],
+          } }),
+        ].filter(Boolean),
       }).toString();
     };
     const carregar = async () => { dados = await api('/api/projetos'); desenhar(); };
@@ -99,9 +103,9 @@ export const projeto = {
       const sit = p.situacao_lista;
       el.querySelector('[data-topo]').innerHTML = h`
         ${cabecalho(p.nome, h`<span class="codigo">${p.codigo}</span> ${selo(SIT_LISTA, sit)} Gerente: ${p.gerente_nome || '—'} · Diretor: ${p.diretor_nome || '—'} · Responsável: ${p.responsavel_nome || '—'}`,
-          h`${p.pode_editar && sit === 'ABERTA' ? h`<button class="btn" data-acao="fechar">Fechar lista prevista</button>` : ''}
+          h`${p.pode_editar && p.ve_numeros && sit === 'ABERTA' ? h`<button class="btn" data-acao="fechar">Fechar lista prevista</button>` : ''}
             ${p.pode_editar ? h`<button class="btn btn-principal" data-acao="solicitar">Solicitar compra</button>` : ''}`)}
-        ${numeros([
+        ${!p.ve_numeros ? '' : numeros([
           ['Orçado aprovado', orcado == null ? '—' : moeda(orcado), orcado == null ? `${moeda(previsto)} na lista em edição` : rev(p.fechamento_vigente.revisao)],
           ['Não previsto', moeda(naoPrev)],
           ['Realizado', realizado == null ? '…' : moeda(realizado)],
@@ -243,8 +247,8 @@ export const projeto = {
       const nNao = mats.filter((m) => m.lista === 'NAO_PREVISTA' && m.ativo).length;
       el.querySelector('[data-abas]').innerHTML = abas([
         ['PREVISTA', 'Previstos', nPrev], ['NAO_PREVISTA', 'Não previstos', nNao], ['pedidos', 'Pedidos', pedidos.length],
-        ['revisoes', 'Revisões', p.fechamentos.length], ['resumo', 'Resumo'], ['cliente', 'Visão do cliente'], ['subprodutos', 'Subprodutos'],
-      ], aba).toString();
+        ['revisoes', 'Revisões', p.fechamentos.length], p.ve_numeros && ['resumo', 'Resumo'], p.ve_numeros && ['cliente', 'Visão do cliente'], ['subprodutos', 'Subprodutos'],
+      ].filter(Boolean), aba).toString();
       const corpo = el.querySelector('[data-corpo]');
       if (aba === 'PREVISTA' || aba === 'NAO_PREVISTA') corpo.innerHTML = desenharMateriais(aba).toString();
       else if (aba === 'pedidos') corpo.innerHTML = desenharPedidos().toString();
@@ -259,9 +263,10 @@ export const projeto = {
         api(`/api/projetos/${centroId}`), api(`/api/projetos/${centroId}/materiais`), api(`/api/pedidos?escopo=todos&centro_id=${centroId}`),
       ]);
       document.title = `${p.nome} · Innomaker`;
+      if (!p.ve_numeros && ['resumo', 'cliente'].includes(aba)) aba = 'PREVISTA';
       desenharTopo();
       desenharCorpo();
-      api(`/api/projetos/${centroId}/resumo`).then((r) => { resumo = r; desenharTopo(); if (aba === 'resumo') desenharCorpo(); }).catch(() => {});
+      if (p.ve_numeros) api(`/api/projetos/${centroId}/resumo`).then((r) => { resumo = r; desenharTopo(); if (aba === 'resumo') desenharCorpo(); }).catch(() => {});
       const destaque = params.get('material');
       if (destaque) {
         const m = mats.find((x) => String(x.id) === destaque);

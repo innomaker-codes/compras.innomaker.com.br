@@ -96,8 +96,13 @@ test('números do projeto e histórico ficam só para quem pode ver o registro',
   const projeto = r.corpo.id;
   // Jade não cuida do projeto nem tem Consulta/Financeiro/Suprimentos.
   const jade = ['jade@innomaker.com.br', 'funcionarios'];
+  // Ela abre o projeto e as listas (Minhas › Serviços), mas não os números, o resumo nem a visão do cliente.
   assert.equal((await chamar(...jade, 'GET', `/api/projetos/${projeto}/resumo`)).status, 403);
-  assert.equal((await chamar(...jade, 'GET', `/api/projetos/${projeto}/materiais`)).status, 403);
+  assert.equal((await chamar(...jade, 'GET', `/api/projetos/${projeto}/materiais`)).status, 200);
+  const det = (await chamar(...jade, 'GET', `/api/projetos/${projeto}`)).corpo;
+  assert.equal(det.ve_numeros, false);
+  assert.equal(det.pode_editar, false);
+  assert.equal((await chamar('ivo@innomaker.com.br', 'funcionarios', 'GET', `/api/projetos/${projeto}`)).corpo.ve_numeros, true);
   const lista = (await chamar(...jade, 'GET', '/api/projetos')).corpo.find((p) => p.id === projeto);
   assert.equal(lista.realizado, null);
   assert.equal((await chamar(...jade, 'GET', '/api/historico/estoque/1')).status, 403);

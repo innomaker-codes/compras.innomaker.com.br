@@ -331,7 +331,9 @@ const EXPORTS = {
     areas: null,
     async dados(db, query, user) {
       const valores = [id(query.centro_id, 'Projeto')];
-      exigirVerProjeto(user, await projetoOu404(db, valores[0]));
+      // As listas saem para qualquer pessoa; a visão do cliente só para quem vê os números do projeto.
+      const projeto = await projetoOu404(db, valores[0]);
+      if (query.visao === 'cliente') exigirVerProjeto(user, projeto);
       const filtros = ['m.centro_id = $1'];
       for (const campo of ['lista', 'categoria', 'subproduto']) {
         if (query[campo]) { valores.push(texto(query[campo], campo, { max: 100 })); filtros.push(`m.${campo} = $${valores.length}`); }
