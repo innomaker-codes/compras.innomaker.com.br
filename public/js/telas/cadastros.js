@@ -584,6 +584,7 @@ export const acessos = {
           { titulo: 'Último acesso', ordem: (u) => u.ultimo_acesso || '', valor: (u) => (u.ultimo_acesso ? dataHora(u.ultimo_acesso) : 'Ainda não entrou') },
           { titulo: 'Situação', valor: (u) => situacao(u.ativo) },
           { titulo: '', valor: (u) => acoes([{ acao: 'editar', id: u.id, rotulo: 'Editar' }], [
+            { acao: 'banco', id: u.id, rotulo: u.banco || u.pix ? 'Dados bancários' : 'Cadastrar dados bancários' },
             { acao: 'historico', id: u.id, rotulo: 'Histórico' },
             u.id !== estado.usuario.id && { acao: 'excluir', id: u.id, rotulo: 'Excluir pessoa', perigo: true },
           ]) },
@@ -643,6 +644,15 @@ export const acessos = {
       },
       historico: (id) => { const u = dados.find((x) => String(x.id) === id); verHistorico('usuario', u.id, u.nome); },
       excluir: (id) => excluir(dados.find((x) => String(x.id) === id)),
+      banco: (id) => {
+        const u = dados.find((x) => String(x.id) === id);
+        return formulario({
+          titulo: `Dados bancários de ${u.nome}`, descricao: 'Usados pelo Financeiro para pagar reembolsos.',
+          campos: [{ nome: 'banco', rotulo: 'Banco', max: 120, placeholder: 'Ex.: 260 - Nubank', largo: true }, { nome: 'pix', rotulo: 'Chave PIX', max: 140, largo: true }],
+          valores: { banco: u.banco || '', pix: u.pix || '' },
+          aoEnviar: async (d, opId) => { const r = await api(`/api/usuarios/${u.id}/dados-bancarios`, { metodo: 'PUT', opId, dados: d }); avisar('Dados bancários salvos.'); await carregar(); return r; },
+        });
+      },
     });
     await carregar();
     return { recarregar: carregar };

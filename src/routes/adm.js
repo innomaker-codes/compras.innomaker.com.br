@@ -22,8 +22,9 @@ rotasUsuarios.get('/', exigir('adm'), async (_req, res) => {
     select u.*,
       (select string_agg(c.nome, ', ' order by c.tipo desc, c.nome) from centros_custo c
         where c.ativo and (c.gerente_id = u.id or c.diretor_id = u.id)) as aprova_em,
-      (select string_agg(c.nome, ', ' order by c.nome) from centros_custo c where c.ativo and c.responsavel_id = u.id) as responsavel_em
-    from usuarios u where not u.excluido order by u.ativo desc, u.nome`);
+      (select string_agg(c.nome, ', ' order by c.nome) from centros_custo c where c.ativo and c.responsavel_id = u.id) as responsavel_em,
+      b.banco, b.pix
+    from usuarios u left join dados_bancarios b on b.usuario_id = u.id where not u.excluido order by u.ativo desc, u.nome`);
   // Áreas efetivas: grupos do Authelia + extras + Consulta para quem aprova.
   res.json(r.rows.map((u) => ({ ...u, efetivas: permissoesEfetivas(u, Boolean(u.aprova_em)), extras: u.permissoes })));
 });
@@ -159,6 +160,27 @@ rotasUsuarios.delete('/:id', exigir('adm'), mutacao(async ({ q, user, auditar, a
   await auditar('usuario', usuarioId, apagado ? 'Pessoa excluída' : 'Pessoa excluída da lista (tem histórico)', atual, null, m);
   avisar('usuario', usuarioId);
   return { corpo: { apagado, centros_transferidos: substitutoId ? centros.length : 0 } };
+}));
+
+// Dados bancários (banco e PIX) usados no reembolso: a própria pessoa, o Financeiro ou o ADM alteram.
+rotasUsuarios.put('/:id/dados-bancarios', mutacao(async ({ q, user, auditar, avisar }, req) => {
+  const usuarioId = id(req.params.id);
+  if (usuarioId !== user.id && !pode(user, 'financeiro')) throw erro(403, 'Só a própria pessoa, o Financeiro ou o ADM alteram os dados bancários.');
+  const alvo = await buscarOu404(q, 'usuarios', usuarioId);
+  const banco = texto(req.body.banco, 'Banco', { max: 120 });
+  const pix = texto(req.body.pix, 'Chave PIX', { max: 140 });
+  if (!banco && !pix) throw erro(400, 'Informe o banco ou a chave PIX.');
+  const antes = (await q.query('select banco, pix from dados_bancarios where usuario_id = $1', [usuarioId])).rows[0];
+  await q.query(
+    `insert into dados_bancarios (usuario_id, banco, pix, atualizado_por) values ($1, $2, $3, $4)
+     on conflict (usuario_id) do update set banco = excluded.banco, pix = excluded.pix, atualizado_em = now(), atualizado_por = excluded.atualizado_por`,
+    [usuarioId, banco, pix, user.id],
+  );
+  // Na auditoria, o PIX fica mascarado.
+  const masc = (x) => (x ? { banco: x.banco, pix: x.pix ? '***' + String(x.pix).slice(-4) : '' } : null);
+  await auditar('usuario', usuarioId, 'Dados bancários alterados', antes ? { rotulo: alvo.nome, ...masc(antes) } : null, { rotulo: alvo.nome, ...masc({ banco, pix }) });
+  avisar('usuario', usuarioId);
+  return { corpo: { banco, pix } };
 }));
 
 // ---------------- Configurações ----------------

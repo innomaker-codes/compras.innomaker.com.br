@@ -10,6 +10,8 @@ const MENU = [
   { rota: 'minhas', rotulo: 'Solicitações', n: ['correcoes', 'rascunhos', 'meus_reembolsos'] },
   // Aprovações tem duas abas: Compras e Reembolsos (o Gerente do centro aprova os reembolsos).
   { rota: 'aprovacoes', rotulo: 'Aprovações', n: ['aprovacoes'] },
+  // Solicitar reembolso: Gerentes e Diretores de projetos ativos e o ADM.
+  { rota: 'reembolso', rotulo: 'Solicitar reembolso', ver: () => estado.usuario.adm || estado.papeis?.pede_reembolso },
   { rota: 'minhas-inspecoes', rotulo: 'Inspeções', n: ['inspecoes'] },
   { rota: 'emprestimos-lava', rotulo: 'Empréstimos LAVA', ver: () => pode('solicitacao', 'estoque', 'suprimentos'), n: ['emprestimos_atrasados'], alerta: true },
   { grupo: 'Suprimentos', ver: () => pode('suprimentos', 'estoque') },

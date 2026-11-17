@@ -1,4 +1,4 @@
-﻿import { estado, api, h, avisar, formulario, dialogoEnvio, painel, tabela, aoClicar, cabecalho, abas, numeros, moeda, dataBR, dataHora, pode, hojeISO, opcoesPessoas, opcoesLista, campoHtml, confirmar, linkAnexo, enviarArquivo } from '../ui.js';
+﻿import { estado, api, h, avisar, formulario, painel, tabela, aoClicar, cabecalho, abas, numeros, moeda, dataBR, dataHora, pode, hojeISO, confirmar, linkAnexo } from '../ui.js';
 import { criarFiltros, ORIGENS_REEMBOLSO, origemReembolso } from '../filtros.js';
 
 const FORMAS = [['PIX', 'Pix'], ['BOLETO', 'Boleto'], ['CARTAO', 'Cartão'], ['TRANSFERENCIA', 'Transferência'], ['DINHEIRO', 'Dinheiro']].map(([valor, rotulo]) => ({ valor, rotulo }));
@@ -117,7 +117,7 @@ const telaReembolsos = (financeiro) => ({
     };
     el.addEventListener('click', async (ev) => { const b = ev.target.closest('[data-acao="aba"]'); if (b && financeiro) { aba = b.dataset.id; await carregar().catch((e) => avisar(e.message, 'erro')); } });
     filtros.montar(el.querySelector('[data-filtros]'), desenhar);
-    aoClicar(el, { novo: () => novoReembolso(opcoes.centros, carregar), ver: (id) => abrirReembolso(id, carregar) });
+    aoClicar(el, { novo: () => { location.hash = '#/reembolso'; }, ver: (id) => abrirReembolso(id, carregar) });
     await carregar(); if (params?.get('id')) await abrirReembolso(params.get('id'), carregar);
     return { recarregar: carregar };
   },
@@ -141,7 +141,7 @@ export async function abrirReembolso(id, aoConcluir) {
   const conflito = [r.solicitante_id, r.favorecido_id].includes(estado.usuario.id);
   const paga = pode('financeiro') && !conflito;
   const dlg = painel({ titulo: r.codigo, descricao: `${r.centro_nome} · ${SIT[r.estado]}`, corpo: h`
-    <dl class="ficha"><dt>Favorecido</dt><dd>${r.favorecido_nome}</dd><dt>Solicitante</dt><dd>${r.solicitante_nome}</dd><dt>Total</dt><dd>${moeda(r.total)}</dd><dt>Pendente</dt><dd>${moeda(saldo(r))}</dd>
+    <dl class="ficha"><dt>Favorecido</dt><dd>${r.favorecido_nome}${r.banco_favorecido ? h`<span class="sub">${r.banco_favorecido}</span>` : h`<span class="sub texto-perigo">Dados bancários não cadastrados</span>`}</dd>${r.departamento ? h`<dt>Departamento</dt><dd>${r.departamento}</dd>` : ""}${r.lote ? h`<dt>Envio</dt><dd>${r.lote}</dd>` : ""}<dt>Solicitante</dt><dd>${r.solicitante_nome}</dd><dt>Total</dt><dd>${moeda(r.total)}</dd><dt>Pendente</dt><dd>${moeda(saldo(r))}</dd>
       ${r.estado === 'AGUARDANDO_APROVACAO' ? h`<dt>Quem aprova</dt><dd>${r.aprovador_nome ? `${r.aprovador_nome} (${r.aprovador_id === r.gerente_id ? 'Gerente' : 'Diretor'} do centro)` : 'Financeiro (o centro não tem Gerente nem Diretor livre de conflito)'}</dd>` : ''}
       <dt>Observações</dt><dd>${r.observacoes || '—'}</dd></dl>
     ${r.compra_id ? h`<p class="nota">Reembolso vinculado à compra ${r.compra_id}${r.estado === 'CANCELADO' ? ', que foi cancelada' : ''}.</p>` : ''}
@@ -168,41 +168,6 @@ export async function abrirReembolso(id, aoConcluir) {
     aprovar: () => decidirReembolso(r, 'APROVADO', concluir), recusar: () => decidirReembolso(r, 'RECUSADO', concluir), pagar: () => pagar(r, true, concluir),
     cancelar: () => confirmar({ titulo: `Cancelar ${r.codigo}`, motivo: true, perigo: true, aoEnviar: async (motivo, opId) => { const ret = await api(`/api/reembolsos/${r.id}/cancelar`, { metodo: 'POST', opId, dados: { motivo, versao: r.versao } }); avisar('Reembolso cancelado.'); await concluir(); return ret; } }),
   }); ligarAnulacao(dlg, r.pagamentos, aoConcluir);
-}
-
-async function novoReembolso(centros, aoConcluir) {
-  const [pessoas, categorias] = await Promise.all([opcoesPessoas(), opcoesLista('CATEGORIA')]);
-  let seq = 0;
-  const linha = () => {
-    const n = seq++;
-    return h`<fieldset class="despesa"><legend>Despesa ${n + 1}</legend><div class="campos">
-      ${campoHtml({ nome: `data-${n}`, rotulo: 'Data', tipo: 'data', obrigatorio: true }, hojeISO())}
-      ${campoHtml({ nome: `descricao-${n}`, rotulo: 'Descrição', obrigatorio: true, max: 200 })}
-      ${campoHtml({ nome: `categoria-${n}`, rotulo: 'Categoria', tipo: 'select', opcoes: categorias, obrigatorio: true })}
-      ${campoHtml({ nome: `valor-${n}`, rotulo: 'Valor', tipo: 'moeda', obrigatorio: true })}
-      ${campoHtml({ nome: `documento-${n}`, rotulo: 'Comprovante da despesa', tipo: 'arquivo', obrigatorio: true })}
-      <button type="button" class="btn btn-pequeno" data-remover>Remover despesa</button></div></fieldset>`;
-  };
-  await dialogoEnvio({ titulo: 'Solicitar reembolso', descricao: 'Um pedido por centro de custo, com um comprovante para cada despesa.', largo: true, botao: 'Enviar reembolso',
-    corpo: h`<div class="campos">${campoHtml({ nome: 'centro_id', rotulo: 'Centro de custo', tipo: 'select', obrigatorio: true, opcoes: centros.map((c) => ({ valor: c.id, rotulo: c.nome })) })}
-      ${campoHtml({ nome: 'favorecido_id', rotulo: 'Favorecido', tipo: 'select', obrigatorio: true, opcoes: pessoas }, estado.usuario.id)}
-      ${campoHtml({ nome: 'observacoes', rotulo: 'Observações', tipo: 'textarea', max: 1000 })}</div><div data-despesas>${linha()}</div><button type="button" class="btn" data-adicionar>Adicionar despesa</button>`,
-    aoMontar: (dlg) => {
-      dlg.querySelector('[data-adicionar]').addEventListener('click', () => { if (dlg.querySelectorAll('.despesa').length < 50) dlg.querySelector('[data-despesas]').insertAdjacentHTML('beforeend', linha().toString()); });
-      dlg.addEventListener('click', (ev) => { if (ev.target.closest('[data-remover]')) ev.target.closest('.despesa').remove(); });
-    }, validar: (form) => !form.querySelector('.despesa') ? 'Inclua ao menos uma despesa.' : !form.reportValidity() ? 'Preencha os campos obrigatórios.' : null,
-    aoEnviar: async (form, opId) => {
-      const despesas = [];
-      for (const linhaDespesa of form.querySelectorAll('.despesa')) {
-        const valor = (prefixo) => linhaDespesa.querySelector(`[name^="${prefixo}-"]`).value;
-        const arquivo = linhaDespesa.querySelector('input[type="file"]').files[0];
-        const doc = await enviarArquivo(arquivo, 'COMPROVANTE');
-        despesas.push({ data: valor('data'), descricao: valor('descricao'), categoria: valor('categoria'), valor: valor('valor'), documento_id: doc.id });
-      }
-      const r = await api('/api/reembolsos', { metodo: 'POST', opId, dados: { centro_id: form.elements.centro_id.value, favorecido_id: form.elements.favorecido_id.value, observacoes: form.elements.observacoes.value, despesas } });
-      avisar(`${r.codigo} enviado.`); await aoConcluir(); return r;
-    },
-  });
 }
 
 export const vouchers = {

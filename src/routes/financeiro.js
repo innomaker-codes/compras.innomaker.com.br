@@ -8,7 +8,7 @@ import {
   texto, textoLongo, id, idOpcional, motivo, versao, opcao, decimal, dataISO, erro, hojeISO,
 } from '../lib/http.js';
 import { proximo, pad } from '../lib/codigos.js';
-import { idsComArea } from '../lib/avisos.js';
+import { idsComArea, enfileirarEmail } from '../lib/avisos.js';
 import {
   centroOu404, registrarDecisao, conferirCategoria, CUSTOS_SQL, APROVADOR_REEMBOLSO_SQL, aprovadorReembolso,
 } from '../lib/regras.js';
@@ -158,6 +158,135 @@ rotasFinanceiro.get('/reembolsos', async (req, res) => {
   res.json(r.rows);
 });
 
+// ---------------- Formulário de reembolso (igual ao da Central de Suprimentos) ----------------
+// PIX aparece mascarado (***0706); completo só para o Financeiro, o ADM e a própria pessoa.
+export const mascararPix = (pix) => {
+  const s = String(pix || '').trim();
+  if (!s) return '';
+  return s.length <= 4 ? '***' : `***${s.slice(-4)}`;
+};
+export const textoBanco = (b, completo = false) => (b && (b.banco || b.pix)
+  ? `${b.banco || 'Banco não informado'} | PIX ${b.pix ? (completo ? b.pix : mascararPix(b.pix)) : 'não informado'}`
+  : '');
+
+async function departamentos(q) {
+  const v = (await q.query(`select valor from configuracoes where chave = 'departamentos'`)).rows[0]?.valor;
+  return Array.isArray(v) && v.length ? v : ['Administrativo', 'Diretoria', 'Engenharia', 'Marketing', 'Operações', 'Suprimentos'];
+}
+
+rotasFinanceiro.get('/reembolsos/formulario', async (req, res) => {
+  const db = await obterBanco();
+  const u = req.user;
+  const [centros, pessoas, autorizados, categorias, deps] = await Promise.all([
+    centrosParaReembolso(db, u),
+    db.query(`select u.id, u.nome, b.banco, b.pix from usuarios u left join dados_bancarios b on b.usuario_id = u.id
+               where u.ativo and not u.excluido order by u.nome`),
+    // Quem pode pedir: Gerente ou Diretor de algum projeto ativo (com os papéis de cada um) e o ADM.
+    db.query(`select u.id, u.nome, u.email,
+                     string_agg(case when c.gerente_id = u.id then (case when c.tipo = 'AREA' then 'Gestor' else 'Gerente' end) else 'Diretor' end
+                       || ' de ' || c.nome, '; ' order by c.tipo desc, c.nome) as papeis
+                from usuarios u join centros_custo c on c.ativo and u.id in (c.gerente_id, c.diretor_id)
+               where u.ativo and not u.excluido and exists (select 1 from centros_custo p where p.tipo = 'PROJETO' and p.ativo and u.id in (p.gerente_id, p.diretor_id))
+               group by u.id order by u.nome`),
+    db.query(`select valor from listas where tipo = 'CATEGORIA' and ativo order by ordem, valor`),
+    departamentos(db),
+  ]);
+  const meu = pessoas.rows.find((p) => p.id === u.id);
+  res.json({
+    pode: centros.length > 0,
+    eu: { id: u.id, nome: u.nome, email: u.email },
+    meu_banco: meu && (meu.banco || meu.pix) ? { banco: meu.banco, pix: meu.pix, texto: textoBanco(meu) } : null,
+    departamentos: deps,
+    centros: centros.map((c) => ({ id: c.id, nome: c.nome, tipo: c.tipo })),
+    categorias: categorias.rows.map((c) => c.valor),
+    funcionarios: pessoas.rows.map((p) => ({ id: p.id, nome: p.nome, banco: textoBanco(p) })),
+    autorizados: autorizados.rows,
+    hoje: hojeISO(),
+  });
+});
+
+// Um envio com várias despesas, para uma ou várias pessoas e um ou vários centros de custo.
+// Cada favorecido + centro de custo vira um reembolso (aprovado pelo Gerente daquele centro);
+// todos ficam ligados pelo mesmo lote. Um comprovante pode valer para várias despesas (PDF único).
+rotasFinanceiro.post('/reembolsos/lote', mutacao(async ({ q, user, auditar, avisar, notificar }, req) => {
+  const permitidos = await centrosParaReembolso(q, user);
+  if (!permitidos.length) {
+    throw erro(403, 'Reembolsos são pedidos pelo Gerente ou Diretor de um projeto ativo, ou pelo ADM. Se você teve uma despesa, peça a um deles para solicitar escolhendo seu nome em Funcionários.');
+  }
+  const deps = await departamentos(q);
+  const departamento = texto(req.body.departamento, 'Departamento', { max: 60, obrigatorio: true });
+  if (!deps.includes(departamento)) throw erro(400, 'Selecione o departamento da lista.');
+  const lista = req.body.despesas;
+  if (!Array.isArray(lista) || !lista.length) throw erro(400, 'Inclua ao menos uma despesa.');
+  if (lista.length > 100) throw erro(400, 'Despesas demais num envio só.');
+  const observacoes = textoLongo(req.body.observacoes, 'Observações', { max: 1000 });
+  const hoje = hojeISO();
+  const pessoas = new Map();
+  const docs = new Map();
+  const grupos = new Map();
+  for (const [n, d] of lista.entries()) {
+    const rot = `Despesa ${n + 1}`;
+    const favorecidoId = id(d.favorecido_id, `${rot}: favorecido`);
+    if (!pessoas.has(favorecidoId)) {
+      const p = (await q.query('select id, nome, ativo, excluido from usuarios where id = $1', [favorecidoId])).rows[0];
+      if (!p?.ativo || p.excluido) throw erro(400, `${rot}: favorecido não encontrado ou desativado.`);
+      pessoas.set(favorecidoId, p);
+    }
+    const centroId = id(d.centro_id, `${rot}: centro de custo`);
+    const centro = permitidos.find((c) => c.id === centroId);
+    if (!centro) throw erro(403, `${rot}: você não pode pedir reembolso para este centro de custo.`);
+    const categoria = texto(d.categoria, `${rot}: categoria`, { max: 60, obrigatorio: true });
+    await conferirCategoria(q, categoria);
+    const data = dataISO(d.data, `${rot}: data`);
+    if (data > hoje) throw erro(400, `${rot}: a data não pode ser futura.`);
+    const docId = id(d.documento_id, `${rot}: comprovante`);
+    if (!docs.has(docId)) docs.set(docId, await documentoLivre(q, docId, user.id, null, `${rot}: comprovante`));
+    const chave = `${favorecidoId}|${centroId}`;
+    if (!grupos.has(chave)) grupos.set(chave, { favorecidoId, centro, despesas: [] });
+    grupos.get(chave).despesas.push({
+      data, categoria, documento_id: docId,
+      descricao: texto(d.descricao, `${rot}: descrição`, { max: 300, obrigatorio: true }),
+      valor: decimal(d.valor, `${rot}: valor`, { min: 0.01 }),
+    });
+  }
+  const lote = `RBL-${pad(await proximo(q, 'ree_lote'), 4)}`;
+  const vinculados = new Set();
+  const criados = [];
+  for (const g of grupos.values()) {
+    const codigo = `REE-${pad(await proximo(q, 'ree'), 4)}`;
+    const r = (await q.query(
+      `insert into reembolsos (codigo, centro_id, solicitante_id, favorecido_id, estado, observacoes, departamento, lote)
+       values ($1, $2, $3, $4, 'AGUARDANDO_APROVACAO', $5, $6, $7) returning *`,
+      [codigo, g.centro.id, user.id, g.favorecidoId, observacoes, departamento, lote],
+    )).rows[0];
+    for (const d of g.despesas) {
+      const desp = (await q.query(
+        'insert into reembolso_despesas (reembolso_id, data, descricao, categoria, valor, documento_id) values ($1, $2, $3, $4, $5, $6) returning id',
+        [r.id, d.data, d.descricao, d.categoria, d.valor, d.documento_id],
+      )).rows[0];
+      // O arquivo fica ligado à primeira despesa que o usa; as outras apontam para o mesmo arquivo.
+      if (!vinculados.has(d.documento_id)) {
+        await q.query(`update documentos set entidade = 'despesa', entidade_id = $2 where id = $1`, [d.documento_id, desp.id]);
+        vinculados.add(d.documento_id);
+      }
+    }
+    const total = Math.round(g.despesas.reduce((s, d) => s + d.valor, 0) * 100) / 100;
+    const fav = pessoas.get(g.favorecidoId);
+    await registrarDecisao(q, { entidade: 'reembolso', entidadeId: r.id, etapa: 'ENVIO', resultado: 'ENVIADO', usuarioId: user.id });
+    await auditar('reembolso', r.id, 'Reembolso pedido', null, { rotulo: codigo, total, despesas: g.despesas.length, favorecido: fav.nome, departamento, lote });
+    await notificar(await quemAprovaReembolso(q, r), { titulo: `${codigo}: reembolso aguarda sua aprovação`, texto: `${fav.nome}, ${g.centro.nome}: ${fmt(total)}.`, link: 'aprovacoes?tipo=reembolsos' });
+    await notificar([g.favorecidoId], { titulo: `${codigo}: reembolso aguarda aprovação`, texto: `${g.centro.nome}: ${fmt(total)}.`, link: `meus-reembolsos?id=${r.id}` });
+    avisar('reembolso', r.id);
+    criados.push({ id: r.id, codigo, favorecido: fav.nome, centro: g.centro.nome, total, despesas: g.despesas.length });
+  }
+  const total = Math.round(criados.reduce((s, c) => s + c.total, 0) * 100) / 100;
+  // Confirmação por e-mail para quem pediu.
+  await enfileirarEmail(q, user.email, `[Innomaker] Reembolso enviado: ${fmt(total)}`,
+    `Olá, ${user.nome.split(' ')[0]}.\n\nSua solicitação de reembolso (${lote}) foi enviada para aprovação.\n\n${criados
+      .map((c) => `${c.codigo}: ${c.favorecido}, ${c.centro}, ${c.despesas} despesa(s), ${fmt(c.total)}`).join('\n')}\n\nTotal: ${fmt(total)}.\n\nEste aviso foi enviado pelo Sistema Integrado Innomaker.`);
+  return { status: 201, corpo: { lote, reembolsos: criados, total } };
+}));
+
 rotasFinanceiro.get('/reembolsos/:id', async (req, res) => {
   const db = await obterBanco();
   const r = (await db.query(`${SELECT_REEMBOLSOS} where r.id = $1`, [id(req.params.id)])).rows[0];
@@ -169,6 +298,8 @@ rotasFinanceiro.get('/reembolsos/:id', async (req, res) => {
   r.pode_aprovar = r.estado === 'AGUARDANDO_APROVACAO' && (r.aprovador_id
     ? r.aprovador_id === req.user.id
     : pode(req.user, 'financeiro') && ![r.solicitante_id, r.favorecido_id].includes(req.user.id));
+  const banco = (await db.query('select banco, pix from dados_bancarios where usuario_id = $1', [r.favorecido_id])).rows[0];
+  r.banco_favorecido = textoBanco(banco, pode(req.user, 'financeiro') || r.favorecido_id === req.user.id);
   r.despesas = (await db.query(
     `select d.*, doc.nome as documento_nome from reembolso_despesas d left join documentos doc on doc.id = d.documento_id
       where d.reembolso_id = $1 order by d.data, d.id`, [r.id],
