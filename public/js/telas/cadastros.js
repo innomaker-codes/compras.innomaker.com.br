@@ -132,8 +132,8 @@ export const centros = {
       { nome: 'diretor_id', rotulo: 'Diretor', tipo: 'select', opcoes: pessoas, obrigatorio: true, ajuda: 'Faz a aprovação final das compras.' },
       ...(tipo === 'PROJETO' ? [
         { nome: 'responsavel_id', rotulo: 'Responsável pela lista de materiais', tipo: 'select', opcoes: pessoas, vazio: 'Nenhum' },
-        { nome: 'grupo_acesso', rotulo: 'Grupo no login da Innomaker', max: 120, largo: true, placeholder: 'Projeto_Nome do projeto',
-          ajuda: 'Quem está neste grupo do Authelia pode pedir compras para o projeto. Deixe vazio para usar "Projeto_" + o nome do projeto.' },
+        { nome: 'grupo_acesso', rotulo: 'Grupo no login da Innomaker (lista prevista)', max: 120, largo: true, placeholder: 'Projeto_Nome do projeto',
+          ajuda: 'Quem está neste grupo do Authelia pode pedir itens da lista prevista do projeto. Qualquer pessoa pode pedir itens avulsos (não previstos). Deixe vazio para usar "Projeto_" + o nome do projeto.' },
         { nome: 'etiqueta_obrigatoria', rotulo: 'Exigir etiqueta com o nome do projeto na baixa de consumíveis', tipo: 'checkbox', largo: true },
       ] : []),
     ];
@@ -647,7 +647,7 @@ export const acessos = {
       banco: (id) => {
         const u = dados.find((x) => String(x.id) === id);
         return formulario({
-          titulo: `Dados bancários de ${u.nome}`, descricao: 'Usados pelo Financeiro para pagar reembolsos.',
+          titulo: `Dados bancários de ${u.nome}`, descricao: 'Usados pelo Financeiro para pagar reembolsos. Só o ADM cadastra e altera; os outros veem só o banco e o final da chave PIX.',
           campos: [{ nome: 'banco', rotulo: 'Banco', max: 120, placeholder: 'Ex.: 260 - Nubank', largo: true }, { nome: 'pix', rotulo: 'Chave PIX', max: 140, largo: true }],
           valores: { banco: u.banco || '', pix: u.pix || '' },
           aoEnviar: async (d, opId) => { const r = await api(`/api/usuarios/${u.id}/dados-bancarios`, { metodo: 'PUT', opId, dados: d }); avisar('Dados bancários salvos.'); await carregar(); return r; },
