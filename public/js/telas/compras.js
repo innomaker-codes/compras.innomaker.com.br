@@ -1341,7 +1341,7 @@ export const inspecoes = telaInspecoes(false);
 export const minhasInspecoes = telaInspecoes(true);
 
 async function inspecionar(x, aoConcluir) {
-  const [locais, projetos] = await Promise.all([opcoesLocais(), opcoesCentros('PROJETO')]);
+  const [locais, projetos, todosCentros] = await Promise.all([opcoesLocais(), opcoesCentros('PROJETO'), opcoesCentros()]);
   const fracionavel = (await opcoesLista('UNIDADE')).find((u) => u.valor === x.unidade)?.fracionavel;
   const total = Number(x.quantidade);
   return dialogoEnvio({
@@ -1361,6 +1361,10 @@ async function inspecionar(x, aoConcluir) {
         { valor: 'CON', rotulo: 'Consumível / Uso e Consumo (CON)' }, { valor: 'TEC', rotulo: 'Componente / Equipamento Técnico (TEC)' }, { valor: 'ATI', rotulo: 'Ativo / Bem Permanente (ATI)' }] })}
       <div class="campo" data-manut hidden>${campoHtml({ nome: 'manutencao', rotulo: 'Passível de manutenção (uma linha por unidade, com série)', tipo: 'checkbox' })}</div>
       ${campoHtml({ nome: 'nome_estoque', rotulo: 'Nome no estoque', max: 160, ajuda: 'O código curto do ID vem das duas primeiras palavras.' }, x.nome)}
+      <div class="baixa-direta">${campoHtml({ nome: 'baixa_direta', rotulo: 'Dar baixa direto: o material já vai ser usado (ex.: adesivo, consumível do dia)', tipo: 'checkbox' })}
+        <small>A parte aprovada entra no estoque e sai na mesma hora para o centro de custo escolhido. Fica tudo registrado.</small></div>
+      <div data-baixa hidden>${campoHtml({ nome: 'baixa_centro_id', rotulo: 'Baixa para', tipo: 'select', opcoes: todosCentros, vazio: false }, x.centro_id)}</div>
+      <div data-baixa hidden>${campoHtml({ nome: 'etiquetado', rotulo: 'Confirmo que o material foi etiquetado (obrigatório quando o projeto exige)', tipo: 'checkbox' })}</div>
       ${campoHtml({ nome: 'local_id', rotulo: 'Local', tipo: 'select', opcoes: locais, obrigatorio: true })}
       ${campoHtml({ nome: 'centro_destino_id', rotulo: 'Destinado a algum projeto?', tipo: 'select', opcoes: projetos, vazio: 'Não, uso geral' }, x.centro_tipo === 'PROJETO' ? x.centro_id : '')}
       ${campoHtml({ nome: 'referencia', rotulo: 'Modelo / referência', max: 200 })}
@@ -1374,6 +1378,11 @@ async function inspecionar(x, aoConcluir) {
         dlg.querySelector('[data-reprovacao]').hidden = !(ap < total);
         const cls = form.elements.classificacao.value;
         dlg.querySelector('[data-manut]').hidden = cls !== 'ATI';
+        // Baixa direta: escolhe o centro da baixa; o local deixa de ser obrigatório e o destino some.
+        const direto = form.elements.baixa_direta.checked && ap > 0;
+        dlg.querySelectorAll('[data-baixa]').forEach((c) => { c.hidden = !direto; });
+        form.elements.local_id.required = !direto;
+        form.elements.centro_destino_id.closest('.campo').hidden = direto;
         const porUnidade = cls === 'TEC' || (cls === 'ATI' && form.elements.manutencao.checked);
         const caixa = dlg.querySelector('[data-series]');
         caixa.hidden = !porUnidade || !(ap > 0);
@@ -1403,6 +1412,9 @@ async function inspecionar(x, aoConcluir) {
           nome_estoque: form.elements.nome_estoque.value,
           local_id: form.elements.local_id.value,
           centro_destino_id: form.elements.centro_destino_id.value,
+          baixa_direta: form.elements.baixa_direta.checked,
+          baixa_centro_id: form.elements.baixa_centro_id.value,
+          etiquetado: form.elements.etiquetado.checked,
           referencia: form.elements.referencia.value,
           responsavel: form.elements.responsavel.value,
           manual: form.elements.manual.value,
@@ -1410,12 +1422,13 @@ async function inspecionar(x, aoConcluir) {
         },
       });
       const codigos = r.estoque.map((e) => e.codigo);
-      avisar(codigos.length ? `Entrada no estoque: ${codigos.slice(0, 3).join(', ')}${codigos.length > 3 ? '…' : ''}` : 'Inspeção concluída.');
+      avisar(r.baixa_direta ? `Inspeção concluída e baixa feita para ${r.baixa_direta}.`
+        : codigos.length ? `Entrada no estoque: ${codigos.slice(0, 3).join(', ')}${codigos.length > 3 ? '…' : ''}` : 'Inspeção concluída.');
       if (r.sem_serie) avisar(`${r.sem_serie} unidade(s) sem número de série.`, 'erro');
       await aoConcluir();
       // Destinado a projeto: oferece a impressão das etiquetas.
       const destino = form.elements.centro_destino_id.value;
-      if (codigos.length && destino) {
+      if (codigos.length && destino && !r.baixa_direta) {
         const nomeProj = form.elements.centro_destino_id.selectedOptions[0].textContent.replace(/^PRJ-\d{3} /, '');
         const qtd = r.estoque.length > 1 ? r.estoque.length : Math.ceil(Number(r.estoque[0].manutencao ? 1 : form.elements.aprovada.value) || 1);
         setTimeout(() => {

@@ -889,3 +889,7 @@ td.cs-col-fornecedor { max-width: 130px; }
 .codigo-pequeno a { color: inherit; text-decoration: underline; text-decoration-color: var(--linha-forte); }
 .cabecalho .codigo-pequeno { margin-top: 6px; }
 .cot-pedido-cab h3 { font-size: 17px; }
+
+/* Inspeção: opção de baixa direta, destacada e ocupando a linha inteira. */
+.baixa-direta { grid-column: 1 / -1; border: 1px dashed var(--verde); background: var(--verde-claro); border-radius: var(--raio-controle); padding: 10px 12px; }
+.baixa-direta small { display: block; margin-top: 4px; color: var(--tinta-2); font-size: 12.5px; }

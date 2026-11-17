@@ -189,6 +189,23 @@ test('compra da planilha sem quantidade: Suprimentos informa uma vez e a tela de
   assert.equal((await chamar(P.sup, 'POST', `/api/compras/${co.id}/quantidade`, { quantidade: 5, versao: r.versao })).status, 409);
 });
 
+test('inspeção com baixa direta: entra e sai do estoque na hora para o centro de custo', async () => {
+  const { it } = await itemAprovado('Adesivo vinil');
+  const co = ok(await chamar(P.sup, 'POST', '/api/compras', { item_id: it.id, quem_paga: 'EMPRESA', valor_total: 30, forma_pagamento: 'PIX' }), 201);
+  ok(await chamar(P.sup, 'POST', `/api/compras/${co.id}/recebimentos`, { quantidade: 2 }), 201);
+  const ins = ok(await chamar(P.sup, 'GET', '/api/inspecoes')).find((x) => x.compra_id === co.id);
+  // Sem local, só vale com baixa direta.
+  assert.equal((await chamar(P.sup, 'POST', `/api/inspecoes/${ins.id}/concluir`, { versao: ins.versao, aprovada: 2, classificacao: 'CON' })).status, 400);
+  const r = ok(await chamar(P.sup, 'POST', `/api/inspecoes/${ins.id}/concluir`, { versao: ins.versao, aprovada: 2, classificacao: 'CON', baixa_direta: true }));
+  assert.equal(r.baixa_direta, 'Manutenção');
+  assert.equal(r.estoque.length, 1);
+  const e = ok(await chamar(P.sup, 'GET', `/api/estoque/${r.estoque[0].id}`));
+  assert.equal(Number(e.saldo), 0);
+  assert.deepEqual(e.movimentos.map((m) => m.tipo).sort(), ['BAIXA', 'ENTRADA']);
+  assert.equal(e.movimentos.find((m) => m.tipo === 'BAIXA').centro_nome, 'Manutenção');
+  assert.equal(ok(await chamar(P.sup, 'GET', `/api/itens/${it.id}`)).compras[0].situacao, 'ENTREGUE');
+});
+
 test('excluir pessoa que aprova exige substituto e passa os centros e as aprovações pendentes para ele', async () => {
   const ADM = 'rebecacarvalho.innomaker@gmail.com';
   const { it } = await itemAprovado('Cola epóxi', 'AGUARDANDO_GESTOR');

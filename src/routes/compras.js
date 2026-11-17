@@ -375,13 +375,29 @@ rotasCompras.post('/inspecoes/:id/concluir', mutacao(async (ctx, req) => {
 
   let criados = [];
   let semSerie = 0;
+  // Baixa direta: o material aprovado já vai ser usado (ex.: adesivo). Entra no estoque e sai na
+  // mesma hora para o centro de custo, com o registro completo (entrada e baixa).
+  const baixaDireta = bool(req.body.baixa_direta) && aprovada > 0;
+  let destinoBaixa = null;
+  let prefixo = null;
   if (aprovada > 0) {
-    const prefixo = opcao(req.body.classificacao, ['ATI', 'TEC', 'CON'], 'Classificação');
-    const localId = id(req.body.local_id, 'Local de estoque');
-    const local = (await q.query('select ativo from locais where id = $1', [localId])).rows[0];
-    if (!local?.ativo) throw erro(400, 'Local de estoque inválido ou desativado.');
+    prefixo = opcao(req.body.classificacao, ['ATI', 'TEC', 'CON'], 'Classificação');
+    // Na baixa direta o local é opcional: o material não fica guardado.
+    const localId = baixaDireta ? idOpcional(req.body.local_id, 'Local de estoque') : id(req.body.local_id, 'Local de estoque');
+    if (localId) {
+      const local = (await q.query('select ativo from locais where id = $1', [localId])).rows[0];
+      if (!local?.ativo) throw erro(400, 'Local de estoque inválido ou desativado.');
+    }
     let centroDestino = idOpcional(req.body.centro_destino_id, 'Projeto de destino');
     if (centroDestino) await centroOu404(q, centroDestino);
+    if (baixaDireta) {
+      destinoBaixa = await centroOu404(q, idOpcional(req.body.baixa_centro_id, 'Centro de custo da baixa') || it.centro_id);
+      if (!destinoBaixa.ativo) throw erro(400, `O centro de custo ${destinoBaixa.nome} está desativado. Escolha outro para a baixa.`);
+      if (prefixo === 'CON' && destinoBaixa.etiqueta_obrigatoria && !bool(req.body.etiquetado)) {
+        throw erro(400, `${destinoBaixa.nome} exige etiqueta: marque "Confirmo que o material foi etiquetado".`);
+      }
+      centroDestino = destinoBaixa.id;
+    }
     ({ criados, semSerie } = await criarItensEstoque(q, {
       prefixo,
       manutencao: manutencaoDe(prefixo, bool(req.body.manutencao)),
@@ -412,6 +428,20 @@ rotasCompras.post('/inspecoes/:id/concluir', mutacao(async (ctx, req) => {
   )).rows[0];
   if (!novo) throw erro(409, 'Outra pessoa concluiu esta inspeção ao mesmo tempo. A tela foi atualizada.');
 
+  if (baixaDireta) {
+    const etiquetado = prefixo === 'CON' && destinoBaixa.etiqueta_obrigatoria;
+    const obs = `${etiquetado ? `ETIQUETADO PARA O PROJETO: ${destinoBaixa.nome}. ` : ''}Baixa direta na inspeção: material usado logo na chegada.`;
+    for (const e of criados) {
+      const qtd = e.manutencao ? 1 : aprovada;
+      await q.query(
+        `insert into estoque_movimentos (item_id, tipo, quantidade, centro_id, data, etiquetado, observacao, usuario_id)
+         values ($1, 'BAIXA', $2, $3, $4, $5, $6, $7)`,
+        [e.id, qtd, destinoBaixa.id, hojeISO(), etiquetado, obs, user.id],
+      );
+      await auditar('estoque', e.id, 'Baixa direta na inspeção', { rotulo: `${e.codigo} ${e.nome}`, saldo: qtd }, { saldo: 0, destino: destinoBaixa.nome, quantidade: qtd }, obs);
+    }
+  }
+
   // Tratativa das unidades com defeito.
   if (tratativa === 'DEVOLUCAO' || tratativa === 'RECOTACAO') {
     await q.query('update compras set quantidade_cancelada = quantidade_cancelada + $2, atualizado_em = now(), versao = versao + 1 where id = $1', [co.id, reprovada]);
@@ -430,7 +460,7 @@ rotasCompras.post('/inspecoes/:id/concluir', mutacao(async (ctx, req) => {
   }
   const situacao = await atualizarSituacaoCompra(q, co.id);
   await auditar('inspecao', ins.id, 'Inspeção concluída', { estado: 'PENDENTE', rotulo: `${pedido.codigo} ${it.nome}` },
-    { estado: 'CONCLUIDA', aprovada, reprovada, tratativa, estoque: criados.map((c) => c.codigo) }, observacoes);
+    { estado: 'CONCLUIDA', aprovada, reprovada, tratativa, estoque: criados.map((c) => c.codigo), ...(baixaDireta ? { baixa_direta: destinoBaixa.nome } : {}) }, observacoes);
   if (reprovada > 0) {
     await notificar([...await idsComArea(q, 'suprimentos'), pedido.solicitante_id], {
       titulo: `${pedido.codigo}: ${reprovada} ${it.unidade} reprovada(s) na inspeção`,
@@ -445,5 +475,5 @@ rotasCompras.post('/inspecoes/:id/concluir', mutacao(async (ctx, req) => {
   avisar('compra', co.id);
   avisar('estoque', 0);
   avisar('pedido', pedido.id);
-  return { corpo: { inspecao: novo, estoque: criados, sem_serie: semSerie } };
+  return { corpo: { inspecao: novo, estoque: criados, sem_serie: semSerie, baixa_direta: destinoBaixa?.nome || null } };
 }));
