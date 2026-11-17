@@ -35,7 +35,7 @@ rotasEstoque.get('/estoque/resumo', exigir(...VER), async (_req, res) => {
     db.query(`select coalesce(l.nome, 'Sem local') as nome, count(*)::int as itens, sum(s.saldo * e.unitario) as valor
                 from estoque_itens e left join locais l on l.id = e.local_id, lateral (select ${SALDO_TOTAL_SQL} as saldo) s
                where s.saldo > 0 group by 1 order by 1`),
-    db.query(`select coalesce(c.codigo || ' ' || c.nome, c.nome, 'Uso geral') as nome, count(*)::int as itens, sum(s.saldo * e.unitario) as valor
+    db.query(`select coalesce(c.nome, 'Uso geral') as nome, count(*)::int as itens, sum(s.saldo * e.unitario) as valor
                 from estoque_itens e left join centros_custo c on c.id = e.centro_id, lateral (select ${SALDO_TOTAL_SQL} as saldo) s
                where s.saldo > 0 group by 1 order by 1`),
     db.query(`select e.prefixo, count(*)::int as itens, sum(s.saldo * e.unitario) as valor
@@ -208,7 +208,7 @@ rotasEstoque.post('/estoque/:id/baixas', exigir('estoque'), mutacao(async ({ q, 
   )).rows[0];
   await q.query('update estoque_itens set atualizado_em = now(), versao = versao + 1 where id = $1', [e.id]);
   await auditar('estoque', e.id, 'Baixa de estoque', { rotulo: `${e.codigo} ${e.nome}`, saldo },
-    { saldo: Math.round((saldo - quantidade) * 1000) / 1000, destino: centro.codigo || centro.nome, quantidade }, observacao);
+    { saldo: Math.round((saldo - quantidade) * 1000) / 1000, destino: centro.nome, quantidade }, observacao);
   avisar('estoque', e.id);
   return { status: 201, corpo: mov };
 }));

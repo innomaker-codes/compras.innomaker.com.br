@@ -14,6 +14,7 @@ import {
   conferirQuantidade, conferirCategoria, podePedirNoCentro, APROVADOR_REEMBOLSO_SQL,
 } from '../lib/regras.js';
 import { SELECT_REEMBOLSOS } from './financeiro.js';
+import { cancelarCompra, conferirCancelavel, efeitosCancelarCompra } from '../lib/cascata.js';
 
 export const rotasPedidos = Router();
 
@@ -270,7 +271,7 @@ rotasPedidos.post('/pedidos', mutacao(async (ctx, req) => {
   const centro = await centroOu404(q, id(req.body.centro_id, 'Centro de custo'));
   if (!centro.ativo) throw erro(400, 'Centro de custo desativado.');
   if (!podePedirNoCentro(user, centro)) {
-    throw erro(403, `Você não está no grupo do projeto ${centro.codigo || ''} ${centro.nome} no login da Innomaker. Peça ao administrador para incluir você.`);
+    throw erro(403, `Você não está no grupo do projeto ${centro.nome} no login da Innomaker. Peça ao administrador para incluir você.`);
   }
   const enviar = req.body.enviar !== false;
   const dataDesejada = dataISO(req.body.data_desejada, 'Data desejada', { obrigatorio: false });
@@ -352,7 +353,7 @@ rotasPedidos.post('/pedidos', mutacao(async (ctx, req) => {
     criados.push(it);
   }
   await auditar('pedido', pedido.id, enviar ? 'Pedido enviado' : 'Pedido salvo como rascunho', null,
-    { rotulo: `${codigo} ${centro.codigo || centro.nome}`, itens: criados.map((i) => `${i.nome} (${i.quantidade} ${i.unidade})`) });
+    { rotulo: `${codigo} ${centro.nome}`, itens: criados.map((i) => `${i.nome} (${i.quantidade} ${i.unidade})`) });
   if (enviar) await avisarItens(ctx, criados);
   avisar('pedido', pedido.id);
   return { status: 201, corpo: { ...pedido, itens: criados } };
@@ -386,21 +387,49 @@ rotasPedidos.post('/pedidos/:id/enviar', mutacao(async (ctx, req) => {
   return { corpo: { enviados: enviados.length } };
 }));
 
-// Exclusão de pedido: Suprimentos, com motivo, enquanto nada foi pago ou recebido.
-rotasPedidos.post('/pedidos/:id/cancelar', exigir('suprimentos'), mutacao(async ({ q, user, auditar, avisar, notificar }, req) => {
+// Cancelamento de pedido: Suprimentos, com motivo, enquanto nada foi recebido nem pago ao fornecedor.
+// Cancela junto as compras (e os reembolsos delas), as cotações e as aprovações pendentes dos itens.
+async function comprasAbertasDoPedido(q, pedidoId) {
+  return (await q.query(
+    `select co.*, i.nome from compras co join pedido_itens i on i.id = co.item_id
+      where i.pedido_id = $1 and co.situacao <> 'CANCELADO' order by i.seq`, [pedidoId],
+  )).rows;
+}
+
+rotasPedidos.get('/pedidos/:id/efeitos-cancelamento', exigir('suprimentos'), async (req, res) => {
+  const db = await obterBanco();
+  const pedido = await buscarOu404(db, 'pedidos', id(req.params.id));
+  const efeitos = [];
+  const abertos = (await db.query(
+    `select estado, count(*)::int as n from pedido_itens where pedido_id = $1 and estado not in ('RECUSADO', 'CANCELADO') group by 1`, [pedido.id],
+  )).rows;
+  const n = abertos.reduce((s, x) => s + x.n, 0);
+  if (n) efeitos.push(`Cancela ${n} ${n > 1 ? 'itens' : 'item'} ainda em andamento (cotações e aprovações pendentes saem das filas).`);
+  for (const co of await comprasAbertasDoPedido(db, pedido.id)) {
+    const lista = await efeitosCancelarCompra(db, co);
+    efeitos.push(`Cancela a compra de ${co.nome}.`, ...lista.filter((e) => e.startsWith('Cancela o reembolso') || e.startsWith('Tira a compra de Contas')));
+  }
+  res.json({ efeitos });
+});
+
+rotasPedidos.post('/pedidos/:id/cancelar', exigir('suprimentos'), mutacao(async (ctx, req) => {
+  const { q, user, auditar, avisar, notificar } = ctx;
   const pedido = await buscarOu404(q, 'pedidos', id(req.params.id));
   if (pedido.cancelado) throw erro(400, 'Pedido já cancelado.');
   const m = motivo(req.body.motivo);
-  const travas = (await q.query(
-    `select
-       (select count(*)::int from pagamentos pg join compras co on co.id = pg.compra_id join pedido_itens i on i.id = co.item_id
-         where i.pedido_id = $1 and not pg.anulado) as pagos,
-       (select count(*)::int from recebimentos r join compras co on co.id = r.compra_id join pedido_itens i on i.id = co.item_id
-         where i.pedido_id = $1) as recebidos`, [pedido.id],
-  )).rows[0];
-  if (travas.pagos || travas.recebidos) throw erro(400, 'O pedido já tem pagamento ou recebimento registrado e não pode ser cancelado. Cancele os itens que ainda não foram comprados.');
-  await q.query(`update compras set situacao = 'CANCELADO', atualizado_em = now(), versao = versao + 1
-                  where situacao <> 'CANCELADO' and item_id in (select id from pedido_itens where pedido_id = $1)`, [pedido.id]);
+  const compras = await comprasAbertasDoPedido(q, pedido.id);
+  for (const co of compras) {
+    try {
+      await conferirCancelavel(q, co);
+    } catch (e) {
+      throw erro(400, `${co.nome}: ${e.message} Enquanto isso, cancele só os itens que ainda não foram comprados.`);
+    }
+  }
+  for (const co of compras) {
+    const { reembolso } = await cancelarCompra(ctx, co, m, 'CANCELADA');
+    if (reembolso) avisar('reembolso', reembolso.id);
+    avisar('compra', co.id);
+  }
   const itens = (await q.query(
     `update pedido_itens set estado = 'CANCELADO', atualizado_em = now(), versao = versao + 1
       where pedido_id = $1 and estado not in ('RECUSADO', 'CANCELADO') returning id`, [pedido.id],
@@ -409,10 +438,10 @@ rotasPedidos.post('/pedidos/:id/cancelar', exigir('suprimentos'), mutacao(async 
     await registrarDecisao(q, { entidade: 'item', entidadeId: it.id, etapa: 'CANCELAMENTO', resultado: 'CANCELADO', motivo: m, usuarioId: user.id });
   }
   await q.query('update pedidos set cancelado = true, atualizado_em = now(), versao = versao + 1 where id = $1', [pedido.id]);
-  await auditar('pedido', pedido.id, 'Pedido cancelado', { rotulo: pedido.codigo, cancelado: false }, { cancelado: true }, m);
+  await auditar('pedido', pedido.id, 'Pedido cancelado', { rotulo: pedido.codigo, cancelado: false }, { cancelado: true, compras_canceladas: compras.length }, m);
   await notificar([pedido.solicitante_id], { titulo: `${pedido.codigo} foi cancelado por Suprimentos`, texto: `Motivo: ${m}`, link: `pedido?id=${pedido.id}` });
   avisar('pedido', pedido.id);
-  return { corpo: { cancelados: itens.length } };
+  return { corpo: { cancelados: itens.length, compras: compras.length } };
 }));
 
 // ---------------- Correção pelo solicitante ----------------
@@ -529,7 +558,7 @@ rotasPedidos.post('/itens/decisoes', mutacao(async (ctx, req) => {
     if (!etapa) throw erro(409, `O item "${it.nome}" não está mais aguardando aprovação. A tela foi atualizada.`);
     const centro = await centroOu404(q, it.centro_id);
     if (idAprovador(centro, etapa.papel) !== user.id) {
-      throw erro(403, `Você não é o ${etapa.papel === 'gerente' ? 'Gerente' : 'Diretor'} de ${centro.codigo || centro.nome} para o item "${it.nome}".`);
+      throw erro(403, `Você não é o ${etapa.papel === 'gerente' ? 'Gerente' : 'Diretor'} de ${centro.nome} para o item "${it.nome}".`);
     }
     const resultado = opcao(d.resultado, ['APROVADO', 'RECUSADO', 'ALTERACAO'], 'Decisão');
     const m = resultado === 'APROVADO' ? texto(d.motivo, 'Comentário', { max: 500 }) : motivo(d.motivo);
@@ -577,18 +606,76 @@ rotasPedidos.post('/itens/:id/centro', mutacao(async (ctx, req) => {
   let novo = await atualizarComVersao(q, 'pedido_itens', it.id, versao(req.body.versao), {
     centro_id: novoCentro.id, aguardando_desde: new Date(), lembretes: 0,
   });
-  await registrarDecisao(q, { entidade: 'item', entidadeId: it.id, etapa: 'TROCA_CENTRO', resultado: novoCentro.codigo || novoCentro.nome, motivo: m, usuarioId: user.id });
+  await registrarDecisao(q, { entidade: 'item', entidadeId: it.id, etapa: 'TROCA_CENTRO', resultado: novoCentro.nome, motivo: m, usuarioId: user.id });
   // No centro novo, quem pediu pode ser o Gerente: a etapa dele é dispensada.
   const { solicitante_id: solicitanteId } = (await q.query('select solicitante_id from pedidos where id = $1', [it.pedido_id])).rows[0];
   novo = await dispensarNecessidadePropria(q, novo, solicitanteId);
   await auditar('item', it.id, 'Centro de custo do item trocado',
-    { centro: atual.codigo || atual.nome, rotulo: it.nome }, { centro: novoCentro.codigo || novoCentro.nome }, m);
+    { centro: atual.nome, rotulo: it.nome }, { centro: novoCentro.nome }, m);
   await avisarItens(ctx, [novo]);
   avisar('pedido', it.pedido_id);
   return { corpo: novo };
 }));
 
 // ---------------- Cotações (Suprimentos) ----------------
+// Quem precisa decidir o item agora (Gerente/Gestor ou Diretor do centro), e o último reenvio do pedido de aprovação.
+const PAPEL_ATUAL = `case when i.estado in ('AGUARDANDO_NECESSIDADE', 'AGUARDANDO_GESTOR') then (case when c.tipo = 'AREA' then 'Gestor' else 'Gerente' end)
+  when i.estado in ('AGUARDANDO_DIRETOR_NECESSIDADE', 'AGUARDANDO_DIRETOR') then 'Diretor' end`;
+const ID_ATUAL = `case when i.estado in ('AGUARDANDO_NECESSIDADE', 'AGUARDANDO_GESTOR') then c.gerente_id
+  when i.estado in ('AGUARDANDO_DIRETOR_NECESSIDADE', 'AGUARDANDO_DIRETOR') then c.diretor_id end`;
+const APROVADOR_ATUAL_SQL = `${PAPEL_ATUAL} as aprovador_papel,
+    (select ua.nome from usuarios ua where ua.id = ${ID_ATUAL}) as aprovador_nome,
+    (select ua.email from usuarios ua where ua.id = ${ID_ATUAL}) as aprovador_email,
+    (select ua.ativo from usuarios ua where ua.id = ${ID_ATUAL}) as aprovador_ativo,
+    (select max(dl.data) from decisoes dl where dl.entidade = 'item' and dl.entidade_id = i.id and dl.etapa = 'LEMBRETE') as ultimo_lembrete,`;
+
+// Reenvia o pedido de aprovação só para quem está na etapa atual de cada item (se está com o
+// Diretor, vai só para o Diretor). Cada item pode ser reenviado uma vez a cada 24 horas.
+rotasPedidos.post('/itens/reenviar-aprovacao', exigir('suprimentos'), mutacao(async ({ q, user, auditar, notificar }, req) => {
+  const ids = Array.isArray(req.body.item_ids) ? req.body.item_ids.map((x) => id(x, 'Item')) : [];
+  if (!ids.length) throw erro(400, 'Nenhum item informado.');
+  if (ids.length > 100) throw erro(400, 'Itens demais de uma vez.');
+  const itens = (await q.query(`select i.*, p.codigo as pedido_codigo, c.tipo as centro_tipo, c.nome as centro_nome,
+      ${ID_ATUAL} as aprovador_id, ${PAPEL_ATUAL} as aprovador_papel,
+      (select max(dl.data) from decisoes dl where dl.entidade = 'item' and dl.entidade_id = i.id and dl.etapa = 'LEMBRETE') as ultimo_lembrete
+      from pedido_itens i join pedidos p on p.id = i.pedido_id join centros_custo c on c.id = i.centro_id where i.id = any($1)`, [ids])).rows;
+  const emAprovacao = itens.filter((i) => ETAPAS_ITEM[i.estado]);
+  if (!emAprovacao.length) throw erro(409, 'Nenhum destes itens está aguardando aprovação. A tela foi atualizada.');
+  const semAprovador = emAprovacao.filter((i) => !i.aprovador_id);
+  if (semAprovador.length === emAprovacao.length) {
+    throw erro(400, `O centro de custo ${semAprovador[0].centro_nome} não tem ${semAprovador[0].aprovador_papel} cadastrado. Peça ao ADM para cadastrar em Centros de custo.`);
+  }
+  const limite = Date.now() - 24 * 3600 * 1000;
+  const liberados = emAprovacao.filter((i) => i.aprovador_id && (!i.ultimo_lembrete || new Date(i.ultimo_lembrete).getTime() < limite));
+  if (!liberados.length) {
+    const ultimo = emAprovacao.map((i) => i.ultimo_lembrete).filter(Boolean).sort().pop();
+    const quando = new Date(ultimo).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' });
+    throw erro(429, `O pedido de aprovação já foi reenviado em ${quando}. Dá para reenviar de novo 24 horas depois.`);
+  }
+  // Um aviso por pessoa, com a lista dos itens.
+  const porPessoa = new Map();
+  for (const i of liberados) {
+    if (!porPessoa.has(i.aprovador_id)) porPessoa.set(i.aprovador_id, []);
+    porPessoa.get(i.aprovador_id).push(i);
+  }
+  const enviados = [];
+  for (const [pessoa, lista] of porPessoa) {
+    const pedidosTxt = [...new Set(lista.map((i) => i.pedido_codigo))].join(', ');
+    const comercial = lista.some((i) => ETAPAS_ITEM[i.estado].comercial);
+    await notificar([pessoa], {
+      titulo: `Lembrete: ${pedidosTxt} aguarda sua aprovação${comercial ? ' comercial' : ''}`,
+      texto: `${user.nome}, de Suprimentos, pediu sua decisão sobre: ${lista.map((i) => i.nome).slice(0, 10).join(', ')}${lista.length > 10 ? '…' : ''}.`,
+      link: 'aprovacoes',
+    });
+    const u = (await q.query('select nome, email from usuarios where id = $1', [pessoa])).rows[0];
+    enviados.push({ nome: u.nome, email: u.email, papel: lista[0].aprovador_papel, itens: lista.length });
+    for (const i of lista) {
+      await registrarDecisao(q, { entidade: 'item', entidadeId: i.id, etapa: 'LEMBRETE', resultado: 'ENVIADO', motivo: `Pedido de aprovação reenviado para ${u.nome}.`, usuarioId: user.id });
+      await auditar('item', i.id, 'Pedido de aprovação reenviado', null, { rotulo: `${i.pedido_codigo} ${i.nome}`, para: `${u.nome} (${u.email})` });
+    }
+  }
+  return { corpo: { enviados, ignorados: emAprovacao.length - liberados.length } };
+}));
 rotasPedidos.get('/cotacoes', exigir('suprimentos', 'consulta'), async (req, res) => {
   const db = await obterBanco();
   const aba = req.query.aba || 'para_cotar';
@@ -602,7 +689,8 @@ rotasPedidos.get('/cotacoes', exigir('suprimentos', 'consulta'), async (req, res
   // Propostas ativas de cada item vêm junto: a tela mostra os itens agrupados por pedido,
   // cada um com suas propostas à vista.
   // data_item: a data desejada do próprio item (o SELECT_ITENS devolve a do pedido em data_desejada).
-  const sel = SELECT_ITENS.replace('select i.*,', `select i.*, coalesce(i.data_desejada, p.data_desejada) as data_item, (select count(*)::int from cotacoes x where x.item_id = i.id and x.ativo) as propostas,
+  const sel = SELECT_ITENS.replace('select i.*,', `select i.*, coalesce(i.data_desejada, p.data_desejada) as data_item,
+    ${APROVADOR_ATUAL_SQL} (select count(*)::int from cotacoes x where x.item_id = i.id and x.ativo) as propostas,
     (select coalesce(json_agg(json_build_object(
         'id', x.id, 'fornecedor', coalesce(fx.nome, x.fornecedor_nome),
         'canal', (select cc.canal || case when cc.vendedor <> '' then ' · ' || cc.vendedor else '' end from fornecedor_canais cc where cc.id = x.canal_id),

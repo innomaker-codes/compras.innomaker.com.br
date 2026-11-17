@@ -93,6 +93,12 @@ rotasFinanceiro.post('/pagamentos/:id/anular', exigir('financeiro'), mutacao(asy
     avisar('compra', pg.compra_id);
   } else {
     const r = await buscarOu404(q, 'reembolsos', pg.reembolso_id);
+    // Reembolso cancelado com estorno a receber: o pagamento anulado sai do valor a devolver.
+    if (r.estado === 'CANCELADO' && r.estorno_pendente) {
+      const resta = Math.round((Number(r.estorno_valor) - Number(pg.valor)) * 100) / 100;
+      await q.query('update reembolsos set estorno_valor = $2, estorno_pendente = $3, atualizado_em = now(), versao = versao + 1 where id = $1',
+        [r.id, Math.max(resta, 0), resta > 0.009]);
+    }
     if (r.estado === 'PAGO') await q.query(`update reembolsos set estado = 'APROVADO', atualizado_em = now(), versao = versao + 1 where id = $1`, [r.id]);
     await auditar('reembolso', r.id, 'Pagamento anulado', { rotulo: r.codigo, valor: Number(pg.valor), estado: r.estado }, { anulado: true, estado: 'APROVADO' }, m);
     avisar('reembolso', r.id);
@@ -139,6 +145,8 @@ rotasFinanceiro.get('/reembolsos', async (req, res) => {
     a_pagar: `r.estado = 'APROVADO'`,
     pagos: `r.estado = 'PAGO'`,
     encerrados: `r.estado in ('RECUSADO', 'CANCELADO')`,
+    // Reembolsos já pagos cuja compra foi cancelada: quem recebeu precisa devolver o valor.
+    estornos: 'r.estorno_pendente',
     todos: 'true',
     // Consulta: o Financeiro vê todos; os demais, os seus e os dos centros em que são Gerente ou Diretor.
     consulta: fin ? 'true' : '(r.solicitante_id = $1 or r.favorecido_id = $1 or $1 in (c.gerente_id, c.diretor_id))',
@@ -246,7 +254,7 @@ rotasFinanceiro.post('/reembolsos/:id/decisao', mutacao(async ({ q, user, audita
   const ap = aprovadorReembolso(centro, r);
   if (ap.id ? ap.id !== user.id : !pode(user, 'financeiro')) {
     throw erro(403, ap.id
-      ? `Este reembolso é aprovado pelo ${ap.etapa === 'GERENTE' ? 'Gerente' : 'Diretor'} de ${centro.codigo || centro.nome}.`
+      ? `Este reembolso é aprovado pelo ${ap.etapa === 'GERENTE' ? 'Gerente' : 'Diretor'} de ${centro.nome}.`
       : 'Este centro de custo não tem Gerente nem Diretor que possa aprovar; quem aprova é o Financeiro.');
   }
   const resultado = opcao(req.body.resultado, ['APROVADO', 'RECUSADO'], 'Decisão');
@@ -304,6 +312,24 @@ rotasFinanceiro.post('/reembolsos/:id/cancelar', mutacao(async ({ q, user, audit
   const novo = await atualizarComVersao(q, 'reembolsos', r.id, versao(req.body.versao), { estado: 'CANCELADO' });
   await registrarDecisao(q, { entidade: 'reembolso', entidadeId: r.id, etapa: 'CANCELAMENTO', resultado: 'CANCELADO', motivo: m, usuarioId: user.id });
   await auditar('reembolso', r.id, 'Reembolso cancelado', { estado: r.estado, rotulo: r.codigo }, { estado: 'CANCELADO' }, m);
+  avisar('reembolso', r.id);
+  return { corpo: novo };
+}));
+
+// Estorno recebido: quem recebeu um reembolso de compra cancelada devolveu o valor à empresa.
+rotasFinanceiro.post('/reembolsos/:id/estorno', exigir('financeiro'), mutacao(async ({ q, user, auditar, avisar, notificar }, req) => {
+  const r = await buscarOu404(q, 'reembolsos', id(req.params.id));
+  if (!r.estorno_pendente) throw erro(409, 'Este reembolso não tem estorno a receber.');
+  if (r.versao !== versao(req.body.versao)) throw erro(409, 'Outra pessoa alterou este reembolso. A tela foi atualizada.');
+  const data = dataISO(req.body.data || hojeISO(), 'Data do estorno');
+  const obs = texto(req.body.motivo, 'Observação', { max: 500 });
+  const novo = (await q.query(
+    `update reembolsos set estorno_pendente = false, estorno_recebido_em = $2, atualizado_em = now(), versao = versao + 1
+      where id = $1 returning *`, [r.id, data],
+  )).rows[0];
+  await registrarDecisao(q, { entidade: 'reembolso', entidadeId: r.id, etapa: 'ESTORNO', resultado: 'ESTORNO_RECEBIDO', motivo: obs, usuarioId: user.id });
+  await auditar('reembolso', r.id, 'Estorno recebido', { rotulo: r.codigo, estorno_pendente: true }, { estorno_pendente: false, estorno_recebido_em: data, valor: Number(r.estorno_valor) }, obs);
+  await notificar([r.favorecido_id], { titulo: `${r.codigo}: devolução de ${fmt(r.estorno_valor)} registrada`, texto: '', link: `meus-reembolsos?id=${r.id}`, email: false });
   avisar('reembolso', r.id);
   return { corpo: novo };
 }));

@@ -5,7 +5,7 @@ import { modoDev, config } from '../config.js';
 import { mutacao, atualizarComVersao, buscarOu404 } from '../lib/mutacao.js';
 import { obterBanco } from '../db/index.js';
 import { veProjeto } from '../lib/regras.js';
-import { texto, id, inteiro, bool, email, motivo, versao, erro } from '../lib/http.js';
+import { texto, id, idOpcional, inteiro, bool, email, motivo, versao, erro } from '../lib/http.js';
 
 // ---------------- Acessos ----------------
 export const rotasUsuarios = Router();
@@ -20,8 +20,9 @@ rotasUsuarios.get('/', exigir('adm'), async (_req, res) => {
   const db = await obterBanco();
   const r = await db.query(`
     select u.*,
-      (select string_agg(coalesce(c.codigo, c.nome), ', ' order by c.tipo desc, coalesce(c.codigo, c.nome)) from centros_custo c
-        where c.ativo and (c.gerente_id = u.id or c.diretor_id = u.id)) as aprova_em
+      (select string_agg(c.nome, ', ' order by c.tipo desc, c.nome) from centros_custo c
+        where c.ativo and (c.gerente_id = u.id or c.diretor_id = u.id)) as aprova_em,
+      (select string_agg(c.nome, ', ' order by c.nome) from centros_custo c where c.ativo and c.responsavel_id = u.id) as responsavel_em
     from usuarios u where not u.excluido order by u.ativo desc, u.nome`);
   // Áreas efetivas: grupos do Authelia + extras + Consulta para quem aprova.
   res.json(r.rows.map((u) => ({ ...u, efetivas: permissoesEfetivas(u, Boolean(u.aprova_em)), extras: u.permissoes })));
@@ -86,7 +87,7 @@ rotasUsuarios.put('/:id', exigir('adm'), mutacao(async ({ q, auditar, avisar }, 
   }
   if (atual.ativo && !ativo) {
     const aprova = (await q.query(
-      `select coalesce(codigo, nome) as nome from centros_custo where ativo and (gerente_id = $1 or diretor_id = $1) order by nome`,
+      `select nome from centros_custo where ativo and (gerente_id = $1 or diretor_id = $1) order by nome`,
       [usuarioId],
     )).rows.map((r) => r.nome);
     if (aprova.length) {
@@ -102,7 +103,7 @@ rotasUsuarios.put('/:id', exigir('adm'), mutacao(async ({ q, auditar, avisar }, 
 // Excluir pessoa. Sem nenhum registro ligado a ela, sai do banco. Com histórico (pedidos,
 // decisões, compras...), sai da lista de Acessos e perde o acesso, mas continua existindo
 // para o histórico mostrar quem fez o quê.
-rotasUsuarios.delete('/:id', exigir('adm'), mutacao(async ({ q, user, auditar, avisar }, req) => {
+rotasUsuarios.delete('/:id', exigir('adm'), mutacao(async ({ q, user, auditar, avisar, notificar }, req) => {
   const usuarioId = id(req.params.id);
   const atual = await buscarOu404(q, 'usuarios', usuarioId);
   const m = motivo(req.body?.motivo);
@@ -112,11 +113,38 @@ rotasUsuarios.delete('/:id', exigir('adm'), mutacao(async ({ q, user, auditar, a
       .filter((u) => permissoesEfetivas(u).includes('adm')).length;
     if (!outros) throw erro(400, 'Não é possível excluir o último administrador.');
   }
-  const aprova = (await q.query(
-    `select coalesce(codigo, nome) as nome from centros_custo
-      where ativo and (gerente_id = $1 or diretor_id = $1 or responsavel_id = $1) order by nome`, [usuarioId],
-  )).rows.map((r) => r.nome);
-  if (aprova.length) throw erro(400, `Esta pessoa é responsável em ${aprova.join(', ')}. Troque o responsável nesses centros de custo antes de excluir.`);
+  // Centros em que a pessoa aprova ou é responsável passam para o substituto escolhido; as
+  // aprovações pendentes vão junto (quem aprova é sempre o Gerente/Diretor atual do centro).
+  const centros = (await q.query(
+    `select * from centros_custo where gerente_id = $1 or diretor_id = $1 or responsavel_id = $1 order by nome`, [usuarioId],
+  )).rows;
+  const ativos = centros.filter((c) => c.ativo);
+  const substitutoId = idOpcional(req.body?.substituto_id, 'Substituto');
+  if (ativos.length && !substitutoId) {
+    throw erro(400, `Esta pessoa é Gerente, Diretor ou Responsável em ${ativos.map((c) => c.nome).join(', ')}. Escolha quem assume no lugar dela.`);
+  }
+  if (substitutoId) {
+    if (substitutoId === usuarioId) throw erro(400, 'O substituto precisa ser outra pessoa.');
+    const sub = (await q.query('select id, nome, email, ativo, excluido from usuarios where id = $1', [substitutoId])).rows[0];
+    if (!sub || !sub.ativo || sub.excluido) throw erro(400, 'Substituto não encontrado ou desativado.');
+    for (const c of centros) {
+      const troca = {};
+      for (const campo of ['gerente_id', 'diretor_id', 'responsavel_id']) if (c[campo] === usuarioId) troca[campo] = substitutoId;
+      const sets = Object.keys(troca).map((k, i) => `${k} = $${i + 2}`);
+      await q.query(`update centros_custo set ${sets.join(', ')}, atualizado_em = now(), versao = versao + 1 where id = $1`, [c.id, ...Object.values(troca)]);
+      const papeis = Object.keys(troca).map((k) => ({ gerente_id: c.tipo === 'AREA' ? 'Gestor' : 'Gerente', diretor_id: 'Diretor', responsavel_id: 'Responsável' })[k]);
+      await auditar('centro_custo', c.id, 'Aprovador trocado na exclusão de pessoa',
+        { rotulo: c.nome, pessoa: `${atual.nome} (${atual.email})`, papeis }, { pessoa: `${sub.nome} (${sub.email})`, papeis }, m);
+      avisar('centro_custo', c.id);
+    }
+    if (centros.length) {
+      await notificar([substitutoId], {
+        titulo: `Você passou a aprovar em ${centros.map((c) => c.nome).join(', ')}`,
+        texto: `No lugar de ${atual.nome}. As aprovações pendentes desses centros de custo agora estão com você.`,
+        link: 'aprovacoes',
+      });
+    }
+  }
   let apagado = true;
   await q.query('savepoint excluir_usuario');
   try {
@@ -130,7 +158,7 @@ rotasUsuarios.delete('/:id', exigir('adm'), mutacao(async ({ q, user, auditar, a
   }
   await auditar('usuario', usuarioId, apagado ? 'Pessoa excluída' : 'Pessoa excluída da lista (tem histórico)', atual, null, m);
   avisar('usuario', usuarioId);
-  return { corpo: { apagado } };
+  return { corpo: { apagado, centros_transferidos: substitutoId ? centros.length : 0 } };
 }));
 
 // ---------------- Configurações ----------------

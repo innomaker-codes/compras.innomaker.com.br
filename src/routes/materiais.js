@@ -231,7 +231,7 @@ rotasMateriais.post('/projetos/:id/fechamentos', mutacao(async ({ q, user, audit
   await registrarDecisao(q, { entidade: 'fechamento', entidadeId: f.id, etapa: 'ENVIO', resultado: 'ENVIADO', usuarioId: user.id });
   await auditar('fechamento', f.id, `Lista prevista enviada para aprovação (${rotRev})`, null, { rotulo: `${centro.codigo} ${rotRev}`, itens: itens.length, total });
   await notificar([centro.gerente_id], {
-    titulo: `Lista prevista de ${centro.codigo} ${centro.nome} (${rotRev}) aguarda sua aprovação`,
+    titulo: `Lista prevista de ${centro.nome} (${rotRev}) aguarda sua aprovação`,
     texto: `${itens.length} itens, total de R$ ${total.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}.`,
     link: 'aprovacoes',
   });
@@ -260,7 +260,7 @@ rotasMateriais.post('/fechamentos/:id/decisao', mutacao(async ({ q, user, audita
   });
   await auditar('fechamento', f.id, resultado === 'APROVADO' ? `Lista prevista aprovada (${papel})` : 'Lista prevista recusada',
     { estado: f.estado, rotulo: `${centro.codigo} ${rotRev}` }, { estado, rotulo: `${centro.codigo} ${rotRev}` }, m);
-  const titulo = `${centro.codigo} ${centro.nome}, lista prevista ${rotRev}`;
+  const titulo = `${centro.nome}, lista prevista ${rotRev}`;
   if (estado === 'AGUARDANDO_DIRETOR') {
     await notificar([centro.diretor_id], { titulo: `${titulo} aguarda sua aprovação`, link: 'aprovacoes' });
   } else {

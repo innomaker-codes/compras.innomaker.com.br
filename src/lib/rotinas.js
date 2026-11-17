@@ -68,7 +68,7 @@ export async function enviarLembretes() {
        where i.estado in ('AGUARDANDO_NECESSIDADE', 'AGUARDANDO_GESTOR', 'AGUARDANDO_DIRETOR_NECESSIDADE', 'AGUARDANDO_DIRETOR')`)).rows
       .map((x) => ({ ...x, tabela: 'pedido_itens', aprovador: ['AGUARDANDO_NECESSIDADE', 'AGUARDANDO_GESTOR'].includes(x.estado) ? x.gerente_id : x.diretor_id, dono: x.solicitante_id }));
     const fechs = (await q.query(`
-      select f.id, 'Lista prevista' as nome, f.estado, f.aguardando_desde, f.lembretes, c.codigo, f.enviado_por, c.gerente_id, c.diretor_id, c.responsavel_id
+      select f.id, 'Lista prevista' as nome, f.estado, f.aguardando_desde, f.lembretes, c.nome as codigo, f.enviado_por, c.gerente_id, c.diretor_id, c.responsavel_id
         from fechamentos f join centros_custo c on c.id = f.centro_id
        where f.estado in ('AGUARDANDO_GERENTE', 'AGUARDANDO_DIRETOR')`)).rows
       .map((x) => ({ ...x, tabela: 'fechamentos', aprovador: x.estado === 'AGUARDANDO_GERENTE' ? x.gerente_id : x.diretor_id, dono: x.responsavel_id || x.enviado_por }));

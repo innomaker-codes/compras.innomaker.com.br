@@ -27,9 +27,9 @@ export const centros = {
 
     el.innerHTML = h`
       ${cabecalho('Centros de custo', adm
-        ? 'Projetos e áreas. O Gerente e o Diretor cadastrados aqui aprovam as compras. Alterações pedidas pelo Financeiro aparecem abaixo para sua aprovação.'
-        : 'Projetos e áreas. O Gerente e o Diretor cadastrados aqui aprovam as compras. As alterações que você fizer só valem depois da aprovação do ADM.',
-      edita ? h`<button class="btn" data-acao="novaArea">Nova área</button><button class="btn btn-principal" data-acao="novoProjeto">Novo projeto</button>` : '')}
+        ? 'Projetos e áreas. Quem define o Gerente (ou Gestor) e o Diretor de cada centro é o ADM: eles aprovam as compras. O Financeiro pode propor alterações, que aparecem abaixo e só valem depois da sua aprovação.'
+        : 'Projetos e áreas. Quem define o Gerente (ou Gestor) e o Diretor de cada centro é o ADM. Você pode propor alterações aqui; elas só valem depois que o ADM aprovar.',
+      edita ? h`<button class="btn" data-acao="novaArea">${adm ? 'Nova área' : 'Propor nova área'}</button><button class="btn btn-principal" data-acao="novoProjeto">${adm ? 'Novo projeto' : 'Propor novo projeto'}</button>` : '')}
       <div data-pedidos></div>
       <div class="filtros">
         <label>Buscar<input type="search" data-filtro="busca" placeholder="Nome, código ou pessoa"></label>
@@ -72,7 +72,7 @@ export const centros = {
           linhas,
           vazio: 'Nenhum pedido pendente.',
           colunas: [
-            { titulo: 'Centro de custo', valor: (a) => h`<strong>${a.codigo || a.centro_nome || a.dados.nome || 'Novo'}</strong><span class="sub">${ACAO[a.acao]}${a.acao === 'CRIAR' ? (a.dados.tipo === 'PROJETO' ? ' projeto' : ' área') : ''}</span>` },
+            { titulo: 'Centro de custo', valor: (a) => h`<strong>${a.centro_nome || a.dados.nome || 'Novo'}</strong><span class="sub">${ACAO[a.acao]}${a.acao === 'CRIAR' ? (a.dados.tipo === 'PROJETO' ? ' projeto' : ' área') : ''}</span>` },
             { titulo: 'O que muda', valor: (a) => a.resumo },
             { titulo: 'Pedido por', valor: (a) => h`${a.solicitante_nome}<span class="sub">${dataHora(a.criado_em)}</span>${a.motivo ? h`<span class="sub">Motivo: ${a.motivo}</span>` : ''}` },
             { titulo: 'Situação', valor: (a) => h`${selo(SIT_PEDIDO, a.estado)}${a.motivo_decisao ? h`<span class="sub">${a.motivo_decisao}</span>` : ''}` },
@@ -102,7 +102,7 @@ export const centros = {
           {
             titulo: '',
             valor: (c) => acoes(
-              [edita && !pendente(c) && { acao: 'editar', id: c.id, rotulo: 'Editar' }],
+              [edita && !pendente(c) && { acao: 'editar', id: c.id, rotulo: adm ? 'Editar' : 'Propor alteração' }],
               [edita && !pendente(c) && { acao: 'situacao', id: c.id, rotulo: c.ativo ? 'Desativar' : 'Reativar', perigo: c.ativo }, { acao: 'historico', id: c.id, rotulo: 'Histórico' }],
             ),
           },
@@ -153,7 +153,7 @@ export const centros = {
     const pedidoDe = (id) => pedidos.find((a) => String(a.id) === id);
     const decidir = (a, resultado) => formulario({
       titulo: `${resultado === 'APROVADO' ? 'Aprovar' : 'Recusar'} pedido de ${a.solicitante_nome}`,
-      descricao: `${ACAO[a.acao]}: ${a.codigo || a.centro_nome || a.dados.nome}`,
+      descricao: `${ACAO[a.acao]}: ${a.centro_nome || a.dados.nome}`,
       campos: [{ nome: 'motivo', rotulo: resultado === 'APROVADO' ? 'Comentário (opcional)' : 'Motivo da recusa', tipo: 'textarea', obrigatorio: resultado !== 'APROVADO', max: 500 }],
       botao: resultado === 'APROVADO' ? 'Aprovar e aplicar' : 'Recusar',
       perigo: resultado !== 'APROVADO',
@@ -170,8 +170,8 @@ export const centros = {
         const c = dados.find((x) => String(x.id) === id);
         const pessoas = await opcoesPessoas();
         await formulario({
-          titulo: `Editar ${c.codigo || c.nome}`,
-          descricao: adm ? '' : 'A alteração vai para o ADM e só vale depois da aprovação.',
+          titulo: `Editar ${c.nome}`,
+          descricao: adm ? '' : 'Isto é uma proposta: vai para o ADM e só vale depois que ele aprovar. Até lá, os aprovadores atuais continuam valendo.',
           campos: campos(pessoas, c.tipo, c.numero_travado),
           valores: c,
           pedirMotivo: true,
@@ -182,7 +182,7 @@ export const centros = {
       situacao: (id) => {
         const c = dados.find((x) => String(x.id) === id);
         return formulario({
-          titulo: `${c.ativo ? 'Desativar' : 'Reativar'} ${c.codigo || c.nome}`,
+          titulo: `${c.ativo ? 'Desativar' : 'Reativar'} ${c.nome}`,
           descricao: adm ? (c.ativo ? 'O centro deixa de aparecer nas escolhas, mas continua no histórico.' : 'O centro volta a aparecer nas escolhas.') : 'O pedido vai para o ADM e só vale depois da aprovação.',
           campos: [],
           pedirMotivo: true,
@@ -190,20 +190,20 @@ export const centros = {
           botao: adm ? (c.ativo ? 'Desativar' : 'Reativar') : 'Enviar para o ADM',
           aoEnviar: async (d, opId) => concluir(
             await api(`/api/centros/${c.id}/situacao`, { metodo: 'POST', dados: { ativo: !c.ativo, versao: c.versao, motivo: d.motivo }, opId }),
-            c.ativo ? `${c.codigo || c.nome} desativado.` : `${c.codigo || c.nome} reativado.`,
+            c.ativo ? `${c.nome} desativado.` : `${c.nome} reativado.`,
           ),
         });
       },
       historico: (id) => {
         const c = dados.find((x) => String(x.id) === id);
-        verHistorico('centro_custo', c.id, c.codigo ? `${c.codigo} ${c.nome}` : c.nome);
+        verHistorico('centro_custo', c.id, c.nome);
       },
       aprovarPedido: (id) => decidir(pedidoDe(id), 'APROVADO'),
       recusarPedido: (id) => decidir(pedidoDe(id), 'RECUSADO'),
       cancelarPedido: (id) => {
         const a = pedidoDe(id);
         return confirmar({
-          titulo: 'Cancelar pedido de alteração', descricao: `${ACAO[a.acao]}: ${a.codigo || a.centro_nome || a.dados.nome}`, perigo: true, botao: 'Cancelar pedido',
+          titulo: 'Cancelar pedido de alteração', descricao: `${ACAO[a.acao]}: ${a.centro_nome || a.dados.nome}`, perigo: true, botao: 'Cancelar pedido',
           aoEnviar: async (_m, opId) => concluir(await api(`/api/centros/alteracoes/${a.id}/cancelar`, { metodo: 'POST', dados: {}, opId }), 'Pedido cancelado.'),
         });
       },
@@ -577,7 +577,7 @@ export const acessos = {
             : h`<span class="selo perigo">Sem grupo: não entra</span>`) },
           { titulo: 'Áreas', valor: (u) => h`<div class="chips">${u.efetivas.map((p) => h`<span class="selo ${p === 'adm' ? 'alerta' : ''}" title="${u.extras.includes(p) ? 'Área extra, dada aqui' : 'Pelo grupo do Authelia'}">${nomeArea(p)}${u.extras.includes(p) ? ' (extra)' : ''}</span>`)}</div>` },
           { titulo: 'Aprova em', valor: (u) => {
-            if (!u.aprova_em) return '—';
+            if (!u.aprova_em) return u.responsavel_em ? h`—<span class="sub">Responsável em ${u.responsavel_em}</span>` : '—';
             const itens = u.aprova_em.split(', ');
             return itens.length > 4 ? h`${itens.slice(0, 4).join(', ')}<span class="sub">e mais ${itens.length - 4}</span>` : u.aprova_em;
           } },
@@ -591,16 +591,25 @@ export const acessos = {
       })}<p class="contagem">${linhas.length} de ${dados.length}</p>`.toString();
     };
     const carregar = async () => { dados = await api('/api/usuarios'); desenhar(); };
-    const excluir = (u) => confirmar({
-      titulo: `Excluir ${u.nome}`,
-      descricao: `${u.email}. Se a pessoa não tem nenhum registro no sistema, o cadastro é apagado. Se tem (pedidos, aprovações, compras), ela sai desta lista e perde o acesso, mas o histórico continua mostrando o nome. Para impedir que entre de novo, tire-a também do grupo "funcionarios" no Authelia.`,
-      motivo: true, perigo: true, botao: 'Excluir',
-      aoEnviar: async (motivo, opId) => {
-        const r = await api(`/api/usuarios/${u.id}`, { metodo: 'DELETE', dados: { motivo }, opId });
-        avisar(r.apagado ? `${u.nome} excluído.` : `${u.nome} saiu da lista. O histórico foi mantido.`);
-        limparCache(); await carregar(); return r;
-      },
-    });
+    // Excluir: quem aprova ou é responsável em algum centro passa os centros (e as aprovações pendentes) para um substituto.
+    const excluir = async (u) => {
+      const centrosDela = [u.aprova_em, u.responsavel_em].filter(Boolean).join(', ');
+      const pessoas = centrosDela ? (await opcoesPessoas()).filter((p) => String(p.valor) !== String(u.id)) : [];
+      return formulario({
+        titulo: `Excluir ${u.nome}`,
+        descricao: `${u.email}. Se a pessoa não tem nenhum registro no sistema, o cadastro é apagado. Se tem (pedidos, aprovações, compras), ela sai desta lista e perde o acesso, mas o histórico continua mostrando o nome. Para impedir que entre de novo, tire-a também do grupo "funcionarios" no Authelia.`,
+        campos: centrosDela ? [
+          { tipo: 'html', largo: true, html: h`<div class="efeitos"><strong>Esta pessoa aprova ou é responsável em:</strong> ${centrosDela}. Quem você escolher abaixo assume esses papéis, e as aprovações pendentes desses centros passam para ela.</div>` },
+          { nome: 'substituto_id', rotulo: 'Quem assume no lugar', tipo: 'select', opcoes: pessoas, obrigatorio: true, largo: true },
+        ] : [],
+        pedirMotivo: true, perigo: true, botao: 'Excluir',
+        aoEnviar: async (d, opId) => {
+          const r = await api(`/api/usuarios/${u.id}`, { metodo: 'DELETE', dados: d, opId });
+          avisar(`${r.apagado ? `${u.nome} excluído.` : `${u.nome} saiu da lista. O histórico foi mantido.`}${r.centros_transferidos ? ` ${r.centros_transferidos} centro(s) de custo passaram para o substituto.` : ''}`);
+          limparCache(); await carregar(); return r;
+        },
+      });
+    };
     aoDigitar(el, (c, v) => { f[c] = v; desenhar(); });
     aoClicar(el, {
       novo: () => formulario({

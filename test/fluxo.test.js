@@ -326,6 +326,14 @@ test('voucher, realizado, painel, busca, avisos, indicadores e exportação', as
   assert.ok(busca.some((b) => b.tipo === 'Estoque'));
   const ind = ok(await chamar(P.adm, 'GET', '/api/indicadores'));
   assert.ok(ind.por_estado.length > 0);
+  assert.equal(ind.periodo, '12');
+  assert.ok(ind.resumo.realizado > 0);
+  assert.ok(Math.abs(ind.resumo.realizado - (ind.resumo.previsto + ind.resumo.imprevisto + ind.resumo.area + ind.resumo.estoque)) < 0.01);
+  const lava = ind.projetos.find((x) => x.id === ctx.lava.id);
+  assert.ok(Number(lava.orcado) > 0 && Number(lava.realizado) > 0);
+  assert.ok(ind.tempos.some((x) => x.etapa === 'COMERCIAL_DIRETOR'));
+  assert.ok('total' in ind.comprometido);
+  for (const meses of ['3', '6', 'todos']) assert.equal(ok(await chamar(P.adm, 'GET', `/api/indicadores?meses=${meses}`)).periodo, meses);
   assert.equal((await chamar(P.sol, 'GET', '/api/indicadores')).status, 403);
   const exp = await fetch(`${base}/api/exportar/estoque`, { headers: { Cookie: `dev_email=${P.est}` } });
   const bytes = Buffer.from(await exp.arrayBuffer());

@@ -220,7 +220,7 @@ rotasCentros.put('/:id', exigir('financeiro'), mutacao(async (ctx, req) => {
   if (ctx.user.adm) return { corpo: await aplicarAlteracao(ctx, centroId, req.body, v, m) };
   await simular(ctx.q, (c) => aplicarAlteracao(c, centroId, req.body, v, m));
   const atual = await buscarOu404(ctx.q, 'centros_custo', centroId);
-  return registrarPedido(ctx, { acao: 'ALTERAR', centroId, body: req.body, versaoCentro: v, m, rotulo: atual.codigo || atual.nome });
+  return registrarPedido(ctx, { acao: 'ALTERAR', centroId, body: req.body, versaoCentro: v, m, rotulo: atual.nome });
 }));
 
 rotasCentros.post('/:id/situacao', exigir('financeiro'), mutacao(async (ctx, req) => {
@@ -231,7 +231,7 @@ rotasCentros.post('/:id/situacao', exigir('financeiro'), mutacao(async (ctx, req
   if (ctx.user.adm) return { corpo: await aplicarSituacao(ctx, centroId, ativo, v, m) };
   await simular(ctx.q, (c) => aplicarSituacao(c, centroId, ativo, v, m));
   const atual = await buscarOu404(ctx.q, 'centros_custo', centroId);
-  return registrarPedido(ctx, { acao: 'SITUACAO', centroId, body: { ativo }, versaoCentro: v, m, rotulo: atual.codigo || atual.nome });
+  return registrarPedido(ctx, { acao: 'SITUACAO', centroId, body: { ativo }, versaoCentro: v, m, rotulo: atual.nome });
 }));
 
 // Decisão do ADM sobre o pedido do Financeiro. Aprovar aplica a mudança com as regras de sempre.
@@ -261,7 +261,7 @@ rotasCentros.post('/alteracoes/:id/decisao', exigir('adm'), mutacao(async (ctx, 
        centro_id = coalesce(centro_id, $5), atualizado_em = now(), versao = versao + 1 where id = $1 returning *`,
     [a.id, resultado === 'APROVADO' ? 'APROVADA' : 'RECUSADA', user.id, m, centro?.id ?? null],
   )).rows[0];
-  const rotulo = centro ? (centro.codigo || centro.nome) : (a.dados.nome || `pedido ${a.id}`);
+  const rotulo = centro ? centro.nome : (a.dados.nome || `pedido ${a.id}`);
   await auditar('centro_custo', novo.centro_id || `pedido-${a.id}`, resultado === 'APROVADO' ? 'Pedido de alteração aprovado pelo ADM' : 'Pedido de alteração recusado pelo ADM',
     { estado: 'PENDENTE', rotulo }, { estado: novo.estado }, m);
   await ctx.notificar([a.solicitante_id], {

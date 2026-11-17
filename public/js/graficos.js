@@ -41,6 +41,28 @@ export function barrasSimples(linhas, formatar = moeda) {
       <span class="barra-valor">${formatar(l.valor)}</span></div>`)}</div>`;
 }
 
+// Previsto × imprevisto por projeto: uma barra empilhada por projeto (previsto, imprevisto, outros)
+// e uma marca vertical no orçado aprovado. A escala é comum a todos os projetos.
+export function barrasEmpilhadas(linhas) {
+  if (!linhas.length) return h`<p class="vazio">Nenhum projeto ativo com valores.</p>`;
+  const max = Math.max(...linhas.flatMap((l) => [l.previsto + l.imprevisto + l.outros, l.orcado || 0]), 1);
+  const pct = (v) => Math.max(0, (v / max) * 100).toFixed(2);
+  return h`${legenda([['s-realizado', 'Previsto realizado'], ['s-imprevisto', 'Imprevisto'], ['s-outros', 'Estoque e outros'], ['s-orcado tracejado', 'Orçado aprovado']])}
+    <div class="barras">${linhas.map((l) => {
+      const total = l.previsto + l.imprevisto + l.outros;
+      const estourou = l.orcado && total > l.orcado + 0.009;
+      return h`<div class="barra-linha">
+      <span class="barra-rotulo">${l.rotulo}</span>
+      <div class="barra-pista empilhada" title="${l.rotulo}: previsto ${moeda(l.previsto)}, imprevisto ${moeda(l.imprevisto)}, outros ${moeda(l.outros)}${l.orcado ? `, orçado ${moeda(l.orcado)}` : ''}">
+        <div class="barra s-realizado" data-w="${pct(l.previsto)}"></div><div class="barra s-imprevisto" data-w="${pct(l.imprevisto)}"></div><div class="barra s-outros" data-w="${pct(l.outros)}"></div>
+        ${l.orcado ? h`<i class="marca-orcado" data-l="${pct(l.orcado)}"></i>` : ''}
+      </div>
+      <span class="barra-valor ${estourou ? 'texto-perigo' : ''}">${moeda(total)}<small>${l.orcado ? `de ${moeda(l.orcado)}` : 'sem lista aprovada'}</small></span>
+    </div>`;
+    })}</div>
+    ${tabelaEquivalente(['Projeto', 'Orçado', 'Previsto', 'Imprevisto', 'Outros', 'Total'], linhas.map((l) => [l.rotulo, l.orcado ? moeda(l.orcado) : '—', moeda(l.previsto), moeda(l.imprevisto), moeda(l.outros), moeda(l.previsto + l.imprevisto + l.outros)]))}`;
+}
+
 // Curva S: realizado acumulado mês a mês, com a linha do orçado aprovado como referência.
 export function curvaS(meses, orcado) {
   if (!meses.length) return h`<p class="vazio">Sem custos lançados ainda.</p>`;
@@ -72,4 +94,5 @@ export function curvaS(meses, orcado) {
 // A política de segurança da página não aceita estilo escrito no HTML; a largura é aplicada aqui.
 export function ajustarBarras(raiz) {
   raiz.querySelectorAll('[data-w]').forEach((b) => { b.style.width = `${b.dataset.w}%`; });
+  raiz.querySelectorAll('[data-l]').forEach((b) => { b.style.left = `${b.dataset.l}%`; });
 }

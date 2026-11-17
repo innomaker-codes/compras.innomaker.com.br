@@ -51,6 +51,7 @@ rotasPainel.get('/painel', async (req, res) => {
     p.a_pagar = await n(`select count(*)::int as n from compras where quem_paga = 'EMPRESA' and situacao <> 'CANCELADO' and pago_em is null and not pago_legado`);
     p.reembolsos_aprovar = await n(`select count(*)::int as n from reembolsos where estado = 'AGUARDANDO_APROVACAO'`);
     p.reembolsos_pagar = await n(`select count(*)::int as n from reembolsos where estado = 'APROVADO'`);
+    p.estornos = await n(`select count(*)::int as n from reembolsos where estorno_pendente`);
   }
   if (u.adm) {
     p.emails_erro = await n(`select count(*)::int as n from fila_emails where estado = 'ERRO'`);
@@ -92,7 +93,7 @@ rotasPainel.get('/busca', async (req, res) => {
         and ($2 or p.solicitante_id = $3 or $3 in (c.gerente_id, c.diretor_id, coalesce(c.responsavel_id, 0)))
       order by p.id desc limit 10`, [like, pode(u, 'suprimentos', 'consulta', 'financeiro', 'estoque'), u.id],
   );
-  pedidos.rows.forEach((p) => out.push({ tipo: 'Pedido', titulo: p.codigo, sub: p.centro_codigo || p.centro_nome, link: `pedido?id=${p.id}` }));
+  pedidos.rows.forEach((p) => out.push({ tipo: 'Pedido', titulo: p.codigo, sub: p.centro_nome, link: `pedido?id=${p.id}` }));
   const mats = await db.query(
     `select m.id, m.codigo, m.nome, m.centro_id from materiais m where lower(m.codigo) like $1 or lower(m.nome) like $1 order by m.codigo limit 10`, [like],
   );
@@ -150,38 +151,115 @@ rotasPainel.get('/consulta/itens', exigir('consulta', 'suprimentos', 'financeiro
 });
 
 // ---------------- Indicadores (ADM) ----------------
-rotasPainel.get('/indicadores', exigir('adm'), async (_req, res) => {
+// Cada número diz o que soma. Período: 3, 6 ou 12 meses, ou todo o histórico (vale para o realizado,
+// fornecedores e reembolsos). A comparação com o orçado é sempre do projeto inteiro (todo o período).
+// Previsto = item da lista prevista aprovada; imprevisto = previsto acima do aprovado, não previsto e
+// reembolso avulso; área = pedidos de áreas; estoque = material do estoque baixado para o centro.
+const grupoOrigem = (col) => `case when ${col} = 'PREVISTO' then 'previsto'
+  when ${col} in ('PREVISTO_ACIMA', 'NAO_PREVISTO', 'REEMBOLSO') then 'imprevisto'
+  when ${col} = 'AREA' then 'area' else 'estoque' end`;
+const NOMES_ETAPA = ['NECESSIDADE_GERENTE', 'NECESSIDADE_DIRETOR', 'COTACAO', 'COMERCIAL_GERENTE', 'COMERCIAL_DIRETOR', 'COMPRA'];
+
+rotasPainel.get('/indicadores', exigir('adm'), async (req, res) => {
   const db = await obterBanco();
-  const [porEstado, tempos, gastoMes, porCentro, fornecedores, aprovadores, atrasos] = await Promise.all([
+  const meses = ['3', '6', '12'].includes(req.query.meses) ? Number(req.query.meses) : (req.query.meses === 'todos' ? null : 12);
+  // "meses" só pode ser 3, 6 ou 12 (conferido acima): seguro para entrar no SQL.
+  const noPeriodo = (campo) => (meses ? `${campo} >= (current_date - interval '${meses} months')` : 'true');
+  const [porEstado, tempos, entrega, pagamento, gastoMes, porCentro, porCategoria, resumo, projetos, comprometido,
+    fornecedores, aprovadores, atrasos, economia, reembolsos] = await Promise.all([
     db.query(`select estado, count(*)::int as n from pedido_itens group by 1 order by 2 desc`),
-    // Tempo médio (horas) entre uma decisão e a anterior do mesmo item, por etapa.
-    db.query(`select etapa, round(avg(horas)::numeric, 1) as horas, count(*)::int as n from (
+    // Tempo de cada etapa: do passo anterior do item até a decisão (lembretes não contam como passo).
+    db.query(`select etapa, round((avg(horas) / 24)::numeric, 1) as dias, count(*)::int as n from (
                 select d.etapa, extract(epoch from d.data - lag(d.data) over (partition by d.entidade_id order by d.id)) / 3600 as horas
-                  from decisoes d where d.entidade = 'item') x
-               where horas is not null and etapa in ('NECESSIDADE_GERENTE', 'NECESSIDADE_DIRETOR', 'COTACAO', 'COMERCIAL_GERENTE', 'COMERCIAL_DIRETOR', 'COMPRA')
-               group by 1`),
+                  from decisoes d where d.entidade = 'item' and d.etapa <> 'LEMBRETE') x
+               where horas is not null and etapa = any($1) group by 1`, [NOMES_ETAPA]),
+    db.query(`select round(avg(r.primeira - co.data_compra)::numeric, 1) as dias, count(*)::int as n
+                from compras co join (select compra_id, min(data) as primeira from recebimentos group by 1) r on r.compra_id = co.id
+               where co.data_compra is not null and r.primeira >= co.data_compra`),
+    db.query(`select round(avg(co.pago_em - co.data_compra)::numeric, 1) as dias, count(*)::int as n
+                from compras co where co.pago_em is not null and co.data_compra is not null and co.pago_em >= co.data_compra`),
     db.query(`with custos as (${CUSTOS_SQL}) select to_char(data, 'YYYY-MM') as mes, sum(valor) as valor from custos
-               where data >= (current_date - interval '12 months') group by 1 order by 1`),
-    db.query(`with custos as (${CUSTOS_SQL}) select coalesce(c.codigo || ' ' || c.nome, c.nome) as nome, sum(x.valor) as valor
-                from custos x join centros_custo c on c.id = x.centro_id group by 1 order by 2 desc limit 15`),
-    db.query(`select coalesce(f.nome, co.fornecedor_nome) as nome, count(*)::int as compras, sum(co.valor_total) as valor
-                from compras co left join fornecedores f on f.id = co.fornecedor_id where co.situacao <> 'CANCELADO'
-               group by 1 order by 3 desc limit 10`),
-    db.query(`select u.nome, count(*)::int as pendentes, min(i.aguardando_desde) as mais_antiga
+               where data is not null and ${noPeriodo('data')} group by 1 order by 1`),
+    db.query(`with custos as (${CUSTOS_SQL}) select c.nome, c.tipo, sum(x.valor) as valor
+                from custos x join centros_custo c on c.id = x.centro_id where ${noPeriodo('x.data')} group by 1, 2 order by 3 desc limit 15`),
+    db.query(`with custos as (${CUSTOS_SQL}) select coalesce(nullif(categoria, ''), 'Sem categoria') as categoria, sum(valor) as valor
+                from custos where ${noPeriodo('data')} group by 1 order by 2 desc limit 12`),
+    db.query(`with custos as (${CUSTOS_SQL}) select ${grupoOrigem('origem')} as grupo, sum(valor) as valor, count(*)::int as n
+                from custos where ${noPeriodo('data')} group by 1`),
+    // Projetos ativos: orçado da lista prevista aprovada contra o realizado de todo o projeto.
+    db.query(`with custos as (${CUSTOS_SQL})
+              select c.id, c.codigo, c.nome,
+                     (select f.total from fechamentos f where f.centro_id = c.id and f.estado = 'APROVADO') as orcado,
+                     coalesce(sum(x.valor) filter (where ${grupoOrigem('x.origem')} = 'previsto'), 0) as previsto,
+                     coalesce(sum(x.valor) filter (where ${grupoOrigem('x.origem')} = 'imprevisto'), 0) as imprevisto,
+                     coalesce(sum(x.valor) filter (where ${grupoOrigem('x.origem')} in ('estoque', 'area')), 0) as outros,
+                     coalesce(sum(x.valor), 0) as realizado
+                from centros_custo c left join custos x on x.centro_id = c.id
+               where c.tipo = 'PROJETO' and c.ativo group by c.id order by realizado desc, c.nome`),
+    // Comprometido: já aprovado, mas ainda não pago.
+    db.query(`select
+       (select coalesce(sum(ct.unitario * i.quantidade + ct.frete - ct.desconto), 0) from pedido_itens i
+          join cotacoes ct on ct.item_id = i.id and ct.escolhida and ct.ativo
+         where i.estado = 'APROVADO' and not exists (select 1 from compras co where co.item_id = i.id and co.situacao <> 'CANCELADO')) as itens,
+       (select coalesce(sum(greatest(co.valor_total
+            - coalesce((select sum(valor) from pagamentos pg where pg.compra_id = co.id and not pg.anulado), 0)
+            - coalesce((select sum(valor) from devolucoes_fornecedor d where d.compra_id = co.id), 0), 0)), 0)
+          from compras co where co.quem_paga = 'EMPRESA' and co.situacao <> 'CANCELADO' and co.pago_em is null and not co.pago_legado) as compras,
+       (select coalesce(sum(greatest((select coalesce(sum(valor), 0) from reembolso_despesas d where d.reembolso_id = r.id)
+            - (select coalesce(sum(valor), 0) from pagamentos pg where pg.reembolso_id = r.id and not pg.anulado), 0)), 0)
+          from reembolsos r where r.estado in ('AGUARDANDO_APROVACAO', 'APROVADO')) as reembolsos`),
+    // Fornecedores: valor, prazo médio da compra à chegada e entregas atrasadas agora.
+    db.query(`select coalesce(f.nome, co.fornecedor_nome) as nome, count(*)::int as compras, sum(co.valor_total) as valor,
+                     round(avg((select min(r.data) from recebimentos r where r.compra_id = co.id) - co.data_compra)::numeric, 1) as dias_entrega,
+                     (count(*) filter (where co.situacao in ('COMPRADO', 'EM_TRANSPORTE', 'PARCIAL') and co.previsao_entrega < current_date))::int as atrasadas
+                from compras co left join fornecedores f on f.id = co.fornecedor_id
+               where co.situacao <> 'CANCELADO' and ${noPeriodo('co.data_compra')}
+               group by 1 order by 3 desc nulls last limit 12`),
+    db.query(`select u.nome, u.email, count(*)::int as pendentes, min(i.aguardando_desde) as mais_antiga,
+                     floor(extract(epoch from now() - min(i.aguardando_desde)) / 86400)::int as dias
                 from pedido_itens i join centros_custo c on c.id = i.centro_id
                 join usuarios u on u.id = case when i.estado in ('AGUARDANDO_NECESSIDADE', 'AGUARDANDO_GESTOR') then c.gerente_id else c.diretor_id end
                where i.estado in ('AGUARDANDO_NECESSIDADE', 'AGUARDANDO_GESTOR', 'AGUARDANDO_DIRETOR_NECESSIDADE', 'AGUARDANDO_DIRETOR')
-               group by 1 order by 2 desc`),
-    db.query(`select count(*)::int as n from compras where situacao in ('COMPRADO', 'EM_TRANSPORTE', 'PARCIAL') and previsao_entrega < current_date`),
+               group by 1, 2 order by 5 desc, 3 desc`),
+    db.query(`select coalesce(f.nome, co.fornecedor_nome) as nome, count(*)::int as n
+                from compras co left join fornecedores f on f.id = co.fornecedor_id
+               where co.situacao in ('COMPRADO', 'EM_TRANSPORTE', 'PARCIAL') and co.previsao_entrega < current_date group by 1 order by 2 desc`),
+    // Economia: referência informada pelo solicitante menos o valor pago na compra.
+    db.query(`select count(*)::int as itens, coalesce(sum(ref.total - co.valor_total), 0) as valor
+                from compras co join lateral (select ct.unitario * co.quantidade + ct.frete - ct.desconto as total from cotacoes ct
+                  where ct.item_id = co.item_id and ct.origem = 'SOLICITANTE' and ct.unitario > 0 order by ct.id limit 1) ref on true
+               where co.situacao <> 'CANCELADO' and ${noPeriodo('co.data_compra')}`),
+    db.query(`select u.nome, count(distinct r.id)::int as quantidade, sum(d.valor) as valor
+                from reembolsos r join reembolso_despesas d on d.reembolso_id = r.id join usuarios u on u.id = r.favorecido_id
+               where r.estado in ('APROVADO', 'PAGO') and ${noPeriodo('coalesce(d.data, r.criado_em::date)')}
+               group by 1 order by 3 desc limit 10`),
   ]);
+  const grupos = Object.fromEntries(resumo.rows.map((x) => [x.grupo, Number(x.valor)]));
+  const cmp = comprometido.rows[0];
   res.json({
+    periodo: meses ? String(meses) : 'todos',
+    resumo: {
+      realizado: Object.values(grupos).reduce((t, v) => t + v, 0),
+      previsto: grupos.previsto || 0, imprevisto: grupos.imprevisto || 0, area: grupos.area || 0, estoque: grupos.estoque || 0,
+    },
+    comprometido: {
+      itens: Number(cmp.itens), compras: Number(cmp.compras), reembolsos: Number(cmp.reembolsos),
+      total: Number(cmp.itens) + Number(cmp.compras) + Number(cmp.reembolsos),
+    },
+    projetos: projetos.rows,
     por_estado: porEstado.rows,
     tempos: tempos.rows,
+    tempo_entrega: entrega.rows[0],
+    tempo_pagamento: pagamento.rows[0],
     gasto_mes: gastoMes.rows,
     por_centro: porCentro.rows,
+    por_categoria: porCategoria.rows,
     fornecedores: fornecedores.rows,
     aprovadores: aprovadores.rows,
-    atrasadas: atrasos.rows[0].n,
+    atrasadas_fornecedor: atrasos.rows,
+    atrasadas: atrasos.rows.reduce((t, x) => t + x.n, 0),
+    economia: economia.rows[0],
+    reembolsos_pessoa: reembolsos.rows,
   });
 });
 
@@ -233,7 +311,7 @@ const EXPORTS = {
   consulta: {
     areas: ['consulta', 'suprimentos', 'financeiro'],
     async dados(db, query) { return consultaItens(db, query); },
-    colunas: [['Pedido', 'pedido_codigo'], ['Centro de custo', (l) => l.centro_codigo || l.centro_nome], ['Material', 'material_codigo'],
+    colunas: [['Pedido', 'pedido_codigo'], ['Centro de custo', 'centro_nome'], ['Código do centro', 'centro_codigo'], ['Material', 'material_codigo'],
       ['Produto', 'nome'], ['Categoria', 'categoria'], ['Quantidade', (l) => Number(l.quantidade)], ['Unidade', 'unidade'], ['Tipo', 'tipo'],
       ['Situação', 'estado'], ['Solicitante', 'solicitante_nome'], ['Fornecedor', (l) => l.compra_fornecedor || l.cotacao_fornecedor],
       ['Valor cotado', (l) => (l.cotacao_total == null ? '' : Number(l.cotacao_total))], ['Valor comprado', (l) => (l.compra_valor == null ? '' : Number(l.compra_valor))],
@@ -246,7 +324,7 @@ const EXPORTS = {
         from estoque_itens e left join locais l on l.id = e.local_id left join centros_custo c on c.id = e.centro_id order by e.codigo`)).rows;
     },
     colunas: [['ID', 'codigo'], ['Nome', 'nome'], ['Classificação', 'prefixo'], ['Categoria', 'categoria'], ['Série', 'serie'],
-      ['Saldo disponível', (l) => Number(l.saldo)], ['Quantidade total', (l) => Number(l.saldo_total)], ['Empréstimo LAVA habilitado', (l) => l.emprestavel_lava ? 'Sim' : 'Não'], ['Unidade', 'unidade'], ['Local', 'local_nome'], ['Projeto', (l) => l.centro_codigo || l.centro_nome],
+      ['Saldo disponível', (l) => Number(l.saldo)], ['Quantidade total', (l) => Number(l.saldo_total)], ['Empréstimo LAVA habilitado', (l) => l.emprestavel_lava ? 'Sim' : 'Não'], ['Unidade', 'unidade'], ['Local', 'local_nome'], ['Projeto', 'centro_nome'],
       ['Valor unitário', (l) => Number(l.unitario)], ['Origem', 'origem'], ['Modelo / referência', 'referencia'], ['Responsável', 'responsavel'], ['Manual', 'manual']],
   },
   materiais: {
@@ -275,7 +353,7 @@ const EXPORTS = {
           join centros_custo c on c.id = r.centro_id join usuarios s on s.id = r.solicitante_id join usuarios f on f.id = r.favorecido_id
          order by r.id, d.id`)).rows;
     },
-    colunas: [['Reembolso', 'codigo'], ['Situação', 'estado'], ['Centro de custo', (l) => l.centro_codigo || l.centro_nome], ['Solicitante', 'solicitante'],
+    colunas: [['Reembolso', 'codigo'], ['Situação', 'estado'], ['Centro de custo', 'centro_nome'], ['Solicitante', 'solicitante'],
       ['Favorecido', 'favorecido'], ['Data', 'data'], ['Despesa', 'descricao'], ['Categoria', 'categoria'], ['Valor', (l) => Number(l.valor)]],
   },
 };

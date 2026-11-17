@@ -298,9 +298,13 @@ export function formulario({ titulo, descricao, campos, valores = {}, pedirMotiv
 export { campoHtml };
 
 // Pedido de confirmação simples, com motivo opcional.
-export function confirmar({ titulo, descricao, botao = 'Confirmar', motivo = false, perigo = false, aoEnviar }) {
+// efeitos: lista do que muda junto (ex.: reembolso cancelado), mostrada antes de confirmar.
+export function confirmar({ titulo, descricao, botao = 'Confirmar', motivo = false, perigo = false, efeitos = null, aoEnviar }) {
+  const campos = efeitos?.length
+    ? [{ tipo: 'html', largo: true, html: h`<div class="efeitos"><strong>Isto também vai:</strong><ul>${efeitos.map((e) => h`<li>${e}</li>`)}</ul></div>` }]
+    : [];
   return formulario({
-    titulo, descricao, botao, perigo, campos: [], pedirMotivo: motivo, aoEnviar: (d, opId) => aoEnviar(d.motivo, opId),
+    titulo, descricao, botao, perigo, campos, pedirMotivo: motivo, aoEnviar: (d, opId) => aoEnviar(d.motivo, opId),
   });
 }
 
@@ -521,7 +525,7 @@ export async function opcoesPessoas() {
 }
 export async function opcoesCentros(tipo) {
   const lista = await emCache('/api/centros');
-  return lista.filter((c) => c.ativo && (!tipo || c.tipo === tipo)).map((c) => ({ valor: c.id, rotulo: c.codigo ? `${c.codigo} ${c.nome}` : c.nome, tipo: c.tipo }));
+  return lista.filter((c) => c.ativo && (!tipo || c.tipo === tipo)).map((c) => ({ valor: c.id, rotulo: c.nome, tipo: c.tipo }));
 }
 export async function opcoesLocais() {
   return (await emCache('/api/locais')).filter((l) => l.ativo).map((l) => ({ valor: l.id, rotulo: l.nome }));

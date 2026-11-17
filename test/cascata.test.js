@@ -1,0 +1,166 @@
+// Efeitos em cascata: cancelar a compra cancela o reembolso dela (com estorno a receber se já
+// foi pago); cancelar o pedido cancela as compras e os reembolsos. Também cobre o reenvio do
+// pedido de aprovação em Cotações (só para quem está na etapa atual, uma vez a cada 24 h).
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+
+process.env.AUTH_MODE = 'dev';
+process.env.PGLITE_DIR = 'memory://';
+process.env.DB_DRIVER = 'pglite';
+process.env.ADMIN_EMAILS = 'rebecacarvalho.innomaker@gmail.com';
+process.env.ROTINAS = 'off';
+process.env.ANEXOS_DIR = './data/anexos-teste';
+
+const { criarServidor } = await import('../src/server.js');
+const { semear } = await import('../src/db/seed.js');
+
+let base;
+let servidor;
+const P = {
+  gerente: 'gerente.teste@innomaker.test',
+  diretora: 'diretora.teste@innomaker.test',
+  sup: 'suprimentos.teste@innomaker.test',
+  fin: 'financeiro.teste@innomaker.test',
+  sol: 'solicitante.teste@innomaker.test',
+};
+const PDF = Buffer.from('%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF').toString('base64');
+
+before(async () => {
+  await semear();
+  ({ server: servidor } = await criarServidor());
+  await new Promise((r) => servidor.listen(0, '127.0.0.1', r));
+  base = `http://127.0.0.1:${servidor.address().port}`;
+});
+after(() => new Promise((r) => servidor.close(r)));
+
+async function chamar(email, metodo, url, dados) {
+  const headers = { Cookie: `dev_email=${email}`, Accept: 'application/json' };
+  if (metodo !== 'GET') {
+    headers['Content-Type'] = 'application/json';
+    headers['X-Request-Id'] = crypto.randomUUID();
+  }
+  const r = await fetch(base + url, { method: metodo, headers, body: dados ? JSON.stringify(dados) : undefined });
+  const txt = await r.text();
+  let corpo;
+  try { corpo = JSON.parse(txt); } catch { corpo = txt; }
+  return { status: r.status, corpo };
+}
+const ok = (r, status = 200) => { assert.equal(r.status, status, JSON.stringify(r.corpo)); return r.corpo; };
+const anexo = async (email, tipo) => ok(await chamar(email, 'POST', '/api/documentos', { tipo, nome: `${tipo}.pdf`, conteudo: PDF }), 201);
+
+// Pedido de área até "Aprovado para compra". Para no meio se "ate" for informado.
+async function itemAprovado(nome, ate = 'APROVADO') {
+  const centros = ok(await chamar(P.sol, 'GET', '/api/centros'));
+  const manut = centros.find((c) => c.nome === 'Manutenção');
+  const ped = ok(await chamar(P.sol, 'POST', '/api/pedidos', {
+    centro_id: manut.id,
+    itens: [{ nome, categoria: 'Consumíveis', unidade: 'un', quantidade: 2, descricao: 'Teste de cascata', data_desejada: '2030-02-01', prioridade: 'MEDIA' }],
+  }), 201);
+  let it = ped.itens[0];
+  ok(await chamar(P.gerente, 'POST', '/api/itens/decisoes', { decisoes: [{ item_id: it.id, versao: it.versao, resultado: 'APROVADO' }] }));
+  const forn = ok(await chamar(P.sup, 'GET', '/api/fornecedores'))[0];
+  const c = ok(await chamar(P.sup, 'POST', `/api/itens/${it.id}/cotacoes`, { fornecedor_id: forn.id, unitario: 20, frete: 0 }), 201);
+  it = ok(await chamar(P.sup, 'GET', `/api/itens/${it.id}`));
+  ok(await chamar(P.sup, 'POST', `/api/itens/${it.id}/enviar-aprovacao`, { cotacao_id: c.id, versao: it.versao }));
+  if (ate === 'AGUARDANDO_GESTOR') return { ped, it: ok(await chamar(P.sup, 'GET', `/api/itens/${it.id}`)) };
+  for (const quem of [P.gerente, P.diretora]) {
+    it = ok(await chamar(P.sup, 'GET', `/api/itens/${it.id}`));
+    ok(await chamar(quem, 'POST', '/api/itens/decisoes', { decisoes: [{ item_id: it.id, versao: it.versao, resultado: 'APROVADO' }] }));
+    if (ate === 'AGUARDANDO_DIRETOR') return { ped, it: ok(await chamar(P.sup, 'GET', `/api/itens/${it.id}`)) };
+  }
+  return { ped, it: ok(await chamar(P.sup, 'GET', `/api/itens/${it.id}`)) };
+}
+
+const comprarPorFuncionario = (itemId) => chamar(P.sup, 'POST', '/api/compras', {
+  item_id: itemId, quem_paga: 'FUNCIONARIO', funcionario_id: 7, valor_total: 40, forma_pagamento: 'CARTAO',
+});
+const reembolsoDa = async (compraId) => ok(await chamar(P.fin, 'GET', '/api/reembolsos?aba=todos')).find((r) => r.compra_id === compraId);
+
+test('cancelar a compra cancela o reembolso ainda não pago', async () => {
+  const { it } = await itemAprovado('Luva nitrílica');
+  const co = ok(await comprarPorFuncionario(it.id), 201);
+  assert.equal((await reembolsoDa(co.id)).estado, 'AGUARDANDO_APROVACAO');
+  const ef = ok(await chamar(P.sup, 'GET', `/api/compras/${co.id}/efeitos-cancelamento`)).efeitos;
+  assert.ok(ef.some((e) => e.startsWith('Cancela o reembolso')));
+  ok(await chamar(P.sup, 'POST', `/api/compras/${co.id}/cancelar`, { motivo: 'Fornecedor sem estoque', versao: co.versao }));
+  const r = await reembolsoDa(co.id);
+  assert.equal(r.estado, 'CANCELADO');
+  assert.equal(r.estorno_pendente, false);
+  // O item continua aprovado e pode ser comprado de novo; o novo reembolso é outro.
+  const co2 = ok(await comprarPorFuncionario(it.id), 201);
+  assert.equal((await reembolsoDa(co2.id)).estado, 'AGUARDANDO_APROVACAO');
+});
+
+test('reembolso já pago vira estorno a receber quando a compra é cancelada', async () => {
+  const { it } = await itemAprovado('Fita isolante');
+  const co = ok(await comprarPorFuncionario(it.id), 201);
+  let r = await reembolsoDa(co.id);
+  ok(await chamar(P.gerente, 'POST', `/api/reembolsos/${r.id}/decisao`, { resultado: 'APROVADO', versao: r.versao }));
+  r = ok(await chamar(P.fin, 'GET', `/api/reembolsos/${r.id}`));
+  const comp = await anexo(P.fin, 'COMPROVANTE');
+  ok(await chamar(P.fin, 'POST', `/api/reembolsos/${r.id}/pagamentos`, { comprovante_id: comp.id, versao: r.versao }), 201);
+  ok(await chamar(P.sup, 'POST', `/api/compras/${co.id}/cancelar`, { motivo: 'Produto errado', versao: co.versao }));
+  r = ok(await chamar(P.fin, 'GET', `/api/reembolsos/${r.id}`));
+  assert.equal(r.estado, 'CANCELADO');
+  assert.equal(r.estorno_pendente, true);
+  assert.equal(Number(r.estorno_valor), 40);
+  assert.ok(ok(await chamar(P.fin, 'GET', '/api/reembolsos?aba=estornos')).some((x) => x.id === r.id));
+  assert.equal(ok(await chamar(P.fin, 'GET', '/api/painel')).pendencias.estornos >= 1, true);
+  // Só o Financeiro registra o estorno recebido.
+  assert.equal((await chamar(P.sup, 'POST', `/api/reembolsos/${r.id}/estorno`, { versao: r.versao })).status, 403);
+  ok(await chamar(P.fin, 'POST', `/api/reembolsos/${r.id}/estorno`, { data: '2030-02-10', versao: r.versao }));
+  r = ok(await chamar(P.fin, 'GET', `/api/reembolsos/${r.id}`));
+  assert.equal(r.estorno_pendente, false);
+  assert.equal(r.estorno_recebido_em.slice(0, 10), '2030-02-10');
+});
+
+test('cancelar o pedido cancela as compras e os reembolsos delas', async () => {
+  const { ped, it } = await itemAprovado('Abraçadeira');
+  const co = ok(await comprarPorFuncionario(it.id), 201);
+  const ef = ok(await chamar(P.sup, 'GET', `/api/pedidos/${ped.id}/efeitos-cancelamento`)).efeitos;
+  assert.ok(ef.some((e) => e.includes('Cancela a compra')) && ef.some((e) => e.startsWith('Cancela o reembolso')));
+  ok(await chamar(P.sup, 'POST', `/api/pedidos/${ped.id}/cancelar`, { motivo: 'Projeto adiado' }));
+  const det = ok(await chamar(P.sup, 'GET', `/api/itens/${it.id}`));
+  assert.equal(det.estado, 'CANCELADO');
+  assert.equal(det.compras[0].situacao, 'CANCELADO');
+  assert.equal((await reembolsoDa(co.id)).estado, 'CANCELADO');
+});
+
+test('Cotações mostra quem aprova e reenvia só para a etapa atual, uma vez a cada 24 h', async () => {
+  const { it } = await itemAprovado('Parafuso m5', 'AGUARDANDO_DIRETOR');
+  const lista = ok(await chamar(P.sup, 'GET', '/api/cotacoes?aba=em_aprovacao'));
+  const linha = lista.find((x) => x.id === it.id);
+  assert.equal(linha.aprovador_papel, 'Diretor');
+  assert.equal(linha.aprovador_email, P.diretora);
+  assert.ok(linha.aprovador_nome);
+  // Só Suprimentos reenvia.
+  assert.equal((await chamar(P.sol, 'POST', '/api/itens/reenviar-aprovacao', { item_ids: [it.id] })).status, 403);
+  const r = ok(await chamar(P.sup, 'POST', '/api/itens/reenviar-aprovacao', { item_ids: [it.id] }));
+  assert.deepEqual(r.enviados.map((e) => e.email), [P.diretora]);
+  // Só a Diretora recebe o aviso; o Gerente, que já aprovou, não.
+  const avisosDiretora = ok(await chamar(P.diretora, 'GET', '/api/notificacoes'));
+  assert.ok(avisosDiretora.some((a) => a.titulo.startsWith('Lembrete')));
+  const avisosGerente = ok(await chamar(P.gerente, 'GET', '/api/notificacoes'));
+  assert.ok(!avisosGerente.some((a) => a.titulo.startsWith('Lembrete')));
+  // Segunda vez no mesmo dia é recusada.
+  assert.equal((await chamar(P.sup, 'POST', '/api/itens/reenviar-aprovacao', { item_ids: [it.id] })).status, 429);
+  const depois = ok(await chamar(P.sup, 'GET', '/api/cotacoes?aba=em_aprovacao')).find((x) => x.id === it.id);
+  assert.ok(depois.ultimo_lembrete);
+});
+
+test('excluir pessoa que aprova exige substituto e passa os centros e as aprovações pendentes para ele', async () => {
+  const ADM = 'rebecacarvalho.innomaker@gmail.com';
+  const { it } = await itemAprovado('Cola epóxi', 'AGUARDANDO_GESTOR');
+  const pessoas = ok(await chamar(ADM, 'GET', '/api/usuarios'));
+  const gerente = pessoas.find((u) => u.email === P.gerente);
+  const sup = pessoas.find((u) => u.email === P.sup);
+  assert.ok(gerente.aprova_em.includes('Manutenção'));
+  assert.equal((await chamar(ADM, 'DELETE', `/api/usuarios/${gerente.id}`, { motivo: 'Saiu da empresa' })).status, 400);
+  const r = ok(await chamar(ADM, 'DELETE', `/api/usuarios/${gerente.id}`, { motivo: 'Saiu da empresa', substituto_id: sup.id }));
+  assert.ok(r.centros_transferidos >= 1);
+  const manut = ok(await chamar(ADM, 'GET', '/api/centros')).find((c) => c.nome === 'Manutenção');
+  assert.equal(manut.gerente_id, sup.id);
+  assert.ok(ok(await chamar(P.sup, 'GET', '/api/aprovacoes')).itens.some((x) => x.id === it.id));
+  assert.ok(!ok(await chamar(ADM, 'GET', '/api/usuarios')).some((u) => u.id === gerente.id));
+});

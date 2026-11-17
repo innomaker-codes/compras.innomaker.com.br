@@ -23,13 +23,24 @@ const FORMAS = [['PIX', 'Pix'], ['BOLETO', 'Boleto'], ['CARTAO', 'Cartão'], ['T
 const NOME_ETAPA = {
   ENVIO: 'Enviado', REENVIO: 'Reenviado', NECESSIDADE_GERENTE: 'Necessidade (Gerente)', NECESSIDADE_DIRETOR: 'Necessidade (Diretor)',
   COTACAO: 'Cotação enviada', COMERCIAL_GERENTE: 'Comercial (Gerente)', COMERCIAL_DIRETOR: 'Comercial (Diretor)', COMPRA: 'Compra',
-  CANCELAMENTO: 'Cancelamento', TROCA_CENTRO: 'Centro de custo trocado', INSPECAO: 'Inspeção',
+  CANCELAMENTO: 'Cancelamento', LEMBRETE: 'Pedido de aprovação reenviado', TROCA_CENTRO: 'Centro de custo trocado', INSPECAO: 'Inspeção',
 };
 const RESULTADO = { DISPENSADA: 'dispensada (quem pediu é o Gerente)', APROVADO: 'aprovado', RECUSADO: 'recusado', ALTERACAO: 'alteração pedida', ENVIADO: '', CANCELADO: 'cancelado', COMPRADO: 'comprado', CANCELADA: 'compra cancelada', RECOTACAO: 'nova cotação' };
 const tipoSelo = (t) => h`<span class="selo ${t === 'PREVISTO' ? 'off' : 'alerta'}">${TIPOS_ITEM[t] || t}</span>`;
+const diasDesde = (d) => Math.max(0, Math.floor((Date.now() - new Date(d).getTime()) / 86400000));
 const desde = (d) => {
-  const dias = Math.floor((Date.now() - new Date(d).getTime()) / 86400000);
+  const dias = diasDesde(d);
   return dias <= 0 ? 'hoje' : dias === 1 ? 'há 1 dia' : `há ${dias} dias`;
+};
+// Quem decide o item agora, com nome, e-mail e há quantos dias está parado (cor a partir de 3 dias).
+const aprovadorAtual = (i) => {
+  if (!i.aprovador_papel) return '';
+  const dias = diasDesde(i.aguardando_desde);
+  const parado = h`<span class="selo ${dias >= 3 ? 'perigo' : dias >= 1 ? 'alerta' : 'info'}">Parado ${desde(i.aguardando_desde)}</span>`;
+  if (!i.aprovador_nome) return h`<p class="aprovador-atual"><span class="selo perigo">Sem ${i.aprovador_papel} cadastrado no centro de custo</span> ${parado}</p>`;
+  return h`<p class="aprovador-atual"><span>Com o <strong>${i.aprovador_papel}</strong>: ${i.aprovador_nome}</span>
+    <a href="mailto:${i.aprovador_email}">${i.aprovador_email}</a>${i.aprovador_ativo === false ? h` <span class="selo perigo">Acesso desativado</span>` : ''}
+    ${parado}${i.ultimo_lembrete ? h`<span class="sub">Último reenvio: ${dataHora(i.ultimo_lembrete)}</span>` : ''}</p>`;
 };
 
 // ---------------------------------------------------------------------
@@ -47,7 +58,7 @@ export async function detalheItem(id) {
       <div class="detalhe-topo">${situacaoItem(i)} ${tipoSelo(i.tipo)} ${i.revisao ? h`<span class="selo off">R${String(i.revisao).padStart(2, '0')}</span>` : ''}</div>
       <dl class="ficha">
         <dt>Pedido</dt><dd><a href="#/pedido?id=${i.pedido_id}">${i.pedido_codigo}</a> · ${i.solicitante_nome}</dd>
-        <dt>Centro de custo</dt><dd>${i.centro_codigo ? `${i.centro_codigo} ` : ''}${i.centro_nome}</dd>
+        <dt>Centro de custo</dt><dd>${i.centro_nome}</dd>
         ${i.material_codigo ? h`<dt>Material</dt><dd><a href="#/projeto?id=${i.centro_id}&material=${i.material_id}">${i.material_codigo}</a></dd>` : ''}
         <dt>Quantidade</dt><dd>${num(i.quantidade)} ${i.unidade} · ${i.categoria}</dd>
         ${i.descricao ? h`<dt>Descrição</dt><dd>${i.descricao}</dd>` : ''}
@@ -184,7 +195,7 @@ export const solicitar = {
             <label class="campo sol-centro"><span>Projeto ou centro de custo *</span>
               <select name="centro_id">
                 <option value="">Selecione…</option>
-                ${projetos.length ? h`<optgroup label="Projetos">${projetos.map((c) => h`<option value="${c.id}" ${String(c.id) === String(f.centro_id) ? 'selected' : ''}>${c.codigo ? `${c.codigo} ` : ''}${c.nome}</option>`)}</optgroup>` : ''}
+                ${projetos.length ? h`<optgroup label="Projetos">${projetos.map((c) => h`<option value="${c.id}" ${String(c.id) === String(f.centro_id) ? 'selected' : ''}>${c.nome}</option>`)}</optgroup>` : ''}
                 <optgroup label="Áreas">${areasCC.map((c) => h`<option value="${c.id}" ${String(c.id) === String(f.centro_id) ? 'selected' : ''}>${c.nome}</option>`)}</optgroup>
               </select>
               ${projetos.length ? '' : h`<small>Para pedir para um projeto, peça ao administrador para incluir você no grupo "Projeto_" dele no login da Innomaker.</small>`}
@@ -308,7 +319,7 @@ export const solicitar = {
       const mats = (await api(`/api/projetos/${c.id}/materiais`))
         .filter((m) => m.ativo && (!m.item_estado || ['RECUSADO', 'CANCELADO'].includes(m.item_estado)) && !f.itens.some((x) => x.material_id === m.id));
       const dlg = painel({
-        titulo: `Lista de materiais de ${c.codigo || ''} ${c.nome}`,
+        titulo: `Lista de materiais de ${c.nome}`,
         descricao: 'Marque os materiais que quer pedir. Os que já estão em outro pedido não aparecem.',
         corpo: mats.length
           ? h`<div class="marcas-lista">${mats.map((m) => h`<label><input type="checkbox" value="${m.id}"><span><strong>${m.codigo}</strong> ${m.nome}<span class="sub">${num(m.quantidade)} ${m.unidade}, lista ${m.lista === 'PREVISTA' ? 'prevista' : 'não prevista'}${Number(m.preco) ? `, ${moeda(m.preco)} cada` : ''}</span></span></label>`)}</div>
@@ -433,7 +444,7 @@ function decidirItens(itens, resultado, aoConcluir) {
 const tabelaReembolsosPendentes = (linhas, filtrando) => (linhas.length ? tabela({
   linhas,
   colunas: [
-    { titulo: 'Reembolso', ordem: (r) => r.id, valor: (r) => h`<button class="link forte" data-acao="reeVer" data-id="${r.id}">${r.codigo}</button><span class="sub">${r.centro_codigo || ''} ${r.centro_nome}</span>` },
+    { titulo: 'Reembolso', ordem: (r) => r.id, valor: (r) => h`<button class="link forte" data-acao="reeVer" data-id="${r.id}">${r.codigo}</button><span class="sub">${r.centro_nome}</span>` },
     { titulo: 'Favorecido', ordem: (r) => r.favorecido_nome, valor: (r) => h`${r.favorecido_nome}<span class="sub">Solicitado por ${r.solicitante_nome}</span>` },
     { titulo: 'Origem', valor: (r) => ORIGENS_REEMBOLSO.find(([k]) => k === origemReembolso(r))?.[1] || '' },
     { titulo: 'Total', classe: 'num', ordem: (r) => Number(r.total), valor: (r) => h`<strong>${moeda(r.total)}</strong>` },
@@ -448,7 +459,7 @@ const tabelaReembolsosDecididos = (linhas, filtrando) => tabela({
   vazio: filtrando ? 'Nenhuma decisão com esses filtros.' : 'Você ainda não decidiu nenhum reembolso.',
   colunas: [
     { titulo: 'Quando', ordem: (r) => r.data, valor: (r) => h`<span class="nowrap">${dataHora(r.data)}</span>` },
-    { titulo: 'Reembolso', valor: (r) => h`<button class="link forte" data-acao="reeVer" data-id="${r.id}">${r.codigo}</button><span class="sub">${r.favorecido_nome} · ${r.centro_codigo || r.centro_nome}</span>` },
+    { titulo: 'Reembolso', valor: (r) => h`<button class="link forte" data-acao="reeVer" data-id="${r.id}">${r.codigo}</button><span class="sub">${r.favorecido_nome} · ${r.centro_nome}</span>` },
     { titulo: 'Decisão', valor: (r) => h`<strong>${r.decisao === 'APROVADO' ? 'aprovado' : 'recusado'}</strong>${r.motivo ? h`<span class="sub">${r.motivo}</span>` : ''}` },
     { titulo: 'Total', classe: 'num', ordem: (r) => Number(r.total), valor: (r) => moeda(r.total) },
     { titulo: 'Agora', valor: (r) => h`<span class="selo ${r.estado === 'PAGO' ? '' : 'info'}">${SIT_REEMBOLSO[r.estado]}</span>` },
@@ -521,7 +532,7 @@ export const aprovacoes = {
       const fech = fechamentos.length ? h`<section class="bloco"><h2>Listas previstas para aprovar</h2>${tabela({
         linhas: fechamentos,
         colunas: [
-          { titulo: 'Projeto', valor: (f) => h`<a href="#/projeto?id=${f.centro_id}" class="forte">${f.codigo} ${f.projeto_nome}</a><span class="sub">Revisão V${String(f.revisao).padStart(2, '0')} · enviada por ${f.enviado_por_nome || '—'} ${desde(f.aguardando_desde)}</span>` },
+          { titulo: 'Projeto', valor: (f) => h`<a href="#/projeto?id=${f.centro_id}" class="forte">${f.projeto_nome}</a><span class="sub">Revisão V${String(f.revisao).padStart(2, '0')} · enviada por ${f.enviado_por_nome || '—'} ${desde(f.aguardando_desde)}</span>` },
           { titulo: 'Itens', classe: 'num', valor: (f) => String(f.itens) },
           { titulo: 'Total', classe: 'num', valor: (f) => h`<strong>${moeda(f.total)}</strong>` },
           { titulo: '', valor: (f) => acoes([{ acao: 'verFech', id: f.id, rotulo: 'Ver itens' }, { acao: 'aprovarFech', id: f.id, rotulo: 'Aprovar', principal: true }], [{ acao: 'recusarFech', id: f.id, rotulo: 'Recusar', perigo: true }]) },
@@ -537,7 +548,7 @@ export const aprovacoes = {
           selecionar: {},
           colunas: [
             { titulo: 'Item', valor: (i) => h`${nomeItem(i)}<span class="sub">${num(i.quantidade)} ${i.unidade} · ${i.categoria}</span>${i.motivo_acima ? h`<span class="sub texto-alerta">${i.motivo_acima}</span>` : ''}` },
-            { titulo: 'Pedido', ordem: (i) => i.pedido_codigo, valor: (i) => h`<a href="#/pedido?id=${i.pedido_id}">${i.pedido_codigo}</a><span class="sub">${i.solicitante_nome} · ${i.centro_codigo || i.centro_nome}</span>` },
+            { titulo: 'Pedido', ordem: (i) => i.pedido_codigo, valor: (i) => h`<a href="#/pedido?id=${i.pedido_id}">${i.pedido_codigo}</a><span class="sub">${i.solicitante_nome} · ${i.centro_nome}</span>` },
             { titulo: 'Etapa', ordem: (i) => i.estado, valor: (i) => h`<strong>${ETAPA[i.estado]}</strong> ${tipoSelo(i.tipo)}<span class="sub">${desde(i.aguardando_desde)}</span>` },
             { titulo: 'Valor', classe: 'num', ordem: (i) => Number(COMERCIAL.includes(i.estado) ? i.cotacao_total : i.preco_estimado * i.quantidade), valor: (i) => (COMERCIAL.includes(i.estado)
               ? h`<strong>${moeda(i.cotacao_total)}</strong><span class="sub">${i.cotacao_fornecedor || ''}${i.cotacao_prazo != null ? ` · ${i.cotacao_prazo} dias` : ''}</span>`
@@ -652,7 +663,7 @@ export const minhas = {
         classeLinha: (p) => ((p.estados || []).some((e) => ['CORRECAO_SOLICITACAO', 'RASCUNHO'].includes(e)) ? 'destaque clicavel' : 'clicavel'),
         colunas: [
           { titulo: 'Pedido', ordem: (p) => p.id, valor: (p) => h`<a href="#/pedido?id=${p.id}" class="forte">${p.codigo}</a><span class="sub">${dataHora(p.criado_em)}</span>` },
-          { titulo: 'Centro de custo', valor: (p) => (p.centro_codigo ? `${p.centro_codigo} ${p.centro_nome}` : p.centro_nome) },
+          { titulo: 'Centro de custo', valor: (p) => p.centro_nome },
           { titulo: 'Itens', classe: 'num', valor: (p) => h`${p.itens}${p.compras ? h`<span class="sub">${p.compras} comprados</span>` : ''}` },
           { titulo: 'Situação', valor: (p) => resumoEstados(p) },
           { titulo: 'Data desejada', ordem: (p) => p.data_desejada || '', valor: (p) => dataBR(p.data_desejada) || '—' },
@@ -699,7 +710,7 @@ export const pedido = {
       const total = p.itens.filter((i) => !['RECUSADO', 'CANCELADO'].includes(i.estado))
         .reduce((s, i) => s + Number(i.compra_valor ?? i.cotacao_total ?? i.preco_estimado * i.quantidade), 0);
       el.innerHTML = h`
-        ${cabecalho(`Pedido ${p.codigo}`, h`${p.centro_codigo ? `${p.centro_codigo} ` : ''}${p.centro_nome} · ${p.solicitante_nome} · ${dataHora(p.criado_em)}${p.cancelado ? h` <span class="selo off">Cancelado</span>` : ''}`,
+        ${cabecalho(`Pedido ${p.codigo}`, h`${p.centro_nome} · ${p.solicitante_nome} · ${dataHora(p.criado_em)}${p.cancelado ? h` <span class="selo off">Cancelado</span>` : ''}`,
           h`${meu() && rascunhos.length ? h`<button class="btn btn-principal" data-acao="enviar">Enviar ${rascunhos.length} ${rascunhos.length === 1 ? 'item' : 'itens'}</button>` : ''}
             ${pode('suprimentos') && !p.cancelado ? h`<button class="btn btn-perigo" data-acao="cancelarPedido">Cancelar pedido</button>` : ''}`)}
         ${numeros([
@@ -779,8 +790,9 @@ export const pedido = {
           aoEnviar: async (m, opId) => { const r = await api(`/api/itens/${i.id}/cancelar`, { metodo: 'POST', opId, dados: { motivo: m, versao: i.versao } }); avisar('Item cancelado.'); await carregar(); return r; },
         });
       },
-      cancelarPedido: () => confirmar({
-        titulo: `Cancelar o pedido ${p.codigo}`, descricao: 'Só é possível enquanto nada foi pago nem recebido. Todos os itens em aberto são cancelados.', motivo: true, perigo: true, botao: 'Cancelar pedido',
+      cancelarPedido: async () => confirmar({
+        titulo: `Cancelar o pedido ${p.codigo}`, descricao: 'Só é possível enquanto nada foi recebido nem pago ao fornecedor.', motivo: true, perigo: true, botao: 'Cancelar pedido',
+        efeitos: (await api(`/api/pedidos/${p.id}/efeitos-cancelamento`)).efeitos,
         aoEnviar: async (m, opId) => { const r = await api(`/api/pedidos/${p.id}/cancelar`, { metodo: 'POST', opId, dados: { motivo: m } }); avisar('Pedido cancelado.'); await carregar(); return r; },
       }),
     });
@@ -815,7 +827,7 @@ async function abrirCotacao(itemId, aoConcluir) {
   const menor = ativas.reduce((m, c) => (!m || Number(c.total) < Number(m.total) ? c : m), null);
   return dialogoEnvio({
     titulo: `Cotar: ${i.nome}`,
-    descricao: `${i.pedido_codigo} · ${num(i.quantidade)} ${i.unidade} · ${i.centro_codigo || i.centro_nome}${i.data_desejada ? ` · desejado para ${dataBR(i.data_desejada)}` : ''}`,
+    descricao: `${i.pedido_codigo} · ${num(i.quantidade)} ${i.unidade} · ${i.centro_nome}${i.data_desejada ? ` · desejado para ${dataBR(i.data_desejada)}` : ''}`,
     largo: true,
     botao: 'Enviar para aprovação',
     corpo: h`
@@ -891,7 +903,7 @@ async function abrirCotacao(itemId, aoConcluir) {
 // Cartão de um pedido na tela de Cotações: cabeçalho do pedido e, embaixo, cada item com as propostas.
 function cartaoPedidoCotacao(itens, aba) {
   const p = itens[0];
-  const centros = [...new Set(itens.map((i) => i.centro_codigo || i.centro_nome))].join(', ');
+  const centros = [...new Set(itens.map((i) => i.centro_nome))].join(', ');
   const maisAntigo = itens.map((i) => i.aguardando_desde).sort()[0];
   const hoje = hojeISO();
   const itemHtml = (i) => {
@@ -913,7 +925,8 @@ function cartaoPedidoCotacao(itens, aba) {
       : acoes([{ acao: 'detalhe', id: i.id, rotulo: 'Detalhes' }]);
     return h`<section class="cot-item${i.estado === 'NOVA_COTACAO' ? ' destaque' : ''}">
       <div class="cot-item-cab">
-        <div>${nomeItem(i)}<span class="sub">${num(i.quantidade)} ${i.unidade}${i.categoria ? ` · ${i.categoria}` : ''}${itens.some((x) => x.centro_id !== i.centro_id) ? ` · ${i.centro_codigo || i.centro_nome}` : ''}${i.descricao ? ` · ${i.descricao}` : ''}</span></div>
+        <div>${nomeItem(i)}<span class="sub">${num(i.quantidade)} ${i.unidade}${i.categoria ? ` · ${i.categoria}` : ''}${itens.some((x) => x.centro_id !== i.centro_id) ? ` · ${i.centro_nome}` : ''}${i.descricao ? ` · ${i.descricao}` : ''}</span>
+          ${aba === 'em_aprovacao' ? aprovadorAtual(i) : ''}</div>
         <div class="cot-item-selos">${selo(ESTADOS_ITEM, i.estado)}
           ${i.data_item ? h`<span class="selo ${atrasado ? 'alerta' : 'info'}">${atrasado ? 'Passou de' : 'Para'} ${dataBR(i.data_item)}</span>` : ''}
           ${['ALTA', 'URGENTE'].includes(prio) ? h`<span class="selo alerta">${prio === 'URGENTE' ? 'Urgente' : 'Alta'}</span>` : ''}</div>
@@ -929,6 +942,7 @@ function cartaoPedidoCotacao(itens, aba) {
       <div><h3><a href="#/pedido?id=${p.pedido_id}">${p.pedido_codigo}</a></h3>
         <span class="sub">${centros} · ${p.solicitante_nome} · aguardando ${desde(maisAntigo)}</span></div>
       <div class="cot-pedido-lado"><span class="selo info">${itens.length} ${itens.length > 1 ? 'itens' : 'item'}</span>
+        ${aba === 'em_aprovacao' && pode('suprimentos') ? h`<button class="btn btn-pequeno btn-principal" data-acao="reenviar" data-id="${p.pedido_id}">Reenviar pedido de aprovação</button>` : ''}
         <a class="btn btn-pequeno" href="#/pedido?id=${p.pedido_id}">Ver pedido</a></div>
     </header>
     <div class="cot-pedido-corpo">${itens.map(itemHtml)}</div>
@@ -974,6 +988,24 @@ export const cotacoes = {
       aba: async (a) => { aba = a; await carregar(); },
       cotar: (id) => abrirCotacao(id, carregar),
       detalhe: (id) => detalheItem(id),
+      // Reenvia só para quem está na etapa atual de cada item do pedido.
+      reenviar: (pid) => {
+        const itens = dados.filter((i) => String(i.pedido_id) === pid);
+        const pessoas = [...new Map(itens.filter((i) => i.aprovador_nome).map((i) => [i.aprovador_email, `${i.aprovador_nome} (${i.aprovador_papel}, ${i.aprovador_email})`])).values()];
+        return confirmar({
+          titulo: `Reenviar pedido de aprovação: ${itens[0].pedido_codigo}`,
+          descricao: pessoas.length
+            ? `Vai só para quem precisa decidir agora: ${pessoas.join('; ')}. Quem já aprovou não recebe de novo. Cada item pode ser reenviado uma vez a cada 24 horas.`
+            : 'O centro de custo não tem aprovador cadastrado para esta etapa. Peça ao ADM para cadastrar.',
+          botao: 'Reenviar',
+          aoEnviar: async (_m, opId) => {
+            const r = await api('/api/itens/reenviar-aprovacao', { metodo: 'POST', opId, dados: { item_ids: itens.map((i) => i.id) } });
+            avisar(`Pedido reenviado para ${r.enviados.map((e) => e.nome).join(' e ')}.${r.ignorados ? ` ${r.ignorados} item(ns) já tinham sido reenviados nas últimas 24 horas.` : ''}`);
+            await carregar();
+            return r;
+          },
+        });
+      },
     });
     await carregar();
     return { recarregar: carregar };
@@ -1001,7 +1033,7 @@ export const comprar = {
         vazio: filtros.ativo() ? 'Nenhum item com esses filtros.' : 'Nenhum item aprovado esperando compra.',
         colunas: [
           { titulo: 'Item', ordem: (i) => i.nome, valor: (i) => h`${nomeItem(i)}<span class="sub">${num(i.quantidade)} ${i.unidade}</span>` },
-          { titulo: 'Pedido', ordem: (i) => i.pedido_codigo, valor: (i) => h`<a href="#/pedido?id=${i.pedido_id}">${i.pedido_codigo}</a><span class="sub">${i.centro_codigo || i.centro_nome}</span>` },
+          { titulo: 'Pedido', ordem: (i) => i.pedido_codigo, valor: (i) => h`<a href="#/pedido?id=${i.pedido_id}">${i.pedido_codigo}</a><span class="sub">${i.centro_nome}</span>` },
           { titulo: 'Proposta aprovada', classe: 'num', ordem: (i) => Number(i.cotacao_total), valor: (i) => h`<strong>${moeda(i.cotacao_total)}</strong><span class="sub">${i.cotacao_fornecedor}${i.cotacao_canal ? ` · ${i.cotacao_canal}` : ''}${i.cotacao_prazo != null ? ` · ${i.cotacao_prazo} dias` : ''}</span>` },
           { titulo: 'Desejado para', ordem: (i) => i.data_desejada || '9999', valor: (i) => dataBR(i.data_desejada) || '—' },
           { titulo: '', valor: (i) => acoes([{ acao: 'comprar', id: i.id, rotulo: 'Registrar compra', principal: true }], [{ acao: 'detalhe', id: i.id, rotulo: 'Detalhes' }]) },
@@ -1080,7 +1112,7 @@ export const acompanhamento = {
         vazio: filtros.ativo() ? 'Nenhuma compra com esses filtros.' : 'Nenhuma compra aqui.',
         classeLinha: (c) => (atrasada(c) ? 'atraso' : ''),
         colunas: [
-          { titulo: 'Item', ordem: (c) => c.nome, valor: (c) => h`<a href="#" data-item="${c.item_id}" class="forte">${c.nome}</a><span class="sub"><a href="#/pedido?id=${c.pedido_id}">${c.pedido_codigo}</a> · ${c.centro_codigo || c.centro_nome}</span>` },
+          { titulo: 'Item', ordem: (c) => c.nome, valor: (c) => h`<a href="#" data-item="${c.item_id}" class="forte">${c.nome}</a><span class="sub"><a href="#/pedido?id=${c.pedido_id}">${c.pedido_codigo}</a> · ${c.centro_nome}</span>` },
           { titulo: 'Fornecedor', ordem: (c) => c.fornecedor, valor: (c) => h`${c.fornecedor}<span class="sub">${c.numero_pedido_fornecedor || ''}</span>` },
           { titulo: 'Valor', classe: 'num', ordem: (c) => Number(c.valor_total), valor: (c) => h`${moeda(c.valor_total)}<span class="sub">${c.quem_paga === 'FUNCIONARIO' ? `pago por ${c.funcionario_nome}` : (c.pago_em ? `pago em ${dataBR(c.pago_em)}` : c.pago_legado ? 'pago no histórico · data não informada' : 'aguardando pagamento')}</span>` },
           { titulo: 'Situação', ordem: (c) => c.situacao, valor: (c) => h`${selo(COMPRA, c.situacao)}<span class="sub">${num(Number(c.recebido) - Number(c.reprovado))} de ${num(Number(c.quantidade) - Number(c.quantidade_cancelada))} ${c.unidade} aceitos</span>` },
@@ -1169,17 +1201,19 @@ export const acompanhamento = {
           aoEnviar: async (d, opId) => { const r = await api(`/api/compras/${c.id}/devolucoes`, { metodo: 'POST', opId, dados: d }); avisar('Devolução registrada.'); await carregar(); return r; },
         });
       },
-      cancelar: (id) => {
+      cancelar: async (id) => {
         const c = compra(id);
+        const { efeitos } = await api(`/api/compras/${c.id}/efeitos-cancelamento`);
         return confirmar({
-          titulo: `Cancelar a compra de ${c.nome}`, descricao: 'O item continua aprovado e pode ser comprado de novo. Se houver reembolso ainda não pago, ele é cancelado junto.', motivo: true, perigo: true, botao: 'Cancelar compra',
+          titulo: `Cancelar a compra de ${c.nome}`, descricao: 'O item continua aprovado e pode ser comprado de novo.', motivo: true, perigo: true, botao: 'Cancelar compra', efeitos,
           aoEnviar: async (m, opId) => { const r = await api(`/api/compras/${c.id}/cancelar`, { metodo: 'POST', opId, dados: { motivo: m, versao: c.versao } }); avisar('Compra cancelada.'); await carregar(); return r; },
         });
       },
-      recotar: (id) => {
+      recotar: async (id) => {
         const c = compra(id);
+        const { efeitos } = await api(`/api/compras/${c.id}/efeitos-cancelamento`);
         return confirmar({
-          titulo: `Comprar ${c.nome} em outro fornecedor`, descricao: 'Esta compra é cancelada e o item volta para Cotações. A nova proposta passa de novo pela aprovação comercial.', motivo: true, botao: 'Voltar para cotação',
+          titulo: `Comprar ${c.nome} em outro fornecedor`, descricao: 'Esta compra é cancelada e o item volta para Cotações. A nova proposta passa de novo pela aprovação comercial.', motivo: true, botao: 'Voltar para cotação', efeitos,
           aoEnviar: async (m, opId) => { const r = await api(`/api/compras/${c.id}/recotar`, { metodo: 'POST', opId, dados: { motivo: m, versao: c.versao } }); avisar('Item devolvido para cotação.'); await carregar(); return r; },
         });
       },
@@ -1258,7 +1292,7 @@ const telaInspecoes = (soMinhas) => ({
           { titulo: 'Chegou', classe: 'num', valor: (x) => h`${num(x.quantidade)} ${x.unidade}<span class="sub">${dataBR(x.data_chegada)}</span>` },
           { titulo: 'Inspetor', valor: (x) => h`${x.inspetor_nome || '—'}${x.dispensada ? h`<span class="sub">categoria sem inspeção</span>` : ''}` },
           aba === 'pendentes'
-            ? { titulo: 'Centro de custo', valor: (x) => x.centro_codigo || x.centro_nome }
+            ? { titulo: 'Centro de custo', valor: (x) => x.centro_nome }
             : { titulo: 'Resultado', valor: (x) => h`${num(x.aprovada)} aprovada(s)${Number(x.reprovada) ? h`<span class="sub texto-perigo">${num(x.reprovada)} reprovada(s): ${x.tratativa?.toLowerCase()}</span>` : ''}<span class="sub">${x.itens_estoque} no estoque</span>` },
           { titulo: '', valor: (x) => (aba === 'pendentes' && (x.inspetor_id === estado.usuario.id || pode('suprimentos', 'estoque'))
             ? acoes([{ acao: 'inspecionar', id: x.id, rotulo: x.dispensada ? 'Dar entrada' : 'Inspecionar', principal: true }]) : '') },
@@ -1400,7 +1434,7 @@ const consultaProdutos = {
         vazio: 'Nenhum produto com esses filtros.',
         colunas: [
           { titulo: 'Produto', ordem: (i) => i.nome, valor: (i) => h`${nomeItem(i)}<span class="sub">${num(i.quantidade)} ${i.unidade} · ${i.categoria}</span>` },
-          { titulo: 'Pedido', ordem: (i) => i.pedido_codigo, valor: (i) => h`<a href="#/pedido?id=${i.pedido_id}">${i.pedido_codigo}</a><span class="sub">${i.centro_codigo || i.centro_nome}</span>` },
+          { titulo: 'Pedido', ordem: (i) => i.pedido_codigo, valor: (i) => h`<a href="#/pedido?id=${i.pedido_id}">${i.pedido_codigo}</a><span class="sub">${i.centro_nome}</span>` },
           { titulo: 'Situação', ordem: (i) => i.compra_situacao || i.estado, valor: (i) => situacaoItem(i) },
           { titulo: 'Fornecedor', valor: (i) => i.compra_fornecedor || i.cotacao_fornecedor || '—' },
           { titulo: 'Valor', classe: 'num', ordem: (i) => Number(i.compra_valor ?? i.cotacao_total ?? 0), valor: (i) => moeda(i.compra_valor ?? i.cotacao_total) },
@@ -1471,7 +1505,7 @@ export const consulta = {
         vazio: 'Nenhum reembolso com esses filtros.',
         colunas: [
           { titulo: 'Reembolso', ordem: (r) => r.id, valor: (r) => h`<button class="link forte" data-acao="reeVer" data-id="${r.id}">${r.codigo}</button><span class="sub">${dataHora(r.criado_em)}</span>` },
-          { titulo: 'Centro de custo', ordem: (r) => r.centro_codigo || r.centro_nome, valor: (r) => h`${r.centro_codigo ? `${r.centro_codigo} ` : ''}${r.centro_nome}<span class="sub">${ORIGENS_REEMBOLSO.find(([k]) => k === origemReembolso(r))?.[1] || ''}</span>` },
+          { titulo: 'Centro de custo', ordem: (r) => r.centro_nome, valor: (r) => h`${r.centro_nome}<span class="sub">${ORIGENS_REEMBOLSO.find(([k]) => k === origemReembolso(r))?.[1] || ''}</span>` },
           { titulo: 'Favorecido', ordem: (r) => r.favorecido_nome, valor: (r) => h`${r.favorecido_nome}<span class="sub">Solicitado por ${r.solicitante_nome}</span>` },
           { titulo: 'Total', classe: 'num', ordem: (r) => Number(r.total), valor: (r) => moeda(r.total) },
           { titulo: 'Situação', ordem: (r) => r.estado, valor: (r) => h`<span class="selo ${r.estado === 'AGUARDANDO_APROVACAO' ? 'alerta' : 'info'}">${SIT_REEMBOLSO[r.estado]}</span>` },
@@ -1490,7 +1524,7 @@ export const consulta = {
         classeLinha: (p) => (grupoPedido(p) === 'cancelado' ? 'inativo clicavel' : 'clicavel'),
         colunas: [
           { titulo: 'Pedido', ordem: (p) => p.id, valor: (p) => h`<a href="#/pedido?id=${p.id}" class="forte">${p.codigo}</a><span class="sub">${dataHora(p.criado_em)}</span>` },
-          { titulo: 'Centro de custo', ordem: (p) => p.centro_codigo || p.centro_nome, valor: (p) => h`${p.centro_codigo ? `${p.centro_codigo} ` : ''}${p.centro_nome}<span class="sub">${p.origem === 'PROJETO' ? 'Lista de materiais' : 'Área'}</span>` },
+          { titulo: 'Centro de custo', ordem: (p) => p.centro_nome, valor: (p) => h`${p.centro_nome}<span class="sub">${p.origem === 'PROJETO' ? 'Lista de materiais' : 'Área'}</span>` },
           { titulo: 'Solicitante', ordem: (p) => p.solicitante_nome, valor: (p) => p.solicitante_nome },
           { titulo: 'Itens', classe: 'num', ordem: (p) => p.itens, valor: (p) => h`${p.itens}${p.compras ? h`<span class="sub">${p.compras} comprados</span>` : ''}` },
           { titulo: 'Situação', ordem: (p) => grupoPedido(p), valor: (p) => resumoEstados(p) },

@@ -13,6 +13,7 @@ import { centroOu404, registrarDecisao, conferirQuantidade } from '../lib/regras
 import { criarItensEstoque, manutencaoDe } from '../lib/estoque.js';
 import { SELECT_ITENS, avisarItens, anexar } from './pedidos.js';
 import { quemAprovaReembolso } from './financeiro.js';
+import { cancelarCompra, efeitosCancelarCompra } from '../lib/cascata.js';
 
 export const rotasCompras = Router();
 
@@ -184,43 +185,20 @@ rotasCompras.put('/compras/:id/acompanhamento', exigir('suprimentos'), mutacao(a
   return { corpo: novo };
 }));
 
-async function conferirCancelavel(q, co) {
-  if (co.situacao === 'CANCELADO') throw erro(400, 'Compra já cancelada.');
-  const r = (await q.query(
-    `select (select count(*)::int from recebimentos where compra_id = $1) as recebidos,
-            (select coalesce(sum(valor), 0) from pagamentos where compra_id = $1 and not anulado) as pago,
-            (select coalesce(sum(valor), 0) from devolucoes_fornecedor where compra_id = $1) as devolvido`, [co.id],
-  )).rows[0];
-  if (r.recebidos) throw erro(400, 'Já houve recebimento desta compra. Trate as unidades pela inspeção.');
-  if (Number(r.pago) > Number(r.devolvido) + 0.009) throw erro(400, 'Esta compra tem pagamento registrado. Registre antes a devolução do valor pelo fornecedor.');
-  const re = (await q.query(`select * from reembolsos where compra_id = $1`, [co.id])).rows[0];
-  if (re && re.estado === 'PAGO') throw erro(400, `O reembolso ${re.codigo} desta compra já foi pago. Registre antes a devolução do valor pelo fornecedor.`);
-  return re;
-}
-
-async function cancelarCompra(ctx, co, m, acao) {
-  const { q, user, auditar } = ctx;
-  const re = await conferirCancelavel(q, co);
-  if (re && ['AGUARDANDO_APROVACAO', 'APROVADO'].includes(re.estado)) {
-    await q.query(`update reembolsos set estado = 'CANCELADO', atualizado_em = now(), versao = versao + 1 where id = $1`, [re.id]);
-    await auditar('reembolso', re.id, 'Reembolso cancelado com a compra', { estado: re.estado, rotulo: re.codigo }, { estado: 'CANCELADO' }, m);
-  }
-  const novo = (await q.query(
-    `update compras set situacao = 'CANCELADO', atualizado_em = now(), versao = versao + 1 where id = $1 returning *`, [co.id],
-  )).rows[0];
-  const it = await buscarOu404(q, 'pedido_itens', co.item_id);
-  await registrarDecisao(q, { entidade: 'item', entidadeId: it.id, etapa: 'COMPRA', resultado: acao, motivo: m, usuarioId: user.id });
-  await auditar('compra', co.id, acao === 'RECOTACAO' ? 'Compra cancelada para comprar em outro fornecedor' : 'Compra cancelada',
-    { situacao: co.situacao, rotulo: it.nome }, { situacao: 'CANCELADO' }, m);
-  return { novo, it };
-}
+// Antes de cancelar, a tela mostra tudo o que muda junto (reembolso, contas a pagar, entrega).
+rotasCompras.get('/compras/:id/efeitos-cancelamento', exigir('suprimentos'), async (req, res) => {
+  const db = await obterBanco();
+  const co = await buscarOu404(db, 'compras', id(req.params.id));
+  res.json({ efeitos: await efeitosCancelarCompra(db, co) });
+});
 
 rotasCompras.post('/compras/:id/cancelar', exigir('suprimentos'), mutacao(async (ctx, req) => {
   const co = await buscarOu404(ctx.q, 'compras', id(req.params.id));
   if (co.versao !== versao(req.body.versao)) throw erro(409, 'Outra pessoa alterou esta compra. A tela foi atualizada.');
   const m = motivo(req.body.motivo);
-  const { novo, it } = await cancelarCompra(ctx, co, m, 'CANCELADA');
+  const { novo, it, reembolso } = await cancelarCompra(ctx, co, m, 'CANCELADA');
   // O item continua aprovado e pode ser comprado de novo.
+  if (reembolso) ctx.avisar('reembolso', reembolso.id);
   ctx.avisar('compra', co.id);
   ctx.avisar('pedido', it.pedido_id);
   return { corpo: novo };
@@ -231,7 +209,8 @@ rotasCompras.post('/compras/:id/recotar', exigir('suprimentos'), mutacao(async (
   const co = await buscarOu404(ctx.q, 'compras', id(req.params.id));
   if (co.versao !== versao(req.body.versao)) throw erro(409, 'Outra pessoa alterou esta compra. A tela foi atualizada.');
   const m = motivo(req.body.motivo);
-  const { novo, it } = await cancelarCompra(ctx, co, m, 'RECOTACAO');
+  const { novo, it, reembolso } = await cancelarCompra(ctx, co, m, 'RECOTACAO');
+  if (reembolso) ctx.avisar('reembolso', reembolso.id);
   await ctx.q.query('update cotacoes set escolhida = false, atualizado_em = now() where item_id = $1 and escolhida', [it.id]);
   const itemNovo = (await ctx.q.query(
     `update pedido_itens set estado = 'NOVA_COTACAO', aguardando_desde = now(), lembretes = 0, atualizado_em = now(), versao = versao + 1

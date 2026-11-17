@@ -53,7 +53,7 @@ export const projetos = {
         vazio: 'Nenhum projeto com esses filtros.',
         classeLinha: (p) => (p.ativo ? 'clicavel' : 'inativo clicavel'),
         colunas: [
-          { titulo: 'Projeto', ordem: (p) => p.codigo, valor: (p) => h`<a href="#/projeto?id=${p.id}" class="forte">${p.codigo} ${p.nome}</a><span class="sub">${p.materiais} materiais</span>` },
+          { titulo: 'Projeto', ordem: (p) => p.codigo, valor: (p) => h`<a href="#/projeto?id=${p.id}" class="forte">${p.nome}</a><span class="sub">${p.codigo} · ${p.materiais} materiais</span>` },
           { titulo: 'Pessoas', valor: (p) => h`Gerente: ${p.gerente_nome || '—'}<span class="sub">Responsável: ${p.responsavel_nome || '—'}</span>` },
           { titulo: 'Lista prevista', ordem: (p) => p.fechamento_estado || '', valor: (p) => h`${selo(SIT_LISTA, sitLista(p.fechamento_estado))}${p.revisao ? h`<span class="sub">${rev(p.revisao)}</span>` : ''}` },
           { titulo: 'Orçado', classe: 'num', ordem: (p) => Number(p.orcado || 0), valor: (p) => (p.orcado == null ? h`<span class="sub">${moeda(p.previsto)} em edição</span>` : moeda(p.orcado)) },
@@ -98,7 +98,7 @@ export const projeto = {
       const realizado = resumo ? resumo.por_origem.reduce((s, o) => s + Number(o.valor), 0) : null;
       const sit = p.situacao_lista;
       el.querySelector('[data-topo]').innerHTML = h`
-        ${cabecalho(`${p.codigo} ${p.nome}`, h`${selo(SIT_LISTA, sit)} Gerente: ${p.gerente_nome || '—'} · Diretor: ${p.diretor_nome || '—'} · Responsável: ${p.responsavel_nome || '—'}`,
+        ${cabecalho(p.nome, h`<span class="codigo">${p.codigo}</span> ${selo(SIT_LISTA, sit)} Gerente: ${p.gerente_nome || '—'} · Diretor: ${p.diretor_nome || '—'} · Responsável: ${p.responsavel_nome || '—'}`,
           h`${p.pode_editar && sit === 'ABERTA' ? h`<button class="btn" data-acao="fechar">Fechar lista prevista</button>` : ''}
             ${p.pode_editar ? h`<button class="btn btn-principal" data-acao="solicitar">Solicitar compra</button>` : ''}`)}
         ${numeros([
@@ -258,7 +258,7 @@ export const projeto = {
       [p, mats, pedidos] = await Promise.all([
         api(`/api/projetos/${centroId}`), api(`/api/projetos/${centroId}/materiais`), api(`/api/pedidos?escopo=todos&centro_id=${centroId}`),
       ]);
-      document.title = `${p.codigo} ${p.nome} · Innomaker`;
+      document.title = `${p.nome} · Innomaker`;
       desenharTopo();
       desenharCorpo();
       api(`/api/projetos/${centroId}/resumo`).then((r) => { resumo = r; desenharTopo(); if (aba === 'resumo') desenharCorpo(); }).catch(() => {});
@@ -380,7 +380,7 @@ export function resumoEstados(x) {
 export async function verFechamento(id) {
   const f = await api(`/api/fechamentos/${id}`);
   painel({
-    titulo: `${f.codigo} ${f.projeto_nome}: lista prevista ${rev(f.revisao)}`,
+    titulo: `${f.projeto_nome}: lista prevista ${rev(f.revisao)}`,
     descricao: `${f.itens.length} itens · ${moeda(f.total)} · enviada por ${f.enviado_por_nome || '—'} em ${dataHora(f.enviado_em)}`,
     lateral: true,
     corpo: h`${tabela({
@@ -408,7 +408,7 @@ function solicitarCompra(p, materiais, aoConcluir) {
     </tr>`;
   };
   return dialogoEnvio({
-    titulo: `Solicitar compra · ${p.codigo} ${p.nome}`,
+    titulo: `Solicitar compra · ${p.nome}`,
     descricao: 'Itens previstos dentro do aprovado vão direto para cotação. Não previstos, ou previstos acima do aprovado, passam pelo Gerente e pelo Diretor.',
     largo: true,
     botao: 'Enviar pedido',
