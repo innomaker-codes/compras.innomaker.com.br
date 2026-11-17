@@ -106,6 +106,12 @@ export function documentoFmt(d) {
   if (d.length === 11) return d.replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, '$1.$2.$3-$4');
   return d;
 }
+// Código de pedido ou reembolso em letra pequena, embaixo da informação principal.
+export const codigoPequeno = (codigo, link = '') => (link
+  ? h`<span class="codigo-pequeno"><a href="${link}">${codigo}</a></span>`
+  : h`<span class="codigo-pequeno">${codigo}</span>`);
+// Título de um pedido: o primeiro item e quantos mais ("Parafuso m5 e mais 7 itens").
+export const tituloPedido = (nome, n) => (nome ? `${nome}${n > 1 ? ` e mais ${n - 1} ${n - 1 === 1 ? 'item' : 'itens'}` : ''}` : 'Pedido sem itens');
 export const situacao = (ativo) => (ativo ? h`<span class="selo">Ativo</span>` : h`<span class="selo off">Desativado</span>`);
 export const pode = (...areas) => estado.usuario && (estado.usuario.adm || areas.some((a) => estado.usuario.permissoes.includes(a)));
 export const nomeArea = (id) => estado.areas.find((a) => a.id === id)?.nome || id;

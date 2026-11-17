@@ -67,6 +67,7 @@ rotasPedidos.get('/pedidos', async (req, res) => {
   const r = await db.query(`
     select p.*, c.codigo as centro_codigo, c.nome as centro_nome, s.nome as solicitante_nome,
            (select count(*)::int from pedido_itens i where i.pedido_id = p.id) as itens,
+           (select i.nome from pedido_itens i where i.pedido_id = p.id order by i.seq limit 1) as primeiro_item,
            (select array_agg(distinct i.estado) from pedido_itens i where i.pedido_id = p.id) as estados,
            (select count(*)::int from compras co join pedido_itens i on i.id = co.item_id where i.pedido_id = p.id and co.situacao <> 'CANCELADO') as compras,
            (select count(*)::int from compras co join pedido_itens i on i.id = co.item_id where i.pedido_id = p.id and co.situacao = 'ENTREGUE') as entregues

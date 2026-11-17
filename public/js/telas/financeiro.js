@@ -1,4 +1,4 @@
-﻿import { estado, api, h, avisar, formulario, painel, tabela, aoClicar, cabecalho, abas, numeros, moeda, dataBR, dataHora, pode, hojeISO, confirmar, linkAnexo } from '../ui.js';
+﻿import { estado, api, h, avisar, formulario, painel, tabela, aoClicar, cabecalho, abas, numeros, moeda, dataBR, dataHora, pode, hojeISO, confirmar, linkAnexo, codigoPequeno } from '../ui.js';
 import { criarFiltros, ORIGENS_REEMBOLSO, origemReembolso } from '../filtros.js';
 
 const FORMAS = [['PIX', 'Pix'], ['BOLETO', 'Boleto'], ['CARTAO', 'Cartão'], ['TRANSFERENCIA', 'Transferência'], ['DINHEIRO', 'Dinheiro']].map(([valor, rotulo]) => ({ valor, rotulo }));
@@ -50,7 +50,7 @@ export const pagamentos = {
       }));
       el.querySelector('[data-kpis]').innerHTML = numeros([['Compras', String(linhas.length)], ['Valor total', moeda(linhas.reduce((s, r) => s + Number(r.valor_total), 0))], ['Pendente', moeda(linhas.reduce((s, r) => s + saldo(r), 0))]]).toString();
       el.querySelector('[data-lista]').innerHTML = tabela({ linhas, vazio: 'Nenhuma compra nesta aba.', colunas: [
-        { titulo: 'Compra', valor: (r) => h`<strong>${r.nome}</strong><span class="sub"><a href="#/pedido?id=${r.pedido_id}">${r.pedido_codigo}</a> · ${r.centro_nome}</span>` },
+        { titulo: 'Compra', valor: (r) => h`<strong>${r.nome}</strong><span class="sub">${r.centro_nome}</span>${codigoPequeno(r.pedido_codigo, `#/pedido?id=${r.pedido_id}`)}` },
         { titulo: 'Fornecedor', valor: (r) => r.fornecedor }, { titulo: 'Total', classe: 'num', valor: (r) => moeda(r.valor_total) },
         { titulo: 'Pago / Pendente', classe: 'num', valor: (r) => h`${moeda(r.pago)}<span class="sub">${moeda(saldo(r))} pendente</span>` },
         { titulo: 'Documentos', valor: (r) => h`${(r.documentos || []).map((d) => h`${linkAnexo(d)} `)}` },
@@ -108,7 +108,7 @@ const telaReembolsos = (financeiro) => ({
       const linhas = dados.filter((r) => filtros.passa(r, leituraReembolso));
       el.querySelector('[data-kpis]').innerHTML = numeros([['Reembolsos', String(linhas.length)], ['Valor solicitado', moeda(linhas.reduce((s, r) => s + Number(r.total), 0))], ['Pago', moeda(linhas.reduce((s, r) => s + Number(r.pago), 0))]]).toString();
       el.querySelector('[data-lista]').innerHTML = tabela({ linhas, vazio: filtros.ativo() ? 'Nenhum reembolso com esses filtros.' : financeiro ? 'Nenhum reembolso nesta aba.' : 'Nenhum reembolso pedido por você ou para você.', colunas: [
-        { titulo: 'Reembolso', ordem: (r) => r.id, valor: (r) => h`<button class="link" data-acao="ver" data-id="${r.id}">${r.codigo}</button><span class="sub">${r.centro_nome} · ${dataBR(String(r.criado_em).slice(0, 10))}</span>` },
+        { titulo: 'Reembolso', ordem: (r) => r.id, valor: (r) => h`<button class="link forte" data-acao="ver" data-id="${r.id}">${r.centro_nome}</button><span class="sub">${dataBR(String(r.criado_em).slice(0, 10))}</span>${codigoPequeno(r.codigo)}` },
         { titulo: 'Favorecido', ordem: (r) => r.favorecido_nome, valor: (r) => h`${r.favorecido_nome}<span class="sub">Solicitado por ${r.solicitante_nome}</span>` },
         { titulo: 'Situação', ordem: (r) => r.estado, valor: (r) => h`<span class="selo ${r.estado === 'AGUARDANDO_APROVACAO' ? 'alerta' : ''}">${SIT[r.estado]}</span>${r.estado === 'AGUARDANDO_APROVACAO' ? h`<span class="sub">Com ${r.aprovador_nome || 'o Financeiro'}</span>` : ''}${r.estorno_pendente ? h` <span class="selo perigo">Estorno de ${moeda(r.estorno_valor)} a receber</span>` : ''}` },
         { titulo: 'Total', classe: 'num', ordem: (r) => Number(r.total), valor: (r) => moeda(r.total) }, { titulo: 'Pendente', classe: 'num', ordem: (r) => saldo(r), valor: (r) => moeda(saldo(r)) },

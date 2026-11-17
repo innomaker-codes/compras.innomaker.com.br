@@ -883,3 +883,9 @@ td button.link.forte, td a.forte { white-space: nowrap; }
 td.cs-col-produto, th.cs-col-produto { min-width: 230px; }
 td.cs-col-status .selo { white-space: normal; max-width: 140px; line-height: 1.3; }
 td.cs-col-fornecedor { max-width: 130px; }
+
+/* Código de pedido ou reembolso: pequeno, embaixo da informação principal. */
+.codigo-pequeno { display: block; margin-top: 3px; font-size: 11.5px; font-weight: 400; color: var(--tinta-2); word-break: break-all; }
+.codigo-pequeno a { color: inherit; text-decoration: underline; text-decoration-color: var(--linha-forte); }
+.cabecalho .codigo-pequeno { margin-top: 6px; }
+.cot-pedido-cab h3 { font-size: 17px; }

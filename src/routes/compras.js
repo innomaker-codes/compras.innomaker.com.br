@@ -21,7 +21,7 @@ const fmt = (v) => `R$ ${Number(v || 0).toLocaleString('pt-BR', { minimumFractio
 const FORMAS = ['PIX', 'BOLETO', 'CARTAO', 'TRANSFERENCIA', 'DINHEIRO'];
 
 const SELECT_COMPRAS = `
-  select co.*, i.nome, i.categoria, i.unidade, i.pedido_id, i.centro_id, i.tipo, i.estado as item_estado,
+  select co.*, i.nome, i.categoria, i.unidade, i.pedido_id, i.quantidade as item_quantidade, i.centro_id, i.tipo, i.estado as item_estado,
          p.codigo as pedido_codigo, p.data_desejada, p.solicitante_id, s.nome as solicitante_nome,
          c.codigo as centro_codigo, c.nome as centro_nome, coalesce(f.nome, co.fornecedor_nome) as fornecedor,
          fu.nome as funcionario_nome,
@@ -183,6 +183,26 @@ rotasCompras.put('/compras/:id/acompanhamento', exigir('suprimentos'), mutacao(a
   avisar('compra', co.id);
   avisar('pedido', pedido.id);
   return { corpo: novo };
+}));
+
+// Compra importada da planilha sem quantidade: Suprimentos informa a quantidade comprada.
+// Só vale quando ela está vazia (uma quantidade já registrada não muda por aqui).
+rotasCompras.post('/compras/:id/quantidade', exigir('suprimentos'), mutacao(async ({ q, auditar, avisar }, req) => {
+  const co = await buscarOu404(q, 'compras', id(req.params.id));
+  if (co.situacao === 'CANCELADO') throw erro(400, 'Compra cancelada.');
+  if (Number(co.quantidade) > 0) throw erro(409, 'Esta compra já tem quantidade registrada.');
+  if (co.versao !== versao(req.body.versao)) throw erro(409, 'Outra pessoa alterou esta compra. A tela foi atualizada.');
+  const it = await buscarOu404(q, 'pedido_itens', co.item_id);
+  const quantidade = decimal(req.body.quantidade, 'Quantidade comprada', { min: 0.001, casas: 3 });
+  await conferirQuantidade(q, it.unidade, quantidade);
+  const novo = (await q.query(
+    'update compras set quantidade = $2, atualizado_em = now(), versao = versao + 1 where id = $1 returning *', [co.id, quantidade],
+  )).rows[0];
+  const situacao = await atualizarSituacaoCompra(q, co.id);
+  await auditar('compra', co.id, 'Quantidade da compra informada', { quantidade: null, rotulo: it.nome }, { quantidade, situacao });
+  avisar('compra', co.id);
+  avisar('pedido', it.pedido_id);
+  return { corpo: { ...novo, situacao } };
 }));
 
 // Antes de cancelar, a tela mostra tudo o que muda junto (reembolso, contas a pagar, entrega).

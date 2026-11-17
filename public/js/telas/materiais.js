@@ -2,7 +2,7 @@
 import {
   api, h, avisar, formulario, dialogoEnvio, painel, verHistorico, tabela, acoes, aoClicar, aoDigitar, cabecalho, abas,
   numeros, moeda, num, dataBR, dataHora, normal, selo, situacaoItem, selecionados, opcoesLista, mudarSituacao, confirmar,
-  ESTADOS_ITEM, hojeISO,
+  ESTADOS_ITEM, hojeISO, codigoPequeno, tituloPedido,
 } from '../ui.js';
 import { barrasComparadas, curvaS, ajustarBarras } from '../graficos.js';
 
@@ -166,7 +166,7 @@ export const projeto = {
       linhas: pedidos,
       vazio: 'Nenhum pedido deste projeto ainda.',
       colunas: [
-        { titulo: 'Pedido', ordem: (x) => x.codigo, valor: (x) => h`<a href="#/pedido?id=${x.id}" class="forte">${x.codigo}</a><span class="sub">${dataHora(x.criado_em)}</span>` },
+        { titulo: 'Pedido', ordem: (x) => x.id, valor: (x) => h`<a href="#/pedido?id=${x.id}" class="forte">${tituloPedido(x.primeiro_item, x.itens)}</a><span class="sub">${dataHora(x.criado_em)}</span>${codigoPequeno(x.codigo)}` },
         { titulo: 'Solicitante', valor: (x) => x.solicitante_nome },
         { titulo: 'Itens', classe: 'num', valor: (x) => String(x.itens) },
         { titulo: 'Situação', valor: (x) => resumoEstados(x) },

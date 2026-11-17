@@ -171,6 +171,24 @@ test('quem fez o pedido adiciona itens e o Gestor é avisado da adição', async
   assert.equal((await chamar(P.sol, 'POST', `/api/pedidos/${ped.id}/itens`, { itens: [item('Lixa 600')] })).status, 400);
 });
 
+test('compra da planilha sem quantidade: Suprimentos informa uma vez e a tela deixa de ter "0 de 0"', async () => {
+  const { obterBanco } = await import('../src/db/index.js');
+  const { it } = await itemAprovado('Fita dupla face');
+  const co = ok(await chamar(P.sup, 'POST', '/api/compras', { item_id: it.id, quem_paga: 'EMPRESA', valor_total: 12, forma_pagamento: 'PIX' }), 201);
+  // Simula o histórico importado: compra legada sem quantidade.
+  const db = await obterBanco();
+  await db.query(`update compras set legado_id = 'TESTE-SEM-QTD', quantidade = null where id = $1`, [co.id]);
+  const lista = ok(await chamar(P.sup, 'GET', '/api/compras?aba=andamento'));
+  const linha = lista.find((x) => x.id === co.id);
+  assert.equal(linha.quantidade, null);
+  assert.equal(Number(linha.item_quantidade), 2);
+  assert.equal((await chamar(P.sol, 'POST', `/api/compras/${co.id}/quantidade`, { quantidade: 2, versao: linha.versao })).status, 403);
+  const r = ok(await chamar(P.sup, 'POST', `/api/compras/${co.id}/quantidade`, { quantidade: 2, versao: linha.versao }));
+  assert.equal(Number(r.quantidade), 2);
+  // Uma quantidade já registrada não muda por aqui.
+  assert.equal((await chamar(P.sup, 'POST', `/api/compras/${co.id}/quantidade`, { quantidade: 5, versao: r.versao })).status, 409);
+});
+
 test('excluir pessoa que aprova exige substituto e passa os centros e as aprovações pendentes para ele', async () => {
   const ADM = 'rebecacarvalho.innomaker@gmail.com';
   const { it } = await itemAprovado('Cola epóxi', 'AGUARDANDO_GESTOR');

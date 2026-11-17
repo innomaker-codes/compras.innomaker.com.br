@@ -4,7 +4,7 @@ import {
   estado, api, h, seguro, avisar, formulario, dialogoEnvio, painel, verHistorico, tabela, acoes, aoClicar, aoDigitar,
   cabecalho, abas, numeros, moeda, num, dataBR, dataHora, normal, selo, situacaoItem, selecionados, opcoesLista,
   opcoesCentros, opcoesPessoas, opcoesLocais, opcoesFornecedores, confirmar, pode, hojeISO, mesISO, enviarArquivo,
-  linkAnexo, ESTADOS_ITEM, COMPRA, TIPOS_ITEM, campoHtml,
+  linkAnexo, ESTADOS_ITEM, COMPRA, TIPOS_ITEM, campoHtml, codigoPequeno, tituloPedido,
 } from '../ui.js';
 import { resumoEstados } from './materiais.js';
 import { criarFiltros, ORIGENS_ITEM, origemItem, ORIGENS_REEMBOLSO, origemReembolso } from '../filtros.js';
@@ -52,7 +52,7 @@ export async function detalheItem(id) {
     dlg.querySelector('.dlg-topo h2').textContent = i.nome;
     const passos = [
       ...i.decisoes.map((d) => ({ data: d.data, titulo: `${NOME_ETAPA[d.etapa] || d.etapa}${RESULTADO[d.resultado] ? `: ${RESULTADO[d.resultado]}` : d.resultado && !RESULTADO[d.resultado] && d.resultado !== 'ENVIADO' ? `: ${d.resultado}` : ''}`, quem: d.usuario_nome, texto: d.motivo })),
-      ...i.recebimentos.map((r) => ({ data: r.criado_em, titulo: `Chegada de ${num(r.quantidade)} ${i.unidade}`, quem: '', texto: r.inspecao_estado === 'CONCLUIDA' ? `Inspeção: ${num(r.aprovada)} aprovada(s)${Number(r.reprovada) ? `, ${num(r.reprovada)} reprovada(s) (${r.tratativa?.toLowerCase()})` : ''}` : `Inspeção pendente com ${r.inspetor_nome || '—'}` })),
+      ...i.recebimentos.map((r) => ({ data: r.criado_em, titulo: Number(r.quantidade) > 0 ? `Chegada de ${num(r.quantidade)} ${i.unidade}` : "Chegada registrada (quantidade não informada na planilha)", quem: '', texto: r.inspecao_estado === 'CONCLUIDA' ? `Inspeção: ${num(r.aprovada)} aprovada(s)${Number(r.reprovada) ? `, ${num(r.reprovada)} reprovada(s) (${r.tratativa?.toLowerCase()})` : ''}` : `Inspeção pendente com ${r.inspetor_nome || '—'}` })),
     ].sort((a, b) => new Date(a.data) - new Date(b.data));
     dlg.querySelector('.dlg-corpo').innerHTML = h`
       <div class="detalhe-topo">${situacaoItem(i)} ${tipoSelo(i.tipo)} ${i.revisao ? h`<span class="selo off">R${String(i.revisao).padStart(2, '0')}</span>` : ''}</div>
@@ -455,7 +455,7 @@ function decidirItens(itens, resultado, aoConcluir) {
 const tabelaReembolsosPendentes = (linhas, filtrando) => (linhas.length ? tabela({
   linhas,
   colunas: [
-    { titulo: 'Reembolso', ordem: (r) => r.id, valor: (r) => h`<button class="link forte" data-acao="reeVer" data-id="${r.id}">${r.codigo}</button><span class="sub">${r.centro_nome}</span>` },
+    { titulo: 'Reembolso', ordem: (r) => r.id, valor: (r) => h`<button class="link forte" data-acao="reeVer" data-id="${r.id}">${r.centro_nome}</button>${codigoPequeno(r.codigo)}` },
     { titulo: 'Favorecido', ordem: (r) => r.favorecido_nome, valor: (r) => h`${r.favorecido_nome}<span class="sub">Solicitado por ${r.solicitante_nome}</span>` },
     { titulo: 'Origem', valor: (r) => ORIGENS_REEMBOLSO.find(([k]) => k === origemReembolso(r))?.[1] || '' },
     { titulo: 'Total', classe: 'num', ordem: (r) => Number(r.total), valor: (r) => h`<strong>${moeda(r.total)}</strong>` },
@@ -470,7 +470,7 @@ const tabelaReembolsosDecididos = (linhas, filtrando) => tabela({
   vazio: filtrando ? 'Nenhuma decisão com esses filtros.' : 'Você ainda não decidiu nenhum reembolso.',
   colunas: [
     { titulo: 'Quando', ordem: (r) => r.data, valor: (r) => h`<span class="nowrap">${dataHora(r.data)}</span>` },
-    { titulo: 'Reembolso', valor: (r) => h`<button class="link forte" data-acao="reeVer" data-id="${r.id}">${r.codigo}</button><span class="sub">${r.favorecido_nome} · ${r.centro_nome}</span>` },
+    { titulo: 'Reembolso', valor: (r) => h`<button class="link forte" data-acao="reeVer" data-id="${r.id}">${r.favorecido_nome} · ${r.centro_nome}</button>${codigoPequeno(r.codigo)}` },
     { titulo: 'Decisão', valor: (r) => h`<strong>${r.decisao === 'APROVADO' ? 'aprovado' : 'recusado'}</strong>${r.motivo ? h`<span class="sub">${r.motivo}</span>` : ''}` },
     { titulo: 'Total', classe: 'num', ordem: (r) => Number(r.total), valor: (r) => moeda(r.total) },
     { titulo: 'Agora', valor: (r) => h`<span class="selo ${r.estado === 'PAGO' ? '' : 'info'}">${SIT_REEMBOLSO[r.estado]}</span>` },
@@ -559,7 +559,7 @@ export const aprovacoes = {
           selecionar: {},
           colunas: [
             { titulo: 'Item', valor: (i) => h`${nomeItem(i)}<span class="sub">${num(i.quantidade)} ${i.unidade} · ${i.categoria}</span>${i.motivo_acima ? h`<span class="sub texto-alerta">${i.motivo_acima}</span>` : ''}` },
-            { titulo: 'Pedido', ordem: (i) => i.pedido_codigo, valor: (i) => h`<a href="#/pedido?id=${i.pedido_id}">${i.pedido_codigo}</a><span class="sub">${i.solicitante_nome} · ${i.centro_nome}</span>` },
+            { titulo: 'Pedido', ordem: (i) => i.pedido_codigo, valor: (i) => h`<span class="forte">${i.solicitante_nome}</span><span class="sub">${i.centro_nome}</span>${codigoPequeno(i.pedido_codigo, `#/pedido?id=${i.pedido_id}`)}` },
             { titulo: 'Etapa', ordem: (i) => i.estado, valor: (i) => h`<strong>${ETAPA[i.estado]}</strong> ${tipoSelo(i.tipo)}<span class="sub">${desde(i.aguardando_desde)}</span>` },
             { titulo: 'Valor', classe: 'num', ordem: (i) => Number(COMERCIAL.includes(i.estado) ? i.cotacao_total : i.preco_estimado * i.quantidade), valor: (i) => (COMERCIAL.includes(i.estado)
               ? h`<strong>${moeda(i.cotacao_total)}</strong><span class="sub">${i.cotacao_fornecedor || ''}${i.cotacao_prazo != null ? ` · ${i.cotacao_prazo} dias` : ''}</span>`
@@ -673,7 +673,7 @@ export const minhas = {
         vazio: filtros.ativo() ? 'Nenhum pedido com esses filtros.' : { andamento: 'Nenhum pedido em andamento.', rascunhos: 'Nenhum rascunho salvo. Em "Solicitar", use "Salvar rascunho" para continuar depois.', concluidos: 'Nenhum pedido concluído.' }[f],
         classeLinha: (p) => ((p.estados || []).some((e) => ['CORRECAO_SOLICITACAO', 'RASCUNHO'].includes(e)) ? 'destaque clicavel' : 'clicavel'),
         colunas: [
-          { titulo: 'Pedido', ordem: (p) => p.id, valor: (p) => h`<a href="#/pedido?id=${p.id}" class="forte">${p.codigo}</a><span class="sub">${dataHora(p.criado_em)}</span>` },
+          { titulo: 'Pedido', ordem: (p) => p.id, valor: (p) => h`<a href="#/pedido?id=${p.id}" class="forte">${tituloPedido(p.primeiro_item, p.itens)}</a><span class="sub">${dataHora(p.criado_em)}</span>${codigoPequeno(p.codigo)}` },
           { titulo: 'Centro de custo', valor: (p) => p.centro_nome },
           { titulo: 'Itens', classe: 'num', valor: (p) => h`${p.itens}${p.compras ? h`<span class="sub">${p.compras} comprados</span>` : ''}` },
           { titulo: 'Situação', valor: (p) => resumoEstados(p) },
@@ -721,7 +721,7 @@ export const pedido = {
       const total = p.itens.filter((i) => !['RECUSADO', 'CANCELADO'].includes(i.estado))
         .reduce((s, i) => s + Number(i.compra_valor ?? i.cotacao_total ?? i.preco_estimado * i.quantidade), 0);
       el.innerHTML = h`
-        ${cabecalho(`Pedido ${p.codigo}`, h`${p.centro_nome} · ${p.solicitante_nome} · ${dataHora(p.criado_em)}${p.cancelado ? h` <span class="selo off">Cancelado</span>` : ''}`,
+        ${cabecalho(tituloPedido(p.itens[0]?.nome, p.itens.length), h`${p.centro_nome} · ${p.solicitante_nome} · ${dataHora(p.criado_em)}${p.cancelado ? h` <span class="selo off">Cancelado</span>` : ''}${codigoPequeno(`Pedido ${p.codigo}`)}`,
           h`${meu() && rascunhos.length ? h`<button class="btn btn-principal" data-acao="enviar">Enviar ${rascunhos.length} ${rascunhos.length === 1 ? 'item' : 'itens'}</button>` : ''}
             ${(meu() || estado.usuario.adm) && !p.cancelado ? h`<a class="btn" href="#/solicitar?pedido=${p.id}">Adicionar itens</a>` : ''}
             ${pode('suprimentos') && !p.cancelado ? h`<button class="btn btn-perigo" data-acao="cancelarPedido">Cancelar pedido</button>` : ''}`)}
@@ -951,8 +951,8 @@ function cartaoPedidoCotacao(itens, aba) {
   };
   return h`<article class="cot-pedido">
     <header class="cot-pedido-cab">
-      <div><h3><a href="#/pedido?id=${p.pedido_id}">${p.pedido_codigo}</a></h3>
-        <span class="sub">${centros} · ${p.solicitante_nome} · aguardando ${desde(maisAntigo)}</span></div>
+      <div><h3><a href="#/pedido?id=${p.pedido_id}">${centros} · ${p.solicitante_nome}</a></h3>
+        <span class="sub">aguardando ${desde(maisAntigo)}</span>${codigoPequeno(p.pedido_codigo)}</div>
       <div class="cot-pedido-lado"><span class="selo info">${itens.length} ${itens.length > 1 ? 'itens' : 'item'}</span>
         ${aba === 'em_aprovacao' && pode('suprimentos') ? h`<button class="btn btn-pequeno btn-principal" data-acao="reenviar" data-id="${p.pedido_id}">Reenviar pedido de aprovação</button>` : ''}
         <a class="btn btn-pequeno" href="#/pedido?id=${p.pedido_id}">Ver pedido</a></div>
@@ -1045,7 +1045,7 @@ export const comprar = {
         vazio: filtros.ativo() ? 'Nenhum item com esses filtros.' : 'Nenhum item aprovado esperando compra.',
         colunas: [
           { titulo: 'Item', ordem: (i) => i.nome, valor: (i) => h`${nomeItem(i)}<span class="sub">${num(i.quantidade)} ${i.unidade}</span>` },
-          { titulo: 'Pedido', ordem: (i) => i.pedido_codigo, valor: (i) => h`<a href="#/pedido?id=${i.pedido_id}">${i.pedido_codigo}</a><span class="sub">${i.centro_nome}</span>` },
+          { titulo: 'Centro de custo', ordem: (i) => i.centro_nome, valor: (i) => h`<span class="forte">${i.centro_nome}</span><span class="sub">${i.solicitante_nome}</span>${codigoPequeno(i.pedido_codigo, `#/pedido?id=${i.pedido_id}`)}` },
           { titulo: 'Proposta aprovada', classe: 'num', ordem: (i) => Number(i.cotacao_total), valor: (i) => h`<strong>${moeda(i.cotacao_total)}</strong><span class="sub">${i.cotacao_fornecedor}${i.cotacao_canal ? ` · ${i.cotacao_canal}` : ''}${i.cotacao_prazo != null ? ` · ${i.cotacao_prazo} dias` : ''}</span>` },
           { titulo: 'Desejado para', ordem: (i) => i.data_desejada || '9999', valor: (i) => dataBR(i.data_desejada) || '—' },
           { titulo: '', valor: (i) => acoes([{ acao: 'comprar', id: i.id, rotulo: 'Registrar compra', principal: true }], [{ acao: 'detalhe', id: i.id, rotulo: 'Detalhes' }]) },
@@ -1116,6 +1116,8 @@ export const acompanhamento = {
     el.innerHTML = h`${cabecalho('Acompanhamento', 'Compras feitas: previsão, rastreio, chegada, pagamento e tratativas.')}
       <div data-abas></div><div data-filtros></div><div data-corpo></div>`.toString();
     const atrasada = (c) => c.previsao_entrega && c.previsao_entrega < hojeISO() && ['COMPRADO', 'EM_TRANSPORTE', 'PARCIAL'].includes(c.situacao);
+    // Compras vindas da planilha antiga podem estar sem quantidade: nunca mostrar "0 de 0".
+    const semQuantidade = (c) => !(Number(c.quantidade) > 0);
     const desenhar = () => {
       el.querySelector('[data-abas]').innerHTML = abas([['andamento', 'Em andamento'], ['entregues', 'Entregues'], ['canceladas', 'Canceladas']], aba).toString();
       const linhas = dados.filter((c) => filtros.passa(c, ler));
@@ -1124,13 +1126,16 @@ export const acompanhamento = {
         vazio: filtros.ativo() ? 'Nenhuma compra com esses filtros.' : 'Nenhuma compra aqui.',
         classeLinha: (c) => (atrasada(c) ? 'atraso' : ''),
         colunas: [
-          { titulo: 'Item', ordem: (c) => c.nome, valor: (c) => h`<a href="#" data-item="${c.item_id}" class="forte">${c.nome}</a><span class="sub"><a href="#/pedido?id=${c.pedido_id}">${c.pedido_codigo}</a> · ${c.centro_nome}</span>` },
+          { titulo: 'Item', ordem: (c) => c.nome, valor: (c) => h`<a href="#" data-item="${c.item_id}" class="forte">${c.nome}</a><span class="sub">${c.centro_nome}</span>${codigoPequeno(c.pedido_codigo, `#/pedido?id=${c.pedido_id}`)}` },
           { titulo: 'Fornecedor', ordem: (c) => c.fornecedor, valor: (c) => h`${c.fornecedor}<span class="sub">${c.numero_pedido_fornecedor || ''}</span>` },
           { titulo: 'Valor', classe: 'num', ordem: (c) => Number(c.valor_total), valor: (c) => h`${moeda(c.valor_total)}<span class="sub">${c.quem_paga === 'FUNCIONARIO' ? `pago por ${c.funcionario_nome}` : (c.pago_em ? `pago em ${dataBR(c.pago_em)}` : c.pago_legado ? 'pago no histórico · data não informada' : 'aguardando pagamento')}</span>` },
-          { titulo: 'Situação', ordem: (c) => c.situacao, valor: (c) => h`${selo(COMPRA, c.situacao)}<span class="sub">${num(Number(c.recebido) - Number(c.reprovado))} de ${num(Number(c.quantidade) - Number(c.quantidade_cancelada))} ${c.unidade} aceitos</span>` },
+          { titulo: 'Situação', ordem: (c) => c.situacao, valor: (c) => h`${selo(COMPRA, c.situacao)}${semQuantidade(c)
+            ? h`<span class="sub"><span class="selo alerta">Quantidade não informada</span></span>`
+            : h`<span class="sub">${num(Number(c.recebido) - Number(c.reprovado))} de ${num(Number(c.quantidade) - Number(c.quantidade_cancelada))} ${c.unidade} aceitos</span>`}` },
           { titulo: 'Previsão', ordem: (c) => c.previsao_entrega || '9999', valor: (c) => h`${dataBR(c.previsao_entrega) || '—'}${atrasada(c) ? h`<span class="sub texto-perigo">atrasada</span>` : ''}${c.rastreio ? h`<span class="sub">${c.transportadora} ${c.rastreio}</span>` : ''}` },
           { titulo: '', valor: (c) => (edita && !['CANCELADO'].includes(c.situacao) ? acoes(
-            [c.situacao !== 'ENTREGUE' && { acao: 'chegada', id: c.id, rotulo: 'Registrar chegada', principal: true }],
+            [semQuantidade(c) ? { acao: 'quantidade', id: c.id, rotulo: 'Informar quantidade', principal: true }
+              : c.situacao !== 'ENTREGUE' && { acao: 'chegada', id: c.id, rotulo: 'Registrar chegada', principal: true }],
             [c.situacao !== 'ENTREGUE' && { acao: 'atualizar', id: c.id, rotulo: 'Atualizar previsão e rastreio' },
               { acao: 'documento', id: c.id, rotulo: 'Anexar NFe ou boleto' },
               { acao: 'devolucao', id: c.id, rotulo: 'Registrar devolução de valor' },
@@ -1162,6 +1167,17 @@ export const acompanhamento = {
           ],
           valores: { ...c, em_transporte: c.situacao === 'EM_TRANSPORTE' },
           aoEnviar: async (d, opId) => { const r = await api(`/api/compras/${c.id}/acompanhamento`, { metodo: 'PUT', opId, dados: { ...d, versao: c.versao } }); avisar('Acompanhamento atualizado.'); await carregar(); return r; },
+        });
+      },
+      quantidade: (id) => {
+        const c = compra(id);
+        return formulario({
+          titulo: `Quantidade comprada: ${c.nome}`,
+          descricao: `Esta compra veio da planilha antiga sem a quantidade. ${Number(c.item_quantidade) > 0 ? `O item foi pedido com ${num(c.item_quantidade)} ${c.unidade}.` : ''}`,
+          campos: [{ nome: 'quantidade', rotulo: `Quantidade comprada (${c.unidade})`, tipo: 'decimal', obrigatorio: true }],
+          valores: { quantidade: Number(c.item_quantidade) > 0 ? c.item_quantidade : '' },
+          botao: 'Salvar',
+          aoEnviar: async (d, opId) => { const r = await api(`/api/compras/${c.id}/quantidade`, { metodo: 'POST', opId, dados: { ...d, versao: c.versao } }); avisar('Quantidade registrada.'); await carregar(); return r; },
         });
       },
       chegada: async (id) => {
@@ -1541,7 +1557,7 @@ const consultaProdutos = {
         vazio: 'Nenhum produto com esses filtros.',
         classeLinha: (i) => (['CANCELADO', 'RECUSADO'].includes(i._status) ? 'inativo' : ''),
         colunas: [
-          { titulo: 'Pedido / origem', ordem: (i) => i.pedido_codigo, valor: (i) => h`<span class="cs-pedido">${i.pedido_codigo}</span><span class="cs-chip">${ORIGEM_CURTA[i._origem]}</span>` },
+          { titulo: 'Pedido / origem', ordem: (i) => i.pedido_codigo, valor: (i) => h`<span class="cs-chip">${ORIGEM_CURTA[i._origem]}</span>${codigoPequeno(i.pedido_codigo)}` },
           { titulo: 'Produto', classe: 'cs-col-produto', ordem: (i) => i.nome, valor: (i) => h`<strong class="cs-nome">${i.nome}</strong>${i._desc ? h`<span class="cs-desc" title="${i._desc}">${i._desc}</span>` : ''}<span class="sub">${num(i.quantidade)} ${i.unidade}</span>` },
           { titulo: 'Projeto / solicitante', ordem: (i) => i.centro_nome, valor: (i) => h`<strong>${i.centro_nome}</strong><span class="sub">${i.solicitante_nome}</span>` },
           { titulo: 'Fornecedor', classe: 'cs-col-fornecedor', ordem: (i) => i._fornecedor, valor: (i) => (i._fornecedor ? i._fornecedor : h`<span class="sub">A definir</span>`) },
@@ -1632,7 +1648,7 @@ const consultaReembolsos = {
         linhas,
         vazio: 'Nenhum reembolso com esses filtros.',
         colunas: [
-          { titulo: 'Reembolso', ordem: (r) => r.id, valor: (r) => h`<button class="link forte" data-acao="reeVer" data-id="${r.id}">${r.codigo}</button><span class="sub">${dataBR(String(r.criado_em).slice(0, 10))}</span>` },
+          { titulo: 'Reembolso', ordem: (r) => r.id, valor: (r) => h`<button class="link forte" data-acao="reeVer" data-id="${r.id}">${dataBR(String(r.criado_em).slice(0, 10))}</button>${codigoPequeno(r.codigo)}` },
           { titulo: 'Favorecido', ordem: (r) => r.favorecido_nome, valor: (r) => h`<strong>${r.favorecido_nome}</strong><span class="sub">Pedido por ${r.solicitante_nome}</span>` },
           { titulo: 'Projeto', ordem: (r) => r.centro_nome, valor: (r) => h`${r.centro_nome}<span class="sub">${ORIGENS_REEMBOLSO.find(([k]) => k === origemReembolso(r))?.[1] || ''}</span>` },
           { titulo: 'Valor', classe: 'num', ordem: (r) => Number(r.total), valor: (r) => moeda(r.total) },
