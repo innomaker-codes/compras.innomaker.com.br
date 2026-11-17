@@ -55,16 +55,18 @@ rotasMateriais.get('/projetos/:id', async (req, res) => {
     `select f.*, u.nome as enviado_por_nome from fechamentos f left join usuarios u on u.id = f.enviado_por
       where f.centro_id = $1 order by f.revisao desc`, [c.id],
   )).rows;
+  const ve = veProjeto(req.user, c);
+  const semValor = (f) => (f && !ve ? { ...f, total: null } : f);
   res.json({
     ...c,
     gerente_nome: nome(c.gerente_id),
     diretor_nome: nome(c.diretor_id),
     responsavel_nome: nome(c.responsavel_id),
     situacao_lista: sit.estado,
-    fechamento_vigente: sit.vigente,
-    fechamentos,
+    fechamento_vigente: semValor(sit.vigente),
+    fechamentos: fechamentos.map(semValor),
     pode_editar: editaLista(req.user, c) && c.ativo,
-    ve_numeros: veProjeto(req.user, c),
+    ve_numeros: ve,
   });
 });
 
@@ -72,7 +74,8 @@ rotasMateriais.get('/projetos/:id', async (req, res) => {
 rotasMateriais.get('/projetos/:id/materiais', async (req, res) => {
   const db = await obterBanco();
   const centroId = id(req.params.id);
-  exigirAcessoProjeto(req.user, await projetoOu404(db, centroId));
+  const centro = await projetoOu404(db, centroId);
+  exigirAcessoProjeto(req.user, centro);
   const r = await db.query(`
     select m.*, ${TOTAL} as total,
            fi.quantidade as aprovado_quantidade, fi.total as aprovado_total,
@@ -90,7 +93,9 @@ rotasMateriais.get('/projetos/:id/materiais', async (req, res) => {
       left join fornecedores fo on fo.id = co.fornecedor_id
      where m.centro_id = $1
      order by m.lista, m.ativo desc, m.codigo`, [centroId]);
-  res.json(r.rows);
+  // Preços e valores só para o Gerente, o Diretor e o ADM.
+  res.json(veProjeto(req.user, centro) ? r.rows
+    : r.rows.map((m) => ({ ...m, preco: null, frete: null, total: null, aprovado_total: null, compra_valor: null })));
 });
 
 function lerMaterial(body) {
@@ -136,6 +141,7 @@ rotasMateriais.post('/projetos/:id/materiais', mutacao(async ({ q, user, auditar
   const lista = opcao(req.body.lista, ['PREVISTA', 'NAO_PREVISTA'], 'Lista');
   await conferirListaEditavel(q, centro, lista);
   const d = lerMaterial(req.body);
+  if (!veProjeto(user, centro)) { d.preco = 0; d.frete = 0; }
   const sigla = await conferirCategoria(q, d.categoria);
   await conferirQuantidade(q, d.unidade, d.quantidade);
   // ID gerado ao salvar: PRJ-023-ELE-NAC-001. Não muda depois.
@@ -163,6 +169,7 @@ rotasMateriais.put('/materiais/:id', mutacao(async ({ q, user, auditar, avisar }
   await conferirListaEditavel(q, centro, atual.lista);
   await conferirSemPedido(q, atual.id);
   const d = lerMaterial(req.body);
+  if (!veProjeto(user, centro)) { d.preco = Number(atual.preco); d.frete = Number(atual.frete); }
   await conferirCategoria(q, d.categoria);
   await conferirQuantidade(q, d.unidade, d.quantidade);
   const m = motivo(req.body.motivo);
@@ -195,7 +202,8 @@ rotasMateriais.get('/fechamentos/:id', async (req, res) => {
       where f.id = $1`, [id(req.params.id)],
   )).rows[0];
   if (!f) throw erro(404, 'Fechamento não encontrado.');
-  exigirAcessoProjeto(req.user, await projetoOu404(db, f.centro_id));
+  const projetoF = await projetoOu404(db, f.centro_id);
+  exigirAcessoProjeto(req.user, projetoF);
   f.itens = (await db.query(
     `select fi.*, m.codigo, m.nome, m.categoria, m.unidade from fechamento_itens fi join materiais m on m.id = fi.material_id
       where fi.fechamento_id = $1 order by m.codigo`, [f.id],
@@ -204,13 +212,17 @@ rotasMateriais.get('/fechamentos/:id', async (req, res) => {
     `select d.*, u.nome as usuario_nome from decisoes d left join usuarios u on u.id = d.usuario_id
       where d.entidade = 'fechamento' and d.entidade_id = $1 order by d.id`, [f.id],
   )).rows;
+  if (!veProjeto(req.user, projetoF)) {
+    f.total = null;
+    f.itens = f.itens.map((x) => ({ ...x, preco: null, frete: null, total: null }));
+  }
   res.json(f);
 });
 
 rotasMateriais.post('/projetos/:id/fechamentos', mutacao(async ({ q, user, auditar, avisar, notificar }, req) => {
   const centro = await projetoOu404(q, id(req.params.id));
   if (!centro.ativo) throw erro(400, 'Projeto desativado.');
-  if (!editaLista(user, centro)) throw erro(403, 'Só o responsável, o Gerente e o Diretor do projeto fecham a lista.');
+  if (!veProjeto(user, centro)) throw erro(403, 'Só o Gerente e o Diretor do projeto fecham a lista prevista.');
   const { estado } = await situacaoLista(q, centro.id);
   if (estado !== 'ABERTA') throw erro(400, estado === 'APROVADA' ? 'A lista prevista já foi aprovada.' : 'A lista prevista já está em aprovação.');
   const itens = (await q.query(
@@ -280,7 +292,7 @@ rotasMateriais.post('/fechamentos/:id/decisao', mutacao(async ({ q, user, audita
 rotasMateriais.post('/fechamentos/:id/cancelar', mutacao(async ({ q, user, auditar, avisar }, req) => {
   const f = await buscarOu404(q, 'fechamentos', id(req.params.id));
   const centro = await projetoOu404(q, f.centro_id);
-  if (!editaLista(user, centro)) throw erro(403, 'Só o responsável, o Gerente e o Diretor do projeto cancelam o fechamento.');
+  if (!veProjeto(user, centro)) throw erro(403, 'Só o Gerente e o Diretor do projeto cancelam o fechamento.');
   if (!['AGUARDANDO_GERENTE', 'AGUARDANDO_DIRETOR'].includes(f.estado)) throw erro(400, 'Só um fechamento em aprovação pode ser cancelado.');
   const m = motivo(req.body.motivo);
   const novo = await atualizarComVersao(q, 'fechamentos', f.id, versao(req.body.versao), { estado: 'CANCELADO' });

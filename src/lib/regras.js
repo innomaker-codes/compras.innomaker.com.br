@@ -69,11 +69,11 @@ export function exigirAcessoProjeto(user, c) {
   }
 }
 
-// Orçamento, preços e gastos do projeto: quem cuida dele e as áreas Consulta, Financeiro e Suprimentos.
-const AREAS_VEEM_PROJETO = ['consulta', 'financeiro', 'suprimentos'];
-export const veProjeto = (user, c) => editaLista(user, c) || AREAS_VEEM_PROJETO.some((a) => user.permissoes?.includes(a));
+// Números do projeto (orçado, preços, realizado, resumo, visão do cliente): só o Gerente e o
+// Diretor do projeto, e o ADM. Responsável, grupo do projeto, Financeiro e Suprimentos não veem.
+export const veProjeto = (user, c) => Boolean(user.adm || [c.gerente_id, c.diretor_id].includes(user.id));
 export function exigirVerProjeto(user, c) {
-  if (!veProjeto(user, c)) throw erro(403, 'Só o Responsável, o Gerente e o Diretor do projeto, ou Consulta, Financeiro e Suprimentos, veem os números deste projeto.');
+  if (!veProjeto(user, c)) throw erro(403, 'Só o Gerente e o Diretor do projeto veem os números deste projeto.');
 }
 
 // Situação da lista prevista: ABERTA (em edição), EM_APROVACAO ou APROVADA.
