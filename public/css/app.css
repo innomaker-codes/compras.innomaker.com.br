@@ -5,11 +5,11 @@
 :root {
   color-scheme: light;
   --verde: #41a639; --verde-forte: #2e7d28; --verde-claro: #ecf6ea;
-  --mata: #000000; --mata-2: #1c1c1c; --mata-texto: #d6d6d6;
+  --mata: #186012; --mata-2: #22781a; --mata-texto: #e3f1e1;
   --tinta: #000000; --tinta-2: #555b55; --papel: #f3f5f3; --superficie: #ffffff;
   --linha: #dde2dd; --linha-forte: #b8bfb8; --ambar: #a8410b; --ambar-fundo: #fdeee4;
-  --vermelho: #b42318; --vermelho-fundo: #fdecea; --foco: #1769d3; --sinal: #e8590c;
-  --serie-orcado: #3a6fb5; --serie-realizado: #41a639;
+  --vermelho: #b42318; --vermelho-fundo: #fdecea; --foco: #186012; --sinal: #e8590c;
+  --serie-orcado: #186012; --serie-realizado: #41a639;
   --sombra: 0 1px 2px rgb(15 43 51 / 6%), 0 10px 28px rgb(15 43 51 / 9%);
   --raio: 12px;
   --raio-controle: 8px;
@@ -21,11 +21,11 @@
   :root:not([data-theme="light"]) {
     color-scheme: dark;
   --verde: #41a639; --verde-forte: #6cc964; --verde-claro: #10240e;
-  --mata: #000000; --mata-2: #1c1c1c; --mata-texto: #cfcfcf;
+  --mata: #186012; --mata-2: #22781a; --mata-texto: #e3f1e1;
   --tinta: #ffffff; --tinta-2: #a8aea8; --papel: #000000; --superficie: #111311;
   --linha: #2a2e2a; --linha-forte: #414741; --ambar: #f4a26b; --ambar-fundo: #3a1f0e;
-  --vermelho: #f29086; --vermelho-fundo: #3d1512; --foco: #7fb2ff; --sinal: #ff8a4c;
-  --serie-orcado: #5a88cc; --serie-realizado: #41a639;
+  --vermelho: #f29086; --vermelho-fundo: #3d1512; --foco: #8fdc86; --sinal: #ff8a4c;
+  --serie-orcado: #8fdc86; --serie-realizado: #41a639;
     --sombra: 0 1px 2px rgb(0 0 0 / 30%), 0 10px 28px rgb(0 0 0 / 40%);
   }
 }
@@ -235,24 +235,25 @@ td .acoes { flex-wrap: nowrap; }
 .faixa-teste select { max-width: 100%; }
 .nowrap { white-space: nowrap; }
 
-/* Cores da Innomaker: verde #41a639, preto #000000 e branco #ffffff, nos temas claro e escuro. */
+/* Cores da Innomaker: verde #41a639, verde escuro #186012 (menu), preto e branco, nos temas claro e escuro.
+   Nada em azul: foco, orçado e "em andamento" usam tons de verde. */
 :root[data-theme="light"] {
   color-scheme: light;
   --verde: #41a639; --verde-forte: #2e7d28; --verde-claro: #ecf6ea;
-  --mata: #000000; --mata-2: #1c1c1c; --mata-texto: #d6d6d6;
+  --mata: #186012; --mata-2: #22781a; --mata-texto: #e3f1e1;
   --tinta: #000000; --tinta-2: #555b55; --papel: #f3f5f3; --superficie: #ffffff;
   --linha: #dde2dd; --linha-forte: #b8bfb8; --ambar: #a8410b; --ambar-fundo: #fdeee4;
-  --vermelho: #b42318; --vermelho-fundo: #fdecea; --foco: #1769d3; --sinal: #e8590c;
-  --serie-orcado: #3a6fb5; --serie-realizado: #41a639;
+  --vermelho: #b42318; --vermelho-fundo: #fdecea; --foco: #186012; --sinal: #e8590c;
+  --serie-orcado: #186012; --serie-realizado: #41a639;
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
   --verde: #41a639; --verde-forte: #6cc964; --verde-claro: #10240e;
-  --mata: #000000; --mata-2: #1c1c1c; --mata-texto: #cfcfcf;
+  --mata: #186012; --mata-2: #22781a; --mata-texto: #e3f1e1;
   --tinta: #ffffff; --tinta-2: #a8aea8; --papel: #000000; --superficie: #111311;
   --linha: #2a2e2a; --linha-forte: #414741; --ambar: #f4a26b; --ambar-fundo: #3a1f0e;
-  --vermelho: #f29086; --vermelho-fundo: #3d1512; --foco: #7fb2ff; --sinal: #ff8a4c;
-  --serie-orcado: #5a88cc; --serie-realizado: #41a639;
+  --vermelho: #f29086; --vermelho-fundo: #3d1512; --foco: #8fdc86; --sinal: #ff8a4c;
+  --serie-orcado: #8fdc86; --serie-realizado: #41a639;
   --sombra: 0 1px 2px rgb(0 0 0 / 30%), 0 10px 28px rgb(0 0 0 / 40%);
 }
 .btn-principal { background: var(--verde); border-color: var(--verde); color: #ffffff; font-weight: 700; }
@@ -856,3 +857,26 @@ td button.link.forte, td a.forte { white-space: nowrap; }
 .rb-who li { margin: 3px 0; }
 .rb-deny .rb-who { max-width: none; margin-top: 12px; }
 @media (max-width: 800px) { .rb-grid3, .rb-grid2 { grid-template-columns: 1fr; } .rb-team-list { grid-template-columns: 1fr; } .rb-submit { width: 100%; padding: 14px; } }
+
+/* Status "em andamento": verde só no contorno, para não confundir com "Entregue" (verde cheio). */
+.selo.azul { background: transparent; border: 1px solid var(--verde); color: var(--verde-forte); }
+
+/* ---------- Consulta: um produto por linha ---------- */
+.cs-barra { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; background: var(--superficie); border: 1px solid var(--linha); border-radius: var(--raio); padding: 12px; margin-bottom: 14px; }
+.cs-barra input, .cs-barra select { min-height: 40px; border: 1px solid var(--linha-forte); border-radius: var(--raio-controle); padding: 8px 12px; background: var(--superficie); color: var(--tinta); }
+.cs-busca { flex: 2 1 320px; }
+.cs-barra > select { flex: 1 1 170px; }
+.cs-barra-2 { font-size: 13px; }
+.cs-mes { display: flex; align-items: center; gap: 8px; color: var(--tinta-2); font-weight: 600; }
+.cs-mes select { min-width: 120px; }
+.cs-pedido { display: block; font-weight: 700; font-size: 13px; word-break: break-all; max-width: 150px; }
+.cs-chip { display: inline-block; margin-top: 6px; font-size: 11.5px; font-weight: 600; padding: 2px 9px; border-radius: 999px; background: var(--papel); color: var(--tinta-2); border: 1px solid var(--linha); white-space: nowrap; }
+.cs-nome { display: block; }
+.cs-desc { display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 13px; color: var(--tinta-2); max-width: 520px; }
+.cs-acoes { flex-direction: column; align-items: stretch; gap: 6px; }
+.cs-acoes .btn { justify-content: center; text-align: center; }
+.cs-pedido { max-width: 120px; }
+@media (max-width: 800px) { .cs-busca, .cs-barra > select { flex-basis: 100%; } .cs-mes { flex-basis: 100%; justify-content: space-between; } }
+td.cs-col-produto, th.cs-col-produto { min-width: 230px; }
+td.cs-col-status .selo { white-space: normal; max-width: 140px; line-height: 1.3; }
+td.cs-col-fornecedor { max-width: 130px; }

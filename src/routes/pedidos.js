@@ -23,7 +23,7 @@ const TOTAL_COT = '(ct.unitario * i.quantidade + ct.frete - ct.desconto)';
 
 // ---------------- Consultas ----------------
 export const SELECT_ITENS = `
-  select i.*, p.codigo as pedido_codigo, p.solicitante_id, p.data_desejada, p.origem,
+  select i.*, p.codigo as pedido_codigo, p.solicitante_id, p.data_desejada, p.origem, p.criado_em as pedido_criado_em,
          s.nome as solicitante_nome, c.codigo as centro_codigo, c.nome as centro_nome, c.tipo as centro_tipo,
          c.gerente_id, c.diretor_id, m.codigo as material_codigo,
          ct.id as cotacao_id, coalesce(fc.nome, ct.fornecedor_nome) as cotacao_fornecedor,

@@ -1,4 +1,4 @@
-// Gráficos simples, sem biblioteca. Cores: orçado = azul, realizado = verde (validadas para daltonismo
+// Gráficos simples, sem biblioteca. Cores: orçado = verde escuro, realizado = verde #41a639 (diferentes na claridade
 // e contraste nos temas claro e escuro). Todo gráfico tem legenda, rótulo de valor e a tabela equivalente.
 import { h, moeda } from './ui.js';
 

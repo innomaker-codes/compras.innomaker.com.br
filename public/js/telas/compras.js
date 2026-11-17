@@ -1402,53 +1402,6 @@ async function inspecionar(x, aoConcluir) {
   });
 }
 
-// =====================================================================
-// Aba "Produtos" da Consulta: cada item pedido, com filtros por mês de solicitação, compra e pagamento.
-const consultaProdutos = {
-  async montar(el) {
-    const f = { mes_solicitacao: '', mes_compra: '', mes_pagamento: '', centro_id: '', estado: '' };
-    const centros = await opcoesCentros();
-    let dados = [];
-    el.innerHTML = h`<div class="filtros">
-        <span class="espaco"></span><a class="btn" data-exportar href="#">Excel</a>
-      </div>
-      <div class="filtros">
-        <label>Mês da solicitação<input type="month" data-filtro="mes_solicitacao"></label>
-        <label>Mês da compra<input type="month" data-filtro="mes_compra"></label>
-        <label>Mês do pagamento<input type="month" data-filtro="mes_pagamento"></label>
-        <label>Centro de custo<select data-filtro="centro_id"><option value="">Todos</option>${centros.map((c) => h`<option value="${c.valor}">${c.rotulo}</option>`)}</select></label>
-        <label>Situação<select data-filtro="estado"><option value="">Todas</option>${Object.entries(ESTADOS_ITEM).map(([k, [r]]) => h`<option value="${k}">${r}</option>`)}</select></label>
-      </div>
-      <div data-kpis></div><div data-corpo></div>`.toString();
-    const qs = () => new URLSearchParams(Object.entries(f).filter(([, v]) => v)).toString();
-    const carregar = async () => {
-      dados = await api(`/api/consulta/itens?${qs()}`);
-      el.querySelector('[data-exportar]').href = `/api/exportar/consulta?${qs()}`;
-      el.querySelector('[data-kpis]').innerHTML = numeros([
-        ['Itens', String(dados.length)],
-        ['Comprado', moeda(dados.reduce((s, i) => s + Number(i.compra_valor || 0), 0))],
-        ['Pago', moeda(dados.filter((i) => i.pago_em || i.pago_legado).reduce((s, i) => s + Number(i.compra_valor || 0), 0))],
-      ]).toString();
-      el.querySelector('[data-corpo]').innerHTML = h`${tabela({
-        linhas: dados.slice(0, 500),
-        vazio: 'Nenhum produto com esses filtros.',
-        colunas: [
-          { titulo: 'Produto', ordem: (i) => i.nome, valor: (i) => h`${nomeItem(i)}<span class="sub">${num(i.quantidade)} ${i.unidade} · ${i.categoria}</span>` },
-          { titulo: 'Pedido', ordem: (i) => i.pedido_codigo, valor: (i) => h`<a href="#/pedido?id=${i.pedido_id}">${i.pedido_codigo}</a><span class="sub">${i.centro_nome}</span>` },
-          { titulo: 'Situação', ordem: (i) => i.compra_situacao || i.estado, valor: (i) => situacaoItem(i) },
-          { titulo: 'Fornecedor', valor: (i) => i.compra_fornecedor || i.cotacao_fornecedor || '—' },
-          { titulo: 'Valor', classe: 'num', ordem: (i) => Number(i.compra_valor ?? i.cotacao_total ?? 0), valor: (i) => moeda(i.compra_valor ?? i.cotacao_total) },
-          { titulo: 'Compra', ordem: (i) => i.data_compra || '', valor: (i) => h`${dataBR(i.data_compra) || '—'}${i.pago_em ? h`<span class="sub">pago ${dataBR(i.pago_em)}</span>` : i.pago_legado ? h`<span class="sub">pago no histórico · data não informada</span>` : ''}` },
-        ],
-      })}${dados.length > 500 ? h`<p class="contagem">Mostrando 500 de ${dados.length}. Use os filtros ou exporte para Excel.</p>` : ''}`.toString();
-    };
-    ligarDetalhe(el);
-    aoDigitar(el, (c, v) => { f[c] = v; carregar(); });
-    await carregar();
-    return { recarregar: carregar };
-  },
-};
-
 // Situação do pedido como um todo, para o filtro da Consulta.
 const EM_APROVACAO = ['AGUARDANDO_NECESSIDADE', 'AGUARDANDO_DIRETOR_NECESSIDADE', 'AGUARDANDO_GESTOR', 'AGUARDANDO_DIRETOR'];
 function grupoPedido(p) {
@@ -1467,96 +1420,242 @@ const GRUPOS_PEDIDO = {
   entregue: 'Entregue', correcao: 'Devolvido para correção', rascunho: 'Rascunho', cancelado: 'Cancelado ou recusado',
 };
 
-// Situações de reembolso no filtro da Consulta (junto com as situações de pedido).
-const SITUACOES_REE_CONSULTA = Object.entries(SIT_REEMBOLSO).map(([k, v]) => [`REE_${k}`, `Reembolso: ${v.toLowerCase()}`]);
+// =====================================================================
+// Consulta: um produto por linha, do pedido à entrega, com números no topo e filtros simples
+// (busca, status, projeto, origem e os meses da solicitação, da compra e do pagamento).
+// Reembolsos ficam numa segunda aba.
+
+// Status de cada produto em linguagem simples, com uma cor por tipo de situação:
+// cinza = rascunho/encerrado, azul = em andamento, amarelo = esperando alguém, verde = concluído, vermelho = recusado.
+const STATUS_CONSULTA = {
+  RASCUNHO: ['Rascunho', 'off'],
+  APROVACAO: ['Aguardando aprovação', 'alerta'],
+  CORRECAO: ['Correção da solicitação', 'perigo'],
+  COTACAO: ['Aguardando cotação', 'azul'],
+  COTACAO_APROVACAO: ['Cotação em aprovação', 'alerta'],
+  APROVADO: ['Aprovado para compra', 'azul'],
+  PAGAMENTO: ['Aguardando pagamento', 'alerta'],
+  COMPRADO: ['Comprado', 'azul'],
+  TRANSPORTE: ['Em transporte', 'azul'],
+  INSPECAO: ['Em inspeção', 'alerta'],
+  PARCIAL: ['Entrega parcial', 'alerta'],
+  ENTREGUE: ['Entregue', ''],
+  RECUSADO: ['Recusado', 'perigo'],
+  CANCELADO: ['Cancelado', 'off'],
+};
+function statusConsulta(i) {
+  const c = i.compra_situacao;
+  if (c === 'ENTREGUE') return 'ENTREGUE';
+  if (c === 'AGUARDANDO_INSPECAO') return 'INSPECAO';
+  if (c === 'PARCIAL') return 'PARCIAL';
+  if (c === 'EM_TRANSPORTE') return 'TRANSPORTE';
+  if (c === 'COMPRADO') return i.quem_paga === 'EMPRESA' && !i.pago_em && !i.pago_legado ? 'PAGAMENTO' : 'COMPRADO';
+  return {
+    RASCUNHO: 'RASCUNHO', AGUARDANDO_NECESSIDADE: 'APROVACAO', AGUARDANDO_DIRETOR_NECESSIDADE: 'APROVACAO',
+    CORRECAO_SOLICITACAO: 'CORRECAO', NAO_ENVIADO: 'COTACAO', NOVA_COTACAO: 'COTACAO',
+    AGUARDANDO_GESTOR: 'COTACAO_APROVACAO', AGUARDANDO_DIRETOR: 'COTACAO_APROVACAO', APROVADO: 'APROVADO',
+    RECUSADO: 'RECUSADO', CANCELADO: 'CANCELADO',
+  }[i.estado] || 'COTACAO';
+}
+const ORIGEM_CURTA = { WEB: 'Solicitação web', PLANILHA: 'Planilha de projeto', RECOTACAO: 'Recotação', HISTORICO: 'Histórico' };
+// Valor do produto: o da compra; sem compra, o da cotação aprovada; sem cotação, a estimativa de quem pediu.
+const valorProduto = (i) => {
+  if (i.compra_valor != null) return { valor: Number(i.compra_valor), tipo: 'compra' };
+  if (i.cotacao_total != null) return { valor: Number(i.cotacao_total), tipo: 'cotação' };
+  const est = Number(i.preco_estimado || 0) * Number(i.quantidade || 0) + Number(i.frete || 0);
+  return est > 0 ? { valor: est, tipo: 'estimado' } : { valor: null, tipo: '' };
+};
+// Mês do pagamento: o do pagamento ao fornecedor; compra paga por funcionário conta no mês da compra
+// (o reembolso ao funcionário segue no Financeiro).
+const mesPagamento = (i) => String(i.pago_em || (i.quem_paga === 'FUNCIONARIO' ? i.data_compra : '') || '').slice(0, 7);
+const mesDe = (v) => String(v || '').slice(0, 7);
+const MESES_CURTOS = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
+const mesRotulo = (m) => `${MESES_CURTOS[Number(m.slice(5, 7)) - 1]} / ${m.slice(0, 4)}`;
+// O "ID legado: ..." que veio da planilha antiga não ajuda ninguém na descrição.
+const limparDescricao = (s) => String(s || '').replace(/\s*ID legado:\s*\S+\.?/gi, '').trim();
+const POR_PAGINA = 200;
+
+const consultaProdutos = {
+  async montar(el) {
+    const f = { busca: '', status: '', centro: '', origem: '', mes_sol: '', mes_compra: '', mes_pag: '' };
+    let dados = [];
+    let mostrar = POR_PAGINA;
+    el.innerHTML = h`<div data-kpis></div>
+      <div class="cs-barra">
+        <input type="search" data-cs="busca" class="cs-busca" placeholder="Buscar produto, pedido, projeto, solicitante ou fornecedor" aria-label="Buscar">
+        <select data-cs="status" aria-label="Status"><option value="">Todos os status</option>${Object.entries(STATUS_CONSULTA).map(([k, [r]]) => h`<option value="${k}">${r}</option>`)}</select>
+        <select data-cs="centro" aria-label="Projeto ou centro de custo" data-centros><option value="">Todos os projetos</option></select>
+        <select data-cs="origem" aria-label="Origem"><option value="">Todas as origens</option>${Object.entries(ORIGEM_CURTA).map(([k, r]) => h`<option value="${k}">${r}</option>`)}</select>
+      </div>
+      <div class="cs-barra cs-barra-2" data-meses></div>
+      <div data-corpo></div>`.toString();
+
+    const passa = (i) => {
+      if (f.status && i._status !== f.status) return false;
+      if (f.centro && String(i.centro_id) !== f.centro) return false;
+      if (f.origem && i._origem !== f.origem) return false;
+      if (f.mes_sol && i._mes_sol !== f.mes_sol) return false;
+      if (f.mes_compra && mesDe(i.data_compra) !== f.mes_compra) return false;
+      if (f.mes_pag && mesPagamento(i) !== f.mes_pag) return false;
+      if (f.busca && !i._texto.includes(normal(f.busca))) return false;
+      return true;
+    };
+
+    const desenharMeses = () => {
+      const opcoesMes = (lista) => [...new Set(lista.filter(Boolean))].sort().reverse();
+      const sel = (nome, rotulo, meses) => h`<label class="cs-mes">${rotulo}<select data-cs="${nome}"><option value="">Todos</option>
+        ${meses.map((m) => h`<option value="${m}" ${f[nome] === m ? 'selected' : ''}>${mesRotulo(m)}</option>`)}</select></label>`;
+      el.querySelector('[data-meses]').innerHTML = h`
+        ${sel('mes_sol', 'Mês da solicitação', opcoesMes(dados.map((i) => i._mes_sol)))}
+        ${sel('mes_compra', 'Mês da compra', opcoesMes(dados.map((i) => mesDe(i.data_compra))))}
+        ${sel('mes_pag', 'Mês do pagamento', opcoesMes(dados.map(mesPagamento)))}
+        <button type="button" class="btn btn-pequeno" data-cs-exportar>Exportar CSV</button>
+        <button type="button" class="btn btn-pequeno" data-cs-limpar>Limpar filtros</button>`.toString();
+    };
+
+    const desenhar = () => {
+      const linhas = dados.filter(passa);
+      const valor = linhas.reduce((s, i) => s + (i._valor.valor || 0), 0);
+      el.querySelector('[data-kpis]').innerHTML = numeros([
+        ['Produtos cadastrados', num(dados.length)],
+        ['Produtos exibidos', num(linhas.length)],
+        ['Com compra registrada', num(linhas.filter((i) => i.compra_id).length)],
+        ['Entregues', num(linhas.filter((i) => i._status === 'ENTREGUE').length)],
+        ['Valor dos exibidos', moeda(valor)],
+      ]).toString();
+      const pagina = linhas.slice(0, mostrar);
+      el.querySelector('[data-corpo]').innerHTML = h`${tabela({
+        linhas: pagina,
+        vazio: 'Nenhum produto com esses filtros.',
+        classeLinha: (i) => (['CANCELADO', 'RECUSADO'].includes(i._status) ? 'inativo' : ''),
+        colunas: [
+          { titulo: 'Pedido / origem', ordem: (i) => i.pedido_codigo, valor: (i) => h`<span class="cs-pedido">${i.pedido_codigo}</span><span class="cs-chip">${ORIGEM_CURTA[i._origem]}</span>` },
+          { titulo: 'Produto', classe: 'cs-col-produto', ordem: (i) => i.nome, valor: (i) => h`<strong class="cs-nome">${i.nome}</strong>${i._desc ? h`<span class="cs-desc" title="${i._desc}">${i._desc}</span>` : ''}<span class="sub">${num(i.quantidade)} ${i.unidade}</span>` },
+          { titulo: 'Projeto / solicitante', ordem: (i) => i.centro_nome, valor: (i) => h`<strong>${i.centro_nome}</strong><span class="sub">${i.solicitante_nome}</span>` },
+          { titulo: 'Fornecedor', classe: 'cs-col-fornecedor', ordem: (i) => i._fornecedor, valor: (i) => (i._fornecedor ? i._fornecedor : h`<span class="sub">A definir</span>`) },
+          { titulo: 'Compra', ordem: (i) => i.data_compra || '', valor: (i) => (i.data_compra ? dataBR(i.data_compra) : h`<span class="sub">Não comprada</span>`) },
+          { titulo: 'Valor', classe: 'num', ordem: (i) => i._valor.valor ?? -1, valor: (i) => (i._valor.valor == null ? h`<span class="selo alerta">Sem valor</span>`
+            : h`<span class="nowrap">${moeda(i._valor.valor)}</span>${i._valor.tipo !== 'compra' ? h`<span class="sub">${i._valor.tipo}</span>` : ''}`) },
+          { titulo: 'Status', classe: 'cs-col-status', ordem: (i) => STATUS_CONSULTA[i._status][0], valor: (i) => selo(STATUS_CONSULTA, i._status) },
+          { titulo: 'Ações', valor: (i) => h`<div class="acoes cs-acoes"><button type="button" class="btn btn-pequeno" data-item="${i.id}">${i.compra_id ? 'Ver registro' : 'Ver item'}</button><a class="btn btn-pequeno" href="#/pedido?id=${i.pedido_id}">Pedido</a></div>` },
+        ],
+      })}${linhas.length > mostrar ? h`<p class="contagem">Mostrando ${num(mostrar)} de ${num(linhas.length)}. <button type="button" class="btn btn-pequeno" data-cs-mais>Mostrar mais</button></p>` : ''}`.toString();
+    };
+
+    // CSV com o que está na tela (os mesmos filtros), aberto direto no Excel.
+    const exportar = () => {
+      const cel = (v) => { const s = String(v ?? ''); const t = /^[=+\-@]/.test(s) ? `'${s}` : s; return /[;"\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
+      const cab = ['Pedido', 'Origem', 'Produto', 'Descrição', 'Quantidade', 'Unidade', 'Projeto', 'Solicitante', 'Fornecedor', 'Data da compra', 'Pago em', 'Valor', 'Base do valor', 'Status'];
+      const linhas = dados.filter(passa).map((i) => [i.pedido_codigo, ORIGEM_CURTA[i._origem], i.nome, i._desc, String(Number(i.quantidade)).replace('.', ','), i.unidade,
+        i.centro_nome, i.solicitante_nome, i._fornecedor, dataBR(i.data_compra), dataBR(i.pago_em), i._valor.valor == null ? '' : i._valor.valor.toFixed(2).replace('.', ','),
+        i._valor.tipo, STATUS_CONSULTA[i._status][0]].map(cel).join(';'));
+      const blob = new Blob([`﻿${[cab.join(';'), ...linhas].join('\r\n')}\r\n`], { type: 'text/csv;charset=utf-8' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `consulta-produtos-${hojeISO()}.csv`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    };
+
+    const carregar = async () => {
+      const [itens, centros] = await Promise.all([api('/api/consulta/itens'), opcoesCentros()]);
+      dados = itens.map((i) => {
+        const desc = limparDescricao(i.descricao);
+        const fornecedor = i.compra_fornecedor || (i.cotacao_fornecedor && i.cotacao_fornecedor !== 'Referência do solicitante' ? i.cotacao_fornecedor : '');
+        return {
+          ...i, _status: statusConsulta(i), _origem: origemItem(i), _desc: desc, _fornecedor: fornecedor, _valor: valorProduto(i),
+          _mes_sol: mesDe(i.pedido_criado_em || i.criado_em),
+          _texto: normal(`${i.nome} ${desc} ${i.pedido_codigo} ${i.centro_nome} ${i.centro_codigo || ''} ${i.solicitante_nome} ${fornecedor} ${i.categoria || ''}`),
+        };
+      });
+      const usados = new Set(dados.map((i) => String(i.centro_id)));
+      el.querySelector('[data-centros]').innerHTML = h`<option value="">Todos os projetos</option>${centros.filter((c) => usados.has(String(c.valor)))
+        .map((c) => h`<option value="${c.valor}" ${f.centro === String(c.valor) ? 'selected' : ''}>${c.rotulo}</option>`)}`.toString();
+      desenharMeses();
+      desenhar();
+    };
+
+    let espera;
+    const mudou = (ev) => {
+      const nome = ev.target.dataset.cs;
+      if (!nome) return;
+      f[nome] = ev.target.value;
+      mostrar = POR_PAGINA;
+      clearTimeout(espera);
+      espera = setTimeout(desenhar, nome === 'busca' ? 150 : 0);
+    };
+    el.addEventListener('input', mudou);
+    el.addEventListener('change', mudou);
+    el.addEventListener('click', (ev) => {
+      if (ev.target.closest('[data-cs-mais]')) { mostrar += POR_PAGINA; desenhar(); }
+      if (ev.target.closest('[data-cs-exportar]')) exportar();
+      if (ev.target.closest('[data-cs-limpar]')) {
+        Object.keys(f).forEach((k) => { f[k] = ''; });
+        el.querySelectorAll('[data-cs]').forEach((c) => { c.value = ''; });
+        mostrar = POR_PAGINA;
+        desenhar();
+      }
+    });
+    ligarDetalhe(el);
+    await carregar();
+    return { recarregar: carregar };
+  },
+};
+
+// Aba Reembolsos da Consulta.
+const consultaReembolsos = {
+  async montar(el) {
+    let lista = [];
+    const filtros = await filtrosReembolso();
+    el.innerHTML = h`<div data-filtros></div><div data-kpis></div><div data-lista></div>`.toString();
+    const desenhar = () => {
+      const linhas = lista.filter((r) => filtros.passa(r, leituraReembolso));
+      el.querySelector('[data-kpis]').innerHTML = numeros([
+        ['Reembolsos', num(linhas.length)],
+        ['Valor', moeda(linhas.reduce((s, r) => s + Number(r.total), 0))],
+        ['Pago', moeda(linhas.reduce((s, r) => s + Number(r.pago), 0))],
+        ['Aguardando aprovação', num(linhas.filter((r) => r.estado === 'AGUARDANDO_APROVACAO').length)],
+      ]).toString();
+      el.querySelector('[data-lista]').innerHTML = tabela({
+        linhas,
+        vazio: 'Nenhum reembolso com esses filtros.',
+        colunas: [
+          { titulo: 'Reembolso', ordem: (r) => r.id, valor: (r) => h`<button class="link forte" data-acao="reeVer" data-id="${r.id}">${r.codigo}</button><span class="sub">${dataBR(String(r.criado_em).slice(0, 10))}</span>` },
+          { titulo: 'Favorecido', ordem: (r) => r.favorecido_nome, valor: (r) => h`<strong>${r.favorecido_nome}</strong><span class="sub">Pedido por ${r.solicitante_nome}</span>` },
+          { titulo: 'Projeto', ordem: (r) => r.centro_nome, valor: (r) => h`${r.centro_nome}<span class="sub">${ORIGENS_REEMBOLSO.find(([k]) => k === origemReembolso(r))?.[1] || ''}</span>` },
+          { titulo: 'Valor', classe: 'num', ordem: (r) => Number(r.total), valor: (r) => moeda(r.total) },
+          { titulo: 'Status', ordem: (r) => r.estado, valor: (r) => h`<span class="selo ${{ AGUARDANDO_APROVACAO: 'alerta', APROVADO: 'azul', PAGO: '', RECUSADO: 'perigo', CANCELADO: 'off' }[r.estado]}">${SIT_REEMBOLSO[r.estado]}</span>` },
+        ],
+      }).toString();
+    };
+    const carregar = async () => { lista = await api('/api/reembolsos?aba=consulta'); desenhar(); };
+    filtros.montar(el.querySelector('[data-filtros]'), desenhar);
+    aoClicar(el, { reeVer: (id) => abrirReembolso(id, carregar) });
+    await carregar();
+    return { recarregar: carregar };
+  },
+};
 
 export const consulta = {
   titulo: 'Consulta',
   ver: () => pode('consulta', 'suprimentos', 'financeiro'),
   entidades: ['pedido', 'compra', 'reembolso'],
-  async montar(el) {
-    let aba = 'pedidos';
-    let produtos = null;
-    let pedidos = [];
-    let reembolsosLista = [];
-    // Origem do pedido: histórico da planilha, lista de materiais do projeto ou solicitação pela web.
-    const ORIGENS = [['WEB', 'Solicitação web'], ['PLANILHA', 'Planilha de projeto'], ['HISTORICO', 'Histórico da planilha'], ...ORIGENS_REEMBOLSO.filter(([k]) => k !== 'HISTORICO')];
-    const origemPedido = (p) => (p.legado_id ? 'HISTORICO' : p.origem === 'PROJETO' ? 'PLANILHA' : 'WEB');
-    const filtros = await criarFiltros({ busca: 'Pedido, reembolso, centro de custo, solicitante ou favorecido', extras: [
-      { nome: 'tipo', rotulo: 'Tipo', todos: 'Compras e reembolsos', opcoes: [['compras', 'Só compras'], ['reembolsos', 'Só reembolsos']] },
-      { nome: 'situacao', rotulo: 'Situação', todos: 'Todas', opcoes: [...Object.entries(GRUPOS_PEDIDO), ...SITUACOES_REE_CONSULTA] },
-      { nome: 'origem', rotulo: 'Origem', todos: 'Todas', opcoes: ORIGENS },
-    ] });
-    const lerPedido = {
-      texto: (p) => `${p.codigo} ${p.centro_codigo || ''} ${p.centro_nome} ${p.solicitante_nome}`, centro: (p) => p.centro_id, data: (p) => p.criado_em,
-      situacao: grupoPedido, origem: origemPedido,
-    };
-    const lerRee = { ...leituraReembolso, situacao: (r) => `REE_${r.estado}`, origem: (r) => origemReembolso(r) };
-    el.innerHTML = h`${cabecalho('Consulta', 'Todos os pedidos e reembolsos, em qualquer situação: em aprovação, aprovados, comprados, pagos, entregues, cancelados ou recusados.')}
+  async montar(el, params) {
+    let aba = params?.get('aba') === 'reembolsos' ? 'reembolsos' : 'produtos';
+    let tela = null;
+    el.innerHTML = h`${cabecalho('Consulta', 'Todos os produtos pedidos, da solicitação à entrega. Os filtros de mês são independentes e podem ser combinados.')}
       <div data-abas></div><div data-corpo></div>`.toString();
-    const corpo = el.querySelector('[data-corpo]');
-    const desenharPedidos = () => {
-      const t = filtros.valores.tipo;
-      const linhas = t === 'reembolsos' ? [] : pedidos.filter((p) => filtros.passa(p, lerPedido));
-      const rees = t === 'compras' ? [] : reembolsosLista.filter((r) => filtros.passa(r, lerRee));
-      const contagem = Object.fromEntries(Object.keys(GRUPOS_PEDIDO).map((g) => [g, pedidos.filter((p) => grupoPedido(p) === g).length]));
-      corpo.querySelector('[data-ree]').innerHTML = t === 'compras' ? '' : h`<h2 class="titulo-secao">Reembolsos</h2>${tabela({
-        linhas: rees,
-        vazio: 'Nenhum reembolso com esses filtros.',
-        colunas: [
-          { titulo: 'Reembolso', ordem: (r) => r.id, valor: (r) => h`<button class="link forte" data-acao="reeVer" data-id="${r.id}">${r.codigo}</button><span class="sub">${dataHora(r.criado_em)}</span>` },
-          { titulo: 'Centro de custo', ordem: (r) => r.centro_nome, valor: (r) => h`${r.centro_nome}<span class="sub">${ORIGENS_REEMBOLSO.find(([k]) => k === origemReembolso(r))?.[1] || ''}</span>` },
-          { titulo: 'Favorecido', ordem: (r) => r.favorecido_nome, valor: (r) => h`${r.favorecido_nome}<span class="sub">Solicitado por ${r.solicitante_nome}</span>` },
-          { titulo: 'Total', classe: 'num', ordem: (r) => Number(r.total), valor: (r) => moeda(r.total) },
-          { titulo: 'Situação', ordem: (r) => r.estado, valor: (r) => h`<span class="selo ${r.estado === 'AGUARDANDO_APROVACAO' ? 'alerta' : 'info'}">${SIT_REEMBOLSO[r.estado]}</span>` },
-        ],
-      })}<p class="contagem">${rees.length} de ${reembolsosLista.length} reembolsos</p>`.toString();
-      if (t === 'reembolsos') { corpo.querySelector('[data-kpis]').innerHTML = ''; corpo.querySelector('[data-lista]').innerHTML = ''; return; }
-      corpo.querySelector('[data-kpis]').innerHTML = numeros([
-        ['Pedidos', String(pedidos.length)],
-        ['Em aprovação', String(contagem.aprovacao)],
-        ['Aprovados ou comprados', String(contagem.aprovado + contagem.cotacao + contagem.comprado)],
-        ['Cancelados ou recusados', String(contagem.cancelado)],
-      ]).toString();
-      corpo.querySelector('[data-lista]').innerHTML = h`${tabela({
-        linhas,
-        vazio: 'Nenhum pedido com esses filtros.',
-        classeLinha: (p) => (grupoPedido(p) === 'cancelado' ? 'inativo clicavel' : 'clicavel'),
-        colunas: [
-          { titulo: 'Pedido', ordem: (p) => p.id, valor: (p) => h`<a href="#/pedido?id=${p.id}" class="forte">${p.codigo}</a><span class="sub">${dataHora(p.criado_em)}</span>` },
-          { titulo: 'Centro de custo', ordem: (p) => p.centro_nome, valor: (p) => h`${p.centro_nome}<span class="sub">${p.origem === 'PROJETO' ? 'Lista de materiais' : 'Área'}</span>` },
-          { titulo: 'Solicitante', ordem: (p) => p.solicitante_nome, valor: (p) => p.solicitante_nome },
-          { titulo: 'Itens', classe: 'num', ordem: (p) => p.itens, valor: (p) => h`${p.itens}${p.compras ? h`<span class="sub">${p.compras} comprados</span>` : ''}` },
-          { titulo: 'Situação', ordem: (p) => grupoPedido(p), valor: (p) => resumoEstados(p) },
-          { titulo: 'Data desejada', ordem: (p) => p.data_desejada || '', valor: (p) => dataBR(p.data_desejada) || '—' },
-        ],
-      })}<p class="contagem">${linhas.length} de ${pedidos.length} pedidos</p>`.toString();
-    };
-    const buscarDados = async () => {
-      [pedidos, reembolsosLista] = await Promise.all([api('/api/pedidos?escopo=todos'), api('/api/reembolsos?aba=consulta')]);
-    };
-    const montarPedidos = async () => {
-      corpo.innerHTML = h`<div data-filtros></div><div data-kpis></div><div data-lista></div><div data-ree></div>`.toString();
-      filtros.montar(corpo.querySelector('[data-filtros]'), desenharPedidos);
-      await buscarDados();
-      desenharPedidos();
-    };
     const desenhar = async () => {
-      el.querySelector('[data-abas]').innerHTML = abas([['pedidos', 'Pedidos'], ['produtos', 'Produtos']], aba).toString();
-      if (aba === 'pedidos') { produtos = null; await montarPedidos(); return; }
-      // Caixa nova a cada troca de aba, para os filtros de Produtos não se acumularem.
-      const alvo = document.createElement('div');
-      corpo.replaceChildren(alvo);
-      produtos = await consultaProdutos.montar(alvo);
+      el.querySelector('[data-abas]').innerHTML = abas([['produtos', 'Produtos'], ['reembolsos', 'Reembolsos']], aba).toString();
+      // Caixa nova a cada troca de aba, para os eventos de uma aba não ficarem na outra.
+      const corpo = el.querySelector('[data-corpo]');
+      corpo.innerHTML = '<div data-aba-alvo></div>';
+      const alvo = corpo.querySelector('[data-aba-alvo]');
+      tela = await (aba === 'produtos' ? consultaProdutos : consultaReembolsos).montar(alvo);
     };
-    el.addEventListener('click', (ev) => {
-      const tr = ev.target.closest('tr.clicavel');
-      if (aba === 'pedidos' && tr && !ev.target.closest('a,button')) tr.querySelector('a')?.click();
-    });
     aoClicar(el.querySelector('[data-abas]'), { aba: async (a) => { aba = a; await desenhar(); } });
-    aoClicar(corpo, { reeVer: (id) => abrirReembolso(id, async () => { await buscarDados(); desenharPedidos(); }) });
     await desenhar();
-    return { recarregar: async () => { if (aba === 'pedidos') { await buscarDados(); desenharPedidos(); } else await produtos?.recarregar(); } };
+    return { recarregar: () => tela?.recarregar() };
   },
 };
 
