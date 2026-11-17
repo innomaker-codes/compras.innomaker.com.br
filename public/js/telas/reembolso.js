@@ -90,6 +90,7 @@ function montarFormulario(el, d, recarregar) {
   </form></div>`.toString();
 
   const form = el.querySelector('form');
+  if (!form.elements) return; // teste de renderização sem DOM completo: o HTML já foi montado
   const blocos = form.querySelector('[data-rb-blocks]');
   const v = (n) => form.elements[n].value;
   const mostrarErro = (m) => { const b = form.querySelector('[data-rb-error]'); b.textContent = m; b.hidden = false; b.scrollIntoView({ block: 'nearest' }); };

@@ -531,8 +531,8 @@ h1, h2, h3, .cabecalho h1, .bloco h2, .dlg-topo h2, .kpi > strong, .numeros stro
 .nav-itens a { border-left: 2px solid rgb(255 255 255 / 10%); border-radius: 0 8px 8px 0; }
 .nav a, .nav .nav-futuro { padding: 8px 12px; border-radius: 8px; font-size: 14.5px; }
 .nav a[aria-current="page"] {
-  background: var(--mata-2); color: #fff; font-weight: 600;
-  box-shadow: inset 3px 0 0 var(--verde);
+  background: var(--verde); color: #fff; font-weight: 600;
+  box-shadow: none;
 }
 .nav-itens a[aria-current="page"] { border-left-color: var(--verde); box-shadow: none; }
 
@@ -562,8 +562,8 @@ tbody tr:hover td { background: color-mix(in srgb, var(--verde-claro) 45%, trans
 /* Botões e campos */
 .btn { min-height: 38px; padding: 8px 16px; border-radius: var(--raio-controle); font-weight: 600; font-size: 14.5px; transition: border-color .12s, background-color .12s; }
 .btn-pequeno { min-height: 32px; padding: 4px 12px; font-size: 13.5px; }
-.btn-principal { background: var(--verde-forte); border-color: var(--verde-forte); color: #fff; }
-.btn-principal:hover { background: var(--verde); border-color: var(--verde); filter: none; }
+.btn-principal { background: var(--verde); border-color: var(--verde); color: #fff; }
+.btn-principal:hover { background: var(--verde); border-color: var(--verde); filter: brightness(.9); }
 :root[data-theme="dark"] .btn-principal { color: #ffffff; }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .btn-principal { color: #ffffff; } }
 .filtros input, .filtros select, .campo input, .campo select, .campo textarea {
