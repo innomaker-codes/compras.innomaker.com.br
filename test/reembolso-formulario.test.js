@@ -91,8 +91,9 @@ test('um envio vira um reembolso por favorecido e centro, com PDF único', async
   // O Financeiro vê o PIX completo para pagar.
   assert.equal(det.banco_favorecido, '260 - Nubank | PIX 21999990706');
   // Pode fazer outro envio em seguida (novo comprovante).
+  // Sem departamento também vale (o formulário não pede mais).
   const doc2 = await anexo(GER);
-  const r2 = ok(await chamar(GER, 'POST', '/api/reembolsos/lote', { departamento: 'Diretoria', despesas: [{ ...desp(f.eu.id, c2, 3), documento_id: doc2.id }] }), 201);
+  const r2 = ok(await chamar(GER, 'POST', '/api/reembolsos/lote', { despesas: [{ ...desp(f.eu.id, c2, 3), documento_id: doc2.id }] }), 201);
   assert.notEqual(r2.lote, r.lote);
   // Comprovante já usado não serve de novo.
   assert.equal((await chamar(GER, 'POST', '/api/reembolsos/lote', { departamento: 'Diretoria', despesas: [desp(f.eu.id, c2, 3)] })).status, 400);

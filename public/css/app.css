@@ -518,7 +518,7 @@ body { font-size: 15.5px; letter-spacing: 0.005em; -webkit-font-smoothing: antia
 h1, h2, h3, .cabecalho h1, .bloco h2, .dlg-topo h2, .kpi > strong, .numeros strong {
   font-family: var(--fonte-titulo); letter-spacing: -0.005em;
 }
-.conteudo { max-width: 1360px; padding: 32px clamp(16px, 3vw, 40px) 40px; }
+.conteudo { max-width: none; padding: 32px clamp(16px, 3vw, 40px) 40px; }
 
 /* Barra lateral: casco escuro; o item aberto ganha uma linha verde à esquerda. */
 .lateral { background: var(--mata); border-right: 1px solid rgb(255 255 255 / 4%); }
@@ -743,10 +743,13 @@ dialog { border-radius: 14px; }
 .segmento[aria-pressed="true"] { background: var(--verde-claro); color: var(--verde-forte); }
 .segmento:focus-visible { outline: 2px solid var(--foco); outline-offset: -2px; }
 .filtros-barra { background: var(--superficie); border: 1px solid var(--linha); border-radius: var(--raio); padding: 12px 14px; }
-.filtros-barra .filtro-busca { flex: 1 1 260px; }
+.filtros-barra > label { flex: 1 1 150px; min-width: 0; }
+.filtros-barra > label > select, .filtros-barra > label > input { width: 100%; }
+.filtros-barra .filtro-busca { flex: 2.5 1 280px; }
 .filtros-barra .filtro-busca input { width: 100%; }
-.filtros-barra select { max-width: 240px; }
-.filtros-barra input[type="date"] { width: 150px; }
+.filtros-barra input[type="search"] { min-width: 0; }
+.filtros-barra > label:has(input[type="date"]) { flex: 0 1 160px; }
+.filtros-barra [data-limpar-filtros] { flex: none; }
 .barra-direita { justify-content: flex-end; margin-bottom: 10px; }
 @media (max-width: 700px) { .filtros-barra label, .filtros-barra select, .filtros-barra input[type="date"] { width: 100%; max-width: none; } }
 .titulo-secao { font-family: var(--fonte-titulo); font-size: 20px; margin: 22px 0 10px; }

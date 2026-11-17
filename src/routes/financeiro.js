@@ -214,8 +214,9 @@ rotasFinanceiro.post('/reembolsos/lote', mutacao(async ({ q, user, auditar, avis
     throw erro(403, 'Reembolsos são pedidos pelo Gerente ou Diretor de um projeto ativo, ou pelo ADM. Se você teve uma despesa, peça a um deles para solicitar escolhendo seu nome em Funcionários.');
   }
   const deps = await departamentos(q);
-  const departamento = texto(req.body.departamento, 'Departamento', { max: 60, obrigatorio: true });
-  if (!deps.includes(departamento)) throw erro(400, 'Selecione o departamento da lista.');
+  // Departamento é opcional (o formulário não pede mais); se vier, precisa ser um da lista.
+  const departamento = texto(req.body.departamento, 'Departamento', { max: 60 });
+  if (departamento && !deps.includes(departamento)) throw erro(400, 'Selecione o departamento da lista.');
   const lista = req.body.despesas;
   if (!Array.isArray(lista) || !lista.length) throw erro(400, 'Inclua ao menos uma despesa.');
   if (lista.length > 100) throw erro(400, 'Despesas demais num envio só.');

@@ -58,12 +58,6 @@ function montarFormulario(el, d, recarregar) {
       <p class="sub-inline">Preencha os dados e anexe os comprovantes. O pedido vai para o Gerente ou Diretor do centro de custo e você recebe a confirmação por e-mail.</p></div>
       ${quemPode(d, false)}</header>
 
-    <div class="rb-card rb-grid3">
-      <label>Solicitante<input value="${d.eu.nome}" readonly></label>
-      <label>E-mail<input value="${d.eu.email}" readonly></label>
-      <label>Departamento *<select name="departamento">${opcoes(d.departamentos, 'Selecione...')}</select></label>
-    </div>
-
     <div class="rb-grid2">
       <div class="rb-card"><b class="rb-label">Tipo de reembolso</b>
         <div class="rb-radios"><label><input type="radio" name="tipo" value="MIM" checked> Para mim</label><label><input type="radio" name="tipo" value="EQUIPE"> Funcionários</label></div>
@@ -201,7 +195,6 @@ function preparar(form, d, tipo, recarregar) {
   };
   const v = (n) => form.elements[n].value;
   const md = v('modoData'); const mc = v('modoCC'); const mo = v('modoComp');
-  if (!v('departamento')) falhar('Selecione o departamento.', form.elements.departamento);
   const blocos = [...form.querySelectorAll('[data-rb-block]')];
   if (!blocos.length) falhar(tipo === 'EQUIPE' ? 'Marque pelo menos um funcionário.' : 'Adicione uma despesa.');
   if (md === 'unico') {
@@ -268,7 +261,7 @@ function preparar(form, d, tipo, recarregar) {
         const documentoId = idUnico || (await enviarArquivo(i.arquivo, 'COMPROVANTE')).id;
         despesas.push({ favorecido_id: i.favorecido_id, data: i.data, descricao: i.descricao, categoria: i.categoria, centro_id: i.centro_id, valor: i.valor, documento_id: documentoId });
       }
-      const r = await api('/api/reembolsos/lote', { metodo: 'POST', opId: opId || novoId(), dados: { departamento: v('departamento'), despesas } });
+      const r = await api('/api/reembolsos/lote', { metodo: 'POST', opId: opId || novoId(), dados: { despesas } });
       painel({
         titulo: 'Solicitação enviada',
         descricao: `Total: ${moeda(r.total)}. Você recebe a confirmação por e-mail.`,
