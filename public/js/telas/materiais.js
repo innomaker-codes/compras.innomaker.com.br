@@ -273,6 +273,7 @@ export const projeto = {
     let mats = [];
     let pedidos = [];
     let resumo = null;
+    let erroResumo = '';
 
     const pago = pagoItem;
     const analisar = (lista = mats) => analisarProjeto(p, lista, resumo);
@@ -440,9 +441,16 @@ export const projeto = {
     };
 
     // Dashboard: os mesmos gráficos do Dashboard de Serviços, com o filtro do cabeçalho.
-    const desenharDashboard = () => (resumo
-      ? h`${numerosProjeto(p, analisar())}${graficosProjeto({ p, mats, resumo, passa, filtrado: filtroAtivo(), categoria: f.categoria })}`
-      : h`<p class="carregando">Carregando…</p>`);
+    const desenharDashboard = () => {
+      if (erroResumo) return h`<div class="nota nota-alerta"><strong>Não foi possível montar o dashboard.</strong> ${erroResumo}</div>`;
+      if (!resumo) return h`<p class="carregando">Carregando…</p>`;
+      try {
+        return h`${numerosProjeto(p, analisar())}${graficosProjeto({ p, mats, resumo, passa, filtrado: filtroAtivo(), categoria: f.categoria })}`;
+      } catch (e) {
+        console.error('[dashboard]', e);
+        return h`<div class="nota nota-alerta"><strong>Não foi possível montar o dashboard.</strong> ${e.message}</div>`;
+      }
+    };
 
     const desenharCliente = () => {
       const itens = mats.filter((m) => m.ativo && passa(m));
@@ -519,7 +527,12 @@ export const projeto = {
       // Redesenha o filtro (as opções de categoria e subproduto mudam com a lista), sem tirar o foco de quem digita.
       if (!el.querySelector('[data-filtros]').contains(document.activeElement)) desenharFiltros();
       desenharCorpo();
-      if (p.ve_numeros) api(`/api/projetos/${centroId}/resumo`).then((r) => { resumo = r; if (['geral', 'dashboard'].includes(aba)) desenharCorpo(); }).catch(() => {});
+      if (p.ve_numeros) {
+        api(`/api/projetos/${centroId}/resumo`)
+          .then((r) => { resumo = r; erroResumo = ''; })
+          .catch((e) => { erroResumo = e.message; console.error('[resumo do projeto]', e); })
+          .finally(() => { if (['geral', 'dashboard'].includes(aba)) desenharCorpo(); });
+      }
       const destaque = params.get('material');
       if (destaque) {
         const m = mats.find((x) => String(x.id) === destaque);
