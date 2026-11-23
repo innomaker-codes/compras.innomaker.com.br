@@ -22,8 +22,8 @@ const TOTAL = '(m.quantidade * m.preco + m.frete)';
 async function projetosComNumeros(db) {
   return (await db.query(`
     with custos as (${CUSTOS_SQL})
-    select c.id, c.tipo, c.codigo, c.nome, c.ativo, c.gerente_id, c.diretor_id, c.responsavel_id, c.grupo_acesso,
-           g.nome as gerente_nome, d.nome as diretor_nome, r.nome as responsavel_nome,
+    select c.id, c.tipo, c.codigo, c.nome, c.ativo, c.gerente_id, c.diretor_id, c.grupo_acesso,
+           g.nome as gerente_nome, d.nome as diretor_nome,
            f.estado as fechamento_estado, f.revisao, f.total as orcado,
            (select count(*)::int from materiais m where m.centro_id = c.id and m.ativo) as materiais,
            (select coalesce(sum(${TOTAL}), 0) from materiais m where m.centro_id = c.id and m.ativo and m.lista = 'PREVISTA') as previsto,
@@ -32,7 +32,6 @@ async function projetosComNumeros(db) {
       from centros_custo c
       left join usuarios g on g.id = c.gerente_id
       left join usuarios d on d.id = c.diretor_id
-      left join usuarios r on r.id = c.responsavel_id
       left join fechamentos f on f.centro_id = c.id and f.estado in ('AGUARDANDO_GERENTE', 'AGUARDANDO_DIRETOR', 'APROVADO')
      where c.tipo = 'PROJETO'
      order by c.ativo desc, c.codigo`)).rows;
@@ -41,7 +40,7 @@ async function projetosComNumeros(db) {
 rotasMateriais.get('/projetos', async (req, res) => {
   const db = await obterBanco();
   const r = { rows: await projetosComNumeros(db) };
-  // Só os projetos da pessoa (grupo do projeto, Responsável, Gerente, Diretor; o ADM vê todos).
+  // Só os projetos da pessoa (grupo do projeto, Gerente, Diretor; o ADM vê todos).
   // Os valores só vão para quem pode ver os números de cada projeto.
   res.json(r.rows.filter((p) => acessaProjeto(req.user, p)).map((p) => (veProjeto(req.user, p) ? p
     : { ...p, orcado: null, previsto: null, nao_previsto: null, realizado: null })));
@@ -49,11 +48,11 @@ rotasMateriais.get('/projetos', async (req, res) => {
 
 rotasMateriais.get('/projetos/:id', async (req, res) => {
   const db = await obterBanco();
-  // Abre o projeto quem está no grupo dele, o Responsável, o Gerente, o Diretor e o ADM. Os números
+  // Abre o projeto quem está no grupo dele, o Gerente, o Diretor e o ADM. Os números
   // (orçado, realizado, resumo e visão do cliente) ficam para quem pode ver os números (veProjeto).
   const c = await projetoOu404(db, id(req.params.id));
   exigirAcessoProjeto(req.user, c);
-  const pessoas =(await db.query('select id, nome from usuarios where id = any($1)', [[c.gerente_id, c.diretor_id, c.responsavel_id].filter(Boolean)])).rows;
+  const pessoas =(await db.query('select id, nome from usuarios where id = any($1)', [[c.gerente_id, c.diretor_id].filter(Boolean)])).rows;
   const nome = (i) => pessoas.find((p) => p.id === i)?.nome || '';
   const sit = await situacaoLista(db, c.id);
   const fechamentos = (await db.query(
@@ -66,7 +65,6 @@ rotasMateriais.get('/projetos/:id', async (req, res) => {
     ...c,
     gerente_nome: nome(c.gerente_id),
     diretor_nome: nome(c.diretor_id),
-    responsavel_nome: nome(c.responsavel_id),
     situacao_lista: sit.estado,
     fechamento_vigente: semValor(sit.vigente),
     fechamentos: fechamentos.map(semValor),
@@ -174,7 +172,7 @@ async function incluirMaterial({ q, user, auditar, avisar }, centro, lista, d, a
 rotasMateriais.post('/projetos/:id/materiais', mutacao(async (ctx, req) => {
   const centro = await projetoOu404(ctx.q, id(req.params.id));
   if (!centro.ativo) throw erro(400, 'Projeto desativado.');
-  if (!editaLista(ctx.user, centro)) throw erro(403, 'Só o responsável, o Gerente e o Diretor do projeto editam a lista de materiais.');
+  if (!editaLista(ctx.user, centro)) throw erro(403, 'Só o Gerente e o Diretor do projeto (ou o ADM) editam a lista de materiais.');
   const lista = opcao(req.body.lista, ['PREVISTA', 'NAO_PREVISTA'], 'Lista');
   await conferirListaEditavel(ctx.q, centro, lista);
   const novo = await incluirMaterial(ctx, centro, lista, lerMaterial(req.body));
@@ -187,7 +185,7 @@ rotasMateriais.post('/projetos/:id/materiais', mutacao(async (ctx, req) => {
 rotasMateriais.post('/projetos/:id/materiais/importar', mutacao(async (ctx, req) => {
   const centro = await projetoOu404(ctx.q, id(req.params.id));
   if (!centro.ativo) throw erro(400, 'Projeto desativado.');
-  if (!editaLista(ctx.user, centro)) throw erro(403, 'Só o responsável, o Gerente e o Diretor do projeto editam a lista de materiais.');
+  if (!editaLista(ctx.user, centro)) throw erro(403, 'Só o Gerente e o Diretor do projeto (ou o ADM) editam a lista de materiais.');
   const linhas = Array.isArray(req.body.itens) ? req.body.itens : [];
   if (!linhas.length) throw erro(400, 'Nenhum material para importar.');
   if (linhas.length > 2000) throw erro(400, 'Materiais demais de uma vez (máximo 2000).');
@@ -210,7 +208,7 @@ rotasMateriais.post('/projetos/:id/materiais/importar', mutacao(async (ctx, req)
 rotasMateriais.put('/materiais/:id', mutacao(async ({ q, user, auditar, avisar }, req) => {
   const atual = await buscarOu404(q, 'materiais', id(req.params.id));
   const centro = await projetoOu404(q, atual.centro_id);
-  if (!editaLista(user, centro)) throw erro(403, 'Só o responsável, o Gerente e o Diretor do projeto editam a lista de materiais.');
+  if (!editaLista(user, centro)) throw erro(403, 'Só o Gerente e o Diretor do projeto (ou o ADM) editam a lista de materiais.');
   if (!atual.ativo) throw erro(400, 'Material cancelado. Reative antes de editar.');
   await conferirListaEditavel(q, centro, atual.lista);
   await conferirSemPedido(q, atual.id);
@@ -228,7 +226,7 @@ rotasMateriais.put('/materiais/:id', mutacao(async ({ q, user, auditar, avisar }
 rotasMateriais.post('/materiais/:id/situacao', mutacao(async ({ q, user, auditar, avisar }, req) => {
   const atual = await buscarOu404(q, 'materiais', id(req.params.id));
   const centro = await projetoOu404(q, atual.centro_id);
-  if (!editaLista(user, centro)) throw erro(403, 'Só o responsável, o Gerente e o Diretor do projeto editam a lista de materiais.');
+  if (!editaLista(user, centro)) throw erro(403, 'Só o Gerente e o Diretor do projeto (ou o ADM) editam a lista de materiais.');
   await conferirListaEditavel(q, centro, atual.lista);
   await conferirSemPedido(q, atual.id);
   const ativo = bool(req.body.ativo);
@@ -325,7 +323,7 @@ rotasMateriais.post('/fechamentos/:id/decisao', mutacao(async ({ q, user, audita
   if (estado === 'AGUARDANDO_DIRETOR') {
     await notificar([centro.diretor_id], { titulo: `${titulo} aguarda sua aprovação`, link: 'aprovacoes' });
   } else {
-    await notificar([f.enviado_por, centro.responsavel_id, centro.gerente_id], {
+    await notificar([f.enviado_por, centro.gerente_id], {
       titulo: `${titulo}: ${estado === 'APROVADO' ? 'aprovada' : 'recusada'}`,
       texto: m ? `Motivo: ${m}` : '',
       link: `projeto?id=${centro.id}`,

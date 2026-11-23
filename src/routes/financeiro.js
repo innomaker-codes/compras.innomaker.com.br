@@ -143,6 +143,7 @@ rotasFinanceiro.get('/reembolsos', async (req, res) => {
     meus: `(r.solicitante_id = $1 or r.favorecido_id = $1)`,
     a_aprovar: `r.estado = 'AGUARDANDO_APROVACAO'`,
     a_pagar: `r.estado = 'APROVADO'`,
+    correcao: `r.estado = 'CORRECAO'`,
     pagos: `r.estado = 'PAGO'`,
     encerrados: `r.estado in ('RECUSADO', 'CANCELADO')`,
     // Reembolsos já pagos cuja compra foi cancelada: quem recebeu precisa devolver o valor.
@@ -435,13 +436,110 @@ rotasFinanceiro.post('/reembolsos/:id/pagamentos', exigir('financeiro'), mutacao
   return { status: 201, corpo: pg };
 }));
 
+// ---------------- Correção pedida pelo Financeiro ----------------
+// O Financeiro devolve o reembolso para quem pediu acertar (comprovante errado ou ilegível,
+// solicitação duplicada, valor diferente da nota fiscal…). Só antes de qualquer pagamento.
+export const MOTIVOS_CORRECAO = {
+  COMPROVANTE: 'Comprovante errado ou ilegível',
+  DUPLICADA: 'Solicitação duplicada',
+  VALOR: 'Valor diferente da nota fiscal',
+  OUTRO: 'Outro',
+};
+rotasFinanceiro.post('/reembolsos/:id/correcao', exigir('financeiro'), mutacao(async ({ q, user, auditar, avisar, notificar }, req) => {
+  const r = await buscarOu404(q, 'reembolsos', id(req.params.id));
+  conferirSemConflito(user, r, 'pedir correção nele');
+  if (r.compra_id) throw erro(400, 'Reembolso de compra é acertado na própria compra, em Acompanhamento.');
+  if (!['AGUARDANDO_APROVACAO', 'APROVADO'].includes(r.estado)) throw erro(409, 'Só dá para pedir correção de reembolso aguardando aprovação ou a pagar.');
+  const pagos = (await q.query('select count(*)::int as n from pagamentos where reembolso_id = $1 and not anulado', [r.id])).rows[0].n;
+  if (pagos) throw erro(400, 'Este reembolso já tem pagamento registrado. Anule o pagamento antes de pedir correção.');
+  const tipo = opcao(req.body.tipo, Object.keys(MOTIVOS_CORRECAO), 'O que precisa corrigir');
+  const detalhe = motivo(req.body.motivo);
+  const m = `${MOTIVOS_CORRECAO[tipo]}: ${detalhe}`;
+  const novo = await atualizarComVersao(q, 'reembolsos', r.id, versao(req.body.versao), { estado: 'CORRECAO' });
+  await registrarDecisao(q, { entidade: 'reembolso', entidadeId: r.id, etapa: 'FINANCEIRO', resultado: 'CORRECAO', motivo: m, destino: tipo, usuarioId: user.id });
+  await auditar('reembolso', r.id, 'Correção pedida pelo Financeiro', { estado: r.estado, rotulo: r.codigo }, { estado: 'CORRECAO' }, m);
+  const dica = tipo === 'DUPLICADA' ? ' Se for mesmo repetido, cancele este reembolso.' : ' Corrija e reenvie: ele volta para aprovação.';
+  await notificar([r.solicitante_id, r.favorecido_id], {
+    titulo: `${r.codigo}: o Financeiro pediu correção do reembolso`, texto: `${m}.${dica}`, link: `meus-reembolsos?id=${r.id}`,
+  });
+  avisar('reembolso', r.id);
+  return { corpo: novo };
+}));
+
+// Quem pediu corrige as despesas (data, descrição, categoria, valor e comprovante), pode tirar ou
+// incluir despesas, e reenvia. O reembolso volta para a aprovação (o valor pode ter mudado).
+rotasFinanceiro.post('/reembolsos/:id/corrigir', mutacao(async ({ q, user, auditar, avisar, notificar }, req) => {
+  const r = await buscarOu404(q, 'reembolsos', id(req.params.id));
+  if (r.solicitante_id !== user.id && !user.adm) throw erro(403, 'Só quem pediu o reembolso pode corrigi-lo.');
+  if (r.estado !== 'CORRECAO') throw erro(409, 'Este reembolso não está com correção pedida.');
+  if (r.versao !== versao(req.body.versao)) throw erro(409, 'Outra pessoa alterou este reembolso. A tela foi atualizada.');
+  const lista = req.body.despesas;
+  if (!Array.isArray(lista) || !lista.length) throw erro(400, 'O reembolso precisa de ao menos uma despesa.');
+  if (lista.length > 50) throw erro(400, 'Despesas demais num reembolso só.');
+  const atuais = (await q.query('select * from reembolso_despesas where reembolso_id = $1 order by id', [r.id])).rows;
+  const antes = { total: atuais.reduce((s, d) => s + Number(d.valor), 0), despesas: atuais.length };
+  const mantidas = new Set();
+  for (const [n, d] of lista.entries()) {
+    const rot = `Despesa ${n + 1}`;
+    const categoria = texto(d.categoria, `Categoria da despesa ${n + 1}`, { max: 60, obrigatorio: true });
+    await conferirCategoria(q, categoria);
+    const dados = {
+      data: dataISO(d.data, `Data da despesa ${n + 1}`),
+      descricao: texto(d.descricao, `Descrição da despesa ${n + 1}`, { max: 200, obrigatorio: true }),
+      categoria,
+      valor: decimal(d.valor, `Valor da despesa ${n + 1}`, { min: 0.01 }),
+    };
+    const atual = d.id ? atuais.find((x) => x.id === Number(d.id)) : null;
+    if (d.id && !atual) throw erro(400, `${rot}: não pertence a este reembolso.`);
+    // Comprovante: mantém o atual ou recebe um novo (obrigatório numa despesa nova).
+    let docId = atual?.documento_id ?? null;
+    if (d.documento_id && Number(d.documento_id) !== docId) {
+      docId = (await documentoLivre(q, id(d.documento_id, `Comprovante da despesa ${n + 1}`), user.id, null, `Comprovante da despesa ${n + 1}`)).id;
+    }
+    if (!docId) throw erro(400, `${rot}: anexe o comprovante.`);
+    if (atual) {
+      await q.query('update reembolso_despesas set data = $2, descricao = $3, categoria = $4, valor = $5, documento_id = $6 where id = $1',
+        [atual.id, dados.data, dados.descricao, dados.categoria, dados.valor, docId]);
+      mantidas.add(atual.id);
+      if (docId !== atual.documento_id) await q.query(`update documentos set entidade = 'despesa', entidade_id = $2 where id = $1`, [docId, atual.id]);
+    } else {
+      const nova = (await q.query(
+        'insert into reembolso_despesas (reembolso_id, data, descricao, categoria, valor, documento_id) values ($1, $2, $3, $4, $5, $6) returning id',
+        [r.id, dados.data, dados.descricao, dados.categoria, dados.valor, docId],
+      )).rows[0];
+      mantidas.add(nova.id);
+      await q.query(`update documentos set entidade = 'despesa', entidade_id = $2 where id = $1`, [docId, nova.id]);
+    }
+  }
+  // Despesas tiradas na correção (ex.: lançada em dobro). O histórico guarda o que havia antes.
+  const tiradas = atuais.filter((x) => !mantidas.has(x.id));
+  for (const x of tiradas) await q.query('delete from reembolso_despesas where id = $1', [x.id]);
+  const total = (await q.query('select coalesce(sum(valor), 0) as t from reembolso_despesas where reembolso_id = $1', [r.id])).rows[0].t;
+  const obs = textoLongo(req.body.observacoes, 'Observações', { max: 1000 });
+  const novo = (await q.query(
+    `update reembolsos set estado = 'AGUARDANDO_APROVACAO', observacoes = case when $2 <> '' then $2 else observacoes end,
+       atualizado_em = now(), versao = versao + 1 where id = $1 returning *`, [r.id, obs],
+  )).rows[0];
+  await registrarDecisao(q, { entidade: 'reembolso', entidadeId: r.id, etapa: 'CORRECAO', resultado: 'CORRIGIDO', motivo: obs, usuarioId: user.id });
+  await auditar('reembolso', r.id, 'Reembolso corrigido e reenviado', { ...antes, rotulo: r.codigo, estado: 'CORRECAO', tiradas: tiradas.map((x) => `${x.descricao} ${fmt(x.valor)}`) },
+    { estado: 'AGUARDANDO_APROVACAO', total: Number(total), despesas: mantidas.size });
+  const pediu = (await q.query(
+    `select usuario_id from decisoes where entidade = 'reembolso' and entidade_id = $1 and resultado = 'CORRECAO' order by id desc limit 1`, [r.id],
+  )).rows[0]?.usuario_id;
+  await notificar(await quemAprovaReembolso(q, r), { titulo: `${r.codigo}: reembolso corrigido aguarda sua aprovação`, texto: fmt(total), link: 'aprovacoes?tipo=reembolsos' });
+  if (pediu) await notificar([pediu], { titulo: `${r.codigo}: reembolso corrigido por quem pediu`, texto: `Agora ${fmt(total)}. Volta para aprovação.`, link: `reembolsos?id=${r.id}`, email: false });
+  avisar('reembolso', r.id);
+  return { corpo: novo };
+}));
+
 // Quem pediu cancela enquanto aguarda aprovação; o ADM cancela também o aprovado ainda não pago.
 // O motivo vai para quem pediu, para quem receberia e para quem tinha de aprovar.
 rotasFinanceiro.post('/reembolsos/:id/cancelar', mutacao(async ({ q, user, auditar, avisar, notificar }, req) => {
   const r = await buscarOu404(q, 'reembolsos', id(req.params.id));
   if (r.solicitante_id !== user.id && !user.adm) throw erro(403, 'Só quem pediu ou o ADM podem cancelar o reembolso.');
   if (r.compra_id) throw erro(400, 'Reembolso de compra é cancelado junto com a compra, em Acompanhamento.');
-  const permitidos = user.adm ? ['AGUARDANDO_APROVACAO', 'APROVADO'] : ['AGUARDANDO_APROVACAO'];
+  // Em correção, quem pediu também cancela (ex.: o Financeiro apontou solicitação duplicada).
+  const permitidos = user.adm ? ['AGUARDANDO_APROVACAO', 'APROVADO', 'CORRECAO'] : ['AGUARDANDO_APROVACAO', 'CORRECAO'];
   if (!permitidos.includes(r.estado)) {
     throw erro(400, user.adm ? 'Só reembolsos ainda não pagos podem ser cancelados.' : 'Só reembolsos aguardando aprovação podem ser cancelados.');
   }

@@ -37,8 +37,8 @@ export async function projetoOu404(q, centroId) {
   return c;
 }
 
-// Pode editar a lista de materiais: responsável, Gerente ou Diretor do projeto, ou ADM.
-export const editaLista = (user, c) => user.adm || [c.gerente_id, c.diretor_id, c.responsavel_id].includes(user.id);
+// Pode editar a lista de materiais: Gerente ou Diretor do projeto, ou ADM.
+export const editaLista = (user, c) => user.adm || [c.gerente_id, c.diretor_id].includes(user.id);
 
 // Quem pode pedir compra para um centro de custo: qualquer funcionário, em qualquer área ou projeto
 // ativo. Item digitado num projeto entra como não previsto e passa pela aprovação do Gerente e do
@@ -48,7 +48,7 @@ export function podePedirNoCentro(_user, c) {
 }
 
 // Pedir itens da lista prevista do projeto: quem está no grupo do Authelia "Projeto_<nome do projeto>"
-// (ou no grupo informado no cadastro), além do Responsável, Gerente, Diretor e ADM.
+// (ou no grupo informado no cadastro), além do Gerente, Diretor e ADM.
 // Maiúsculas, acentos e espaços no nome do grupo não importam.
 const normalizarGrupo = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '')
   .toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
@@ -60,7 +60,7 @@ export function podeUsarListaPrevista(user, c) {
   return (user.grupos || []).some((g) => normalizarGrupo(g) === alvo);
 }
 
-// Quem vê o projeto em Minhas › Serviços: o ADM (todos), o Responsável, o Gerente e o Diretor do
+// Quem vê o projeto em Minhas › Serviços: o ADM (todos), o Gerente e o Diretor do
 // projeto e quem está no grupo do projeto no login da Innomaker. Os números ficam para veProjeto.
 export const acessaProjeto = (user, c) => podeUsarListaPrevista(user, c);
 export function exigirAcessoProjeto(user, c) {
@@ -70,7 +70,7 @@ export function exigirAcessoProjeto(user, c) {
 }
 
 // Números do projeto (orçado, preços, realizado, resumo, visão do cliente): só o Gerente e o
-// Diretor do projeto, e o ADM. Responsável, grupo do projeto, Financeiro e Suprimentos não veem.
+// Diretor do projeto, e o ADM. Grupo do projeto, Financeiro e Suprimentos não veem.
 export const veProjeto = (user, c) => Boolean(user.adm || [c.gerente_id, c.diretor_id].includes(user.id));
 export function exigirVerProjeto(user, c) {
   if (!veProjeto(user, c)) throw erro(403, 'Só o Gerente e o Diretor do projeto veem os números deste projeto.');

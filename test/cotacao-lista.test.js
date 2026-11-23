@@ -54,10 +54,11 @@ test('números só para Gerente, Diretor e ADM; Financeiro e Suprimentos não ve
   assert.ok(Number(ctx.lava.orcado) > 0);
   assert.equal(ok(await chamar(P.gerente, 'GET', `/api/projetos/${ctx.lava.id}`)).ve_numeros, true);
   assert.equal(ok(await chamar(P.adm, 'GET', `/api/projetos/${ctx.lava.id}`)).ve_numeros, true);
-  // O Responsável abre e edita a lista, mas não vê preços nem números.
+  // Quem está no grupo do projeto abre a lista, mas não edita nem vê preços e números.
   const doResp = ok(await chamar(P.sol, 'GET', `/api/projetos/${ctx.lava.id}`));
   assert.equal(doResp.ve_numeros, false);
-  assert.equal(doResp.pode_editar, true);
+  assert.equal(doResp.pode_editar, false);
+  assert.equal(doResp.responsavel_nome, undefined); // o centro de custo não tem mais Responsável
   assert.equal(doResp.fechamento_vigente.total, null);
   const mats = ok(await chamar(P.sol, 'GET', `/api/projetos/${ctx.lava.id}/materiais`));
   assert.ok(mats.length && mats.every((m) => m.preco === null && m.total === null));
@@ -69,17 +70,16 @@ test('números só para Gerente, Diretor e ADM; Financeiro e Suprimentos não ve
   }
 });
 
-test('o Responsável inclui material sem preço e não fecha a lista', async () => {
+test('só o Gerente, o Diretor e o ADM editam a lista; quem está no grupo não inclui nem fecha', async () => {
   // O Gerente inclui com preço.
   const doGerente = ok(await chamar(P.gerente, 'POST', `/api/projetos/${ctx.nab.id}/materiais`, {
     lista: 'PREVISTA', importacao: 'NAC', categoria: 'Elétrica', nome: 'Relé 12V', quantidade: 4, unidade: 'un', preco: 9.9,
   }), 201);
   assert.equal(Number(doGerente.preco), 9.9);
-  // No LAVA o Solicitante é o Responsável: o preço que ele mandar é ignorado (Suprimentos cota depois).
-  const doResp = ok(await chamar(P.sol, 'POST', `/api/projetos/${ctx.lava.id}/materiais`, {
+  // Quem está só no grupo do projeto não inclui material.
+  assert.equal((await chamar(P.sol, 'POST', `/api/projetos/${ctx.lava.id}/materiais`, {
     lista: 'NAO_PREVISTA', importacao: 'NAC', categoria: 'Elétrica', nome: 'Borne 4mm', quantidade: 10, unidade: 'un', preco: 50,
-  }), 201);
-  assert.equal(Number(doResp.preco), 0);
+  })).status, 403);
   // Fechar a lista prevista é só do Gerente e do Diretor.
   assert.equal((await chamar(P.sol, 'POST', `/api/projetos/${ctx.lava.id}/fechamentos`, {})).status, 403);
 });

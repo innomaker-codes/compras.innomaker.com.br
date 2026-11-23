@@ -11,12 +11,10 @@ export const rotasCentros = Router();
 const SELECT = `
   select c.*,
          g.nome as gerente_nome, g.email as gerente_email,
-         d.nome as diretor_nome, d.email as diretor_email,
-         r.nome as responsavel_nome, r.email as responsavel_email
+         d.nome as diretor_nome, d.email as diretor_email
     from centros_custo c
     left join usuarios g on g.id = c.gerente_id
-    left join usuarios d on d.id = c.diretor_id
-    left join usuarios r on r.id = c.responsavel_id`;
+    left join usuarios d on d.id = c.diretor_id`;
 
 rotasCentros.get('/', async (req, res) => {
   const db = await obterBanco();
@@ -62,14 +60,13 @@ rotasCentros.get('/:id', async (req, res) => {
 // Na auditoria, guarda o nome das pessoas em vez do número interno.
 async function legivel(q, c) {
   if (!c) return c;
-  const ids = [c.gerente_id, c.diretor_id, c.responsavel_id].filter(Boolean);
+  const ids = [c.gerente_id, c.diretor_id].filter(Boolean);
   const nomes = Object.fromEntries((await q.query('select id, nome, email from usuarios where id = any($1)', [ids])).rows
     .map((u) => [u.id, `${u.nome} (${u.email})`]));
   return {
     ...c,
     gerente_id: c.gerente_id ? nomes[c.gerente_id] : null,
     diretor_id: c.diretor_id ? nomes[c.diretor_id] : null,
-    responsavel_id: c.responsavel_id ? nomes[c.responsavel_id] : null,
   };
 }
 
@@ -78,7 +75,6 @@ function lerDados(body) {
     nome: texto(body.nome, 'Nome', { max: 120, obrigatorio: true }),
     gerente_id: idOpcional(body.gerente_id, 'Gerente'),
     diretor_id: idOpcional(body.diretor_id, 'Diretor'),
-    responsavel_id: idOpcional(body.responsavel_id, 'Responsável'),
     etiqueta_obrigatoria: bool(body.etiqueta_obrigatoria),
     // Grupo do Authelia que libera pedir neste projeto. Vazio = "Projeto_<nome>".
     grupo_acesso: texto(body.grupo_acesso, 'Grupo de acesso no Authelia', { max: 120 }),
@@ -100,7 +96,6 @@ async function conferirPessoas(q, dados, ativo, tipo) {
   const conferir = [
     [dados.gerente_id, rotuloGerente],
     [dados.diretor_id, 'Diretor'],
-    [dados.responsavel_id, 'Responsável'],
   ];
   for (const [pessoaId, rotulo] of conferir) {
     if (!pessoaId) continue;
@@ -129,9 +124,9 @@ async function aplicarCriacao({ q, auditar, avisar }, body) {
   await conferirDuplicados(q, dados.nome, codigo);
   await conferirPessoas(q, dados, true, tipo);
   const novo = (await q.query(
-    `insert into centros_custo (tipo, numero, codigo, nome, gerente_id, diretor_id, responsavel_id, etiqueta_obrigatoria, grupo_acesso)
-     values ($1, $2, $3, $4, $5, $6, $7, $8, $9) returning *`,
-    [tipo, numero, codigo, dados.nome, dados.gerente_id, dados.diretor_id, dados.responsavel_id, dados.etiqueta_obrigatoria, dados.grupo_acesso],
+    `insert into centros_custo (tipo, numero, codigo, nome, gerente_id, diretor_id, etiqueta_obrigatoria, grupo_acesso)
+     values ($1, $2, $3, $4, $5, $6, $7, $8) returning *`,
+    [tipo, numero, codigo, dados.nome, dados.gerente_id, dados.diretor_id, dados.etiqueta_obrigatoria, dados.grupo_acesso],
   )).rows[0];
   await auditar('centro_custo', novo.id, 'Centro de custo criado', null, await legivel(q, novo));
   avisar('centro_custo', novo.id);
@@ -179,7 +174,7 @@ async function simular(q, fn) {
 
 // Dados guardados no pedido: só os campos que o formulário envia.
 function dadosDoPedido(body) {
-  const campos = ['tipo', 'numero', 'nome', 'gerente_id', 'diretor_id', 'responsavel_id', 'etiqueta_obrigatoria', 'grupo_acesso', 'ativo'];
+  const campos = ['tipo', 'numero', 'nome', 'gerente_id', 'diretor_id', 'etiqueta_obrigatoria', 'grupo_acesso', 'ativo'];
   return Object.fromEntries(campos.filter((k) => body[k] !== undefined).map((k) => [k, body[k]]));
 }
 

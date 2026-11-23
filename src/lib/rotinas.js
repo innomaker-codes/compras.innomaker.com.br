@@ -63,15 +63,15 @@ export async function enviarLembretes() {
   await db.tx(async (q) => {
     const adms = await idsComArea(q, 'adm');
     const itens = (await q.query(`
-      select i.id, i.nome, i.estado, i.aguardando_desde, i.lembretes, p.codigo, p.solicitante_id, c.gerente_id, c.diretor_id, c.responsavel_id
+      select i.id, i.nome, i.estado, i.aguardando_desde, i.lembretes, p.codigo, p.solicitante_id, c.gerente_id, c.diretor_id
         from pedido_itens i join pedidos p on p.id = i.pedido_id join centros_custo c on c.id = i.centro_id
        where i.estado in ('AGUARDANDO_NECESSIDADE', 'AGUARDANDO_GESTOR', 'AGUARDANDO_DIRETOR_NECESSIDADE', 'AGUARDANDO_DIRETOR')`)).rows
       .map((x) => ({ ...x, tabela: 'pedido_itens', aprovador: ['AGUARDANDO_NECESSIDADE', 'AGUARDANDO_GESTOR'].includes(x.estado) ? x.gerente_id : x.diretor_id, dono: x.solicitante_id }));
     const fechs = (await q.query(`
-      select f.id, 'Lista prevista' as nome, f.estado, f.aguardando_desde, f.lembretes, c.nome as codigo, f.enviado_por, c.gerente_id, c.diretor_id, c.responsavel_id
+      select f.id, 'Lista prevista' as nome, f.estado, f.aguardando_desde, f.lembretes, c.nome as codigo, f.enviado_por, c.gerente_id, c.diretor_id
         from fechamentos f join centros_custo c on c.id = f.centro_id
        where f.estado in ('AGUARDANDO_GERENTE', 'AGUARDANDO_DIRETOR')`)).rows
-      .map((x) => ({ ...x, tabela: 'fechamentos', aprovador: x.estado === 'AGUARDANDO_GERENTE' ? x.gerente_id : x.diretor_id, dono: x.responsavel_id || x.enviado_por }));
+      .map((x) => ({ ...x, tabela: 'fechamentos', aprovador: x.estado === 'AGUARDANDO_GERENTE' ? x.gerente_id : x.diretor_id, dono: x.enviado_por }));
     for (const x of [...itens, ...fechs]) {
       const dias = diasUteisDesde(x.aguardando_desde);
       if (dias < intervalo * (x.lembretes + 1)) continue;
@@ -88,7 +88,7 @@ export async function enviarLembretes() {
         }
         ids.forEach((i) => avisados.add(i));
       } else if (x.lembretes === maximo) {
-        const ids = await notificar(q, [x.dono, x.responsavel_id, ...adms], {
+        const ids = await notificar(q, [x.dono, ...adms], {
           titulo: `Aprovação parada: ${x.codigo} ${x.nome} há ${dias} dias úteis, depois de ${maximo} lembretes`, link: 'aprovacoes',
         });
         ids.forEach((i) => avisados.add(i));

@@ -32,7 +32,8 @@ rotasPainel.get('/painel', async (req, res) => {
         where p.solicitante_id = $1 and i.estado = 'CORRECAO_SOLICITACAO'`, [u.id]),
     rascunhos: await n(`select count(distinct p.id)::int as n from pedido_itens i join pedidos p on p.id = i.pedido_id
         where p.solicitante_id = $1 and i.estado = 'RASCUNHO'`, [u.id]),
-    meus_reembolsos: await n(`select count(*)::int as n from reembolsos where favorecido_id = $1 and estado in ('AGUARDANDO_APROVACAO', 'APROVADO')`, [u.id]),
+    // Os reembolsos em andamento de quem recebe e os que voltaram para quem pediu corrigir.
+    meus_reembolsos: await n(`select count(*)::int as n from reembolsos where (favorecido_id = $1 and estado in ('AGUARDANDO_APROVACAO', 'APROVADO', 'CORRECAO')) or (solicitante_id = $1 and estado = 'CORRECAO')`, [u.id]),
     inspecoes: await n(`select count(*)::int as n from inspecoes where estado = 'PENDENTE' and inspetor_id = $1`, [u.id]),
     notificacoes: await n('select count(*)::int as n from notificacoes where usuario_id = $1 and not lida', [u.id]),
     emprestimos_atrasados: await n('select count(*)::int as n from emprestimos_lava where usuario_id = $1 and devolvido_em is null and prazo_em < now()', [u.id]),
@@ -61,7 +62,7 @@ rotasPainel.get('/painel', async (req, res) => {
   // Papéis que dependem de cadastro (não de área): aprovador e quem pode pedir reembolso.
   const papeis = (await db.query(
     `select bool_or(gerente_id = $1 or diretor_id = $1) as aprova,
-            bool_or(tipo = 'PROJETO' and (gerente_id = $1 or diretor_id = $1 or responsavel_id = $1)) as edita_lista,
+            bool_or(tipo = 'PROJETO' and (gerente_id = $1 or diretor_id = $1)) as edita_lista,
             bool_or(tipo = 'PROJETO' and (gerente_id = $1 or diretor_id = $1)) as pede_reembolso
        from centros_custo where ativo`, [u.id],
   )).rows[0];
@@ -91,7 +92,7 @@ rotasPainel.get('/busca', async (req, res) => {
     `select distinct p.id, p.codigo, c.codigo as centro_codigo, c.nome as centro_nome, p.solicitante_id
        from pedidos p join centros_custo c on c.id = p.centro_id left join pedido_itens i on i.pedido_id = p.id
       where (lower(p.codigo) like $1 or lower(i.nome) like $1)
-        and ($2 or p.solicitante_id = $3 or $3 in (c.gerente_id, c.diretor_id, coalesce(c.responsavel_id, 0)))
+        and ($2 or p.solicitante_id = $3 or $3 in (c.gerente_id, c.diretor_id))
       order by p.id desc limit 10`, [like, pode(u, 'suprimentos', 'consulta', 'financeiro', 'estoque'), u.id],
   );
   pedidos.rows.forEach((p) => out.push({ tipo: 'Pedido', titulo: p.codigo, sub: p.centro_nome, link: `pedido?id=${p.id}` }));
@@ -208,7 +209,7 @@ rotasPainel.get('/indicadores', exigir('adm'), async (req, res) => {
           from compras co where co.quem_paga = 'EMPRESA' and co.situacao <> 'CANCELADO' and co.pago_em is null and not co.pago_legado) as compras,
        (select coalesce(sum(greatest((select coalesce(sum(valor), 0) from reembolso_despesas d where d.reembolso_id = r.id)
             - (select coalesce(sum(valor), 0) from pagamentos pg where pg.reembolso_id = r.id and not pg.anulado), 0)), 0)
-          from reembolsos r where r.estado in ('AGUARDANDO_APROVACAO', 'APROVADO')) as reembolsos`),
+          from reembolsos r where r.estado in ('AGUARDANDO_APROVACAO', 'APROVADO', 'CORRECAO')) as reembolsos`),
     // Fornecedores: valor, prazo médio da compra à chegada e entregas atrasadas agora.
     db.query(`select coalesce(f.nome, co.fornecedor_nome) as nome, count(*)::int as compras, sum(co.valor_total) as valor,
                      round(avg((select min(r.data) from recebimentos r where r.compra_id = co.id) - co.data_compra)::numeric, 1) as dias_entrega,

@@ -31,7 +31,7 @@ export const projetos = {
     const f = { busca: '', situacao: 'ativos' };
     let dados = [];
     el.innerHTML = h`
-      ${cabecalho('Serviços', 'Os projetos em que você está: pelo grupo do projeto no login da Innomaker ou como Responsável, Gerente ou Diretor. Quem cuida do projeto vê também o orçado e o realizado.')}
+      ${cabecalho('Serviços', 'Os projetos em que você está: pelo grupo do projeto no login da Innomaker ou como Gerente ou Diretor. Quem cuida do projeto vê também o orçado e o realizado.')}
       <div data-abas-servicos></div>
       <div data-kpis></div>
       <div class="filtros">
@@ -42,7 +42,7 @@ export const projetos = {
     const desenhar = () => {
       const b = normal(f.busca);
       const linhas = dados.filter((p) => (f.situacao === 'todos' || p.ativo)
-        && (!b || normal(`${p.codigo} ${p.nome} ${p.gerente_nome} ${p.diretor_nome} ${p.responsavel_nome}`).includes(b)));
+        && (!b || normal(`${p.codigo} ${p.nome} ${p.gerente_nome} ${p.diretor_nome}`).includes(b)));
       const ativos = dados.filter((p) => p.ativo);
       // Números só para quem pode ver (o servidor manda os valores vazios para os demais).
       const veNumeros = dados.some((p) => p.realizado != null);
@@ -61,7 +61,7 @@ export const projetos = {
         classeLinha: (p) => (p.ativo ? 'clicavel' : 'inativo clicavel'),
         colunas: [
           { titulo: 'Projeto', ordem: (p) => p.codigo, valor: (p) => h`<a href="#/projeto?id=${p.id}" class="forte">${p.nome}</a><span class="sub">${p.codigo} · ${p.materiais} materiais</span>` },
-          { titulo: 'Pessoas', valor: (p) => h`Gerente: ${p.gerente_nome || '—'}<span class="sub">Responsável: ${p.responsavel_nome || '—'}</span>` },
+          { titulo: 'Pessoas', valor: (p) => h`Gerente: ${p.gerente_nome || '—'}<span class="sub">Diretor: ${p.diretor_nome || '—'}</span>` },
           { titulo: 'Lista prevista', ordem: (p) => p.fechamento_estado || '', valor: (p) => h`${selo(SIT_LISTA, sitLista(p.fechamento_estado))}${p.revisao ? h`<span class="sub">${rev(p.revisao)}</span>` : ''}` },
           colNumeros({ titulo: 'Previsto', classe: 'num', ordem: (p) => Number(p.orcado || 0), valor: (p) => (p.realizado == null ? '—' : p.orcado == null ? h`<span class="sub">${moeda(p.previsto)} em edição</span>` : moeda(p.orcado)) }),
           colNumeros({ titulo: 'Não previsto', classe: 'num', ordem: (p) => Number(p.nao_previsto || 0), valor: (p) => (p.realizado == null ? '—' : moeda(p.nao_previsto)) }),
@@ -280,7 +280,7 @@ export const projeto = {
     const desenharTopo = () => {
       const sit = p.situacao_lista;
       el.querySelector('[data-topo]').innerHTML = h`
-        ${cabecalho(p.nome, h`${selo(SIT_LISTA, sit)} Gerente: ${p.gerente_nome || '—'} · Diretor: ${p.diretor_nome || '—'} · Responsável: ${p.responsavel_nome || '—'}${codigoPequeno(p.codigo)}`,
+        ${cabecalho(p.nome, h`${selo(SIT_LISTA, sit)} Gerente: ${p.gerente_nome || '—'} · Diretor: ${p.diretor_nome || '—'}${codigoPequeno(p.codigo)}`,
           h`${p.ve_numeros && p.ativo ? (cotacoes.pedidos.some((c) => c.estado === 'ABERTA')
               ? h`<span class="selo alerta">Cotação pedida a Suprimentos</span>`
               : h`<button class="btn" data-acao="pedirCotacao">Pedir cotação a Suprimentos</button>`) : ''}

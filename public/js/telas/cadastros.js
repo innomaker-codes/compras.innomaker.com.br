@@ -45,7 +45,7 @@ export const centros = {
     const resumoPedido = async (a) => {
       const c = dados.find((x) => x.id === a.centro_id);
       if (a.acao === 'SITUACAO') return a.dados.ativo ? 'Reativar o centro de custo' : 'Desativar o centro de custo';
-      const campos = [['numero', 'Número'], ['nome', 'Nome'], ['gerente_id', 'Gerente/Gestor'], ['diretor_id', 'Diretor'], ['responsavel_id', 'Responsável'], ['etiqueta_obrigatoria', 'Etiqueta obrigatória'], ['grupo_acesso', 'Grupo no login']];
+      const campos = [['numero', 'Número'], ['nome', 'Nome'], ['gerente_id', 'Gerente/Gestor'], ['diretor_id', 'Diretor'], ['etiqueta_obrigatoria', 'Etiqueta obrigatória'], ['grupo_acesso', 'Grupo no login']];
       const linhas = [];
       for (const [k, rot] of campos) {
         if (a.dados[k] === undefined) continue;
@@ -95,7 +95,6 @@ export const centros = {
         colunas: [
                     { titulo: 'Nome', ordem: (c) => c.nome, valor: (c) => h`${c.tipo === 'PROJETO' ? h`<a href="#/projeto?id=${c.id}">${c.nome}</a>` : c.nome}<span class="sub">${c.tipo === 'PROJETO' ? 'Projeto' : 'Área'}</span>${c.codigo ? codigoPequeno(c.codigo) : ''}` },
           { titulo: 'Aprovadores', ordem: (c) => c.gerente_nome, valor: (c) => h`${c.tipo === 'AREA' ? 'Gestor' : 'Gerente'}: ${c.gerente_nome || '—'}<span class="sub">Diretor: ${c.diretor_nome || '—'}</span>` },
-          { titulo: 'Responsável', valor: (c) => (c.tipo === 'PROJETO' ? c.responsavel_nome || '—' : '') },
           { titulo: 'Etiqueta', valor: (c) => (c.etiqueta_obrigatoria ? h`<span class="selo alerta">Obrigatória</span>` : '—') },
           { titulo: 'Situação', valor: (c) => h`${situacao(c.ativo)}${pendente(c) ? h` <span class="selo alerta">Alteração aguardando ADM</span>` : ''}` },
           {
@@ -130,7 +129,6 @@ export const centros = {
       { nome: 'gerente_id', rotulo: tipo === 'PROJETO' ? 'Gerente' : 'Gestor da área', tipo: 'select', opcoes: pessoas, obrigatorio: true, ajuda: 'Aprova a necessidade e a cotação.' },
       { nome: 'diretor_id', rotulo: 'Diretor', tipo: 'select', opcoes: pessoas, obrigatorio: true, ajuda: 'Faz a aprovação final das compras.' },
       ...(tipo === 'PROJETO' ? [
-        { nome: 'responsavel_id', rotulo: 'Responsável pela lista de materiais', tipo: 'select', opcoes: pessoas, vazio: 'Nenhum' },
         { nome: 'grupo_acesso', rotulo: 'Grupo no login da Innomaker (lista prevista)', max: 120, largo: true, placeholder: 'Projeto_Nome do projeto',
           ajuda: 'Quem está neste grupo do Authelia pode pedir itens da lista prevista do projeto. Qualquer pessoa pode pedir itens avulsos (não previstos). Deixe vazio para usar "Projeto_" + o nome do projeto.' },
         { nome: 'etiqueta_obrigatoria', rotulo: 'Exigir etiqueta com o nome do projeto na baixa de consumíveis', tipo: 'checkbox', largo: true },
@@ -576,7 +574,7 @@ export const acessos = {
             : h`<span class="selo perigo">Sem grupo: não entra</span>`) },
           { titulo: 'Áreas', valor: (u) => h`<div class="chips">${u.efetivas.map((p) => h`<span class="selo ${p === 'adm' ? 'alerta' : ''}" title="${u.extras.includes(p) ? 'Área extra, dada aqui' : 'Pelo grupo do Authelia'}">${nomeArea(p)}${u.extras.includes(p) ? ' (extra)' : ''}</span>`)}</div>` },
           { titulo: 'Aprova em', valor: (u) => {
-            if (!u.aprova_em) return u.responsavel_em ? h`—<span class="sub">Responsável em ${u.responsavel_em}</span>` : '—';
+            if (!u.aprova_em) return '—';
             const itens = u.aprova_em.split(', ');
             return itens.length > 4 ? h`${itens.slice(0, 4).join(', ')}<span class="sub">e mais ${itens.length - 4}</span>` : u.aprova_em;
           } },
@@ -591,15 +589,15 @@ export const acessos = {
       })}<p class="contagem">${linhas.length} de ${dados.length}</p>`.toString();
     };
     const carregar = async () => { dados = await api('/api/usuarios'); desenhar(); };
-    // Excluir: quem aprova ou é responsável em algum centro passa os centros (e as aprovações pendentes) para um substituto.
+    // Excluir: quem aprova em algum centro passa os centros (e as aprovações pendentes) para um substituto.
     const excluir = async (u) => {
-      const centrosDela = [u.aprova_em, u.responsavel_em].filter(Boolean).join(', ');
+      const centrosDela = u.aprova_em || '';
       const pessoas = centrosDela ? (await opcoesPessoas()).filter((p) => String(p.valor) !== String(u.id)) : [];
       return formulario({
         titulo: `Excluir ${u.nome}`,
         descricao: `${u.email}. Se a pessoa não tem nenhum registro no sistema, o cadastro é apagado. Se tem (pedidos, aprovações, compras), ela sai desta lista e perde o acesso, mas o histórico continua mostrando o nome. Para impedir que entre de novo, tire-a também do grupo "funcionarios" no Authelia.`,
         campos: centrosDela ? [
-          { tipo: 'html', largo: true, html: h`<div class="efeitos"><strong>Esta pessoa aprova ou é responsável em:</strong> ${centrosDela}. Quem você escolher abaixo assume esses papéis, e as aprovações pendentes desses centros passam para ela.</div>` },
+          { tipo: 'html', largo: true, html: h`<div class="efeitos"><strong>Esta pessoa aprova em:</strong> ${centrosDela}. Quem você escolher abaixo assume esses papéis, e as aprovações pendentes desses centros passam para ela.</div>` },
           { nome: 'substituto_id', rotulo: 'Quem assume no lugar', tipo: 'select', opcoes: pessoas, obrigatorio: true, largo: true },
         ] : [],
         pedirMotivo: true, perigo: true, botao: 'Excluir',

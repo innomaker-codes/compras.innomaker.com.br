@@ -17,7 +17,7 @@ const PESSOAS = [
   { email: 'suprimentos.teste@innomaker.test', nome: 'Suprimentos de Teste', grupos: [F, 'Compras_Suprimentos'], permissoes: [] },
   { email: 'financeiro.teste@innomaker.test', nome: 'Financeiro de Teste', grupos: [F, 'Compras_Financeiro'], permissoes: [] },
   { email: 'estoque.teste@innomaker.test', nome: 'Estoque de Teste', grupos: [F], permissoes: ['estoque'] },
-  { email: 'solicitante.teste@innomaker.test', nome: 'Solicitante de Teste', grupos: [F], permissoes: [] },
+  { email: 'solicitante.teste@innomaker.test', nome: 'Solicitante de Teste', grupos: [F, 'Projeto_LAVA'], permissoes: [] },
 ];
 
 // Nomes reais dos projetos (vindos do Inventário); NÚMEROS FICTÍCIOS, só para teste.
@@ -36,8 +36,7 @@ async function exemplosModulos(q, { gerente, diretora }) {
   const estoque = await idDe('estoque.teste@innomaker.test');
   const lava = (await q.query(`select * from centros_custo where codigo = 'PRJ-101'`)).rows[0];
   const nab = (await q.query(`select * from centros_custo where codigo = 'PRJ-102'`)).rows[0];
-  // O Solicitante de Teste é o responsável pela lista do LAVA.
-  await q.query('update centros_custo set responsavel_id = $2, numero_travado = true where id = $1', [lava.id, solicitante]);
+  await q.query('update centros_custo set numero_travado = true where id = $1', [lava.id]);
   await q.query('update centros_custo set numero_travado = true where id = $1', [nab.id]);
   const sigla = { 'Eletrônica': 'ELN', 'Elétrica': 'ELE', 'Mecânica': 'MEC', 'Ferramentas': 'FER', 'Consumíveis': 'CSM' };
   const mat = async (centro, lista, [imp, cat, nome, qtd, un, preco, frete, prio]) => {

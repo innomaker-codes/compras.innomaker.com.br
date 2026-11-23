@@ -406,7 +406,7 @@ export function mudarSituacao({ nome, ativo, url, versao, aoConcluir }) {
 // ---------- Histórico ----------
 const ROTULOS = {
   nome: 'Nome', numero: 'Número', codigo: 'Código', tipo: 'Tipo', gerente_id: 'Gerente', diretor_id: 'Diretor',
-  responsavel_id: 'Responsável', etiqueta_obrigatoria: 'Etiqueta obrigatória', ativo: 'Situação', descricao: 'Descrição',
+  etiqueta_obrigatoria: 'Etiqueta obrigatória', ativo: 'Situação', descricao: 'Descrição',
   razao_social: 'Razão social', documento: 'CPF/CNPJ', email: 'E-mail', telefone: 'Telefone', contato: 'Contato',
   categorias: 'Categorias', observacoes: 'Observações', url: 'Link', site: 'Site', sigla: 'Sigla', fracionavel: 'Aceita fração',
   valor: 'Valor', ordem: 'Ordem', permissoes: 'Permissões', estado: 'Situação', quantidade: 'Quantidade', preco: 'Preço',

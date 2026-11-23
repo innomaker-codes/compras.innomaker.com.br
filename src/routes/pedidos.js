@@ -44,7 +44,7 @@ export const SELECT_ITENS = `
 function podeVerPedido(user, pedido, centros) {
   if (pode(user, 'suprimentos', 'consulta', 'financeiro', 'estoque')) return true;
   if (pedido.solicitante_id === user.id) return true;
-  return centros.some((c) => [c.gerente_id, c.diretor_id, c.responsavel_id].includes(user.id));
+  return centros.some((c) => [c.gerente_id, c.diretor_id].includes(user.id));
 }
 
 rotasPedidos.get('/pedidos', async (req, res) => {
@@ -58,7 +58,7 @@ rotasPedidos.get('/pedidos', async (req, res) => {
   } else if (!pode(req.user, 'suprimentos', 'consulta', 'financeiro')) {
     params.push(req.user.id);
     where.push(`(p.solicitante_id = $${params.length} or exists (select 1 from centros_custo c2 where c2.id = p.centro_id
-      and $${params.length} in (c2.gerente_id, c2.diretor_id, coalesce(c2.responsavel_id, 0))))`);
+      and $${params.length} in (c2.gerente_id, c2.diretor_id)))`);
   }
   if (req.query.centro_id) {
     params.push(id(req.query.centro_id, 'Centro'));
@@ -266,10 +266,10 @@ function lerItemAvulso(b, n = '') {
 
 // Centros de custo para a tela de solicitação: todas as áreas e todos os projetos ativos, para
 // qualquer pessoa. usa_lista: a pessoa pode puxar itens da lista prevista (grupo do projeto,
-// Responsável, Gerente, Diretor ou ADM).
+// Gerente, Diretor ou ADM).
 rotasPedidos.get('/solicitacao/centros', async (req, res) => {
   const db = await obterBanco();
-  const r = await db.query(`select id, tipo, codigo, nome, ativo, gerente_id, diretor_id, responsavel_id, grupo_acesso
+  const r = await db.query(`select id, tipo, codigo, nome, ativo, gerente_id, diretor_id, grupo_acesso
                               from centros_custo where ativo order by tipo desc, nome`);
   res.json(r.rows.filter((c) => podePedirNoCentro(req.user, c)).map((c) => ({
     id: c.id, tipo: c.tipo, codigo: c.codigo, nome: c.nome, usa_lista: podeUsarListaPrevista(req.user, c),
@@ -283,7 +283,7 @@ rotasPedidos.get('/solicitacao/centros/:id/lista', async (req, res) => {
   const db = await obterBanco();
   const c = await centroOu404(db, id(req.params.id));
   if (!podeUsarListaPrevista(req.user, c)) {
-    throw erro(403, `A lista prevista de ${c.nome} é pedida por quem está no grupo do projeto no login da Innomaker, pelo Responsável, Gerente, Diretor ou ADM.`);
+    throw erro(403, `A lista prevista de ${c.nome} é pedida por quem está no grupo do projeto no login da Innomaker, pelo Gerente, Diretor ou ADM.`);
   }
   const cuida = editaLista(req.user, c);
   const r = await db.query(
@@ -307,9 +307,9 @@ async function lerLinhas(q, user, centro, body) {
   if (mats.length && centro.tipo !== 'PROJETO') throw erro(400, 'Lista de materiais existe só para projetos.');
   if (mats.length) {
     // Itens da lista do projeto: a lista prevista para o grupo do projeto; os não previstos já
-    // cadastrados só para Responsável, Gerente, Diretor e ADM.
+    // cadastrados só para Gerente, Diretor e ADM.
     if (!podeUsarListaPrevista(user, centro)) {
-      throw erro(403, 'Itens da lista prevista são pedidos por quem está no grupo do projeto no login da Innomaker, pelo Responsável, Gerente, Diretor ou ADM.');
+      throw erro(403, 'Itens da lista prevista são pedidos por quem está no grupo do projeto no login da Innomaker, pelo Gerente, Diretor ou ADM.');
     }
     const cuida = editaLista(user, centro);
     if (mats.length > 200) throw erro(400, 'Materiais demais num pedido só.');

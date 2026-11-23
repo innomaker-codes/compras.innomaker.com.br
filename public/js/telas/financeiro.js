@@ -1,8 +1,13 @@
-﻿import { estado, api, h, avisar, formulario, painel, tabela, aoClicar, cabecalho, abas, numeros, moeda, dataBR, dataHora, pode, hojeISO, confirmar, linkAnexo, codigoPequeno } from '../ui.js';
+﻿import { estado, api, h, avisar, formulario, dialogoEnvio, painel, tabela, aoClicar, cabecalho, abas, numeros, moeda, dataBR, dataHora, pode, hojeISO, confirmar, linkAnexo, codigoPequeno, opcoesLista, enviarArquivo, ICONE_LIXEIRA } from '../ui.js';
 import { criarFiltros, ORIGENS_REEMBOLSO, origemReembolso } from '../filtros.js';
 
 const FORMAS = [['PIX', 'Pix'], ['BOLETO', 'Boleto'], ['CARTAO', 'Cartão'], ['TRANSFERENCIA', 'Transferência'], ['DINHEIRO', 'Dinheiro']].map(([valor, rotulo]) => ({ valor, rotulo }));
-const SIT = { AGUARDANDO_APROVACAO: 'Aguardando aprovação', APROVADO: 'A pagar', PAGO: 'Pago', RECUSADO: 'Recusado', CANCELADO: 'Cancelado' };
+const SIT = { AGUARDANDO_APROVACAO: 'Aguardando aprovação', APROVADO: 'A pagar', CORRECAO: 'Correção pedida', CORRIGIDO: 'Corrigido e reenviado', PAGO: 'Pago', RECUSADO: 'Recusado', CANCELADO: 'Cancelado' };
+// O que o Financeiro pode pedir para corrigir num reembolso.
+const MOTIVOS_CORRECAO = [
+  { valor: 'COMPROVANTE', rotulo: 'Comprovante errado ou ilegível' }, { valor: 'DUPLICADA', rotulo: 'Solicitação duplicada' },
+  { valor: 'VALOR', rotulo: 'Valor diferente da nota fiscal' }, { valor: 'OUTRO', rotulo: 'Outro' },
+];
 const saldo = (r) => Math.max(0, Number(r.total ?? r.valor_total) - Number(r.devolvido || 0) - Number(r.pago || 0));
 
 async function pagar(r, reembolso, aoConcluir) {
@@ -105,13 +110,13 @@ const telaReembolsos = (financeiro) => ({
       dados = await api(`/api/reembolsos?aba=${aba}`); desenhar();
     };
     const desenhar = () => {
-      el.querySelector('[data-abas]').innerHTML = financeiro ? abas([['a_pagar', 'A pagar', estado.pendencias?.reembolsos_pagar], ['estornos', 'Estornos a receber', estado.pendencias?.estornos], ['pagos', 'Pagos'], ['todos', 'Todos']], aba).toString() : '';
+      el.querySelector('[data-abas]').innerHTML = financeiro ? abas([['a_pagar', 'A pagar', estado.pendencias?.reembolsos_pagar], ['correcao', 'Em correção'], ['estornos', 'Estornos a receber', estado.pendencias?.estornos], ['pagos', 'Pagos'], ['todos', 'Todos']], aba).toString() : '';
       const linhas = dados.filter((r) => filtros.passa(r, leituraReembolso));
       el.querySelector('[data-kpis]').innerHTML = numeros([['Reembolsos', String(linhas.length)], ['Valor solicitado', moeda(linhas.reduce((s, r) => s + Number(r.total), 0))], ['Pago', moeda(linhas.reduce((s, r) => s + Number(r.pago), 0))]]).toString();
       el.querySelector('[data-lista]').innerHTML = tabela({ linhas, vazio: filtros.ativo() ? 'Nenhum reembolso com esses filtros.' : financeiro ? 'Nenhum reembolso nesta aba.' : 'Nenhum reembolso pedido por você ou para você.', colunas: [
         { titulo: 'Reembolso', ordem: (r) => r.id, valor: (r) => h`<button class="link forte" data-acao="ver" data-id="${r.id}">${r.centro_nome}</button><span class="sub">${dataBR(String(r.criado_em).slice(0, 10))}</span>${codigoPequeno(r.codigo)}` },
         { titulo: 'Favorecido', ordem: (r) => r.favorecido_nome, valor: (r) => h`${r.favorecido_nome}<span class="sub">Solicitado por ${r.solicitante_nome}</span>` },
-        { titulo: 'Situação', ordem: (r) => r.estado, valor: (r) => h`<span class="selo ${r.estado === 'AGUARDANDO_APROVACAO' ? 'alerta' : ''}">${SIT[r.estado]}</span>${r.estado === 'AGUARDANDO_APROVACAO' ? h`<span class="sub">Com ${r.aprovador_nome || 'o Financeiro'}</span>` : ''}${r.estorno_pendente ? h` <span class="selo perigo">Estorno de ${moeda(r.estorno_valor)} a receber</span>` : ''}` },
+        { titulo: 'Situação', ordem: (r) => r.estado, valor: (r) => h`<span class="selo ${['AGUARDANDO_APROVACAO', 'CORRECAO'].includes(r.estado) ? 'alerta' : ''}">${SIT[r.estado]}</span>${r.estado === 'AGUARDANDO_APROVACAO' ? h`<span class="sub">Com ${r.aprovador_nome || 'o Financeiro'}</span>` : r.estado === 'CORRECAO' ? h`<span class="sub">Com ${r.solicitante_nome}</span>` : ''}${r.estorno_pendente ? h` <span class="selo perigo">Estorno de ${moeda(r.estorno_valor)} a receber</span>` : ''}` },
         { titulo: 'Total', classe: 'num', ordem: (r) => Number(r.total), valor: (r) => moeda(r.total) }, { titulo: 'Pendente', classe: 'num', ordem: (r) => saldo(r), valor: (r) => moeda(saldo(r)) },
         { titulo: '', valor: (r) => h`<button class="btn btn-pequeno" data-acao="ver" data-id="${r.id}">Abrir</button>` },
       ] }).toString();
@@ -141,6 +146,9 @@ export async function abrirReembolso(id, aoConcluir) {
   const r = await api(`/api/reembolsos/${id}`);
   const conflito = [r.solicitante_id, r.favorecido_id].includes(estado.usuario.id);
   const paga = pode('financeiro') && !conflito;
+  // Correção pedida pelo Financeiro: quem pediu (ou o ADM) corrige e reenvia.
+  const corrige = r.estado === 'CORRECAO' && (r.solicitante_id === estado.usuario.id || estado.usuario.adm);
+  const pedidoCorrecao = [...r.decisoes].reverse().find((d) => d.resultado === 'CORRECAO');
   const dlg = painel({ titulo: `Reembolso de ${r.favorecido_nome}`, descricao: `${r.centro_nome} · ${SIT[r.estado]} · ${r.codigo}`, corpo: h`
     <dl class="ficha"><dt>Favorecido</dt><dd>${r.favorecido_nome}${r.banco_favorecido ? h`<span class="sub">${r.banco_favorecido}</span>` : h`<span class="sub texto-perigo">Dados bancários não cadastrados</span>`}</dd>${r.departamento ? h`<dt>Departamento</dt><dd>${r.departamento}</dd>` : ""}${r.lote ? h`<dt>Envio</dt><dd>${r.lote}</dd>` : ""}<dt>Solicitante</dt><dd>${r.solicitante_nome}</dd><dt>Total</dt><dd>${moeda(r.total)}</dd><dt>Pendente</dt><dd>${moeda(saldo(r))}</dd>
       ${r.estado === 'AGUARDANDO_APROVACAO' ? h`<dt>Quem aprova</dt><dd>${r.aprovador_nome ? `${r.aprovador_nome} (${r.aprovador_id === r.gerente_id ? 'Gerente' : 'Diretor'} do centro)` : 'Financeiro (o centro não tem Gerente nem Diretor livre de conflito)'}</dd>` : ''}
@@ -149,10 +157,13 @@ export async function abrirReembolso(id, aoConcluir) {
     ${r.estorno_pendente ? h`<p class="efeitos">A compra foi cancelada depois do pagamento: ${r.favorecido_nome} precisa devolver ${moeda(r.estorno_valor)} à empresa.</p>` : ''}
     ${r.estorno_recebido_em ? h`<p class="nota">Estorno de ${moeda(r.estorno_valor)} recebido em ${dataBR(r.estorno_recebido_em)}.</p>` : ''}
     ${conflito && pode('financeiro') ? h`<p class="nota">Quem solicitou ou vai receber este reembolso não pode aprová-lo nem registrar seu pagamento.</p>` : ''}
+    ${r.estado === 'CORRECAO' && pedidoCorrecao ? h`<div class="nota nota-alerta"><strong>${pedidoCorrecao.usuario_nome || 'O Financeiro'} pediu correção em ${dataHora(pedidoCorrecao.data)}.</strong><br>${pedidoCorrecao.motivo}${corrige ? h`<br>${pedidoCorrecao.destino === 'DUPLICADA' ? 'Se for mesmo repetido, cancele este reembolso. Senão, corrija e reenvie.' : 'Corrija o que foi apontado e reenvie: o reembolso volta para aprovação.'}` : ''}</div>` : ''}
     <div class="acoes">${r.pode_aprovar ? h`<button class="btn btn-principal" data-acao="aprovar">Aprovar</button><button class="btn btn-perigo" data-acao="recusar">Recusar</button>` : ''}
     ${paga && r.estado === 'APROVADO' ? h`<button class="btn btn-principal" data-acao="pagar">Registrar pagamento</button>` : ''}
+    ${corrige ? h`<button class="btn btn-principal" data-acao="corrigir">Corrigir e reenviar</button>` : ''}
+    ${paga && !r.compra_id && ['AGUARDANDO_APROVACAO', 'APROVADO'].includes(r.estado) && !r.pagamentos.some((p) => !p.anulado) ? h`<button class="btn" data-acao="pedirCorrecao">Pedir correção</button>` : ''}
     ${pode('financeiro') && r.estorno_pendente ? h`<button class="btn btn-principal" data-acao="estorno">Registrar estorno recebido</button>` : ''}
-    ${!r.compra_id && ((r.estado === 'AGUARDANDO_APROVACAO' && r.solicitante_id === estado.usuario.id) || (estado.usuario.adm && ['AGUARDANDO_APROVACAO', 'APROVADO'].includes(r.estado))) ? h`<button class="btn btn-perigo" data-acao="cancelar">Cancelar reembolso</button>` : ''}</div>
+    ${!r.compra_id && ((['AGUARDANDO_APROVACAO', 'CORRECAO'].includes(r.estado) && r.solicitante_id === estado.usuario.id) || (estado.usuario.adm && ['AGUARDANDO_APROVACAO', 'APROVADO', 'CORRECAO'].includes(r.estado))) ? h`<button class="btn btn-perigo" data-acao="cancelar">Cancelar reembolso</button>` : ''}</div>
     <h3>Despesas</h3>${tabela({ linhas: r.despesas, colunas: [
       { titulo: 'Data', valor: (d) => dataBR(d.data) }, { titulo: 'Descrição', valor: (d) => h`${d.descricao}<span class="sub">${d.categoria}</span>` },
       { titulo: 'Valor', classe: 'num', valor: (d) => moeda(d.valor) }, { titulo: 'Documento', valor: (d) => linkAnexo({ id: d.documento_id, nome: d.documento_nome }) },
@@ -166,9 +177,82 @@ export async function abrirReembolso(id, aoConcluir) {
       valores: { data: hojeISO() }, botao: 'Registrar',
       aoEnviar: async (d, opId) => { const ret = await api(`/api/reembolsos/${r.id}/estorno`, { metodo: 'POST', opId, dados: { ...d, versao: r.versao } }); avisar('Estorno registrado.'); await concluir(); return ret; },
     }),
+    pedirCorrecao: () => formulario({
+      titulo: `Pedir correção: reembolso de ${r.favorecido_nome}`,
+      descricao: `${r.codigo} · ${moeda(r.total)}. O reembolso volta para ${r.solicitante_nome} corrigir; depois de reenviado, passa de novo pela aprovação.`,
+      campos: [
+        { nome: 'tipo', rotulo: 'O que precisa corrigir', tipo: 'select', opcoes: MOTIVOS_CORRECAO, obrigatorio: true },
+        { nome: 'motivo', rotulo: 'Explique o que está errado', tipo: 'textarea', obrigatorio: true, max: 500, largo: true },
+      ],
+      botao: 'Pedir correção',
+      aoEnviar: async (d, opId) => { const ret = await api(`/api/reembolsos/${r.id}/correcao`, { metodo: 'POST', opId, dados: { ...d, versao: r.versao } }); avisar(`Correção pedida. ${r.solicitante_nome} foi avisado.`); await concluir(); return ret; },
+    }),
+    corrigir: () => corrigirReembolso(r, concluir),
     aprovar: () => decidirReembolso(r, 'APROVADO', concluir), recusar: () => decidirReembolso(r, 'RECUSADO', concluir), pagar: () => pagar(r, true, concluir),
     cancelar: () => confirmar({ titulo: `Cancelar reembolso de ${r.favorecido_nome}`, descricao: r.codigo, motivo: true, perigo: true, aoEnviar: async (motivo, opId) => { const ret = await api(`/api/reembolsos/${r.id}/cancelar`, { metodo: 'POST', opId, dados: { motivo, versao: r.versao } }); avisar('Reembolso cancelado.'); await concluir(); return ret; } }),
   }); ligarAnulacao(dlg, r.pagamentos, aoConcluir);
+}
+
+// Corrigir e reenviar: quem pediu ajusta as despesas (data, descrição, categoria, valor e comprovante),
+// pode tirar uma despesa lançada em dobro ou incluir outra, e reenvia para aprovação.
+async function corrigirReembolso(r, aoConcluir) {
+  const categorias = await opcoesLista('CATEGORIA');
+  const opcoesCat = (atual) => [...new Set([...categorias.map((c) => c.valor), atual].filter(Boolean))];
+  const linha = (d) => h`<tr data-desp="${d.id || ''}">
+    <td data-rotulo="Data"><input type="date" name="data" value="${String(d.data || '').slice(0, 10)}" max="${hojeISO()}" aria-label="Data"></td>
+    <td data-rotulo="Descrição"><input name="descricao" maxlength="200" value="${d.descricao || ''}" aria-label="Descrição"></td>
+    <td data-rotulo="Categoria"><select name="categoria" aria-label="Categoria"><option value="">Selecione</option>${opcoesCat(d.categoria).map((c) => h`<option ${c === d.categoria ? 'selected' : ''}>${c}</option>`)}</select></td>
+    <td data-rotulo="Valor (R$)"><input name="valor" inputmode="decimal" value="${d.valor != null ? String(d.valor).replace('.', ',') : ''}" aria-label="Valor"></td>
+    <td data-rotulo="Comprovante">${d.documento_id ? h`<span class="sub">Atual: ${linkAnexo({ id: d.documento_id, nome: d.documento_nome })}</span>` : ''}
+      <input type="file" name="comprovante" accept=".pdf,.png,.jpg,.jpeg" aria-label="${d.documento_id ? 'Trocar comprovante' : 'Comprovante'}">${d.documento_id ? h`<small class="sub">Escolha um arquivo só se for trocar.</small>` : ''}</td>
+    <td><button type="button" class="btn btn-icone" data-tirar title="Tirar esta despesa" aria-label="Tirar esta despesa">${ICONE_LIXEIRA}</button></td>
+  </tr>`;
+  const pedido = [...r.decisoes].reverse().find((d) => d.resultado === 'CORRECAO');
+  return dialogoEnvio({
+    titulo: `Corrigir reembolso de ${r.favorecido_nome}`,
+    descricao: `${r.codigo}${pedido ? `. Pedido do Financeiro: ${pedido.motivo}` : ''}`,
+    largo: true,
+    botao: 'Reenviar para aprovação',
+    corpo: h`<div class="tabela-caixa"><table class="correcao-despesas"><thead><tr><th>Data</th><th>Descrição</th><th>Categoria</th><th>Valor (R$)</th><th>Comprovante</th><th></th></tr></thead>
+      <tbody data-linhas>${r.despesas.map(linha)}</tbody></table></div>
+      <div class="acoes"><button type="button" class="btn btn-pequeno" data-nova-despesa>+ Nova despesa</button></div>
+      <label class="campo largo"><span>Observação para quem aprova (o que foi corrigido)</span><textarea name="observacoes" maxlength="1000"></textarea></label>`,
+    aoMontar: (dlg) => {
+      dlg.addEventListener('click', (ev) => {
+        if (ev.target.closest('[data-nova-despesa]')) dlg.querySelector('[data-linhas]').insertAdjacentHTML('beforeend', linha({ data: hojeISO() }).toString());
+        const tirar = ev.target.closest('[data-tirar]');
+        if (tirar) tirar.closest('tr').remove();
+      });
+    },
+    validar: (form) => {
+      const linhas = [...form.querySelectorAll('tr[data-desp]')];
+      if (!linhas.length) return 'O reembolso precisa de ao menos uma despesa. Se ele não vale mais (ex.: duplicado), feche e use "Cancelar reembolso".';
+      for (const [n, tr] of linhas.entries()) {
+        const v = (k) => tr.querySelector(`[name="${k}"]`).value.trim();
+        if (!v('data') || !v('descricao') || !v('categoria') || !v('valor')) return `Despesa ${n + 1}: preencha data, descrição, categoria e valor.`;
+        if (!tr.dataset.desp && !tr.querySelector('[name="comprovante"]').files.length) return `Despesa ${n + 1}: anexe o comprovante.`;
+      }
+      return null;
+    },
+    aoEnviar: async (form, opId) => {
+      const despesas = [];
+      for (const tr of form.querySelectorAll('tr[data-desp]')) {
+        const v = (k) => tr.querySelector(`[name="${k}"]`).value.trim();
+        const arq = tr.querySelector('[name="comprovante"]').files[0];
+        const documentoId = arq ? (await enviarArquivo(arq, 'COMPROVANTE')).id : undefined;
+        despesas.push({
+          id: tr.dataset.desp ? Number(tr.dataset.desp) : undefined,
+          data: v('data'), descricao: v('descricao'), categoria: v('categoria'),
+          valor: v('valor').split('.').join('').replace(',', '.'), documento_id: documentoId,
+        });
+      }
+      const ret = await api(`/api/reembolsos/${r.id}/corrigir`, { metodo: 'POST', opId, dados: { versao: r.versao, despesas, observacoes: form.elements.observacoes.value } });
+      avisar('Reembolso corrigido e reenviado para aprovação.');
+      await aoConcluir();
+      document.dispatchEvent(new Event('pendencias'));
+      return ret;
+    },
+  });
 }
 
 export const vouchers = {

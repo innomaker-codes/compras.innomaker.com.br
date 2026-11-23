@@ -10,7 +10,7 @@ import { acessaProjeto } from '../lib/regras.js';
 // ---------------- Acessos ----------------
 export const rotasUsuarios = Router();
 
-// Lista curta de pessoas ativas, para escolher Gerente, Diretor, responsável etc.
+// Lista curta de pessoas ativas, para escolher Gerente, Diretor etc.
 rotasUsuarios.get('/opcoes', async (_req, res) => {
   const db = await obterBanco();
   res.json((await db.query('select id, nome, email from usuarios where ativo order by nome')).rows);
@@ -22,7 +22,6 @@ rotasUsuarios.get('/', exigir('adm'), async (_req, res) => {
     select u.*,
       (select string_agg(c.nome, ', ' order by c.tipo desc, c.nome) from centros_custo c
         where c.ativo and (c.gerente_id = u.id or c.diretor_id = u.id)) as aprova_em,
-      (select string_agg(c.nome, ', ' order by c.nome) from centros_custo c where c.ativo and c.responsavel_id = u.id) as responsavel_em,
       b.banco, b.pix
     from usuarios u left join dados_bancarios b on b.usuario_id = u.id where not u.excluido order by u.ativo desc, u.nome`);
   // Áreas efetivas: grupos do Authelia + extras + Consulta para quem aprova.
@@ -92,7 +91,7 @@ rotasUsuarios.put('/:id', exigir('adm'), mutacao(async ({ q, auditar, avisar }, 
       [usuarioId],
     )).rows.map((r) => r.nome);
     if (aprova.length) {
-      throw erro(400, `Esta pessoa aprova em ${aprova.join(', ')}. Troque o responsável nesses centros de custo antes de desativar.`);
+      throw erro(400, `Esta pessoa aprova em ${aprova.join(', ')}. Troque o Gerente ou o Diretor nesses centros de custo antes de desativar.`);
     }
   }
   const novo = await atualizarComVersao(q, 'usuarios', usuarioId, versao(req.body.versao), { nome, permissoes, ativo, grupos });
@@ -114,15 +113,15 @@ rotasUsuarios.delete('/:id', exigir('adm'), mutacao(async ({ q, user, auditar, a
       .filter((u) => permissoesEfetivas(u).includes('adm')).length;
     if (!outros) throw erro(400, 'Não é possível excluir o último administrador.');
   }
-  // Centros em que a pessoa aprova ou é responsável passam para o substituto escolhido; as
+  // Centros em que a pessoa aprova passam para o substituto escolhido; as
   // aprovações pendentes vão junto (quem aprova é sempre o Gerente/Diretor atual do centro).
   const centros = (await q.query(
-    `select * from centros_custo where gerente_id = $1 or diretor_id = $1 or responsavel_id = $1 order by nome`, [usuarioId],
+    `select * from centros_custo where gerente_id = $1 or diretor_id = $1 order by nome`, [usuarioId],
   )).rows;
   const ativos = centros.filter((c) => c.ativo);
   const substitutoId = idOpcional(req.body?.substituto_id, 'Substituto');
   if (ativos.length && !substitutoId) {
-    throw erro(400, `Esta pessoa é Gerente, Diretor ou Responsável em ${ativos.map((c) => c.nome).join(', ')}. Escolha quem assume no lugar dela.`);
+    throw erro(400, `Esta pessoa é Gerente ou Diretor em ${ativos.map((c) => c.nome).join(', ')}. Escolha quem assume no lugar dela.`);
   }
   if (substitutoId) {
     if (substitutoId === usuarioId) throw erro(400, 'O substituto precisa ser outra pessoa.');
@@ -130,10 +129,10 @@ rotasUsuarios.delete('/:id', exigir('adm'), mutacao(async ({ q, user, auditar, a
     if (!sub || !sub.ativo || sub.excluido) throw erro(400, 'Substituto não encontrado ou desativado.');
     for (const c of centros) {
       const troca = {};
-      for (const campo of ['gerente_id', 'diretor_id', 'responsavel_id']) if (c[campo] === usuarioId) troca[campo] = substitutoId;
+      for (const campo of ['gerente_id', 'diretor_id']) if (c[campo] === usuarioId) troca[campo] = substitutoId;
       const sets = Object.keys(troca).map((k, i) => `${k} = $${i + 2}`);
       await q.query(`update centros_custo set ${sets.join(', ')}, atualizado_em = now(), versao = versao + 1 where id = $1`, [c.id, ...Object.values(troca)]);
-      const papeis = Object.keys(troca).map((k) => ({ gerente_id: c.tipo === 'AREA' ? 'Gestor' : 'Gerente', diretor_id: 'Diretor', responsavel_id: 'Responsável' })[k]);
+      const papeis = Object.keys(troca).map((k) => ({ gerente_id: c.tipo === 'AREA' ? 'Gestor' : 'Gerente', diretor_id: 'Diretor' })[k]);
       await auditar('centro_custo', c.id, 'Aprovador trocado na exclusão de pessoa',
         { rotulo: c.nome, pessoa: `${atual.nome} (${atual.email})`, papeis }, { pessoa: `${sub.nome} (${sub.email})`, papeis }, m);
       avisar('centro_custo', c.id);
@@ -188,7 +187,7 @@ export const CONFIGS = {
   margem_dias_prazo: { rotulo: 'Margem de dias no prazo de compra', ajuda: 'Dias de folga subtraídos da data desejada para calcular a data limite de compra.', tipo: 'inteiro', min: 0, max: 30 },
   exigir_nfe_para_pagar: { rotulo: 'Exigir nota fiscal antes de registrar pagamento', ajuda: 'Quando ligado, o Financeiro só registra pagamento de compra com a NFe anexada.', tipo: 'bool' },
   lembrete_intervalo_dias: { rotulo: 'Dias úteis entre lembretes de aprovação', ajuda: 'Tempo parado antes de reenviar o e-mail ao aprovador.', tipo: 'inteiro', min: 1, max: 15 },
-  lembrete_maximo: { rotulo: 'Máximo de lembretes por aprovação', ajuda: 'Depois disso, o responsável e o ADM são avisados.', tipo: 'inteiro', min: 1, max: 20 },
+  lembrete_maximo: { rotulo: 'Máximo de lembretes por aprovação', ajuda: 'Depois disso, quem enviou e o ADM são avisados.', tipo: 'inteiro', min: 1, max: 20 },
   lembrete_hora: { rotulo: 'Hora do envio dos lembretes', ajuda: 'Hora do dia, de 0 a 23, horário de Brasília.', tipo: 'inteiro', min: 0, max: 23 },
   inspecao_dispensa_categorias: { rotulo: 'Categorias sem inspeção', ajuda: 'Itens destas categorias vão direto para a entrada no estoque, sem aprovar ou reprovar unidades.', tipo: 'categorias' },
   pendencias_semanais: { rotulo: 'Enviar pendências da semana', ajuda: 'Toda segunda-feira, às 9h, cada pessoa recebe o resumo do que depende dela.', tipo: 'bool' },
@@ -297,12 +296,12 @@ async function podeVerHistorico(db, user, entidade, registro) {
     if (!Number.isInteger(n)) return false;
     const sql = entidade === 'pedido'
       ? `select 1 from pedidos p join pedido_itens i on i.pedido_id = p.id join centros_custo c on c.id = i.centro_id
-          where p.id = $1 and $2 in (p.solicitante_id, c.gerente_id, c.diretor_id, c.responsavel_id) limit 1`
+          where p.id = $1 and $2 in (p.solicitante_id, c.gerente_id, c.diretor_id) limit 1`
       : `select 1 from pedido_itens i join pedidos p on p.id = i.pedido_id join centros_custo c on c.id = i.centro_id
-          where i.id = $1 and $2 in (p.solicitante_id, c.gerente_id, c.diretor_id, c.responsavel_id) limit 1`;
+          where i.id = $1 and $2 in (p.solicitante_id, c.gerente_id, c.diretor_id) limit 1`;
     return Boolean((await db.query(sql, [n, user.id])).rows[0]);
   }
-  // Materiais e revisões da lista: quem vê o projeto (grupo, Responsável, Gerente, Diretor, ADM).
+  // Materiais e revisões da lista: quem vê o projeto (grupo, Gerente, Diretor, ADM).
   if (entidade === 'material' || entidade === 'fechamento') {
     if (!Number.isInteger(n)) return false;
     const tabela = entidade === 'material' ? 'materiais' : 'fechamentos';

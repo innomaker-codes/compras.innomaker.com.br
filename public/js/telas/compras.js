@@ -1428,32 +1428,40 @@ async function inspecionar(x, aoConcluir) {
           { valor: 'RECOTACAO', rotulo: 'Nova cotação em outro fornecedor' }] })}
       </div>
       ${campoHtml({ nome: 'observacoes', rotulo: 'Observações (descreva o defeito, se houver)', tipo: 'textarea', max: 1000 })}
+      <fieldset class="campo largo destino-entrada" data-destino>
+        <legend>O que fazer com o que foi aprovado? *</legend>
+        <label class="opcao-destino"><input type="radio" name="destino_entrada" value="INVENTARIO" checked>
+          <span><strong>Colocar no inventário</strong><small>O material fica guardado no estoque, num local, para ser usado depois.</small></span></label>
+        <label class="opcao-destino"><input type="radio" name="destino_entrada" value="BAIXA">
+          <span><strong>Dar baixa</strong><small>O material já vai ser usado: entra e sai na mesma hora para o centro de custo escolhido. Fica tudo registrado.</small></span></label>
+      </fieldset>
       ${campoHtml({ nome: 'classificacao', rotulo: 'Classificação no estoque', tipo: 'select', obrigatorio: true, vazio: false, opcoes: [
         { valor: 'CON', rotulo: 'Consumível / Uso e Consumo (CON)' }, { valor: 'TEC', rotulo: 'Componente / Equipamento Técnico (TEC)' }, { valor: 'ATI', rotulo: 'Ativo / Bem Permanente (ATI)' }] })}
       <div class="campo" data-manut hidden>${campoHtml({ nome: 'manutencao', rotulo: 'Passível de manutenção (uma linha por unidade, com série)', tipo: 'checkbox' })}</div>
       ${campoHtml({ nome: 'nome_estoque', rotulo: 'Nome no estoque', max: 160, ajuda: 'O código curto do ID vem das duas primeiras palavras.' }, x.nome)}
-      <div class="baixa-direta">${campoHtml({ nome: 'baixa_direta', rotulo: 'Dar baixa direto: o material já vai ser usado (ex.: adesivo, consumível do dia)', tipo: 'checkbox' })}
-        <small>A parte aprovada entra no estoque e sai na mesma hora para o centro de custo escolhido. Fica tudo registrado.</small></div>
       <div data-baixa hidden>${campoHtml({ nome: 'baixa_centro_id', rotulo: 'Baixa para', tipo: 'select', opcoes: todosCentros, vazio: false }, x.centro_id)}</div>
       <div data-baixa hidden>${campoHtml({ nome: 'etiquetado', rotulo: 'Confirmo que o material foi etiquetado (obrigatório quando o projeto exige)', tipo: 'checkbox' })}</div>
-      ${campoHtml({ nome: 'local_id', rotulo: 'Local', tipo: 'select', opcoes: locais, obrigatorio: true })}
-      ${campoHtml({ nome: 'centro_destino_id', rotulo: 'Destinado a algum projeto?', tipo: 'select', opcoes: projetos, vazio: 'Não, uso geral' }, x.centro_tipo === 'PROJETO' ? x.centro_id : '')}
-      ${campoHtml({ nome: 'referencia', rotulo: 'Modelo / referência', max: 200 })}
-      ${campoHtml({ nome: 'responsavel', rotulo: 'Responsável pelo item', max: 160 })}
-      ${campoHtml({ nome: 'manual', rotulo: 'Manual: link, referência ou localização', max: 1000, largo: true })}
+      <div data-inventario>${campoHtml({ nome: 'local_id', rotulo: 'Local', tipo: 'select', opcoes: locais, obrigatorio: true })}</div>
+      <div data-inventario>${campoHtml({ nome: 'centro_destino_id', rotulo: 'Destinado a algum projeto?', tipo: 'select', opcoes: projetos, vazio: 'Não, uso geral' }, x.centro_tipo === 'PROJETO' ? x.centro_id : '')}</div>
+      <div data-inventario>${campoHtml({ nome: 'referencia', rotulo: 'Modelo / referência', max: 200 })}</div>
+      <div data-inventario>${campoHtml({ nome: 'responsavel', rotulo: 'Responsável pelo item', max: 160 })}</div>
+      <div data-inventario class="largo">${campoHtml({ nome: 'manual', rotulo: 'Manual: link, referência ou localização', max: 1000, largo: true })}</div>
       <div class="campo largo" data-series hidden></div>
     </div>`,
     aoMontar: (dlg, form) => {
+      const baixaEscolhida = () => form.querySelector('input[name="destino_entrada"]:checked')?.value === 'BAIXA';
       const atualizar = () => {
         const ap = form.elements.aprovada.disabled ? total : Number(String(form.elements.aprovada.value).replace(/\./g, '').replace(',', '.')) || 0;
         dlg.querySelector('[data-reprovacao]').hidden = !(ap < total);
         const cls = form.elements.classificacao.value;
         dlg.querySelector('[data-manut]').hidden = cls !== 'ATI';
-        // Baixa direta: escolhe o centro da baixa; o local deixa de ser obrigatório e o destino some.
-        const direto = form.elements.baixa_direta.checked && ap > 0;
+        // Dar baixa: escolhe o centro da baixa; local, destino e dados de guarda somem.
+        // Sem nada aprovado, não há o que guardar nem baixar.
+        dlg.querySelector('[data-destino]').hidden = !(ap > 0);
+        const direto = baixaEscolhida() && ap > 0;
         dlg.querySelectorAll('[data-baixa]').forEach((c) => { c.hidden = !direto; });
+        dlg.querySelectorAll('[data-inventario]').forEach((c) => { c.hidden = direto; });
         form.elements.local_id.required = !direto;
-        form.elements.centro_destino_id.closest('.campo').hidden = direto;
         const porUnidade = cls === 'TEC' || (cls === 'ATI' && form.elements.manutencao.checked);
         const caixa = dlg.querySelector('[data-series]');
         caixa.hidden = !porUnidade || !(ap > 0);
@@ -1483,7 +1491,7 @@ async function inspecionar(x, aoConcluir) {
           nome_estoque: form.elements.nome_estoque.value,
           local_id: form.elements.local_id.value,
           centro_destino_id: form.elements.centro_destino_id.value,
-          baixa_direta: form.elements.baixa_direta.checked,
+          baixa_direta: form.querySelector('input[name="destino_entrada"]:checked')?.value === 'BAIXA',
           baixa_centro_id: form.elements.baixa_centro_id.value,
           etiquetado: form.elements.etiquetado.checked,
           referencia: form.elements.referencia.value,

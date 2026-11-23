@@ -64,17 +64,21 @@ test('lista prevista aprovada fica protegida; não prevista abre', async () => {
   assert.equal(ctx.lava.fechamento_estado, 'APROVADO');
   const mats = ok(await chamar(P.sol, 'GET', `/api/projetos/${ctx.lava.id}/materiais`));
   ctx.mats = mats;
-  const r = await chamar(P.sol, 'POST', `/api/projetos/${ctx.lava.id}/materiais`, {
+  // Quem está no grupo do projeto vê e pede da lista, mas não edita (editam o Gerente, o Diretor e o ADM).
+  assert.equal((await chamar(P.sol, 'POST', `/api/projetos/${ctx.lava.id}/materiais`, {
+    lista: 'NAO_PREVISTA', importacao: 'NAC', categoria: 'Elétrica', nome: 'Extra', quantidade: 1, unidade: 'un', preco: 1,
+  })).status, 403);
+  const r = await chamar(P.gerente, 'POST', `/api/projetos/${ctx.lava.id}/materiais`, {
     lista: 'PREVISTA', importacao: 'NAC', categoria: 'Elétrica', nome: 'Extra', quantidade: 1, unidade: 'un', preco: 1,
   });
   assert.equal(r.status, 400);
-  const np = ok(await chamar(P.sol, 'POST', `/api/projetos/${ctx.lava.id}/materiais`, {
+  const np = ok(await chamar(P.gerente, 'POST', `/api/projetos/${ctx.lava.id}/materiais`, {
     lista: 'NAO_PREVISTA', importacao: 'NAC', categoria: 'Elétrica', nome: 'Terminal olhal 6mm', quantidade: 30, unidade: 'un', preco: 0.8,
   }), 201);
   assert.match(np.codigo, /^PRJ-101-ELE-NAC-\d{3}$/);
   ctx.naoPrevisto = np;
   // Unidade contável exige quantidade inteira.
-  const frac = await chamar(P.sol, 'POST', `/api/projetos/${ctx.lava.id}/materiais`, {
+  const frac = await chamar(P.gerente, 'POST', `/api/projetos/${ctx.lava.id}/materiais`, {
     lista: 'NAO_PREVISTA', importacao: 'NAC', categoria: 'Elétrica', nome: 'Meio item', quantidade: 1.5, unidade: 'un', preco: 1,
   });
   assert.equal(frac.status, 400);
@@ -88,7 +92,9 @@ test('pedido de projeto: previsto vai direto para cotação; acima e não previs
   const ped = ok(await chamar(P.sol, 'POST', '/api/pedidos', {
     centro_id: ctx.lava.id,
     data_desejada: '2030-01-10',
-    materiais: [{ material_id: cabo.id }, { material_id: ctrl.id, quantidade: 3 }, { material_id: ctx.naoPrevisto.id }],
+    materiais: [{ material_id: cabo.id }, { material_id: ctrl.id, quantidade: 3 }],
+    // Não previsto, pedido por quem está no grupo do projeto: como item digitado.
+    itens: [{ nome: 'Terminal olhal 6mm', descricao: 'Para o quadro', categoria: 'Elétrica', quantidade: 30, unidade: 'un', data_desejada: '2030-01-10', prioridade: 'MEDIA' }],
   }), 201);
   assert.match(ped.codigo, /^PED-101-\d{4}$/);
   const [i1, i2, i3] = ped.itens;
@@ -101,9 +107,11 @@ test('pedido de projeto: previsto vai direto para cotação; acima e não previs
   // Material já em pedido não entra em outro.
   const dup = await chamar(P.sol, 'POST', '/api/pedidos', { centro_id: ctx.lava.id, materiais: [{ material_id: cabo.id }] });
   assert.equal(dup.status, 400);
+  // Material não previsto já cadastrado: quem está só no grupo do projeto não pede (peça como item digitado).
+  assert.equal((await chamar(P.sol, 'POST', '/api/pedidos', { centro_id: ctx.lava.id, materiais: [{ material_id: ctx.naoPrevisto.id }] })).status, 403);
   // Material em pedido não pode ser alterado.
-  const np = ok(await chamar(P.sol, 'GET', `/api/projetos/${ctx.lava.id}/materiais`)).find((m) => m.id === ctx.naoPrevisto.id);
-  const edit = await chamar(P.sol, 'PUT', `/api/materiais/${np.id}`, { ...np, motivo: 'teste de edição', versao: np.versao });
+  const emPedido = ok(await chamar(P.gerente, 'GET', `/api/projetos/${ctx.lava.id}/materiais`)).find((m) => m.id === cabo.id);
+  const edit = await chamar(P.gerente, 'PUT', `/api/materiais/${emPedido.id}`, { ...emPedido, motivo: 'teste de edição', versao: emPedido.versao });
   assert.equal(edit.status, 400);
 });
 
@@ -118,7 +126,7 @@ test('aprovação de necessidade: Gerente e depois Diretor; quem não é aprovad
   const it3 = ok(await chamar(P.sol, 'GET', `/api/itens/${i3.id}`));
   assert.equal(it3.estado, 'CORRECAO_SOLICITACAO');
   // Solicitante corrige e reenvia: nova revisão R01.
-  const cor = ok(await chamar(P.sol, 'PUT', `/api/itens/${i3.id}`, { quantidade: 40, versao: it3.versao }));
+  const cor = ok(await chamar(P.sol, 'PUT', `/api/itens/${i3.id}`, { ...it3, data_desejada: '2030-01-10', quantidade: 40, versao: it3.versao }));
   const re = ok(await chamar(P.sol, 'POST', `/api/itens/${i3.id}/reenviar`, { versao: cor.versao }));
   assert.equal(re.revisao, 1);
   assert.equal(re.estado, 'AGUARDANDO_NECESSIDADE');
@@ -211,6 +219,45 @@ test('reembolso: o Gerente do centro aprova; quem pediu ou recebe não aprova ne
   ok(await chamar(P.diretora, 'POST', `/api/reembolsos/${novo.id}/decisao`, { resultado: 'APROVADO', versao: novo.versao }));
   // Solicitante sem projeto não pede reembolso.
   assert.equal((await chamar(P.sol, 'POST', '/api/reembolsos', { centro_id: ctx.lava.id, despesas: [] })).status, 403);
+});
+
+test('reembolso: o Financeiro pede correção; quem pediu corrige e ele volta para aprovação', async () => {
+  const [d1, d2] = [await anexo(P.gerente, 'COMPROVANTE'), await anexo(P.gerente, 'COMPROVANTE')];
+  const r = ok(await chamar(P.gerente, 'POST', '/api/reembolsos', {
+    centro_id: ctx.lava.id, despesas: [
+      { data: '2030-01-06', descricao: 'Almoço com fornecedor', categoria: 'Alimentação', valor: 80, documento_id: d1.id },
+      { data: '2030-01-06', descricao: 'Almoço com fornecedor (repetido)', categoria: 'Alimentação', valor: 80, documento_id: d2.id },
+    ],
+  }), 201);
+  // Só o Financeiro pede correção, com o motivo.
+  assert.equal((await chamar(P.diretora, 'POST', `/api/reembolsos/${r.id}/correcao`, { tipo: 'VALOR', motivo: 'x', versao: r.versao })).status, 403);
+  assert.equal((await chamar(P.fin, 'POST', `/api/reembolsos/${r.id}/correcao`, { tipo: 'VALOR', motivo: '', versao: r.versao })).status, 400);
+  ok(await chamar(P.fin, 'POST', `/api/reembolsos/${r.id}/correcao`, { tipo: 'VALOR', motivo: 'A nota fiscal é de R$ 85,00 e a segunda despesa está em dobro', versao: r.versao }));
+  const emCorrecao = ok(await chamar(P.gerente, 'GET', `/api/reembolsos/${r.id}`));
+  assert.equal(emCorrecao.estado, 'CORRECAO');
+  assert.match(emCorrecao.decisoes.at(-1).motivo, /^Valor diferente da nota fiscal: /);
+  assert.ok(ok(await chamar(P.gerente, 'GET', '/api/notificacoes')).some((n) => n.titulo.includes('pediu correção')));
+  // Sai da fila de quem aprova enquanto está em correção.
+  assert.ok(!ok(await chamar(P.diretora, 'GET', '/api/aprovacoes')).reembolsos.some((x) => x.id === r.id));
+  // Quem pediu corrige: troca o valor e o comprovante da primeira e tira a repetida.
+  const novoDoc = await anexo(P.gerente, 'COMPROVANTE');
+  const [a] = emCorrecao.despesas;
+  assert.equal((await chamar(P.sol, 'POST', `/api/reembolsos/${r.id}/corrigir`, { versao: emCorrecao.versao, despesas: [{ ...a }] })).status, 403);
+  ok(await chamar(P.gerente, 'POST', `/api/reembolsos/${r.id}/corrigir`, {
+    versao: emCorrecao.versao, observacoes: 'Valor da nota e despesa repetida tirada',
+    despesas: [{ id: a.id, data: '2030-01-06', descricao: a.descricao, categoria: a.categoria, valor: '85,00', documento_id: novoDoc.id }],
+  }));
+  const corrigido = ok(await chamar(P.gerente, 'GET', `/api/reembolsos/${r.id}`));
+  assert.equal(corrigido.estado, 'AGUARDANDO_APROVACAO');
+  assert.equal(corrigido.despesas.length, 1);
+  assert.equal(Number(corrigido.despesas[0].valor), 85);
+  assert.equal(corrigido.despesas[0].documento_id, novoDoc.id);
+  assert.ok(ok(await chamar(P.diretora, 'GET', '/api/aprovacoes')).reembolsos.some((x) => x.id === r.id));
+  // Duplicado: depois da correção pedida, quem pediu cancela.
+  ok(await chamar(P.fin, 'POST', `/api/reembolsos/${r.id}/correcao`, { tipo: 'DUPLICADA', motivo: 'Já pago no REE anterior', versao: corrigido.versao }));
+  const dup = ok(await chamar(P.gerente, 'GET', `/api/reembolsos/${r.id}`));
+  ok(await chamar(P.gerente, 'POST', `/api/reembolsos/${r.id}/cancelar`, { motivo: 'Era duplicado', versao: dup.versao }));
+  assert.equal(ok(await chamar(P.gerente, 'GET', `/api/reembolsos/${r.id}`)).estado, 'CANCELADO');
 });
 
 test('recebimento, inspeção com defeito e entrada no estoque por unidade', async () => {
