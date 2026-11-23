@@ -40,7 +40,9 @@ create temp table nao_prev_criados (item_id integer, material_id integer) on com
 with ins as (
   insert into materiais (centro_id, lista, codigo, importacao, categoria, nome, descricao, observacoes, link,
                          quantidade, unidade, preco, frete, prioridade, ativo, criado_por, criado_em)
-  select n.centro_id, 'NAO_PREVISTA', n.centro_codigo || '-' || n.sigla || '-NAC-' || lpad(n.seq::text, 3, '0'), 'NAC',
+  -- lpad corta números com mais de 3 dígitos (1000 -> 100): acima de 999 usa o número inteiro.
+  select n.centro_id, 'NAO_PREVISTA', n.centro_codigo || '-' || n.sigla || '-NAC-'
+           || case when n.seq > 999 then n.seq::text else lpad(n.seq::text, 3, '0') end, 'NAC',
          n.categoria, n.nome, n.descricao,
          'Trazido da solicitação de compra.' || case when n.quantidade is null then ' Quantidade não informada na origem.' else '' end
            || ' [item ' || n.item_id || ']',
