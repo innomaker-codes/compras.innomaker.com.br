@@ -86,6 +86,14 @@ rotasPedidos.get('/pedidos/:id', async (req, res) => {
   )).rows[0];
   if (!pedido) throw erro(404, 'Pedido não encontrado.');
   pedido.itens = (await db.query(`${SELECT_ITENS} where i.pedido_id = $1 order by i.seq`, [pedido.id])).rows;
+  // Quem cancelou ou recusou cada item, e o motivo (aparece para o solicitante na tela do pedido).
+  const encerramentos = (await db.query(
+    `select distinct on (d.entidade_id) d.entidade_id, d.resultado, d.motivo, d.data, u.nome as usuario_nome
+       from decisoes d left join usuarios u on u.id = d.usuario_id
+      where d.entidade = 'item' and d.entidade_id = any($1) and d.resultado in ('CANCELADO', 'RECUSADO')
+      order by d.entidade_id, d.id desc`, [pedido.itens.map((i) => i.id)],
+  )).rows;
+  for (const i of pedido.itens) i.encerramento = encerramentos.find((e) => e.entidade_id === i.id) || null;
   const centros = (await db.query('select * from centros_custo where id = any($1)', [[pedido.centro_id, ...pedido.itens.map((i) => i.centro_id)]])).rows;
   if (!podeVerPedido(req.user, pedido, centros)) throw erro(403, 'Você não tem acesso a este pedido.');
   res.json(pedido);
@@ -180,8 +188,19 @@ export async function avisarItens(ctx, itens) {
     let link = 'aprovacoes';
     const etapa = ETAPAS_ITEM[it.estado];
     if (etapa) {
-      alvos = [idAprovador(centro, etapa.papel)];
-      titulo = `${pedido.codigo}: itens aguardam sua aprovação ${etapa.comercial ? 'comercial' : 'de necessidade'}`;
+      const aprovadorId = idAprovador(centro, etapa.papel);
+      const ativo = aprovadorId && (await q.query('select ativo from usuarios where id = $1', [aprovadorId])).rows[0]?.ativo;
+      if (ativo) {
+        alvos = [aprovadorId];
+        titulo = `${pedido.codigo}: itens aguardam sua aprovação ${etapa.comercial ? 'comercial' : 'de necessidade'}`;
+      } else {
+        // Sem Gerente/Diretor no centro, ou a pessoa está desativada: ninguém receberia o aviso e o
+        // item ficaria parado. O ADM é avisado para corrigir o cadastro do centro de custo.
+        const papel = etapa.papel === 'diretor' ? 'Diretor' : centro.tipo === 'AREA' ? 'Gestor' : 'Gerente';
+        alvos = await idsComArea(q, 'adm');
+        titulo = `${pedido.codigo}: itens parados, ${centro.nome} está sem ${papel} ${aprovadorId ? 'ativo' : 'cadastrado'}`;
+        link = 'centros';
+      }
     } else if (['NAO_ENVIADO', 'NOVA_COTACAO'].includes(it.estado)) {
       alvos = await idsComArea(q, 'suprimentos');
       titulo = `${pedido.codigo}: itens para cotar`;
@@ -220,8 +239,8 @@ export const PRIORIDADES = ['BAIXA', 'MEDIA', 'ALTA', 'URGENTE'];
 const vazio = (v) => v === undefined || v === null || String(v).trim() === '';
 
 // Item digitado na solicitação. Obrigatórios: produto, descrição, categoria, quantidade, unidade,
-// data desejada e prioridade. Valor unitário é opcional; se vier, frete (0 se não houver) e link
-// de compra passam a ser obrigatórios.
+// data desejada e prioridade. Valor unitário é opcional; se vier, o frete (0 se não houver) passa a
+// ser obrigatório. O link de compra é sempre opcional (a compra pode ser presencial).
 function lerItemAvulso(b, n = '') {
   const rot = (campo) => (n ? `${campo} (item ${n})` : campo);
   const preco = vazio(b.preco_estimado) ? 0 : decimal(b.preco_estimado, rot('Valor unitário'));
@@ -240,7 +259,7 @@ function lerItemAvulso(b, n = '') {
   if (preco > 0) {
     if (vazio(b.frete)) throw erro(400, `Informe o frete ${n ? `do item ${n} ` : ''}(use 0 se não houver), porque o valor unitário foi preenchido.`);
     d.frete = decimal(b.frete, rot('Frete'));
-    if (!d.link_referencia) throw erro(400, `Informe o link de compra ${n ? `do item ${n} ` : ''}, porque o valor unitário foi preenchido.`);
+    // O link de compra é opcional: a compra pode ser presencial.
   }
   return d;
 }
@@ -464,9 +483,10 @@ async function comprasAbertasDoPedido(q, pedidoId) {
   )).rows;
 }
 
-rotasPedidos.get('/pedidos/:id/efeitos-cancelamento', exigir('suprimentos'), async (req, res) => {
+rotasPedidos.get('/pedidos/:id/efeitos-cancelamento', async (req, res) => {
   const db = await obterBanco();
   const pedido = await buscarOu404(db, 'pedidos', id(req.params.id));
+  if (pedido.solicitante_id !== req.user.id && !pode(req.user, 'suprimentos')) throw erro(403, 'Você não tem permissão para esta ação.');
   const efeitos = [];
   const abertos = (await db.query(
     `select estado, count(*)::int as n from pedido_itens where pedido_id = $1 and estado not in ('RECUSADO', 'CANCELADO') group by 1`, [pedido.id],
@@ -480,12 +500,49 @@ rotasPedidos.get('/pedidos/:id/efeitos-cancelamento', exigir('suprimentos'), asy
   res.json({ efeitos });
 });
 
-rotasPedidos.post('/pedidos/:id/cancelar', exigir('suprimentos'), mutacao(async (ctx, req) => {
-  const { q, user, auditar, avisar, notificar } = ctx;
+// Avisa quem estava com os itens cancelados (o aprovador da etapa ou Suprimentos) que não precisa
+// mais agir, e o solicitante, quando quem cancelou foi outra pessoa (Suprimentos ou ADM), com o motivo.
+async function avisarCancelamento(ctx, pedido, itensAntes, m) {
+  const { q, user, notificar } = ctx;
+  const quem = new Map(); // usuário -> nomes dos itens
+  const juntar = (uid, nome) => { if (uid && uid !== user.id) quem.set(uid, [...(quem.get(uid) || []), nome]); };
+  for (const it of itensAntes) {
+    const etapa = ETAPAS_ITEM[it.estado];
+    if (etapa) juntar(idAprovador(await centroOu404(q, it.centro_id), etapa.papel), it.nome);
+    else if (['NAO_ENVIADO', 'NOVA_COTACAO', 'APROVADO'].includes(it.estado)) for (const s of await idsComArea(q, 'suprimentos')) juntar(s, it.nome);
+  }
+  const lista = (nomes) => nomes.slice(0, 10).join(', ') + (nomes.length > 10 ? '…' : '');
+  for (const [uid, nomes] of quem) {
+    if (uid === pedido.solicitante_id) continue;
+    await notificar([uid], {
+      titulo: `${pedido.codigo}: ${nomes.length > 1 ? 'itens cancelados' : 'item cancelado'} por ${user.nome}, não precisa mais agir`,
+      texto: `${lista(nomes)}. Motivo: ${m}`, link: `pedido?id=${pedido.id}`,
+    });
+  }
+  if (pedido.solicitante_id !== user.id && itensAntes.length) {
+    await notificar([pedido.solicitante_id], {
+      titulo: `${pedido.codigo}: ${itensAntes.length > 1 ? 'itens cancelados' : 'item cancelado'} por ${user.nome}`,
+      texto: `${lista(itensAntes.map((i) => i.nome))}. Motivo: ${m}`, link: `pedido?id=${pedido.id}`,
+    });
+  }
+}
+
+// Cancelar o pedido inteiro: Suprimentos e o ADM sempre (as compras abertas são canceladas junto);
+// quem fez o pedido, enquanto nada foi comprado. Os itens saem de todas as filas (aprovação, cotação).
+rotasPedidos.post('/pedidos/:id/cancelar', mutacao(async (ctx, req) => {
+  const { q, user, auditar, avisar } = ctx;
   const pedido = await buscarOu404(q, 'pedidos', id(req.params.id));
   if (pedido.cancelado) throw erro(400, 'Pedido já cancelado.');
+  const doSolicitante = pedido.solicitante_id === user.id;
+  if (!doSolicitante && !pode(user, 'suprimentos')) throw erro(403, 'Só quem fez o pedido, Suprimentos ou o ADM cancelam o pedido.');
   const m = motivo(req.body.motivo);
   const compras = await comprasAbertasDoPedido(q, pedido.id);
+  if (compras.length && !pode(user, 'suprimentos')) {
+    throw erro(400, 'Já há item comprado neste pedido. Para cancelar, fale com Suprimentos (a compra precisa ser cancelada junto).');
+  }
+  const itensAntes = (await q.query(
+    `select id, nome, estado, centro_id from pedido_itens where pedido_id = $1 and estado not in ('RECUSADO', 'CANCELADO') order by seq`, [pedido.id],
+  )).rows;
   for (const co of compras) {
     try {
       await conferirCancelavel(q, co);
@@ -507,7 +564,7 @@ rotasPedidos.post('/pedidos/:id/cancelar', exigir('suprimentos'), mutacao(async 
   }
   await q.query('update pedidos set cancelado = true, atualizado_em = now(), versao = versao + 1 where id = $1', [pedido.id]);
   await auditar('pedido', pedido.id, 'Pedido cancelado', { rotulo: pedido.codigo, cancelado: false }, { cancelado: true, compras_canceladas: compras.length }, m);
-  await notificar([pedido.solicitante_id], { titulo: `${pedido.codigo}: pedido cancelado por Suprimentos`, texto: `Motivo: ${m}`, link: `pedido?id=${pedido.id}` });
+  await avisarCancelamento(ctx, pedido, itensAntes, m);
   avisar('pedido', pedido.id);
   return { corpo: { cancelados: itens.length, compras: compras.length } };
 }));
@@ -559,7 +616,8 @@ rotasPedidos.post('/itens/:id/reenviar', mutacao(async (ctx, req) => {
   return { corpo: novo };
 }));
 
-rotasPedidos.post('/itens/:id/cancelar', mutacao(async ({ q, user, auditar, avisar }, req) => {
+rotasPedidos.post('/itens/:id/cancelar', mutacao(async (ctx, req) => {
+  const { q, user, auditar, avisar } = ctx;
   const it = await buscarOu404(q, 'pedido_itens', id(req.params.id));
   const pedido = await buscarOu404(q, 'pedidos', it.pedido_id);
   const m = motivo(req.body.motivo);
@@ -572,6 +630,7 @@ rotasPedidos.post('/itens/:id/cancelar', mutacao(async ({ q, user, auditar, avis
   const novo = await atualizarComVersao(q, 'pedido_itens', it.id, versao(req.body.versao), { estado: 'CANCELADO' });
   await registrarDecisao(q, { entidade: 'item', entidadeId: it.id, etapa: 'CANCELAMENTO', resultado: 'CANCELADO', motivo: m, usuarioId: user.id });
   await auditar('item', it.id, 'Item cancelado', { estado: it.estado, rotulo: `${pedido.codigo} ${it.nome}` }, { estado: 'CANCELADO' }, m);
+  await avisarCancelamento(ctx, pedido, [it], m);
   avisar('pedido', pedido.id);
   return { corpo: novo };
 }));
@@ -582,8 +641,9 @@ rotasPedidos.get('/aprovacoes', async (req, res) => {
   const u = req.user.id;
   const [itens, fechamentos, decididos, reembolsos, reembolsosDecididos] = await Promise.all([
     db.query(`${SELECT_ITENS}
-      where (i.estado in ('AGUARDANDO_NECESSIDADE', 'AGUARDANDO_GESTOR') and c.gerente_id = $1)
-         or (i.estado in ('AGUARDANDO_DIRETOR_NECESSIDADE', 'AGUARDANDO_DIRETOR') and c.diretor_id = $1)
+      where ((i.estado in ('AGUARDANDO_NECESSIDADE', 'AGUARDANDO_GESTOR') and c.gerente_id = $1)
+         or (i.estado in ('AGUARDANDO_DIRETOR_NECESSIDADE', 'AGUARDANDO_DIRETOR') and c.diretor_id = $1))
+        and not p.cancelado
       order by i.aguardando_desde, i.pedido_id, i.seq`, [u]),
     db.query(`select f.*, c.codigo, c.nome as projeto_nome, us.nome as enviado_por_nome,
                 (select count(*)::int from fechamento_itens fi where fi.fechamento_id = f.id) as itens
@@ -794,8 +854,8 @@ async function lerCotacao(q, b) {
     canal_id: canalId,
     fornecedor_nome: fornecedorNome,
     unitario: decimal(b.unitario, 'Valor unitário'),
-    frete: decimal(b.frete ?? 0, 'Frete'),
-    desconto: decimal(b.desconto ?? 0, 'Desconto'),
+    frete: vazio(b.frete) ? 0 : decimal(b.frete, 'Frete'), // em branco = sem frete
+    desconto: vazio(b.desconto) ? 0 : decimal(b.desconto, 'Desconto'),
     prazo_dias: inteiro(b.prazo_dias, 'Prazo de entrega (dias)', { min: 0, max: 365, obrigatorio: false }),
     pagamento: texto(b.pagamento, 'Condição de pagamento', { max: 120 }),
     validade: dataISO(b.validade, 'Validade da proposta', { obrigatorio: false }),

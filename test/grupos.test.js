@@ -141,13 +141,12 @@ test('pedido livre em projeto: qualquer pessoa vê e pede em todos os projetos; 
   assert.equal(it.estado, 'AGUARDANDO_NECESSIDADE');
   assert.equal(it.prioridade, 'ALTA');
   assert.equal(it.data_desejada, '2030-03-01');
-  // Com valor unitário, frete e link de compra passam a ser obrigatórios.
+  // Com valor unitário, o frete passa a ser obrigatório; o link de compra não (compra presencial).
   const semFrete = await chamar(...lia, 'POST', '/api/pedidos', { centro_id: projeto.id, itens: [{ ...item, preco_estimado: 30 }] });
   assert.equal(semFrete.status, 400);
   assert.match(semFrete.corpo.erro, /frete/);
   const semLink = await chamar(...lia, 'POST', '/api/pedidos', { centro_id: projeto.id, itens: [{ ...item, preco_estimado: 30, frete: 0 }] });
-  assert.equal(semLink.status, 400);
-  assert.match(semLink.corpo.erro, /link/);
+  assert.equal(semLink.status, 201, JSON.stringify(semLink.corpo));
   // Sem prioridade ou data desejada não passa.
   assert.equal((await chamar(...lia, 'POST', '/api/pedidos', { centro_id: projeto.id, itens: [{ ...item, prioridade: '' }] })).status, 400);
   assert.equal((await chamar(...lia, 'POST', '/api/pedidos', { centro_id: projeto.id, itens: [{ ...item, data_desejada: '' }] })).status, 400);

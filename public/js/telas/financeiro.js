@@ -152,7 +152,7 @@ export async function abrirReembolso(id, aoConcluir) {
     <div class="acoes">${r.pode_aprovar ? h`<button class="btn btn-principal" data-acao="aprovar">Aprovar</button><button class="btn btn-perigo" data-acao="recusar">Recusar</button>` : ''}
     ${paga && r.estado === 'APROVADO' ? h`<button class="btn btn-principal" data-acao="pagar">Registrar pagamento</button>` : ''}
     ${pode('financeiro') && r.estorno_pendente ? h`<button class="btn btn-principal" data-acao="estorno">Registrar estorno recebido</button>` : ''}
-    ${r.estado === 'AGUARDANDO_APROVACAO' && !r.compra_id && (r.solicitante_id === estado.usuario.id || estado.usuario.adm) ? h`<button class="btn btn-perigo" data-acao="cancelar">Cancelar reembolso</button>` : ''}</div>
+    ${!r.compra_id && ((r.estado === 'AGUARDANDO_APROVACAO' && r.solicitante_id === estado.usuario.id) || (estado.usuario.adm && ['AGUARDANDO_APROVACAO', 'APROVADO'].includes(r.estado))) ? h`<button class="btn btn-perigo" data-acao="cancelar">Cancelar reembolso</button>` : ''}</div>
     <h3>Despesas</h3>${tabela({ linhas: r.despesas, colunas: [
       { titulo: 'Data', valor: (d) => dataBR(d.data) }, { titulo: 'Descrição', valor: (d) => h`${d.descricao}<span class="sub">${d.categoria}</span>` },
       { titulo: 'Valor', classe: 'num', valor: (d) => moeda(d.valor) }, { titulo: 'Documento', valor: (d) => linkAnexo({ id: d.documento_id, nome: d.documento_nome }) },

@@ -435,15 +435,23 @@ rotasFinanceiro.post('/reembolsos/:id/pagamentos', exigir('financeiro'), mutacao
   return { status: 201, corpo: pg };
 }));
 
-rotasFinanceiro.post('/reembolsos/:id/cancelar', mutacao(async ({ q, user, auditar, avisar }, req) => {
+// Quem pediu cancela enquanto aguarda aprovação; o ADM cancela também o aprovado ainda não pago.
+// O motivo vai para quem pediu, para quem receberia e para quem tinha de aprovar.
+rotasFinanceiro.post('/reembolsos/:id/cancelar', mutacao(async ({ q, user, auditar, avisar, notificar }, req) => {
   const r = await buscarOu404(q, 'reembolsos', id(req.params.id));
-  if (r.solicitante_id !== user.id && !user.adm) throw erro(403, 'Só quem pediu pode cancelar o reembolso.');
+  if (r.solicitante_id !== user.id && !user.adm) throw erro(403, 'Só quem pediu ou o ADM podem cancelar o reembolso.');
   if (r.compra_id) throw erro(400, 'Reembolso de compra é cancelado junto com a compra, em Acompanhamento.');
-  if (r.estado !== 'AGUARDANDO_APROVACAO') throw erro(400, 'Só reembolsos aguardando aprovação podem ser cancelados.');
+  const permitidos = user.adm ? ['AGUARDANDO_APROVACAO', 'APROVADO'] : ['AGUARDANDO_APROVACAO'];
+  if (!permitidos.includes(r.estado)) {
+    throw erro(400, user.adm ? 'Só reembolsos ainda não pagos podem ser cancelados.' : 'Só reembolsos aguardando aprovação podem ser cancelados.');
+  }
   const m = motivo(req.body.motivo);
+  const aprovadores = r.estado === 'AGUARDANDO_APROVACAO' ? await quemAprovaReembolso(q, r) : await idsComArea(q, 'financeiro');
   const novo = await atualizarComVersao(q, 'reembolsos', r.id, versao(req.body.versao), { estado: 'CANCELADO' });
   await registrarDecisao(q, { entidade: 'reembolso', entidadeId: r.id, etapa: 'CANCELAMENTO', resultado: 'CANCELADO', motivo: m, usuarioId: user.id });
   await auditar('reembolso', r.id, 'Reembolso cancelado', { estado: r.estado, rotulo: r.codigo }, { estado: 'CANCELADO' }, m);
+  await notificar([r.solicitante_id, r.favorecido_id], { titulo: `${r.codigo}: reembolso cancelado por ${user.nome}`, texto: `Motivo: ${m}`, link: `meus-reembolsos?id=${r.id}` });
+  await notificar(aprovadores, { titulo: `${r.codigo}: reembolso cancelado por ${user.nome}, não precisa mais agir`, texto: `Motivo: ${m}`, link: 'aprovacoes' });
   avisar('reembolso', r.id);
   return { corpo: novo };
 }));

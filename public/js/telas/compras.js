@@ -221,7 +221,7 @@ export const solicitar = {
           </div>
           <div class="nota">
             <strong>Obrigatórios:</strong> produto, descrição, categoria, quantidade, unidade, data desejada e prioridade.<br>
-            <strong>Valor unitário é opcional.</strong> Se informar o valor, o frete (0 se não houver) e o link de compra passam a ser obrigatórios. O total é calculado.<br>
+            <strong>Valor unitário é opcional.</strong> Se informar o valor, o frete (0 se não houver) passa a ser obrigatório. O link de compra é opcional (pode ser compra presencial). O total é calculado.<br>
             <strong>Unidade comercial:</strong> para uma caixa com 5 unidades, use quantidade 1, unidade Caixa e descrição "Caixa com 5 unidades".
           </div>
           <p class="nota nota-alerta" data-aviso-projeto hidden>Itens digitados para um projeto entram como <strong>não previstos</strong> e passam pela aprovação antes da cotação.</p>
@@ -363,7 +363,7 @@ export const solicitar = {
         if (faltam.length) erros.push(`Preencha ${faltam.join(', ')}${n}.`);
         if (!it.material_id && numero(it.preco) > 0) {
           if (String(it.frete ?? '').trim() === '' || numero(it.frete) == null) { erros.push(`Informe o frete${n}; use 0 se não houver.`); marcar(i, 'frete'); }
-          if (!/^https?:\/\//i.test(it.link || '')) { erros.push(`Informe o link de compra${n}, começando com https://.`); marcar(i, 'link'); }
+          // Link de compra opcional: a compra pode ser presencial.
         }
       });
       return erros;
@@ -724,7 +724,7 @@ export const pedido = {
         ${cabecalho(tituloPedido(p.itens[0]?.nome, p.itens.length), h`${p.centro_nome} · ${p.solicitante_nome} · ${dataHora(p.criado_em)}${p.cancelado ? h` <span class="selo off">Cancelado</span>` : ''}${codigoPequeno(`Pedido ${p.codigo}`)}`,
           h`${meu() && rascunhos.length ? h`<button class="btn btn-principal" data-acao="enviar">Enviar ${rascunhos.length} ${rascunhos.length === 1 ? 'item' : 'itens'}</button>` : ''}
             ${(meu() || estado.usuario.adm) && !p.cancelado ? h`<a class="btn" href="#/solicitar?pedido=${p.id}">Adicionar itens</a>` : ''}
-            ${pode('suprimentos') && !p.cancelado ? h`<button class="btn btn-perigo" data-acao="cancelarPedido">Cancelar pedido</button>` : ''}`)}
+            ${!p.cancelado && (pode('suprimentos') || (meu() && !p.itens.some((i) => i.compra_id && i.compra_situacao !== 'CANCELADO'))) ? h`<button class="btn btn-perigo" data-acao="cancelarPedido">Cancelar pedido</button>` : ''}`)}
         ${numeros([
           ['Itens', String(p.itens.length)],
           ['Valor', moeda(total), 'comprado, cotado ou estimado'],
@@ -740,7 +740,7 @@ export const pedido = {
             { titulo: 'Item', valor: (i) => h`${nomeItem(i)}<span class="sub">${[i.material_codigo, i.categoria, i.revisao ? `R${String(i.revisao).padStart(2, '0')}` : ''].filter(Boolean).join(' · ')}</span>` },
             { titulo: 'Qtd.', classe: 'num', valor: (i) => `${num(i.quantidade)} ${i.unidade}` },
             { titulo: 'Tipo', valor: (i) => tipoSelo(i.tipo) },
-            { titulo: 'Situação', valor: (i) => h`${situacaoItem(i)}${i.previsao_entrega && i.compra_situacao !== 'ENTREGUE' ? h`<span class="sub">previsão ${dataBR(i.previsao_entrega)}</span>` : ''}` },
+            { titulo: 'Situação', valor: (i) => h`${situacaoItem(i)}${i.previsao_entrega && i.compra_situacao !== 'ENTREGUE' ? h`<span class="sub">previsão ${dataBR(i.previsao_entrega)}</span>` : ''}${i.encerramento && ['RECUSADO', 'CANCELADO'].includes(i.estado) ? h`<span class="sub">${i.encerramento.resultado === 'CANCELADO' ? 'Cancelado' : 'Recusado'}${i.encerramento.usuario_nome ? ` por ${i.encerramento.usuario_nome}` : ''} em ${dataBR(i.encerramento.data)}</span>${i.encerramento.motivo ? h`<span class="sub">Motivo: ${i.encerramento.motivo}</span>` : ''}` : ''}` },
             { titulo: 'Valor', classe: 'num', valor: (i) => (i.compra_valor != null ? h`${moeda(i.compra_valor)}<span class="sub">${i.compra_fornecedor}</span>`
               : i.cotacao_total != null ? h`${moeda(i.cotacao_total)}<span class="sub">cotado · ${i.cotacao_fornecedor}</span>` : h`<span class="sub">${Number(i.preco_estimado) ? `${moeda(i.preco_estimado * i.quantidade)} estimado` : '—'}</span>`) },
             { titulo: '', valor: (i) => acoes(
@@ -777,7 +777,7 @@ export const pedido = {
             { nome: 'prioridade', rotulo: 'Prioridade', tipo: 'select', opcoes: OPCOES_PRIORIDADE, obrigatorio: true },
             { nome: 'preco_estimado', rotulo: 'Valor unitário (opcional)', tipo: 'moeda' },
             { nome: 'frete', rotulo: 'Frete (se houver valor; 0 se não tiver)', tipo: 'moeda' },
-            { nome: 'link_referencia', rotulo: 'Link de compra (se houver valor)', tipo: 'url', largo: true, max: 1000 },
+            { nome: 'link_referencia', rotulo: 'Link de compra (opcional)', tipo: 'url', largo: true, max: 1000 },
           ];
         return formulario({
           titulo: `Corrigir ${i.nome}`,
@@ -803,7 +803,7 @@ export const pedido = {
         });
       },
       cancelarPedido: async () => confirmar({
-        titulo: `Cancelar o pedido: ${tituloPedido(p.itens[0]?.nome, p.itens.length)}`, descricao: `Pedido ${p.codigo}. Só é possível enquanto nada foi recebido nem pago ao fornecedor.`, motivo: true, perigo: true, botao: 'Cancelar pedido',
+        titulo: `Cancelar o pedido: ${tituloPedido(p.itens[0]?.nome, p.itens.length)}`, descricao: `Pedido ${p.codigo}. Os itens saem das filas de aprovação e de cotação, e quem estava com eles é avisado. Só é possível enquanto nada foi recebido nem pago ao fornecedor.`, motivo: true, perigo: true, botao: 'Cancelar pedido',
         efeitos: (await api(`/api/pedidos/${p.id}/efeitos-cancelamento`)).efeitos,
         aoEnviar: async (m, opId) => { const r = await api(`/api/pedidos/${p.id}/cancelar`, { metodo: 'POST', opId, dados: { motivo: m } }); avisar('Pedido cancelado.'); await carregar(); return r; },
       }),
@@ -826,12 +826,12 @@ async function abrirCotacao(itemId, aoConcluir) {
     { nome: 'fornecedor_id', rotulo: 'Fornecedor', tipo: 'select', opcoes: fornecedores, obrigatorio: true, largo: true, ajuda: 'Fornecedor novo? Cadastre antes em Fornecedores.' },
     { nome: 'canal_id', rotulo: 'Canal de compra', tipo: 'select', opcoes: [], vazio: 'Sem canal definido', largo: true, ajuda: 'Os canais são cadastrados na tela de Fornecedores.' },
     { nome: 'unitario', rotulo: 'Valor unitário (R$)', tipo: 'moeda', obrigatorio: true },
-    { nome: 'frete', rotulo: 'Frete (R$)', tipo: 'moeda' },
-    { nome: 'desconto', rotulo: 'Desconto (R$)', tipo: 'moeda' },
+    { nome: 'frete', rotulo: 'Frete (R$)', tipo: 'moeda', placeholder: '0' },
+    { nome: 'desconto', rotulo: 'Desconto (R$)', tipo: 'moeda', placeholder: '0' },
     { nome: 'prazo_dias', rotulo: 'Prazo de entrega (dias)', tipo: 'numero', min: 0, maxNum: 365 },
     { nome: 'pagamento', rotulo: 'Condição de pagamento', max: 120, placeholder: 'Ex.: Pix à vista, boleto 28 dias' },
     { nome: 'validade', rotulo: 'Validade da proposta', tipo: 'data' },
-    { nome: 'link', rotulo: 'Link', tipo: 'url', max: 1000, largo: true, placeholder: 'https://' },
+    { nome: 'link', rotulo: 'Link (opcional)', tipo: 'url', max: 1000, largo: true, placeholder: 'https://', ajuda: 'Deixe em branco se a compra for presencial.' },
     { nome: 'anexo', rotulo: 'Proposta em arquivo (opcional)', tipo: 'arquivo', docTipo: 'PROPOSTA', largo: true },
     { nome: 'observacoes', rotulo: 'Observações', tipo: 'textarea', max: 1000 },
   ];

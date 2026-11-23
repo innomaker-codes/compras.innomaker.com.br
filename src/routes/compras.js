@@ -217,7 +217,13 @@ rotasCompras.post('/compras/:id/cancelar', exigir('suprimentos'), mutacao(async 
   if (co.versao !== versao(req.body.versao)) throw erro(409, 'Outra pessoa alterou esta compra. A tela foi atualizada.');
   const m = motivo(req.body.motivo);
   const { novo, it, reembolso } = await cancelarCompra(ctx, co, m, 'CANCELADA');
-  // O item continua aprovado e pode ser comprado de novo.
+  // O item continua aprovado e pode ser comprado de novo. Quem pediu fica sabendo, com o motivo.
+  const pedido = (await ctx.q.query('select id, codigo, solicitante_id from pedidos where id = $1', [it.pedido_id])).rows[0];
+  if (pedido && pedido.solicitante_id !== ctx.user.id) {
+    await ctx.notificar([pedido.solicitante_id], {
+      titulo: `${pedido.codigo}: compra cancelada por ${ctx.user.nome}`, texto: `${it.nome}. Motivo: ${m}`, link: `pedido?id=${pedido.id}`,
+    });
+  }
   if (reembolso) ctx.avisar('reembolso', reembolso.id);
   ctx.avisar('compra', co.id);
   ctx.avisar('pedido', it.pedido_id);

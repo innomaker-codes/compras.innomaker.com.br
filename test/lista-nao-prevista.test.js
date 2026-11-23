@@ -159,3 +159,50 @@ test('inventário: Suprimentos edita os dados do item, mas a baixa continua só 
   assert.equal(baixa.status, 403);
   assert.equal((await chamar(P.sol, 'PUT', `/api/estoque/${item.id}`, { local_id: item.local_id, versao: editado.versao, motivo: 'x' })).status, 403);
 });
+
+test('proposta de cotação: sem link (compra presencial) e com frete e desconto em branco', async () => {
+  const area = ok(await chamar(P.adm, 'GET', '/api/centros')).find((c) => c.tipo === 'AREA');
+  const ped = ok(await chamar(P.adm, 'POST', '/api/pedidos', { centro_id: area.id, itens: [{ nome: 'Parafuso M5', descricao: 'Inox', categoria: 'Elétrica', quantidade: 2, unidade: 'un', data_desejada: '2030-01-01', prioridade: 'MEDIA', preco_estimado: 3, frete: 0 }] }), 201);
+  const it = (await db.query(`update pedido_itens set estado = 'NAO_ENVIADO' where pedido_id = $1 returning id`, [ped.id])).rows[0];
+  let f = (await db.query('select id from fornecedores where ativo limit 1')).rows[0];
+  if (!f) f = (await db.query(`insert into fornecedores (nome) values ('Loja do bairro') returning id`)).rows[0];
+  const c = ok(await chamar(P.sup, 'POST', `/api/itens/${it.id}/cotacoes`, {
+    fornecedor_id: String(f.id), canal_id: '', unitario: '12,50', frete: '', desconto: '', prazo_dias: '1', pagamento: 'Dinheiro na loja', validade: '', link: '', observacoes: '', anexos: [],
+  }), 201);
+  assert.equal(Number(c.frete), 0);
+  assert.equal(Number(c.desconto), 0);
+  assert.equal(c.link, '');
+});
+
+test('cancelamento: o solicitante cancela o pedido, sai da aprovação e o Gerente é avisado; o ADM cancela com motivo e o solicitante vê', async () => {
+  const item = (nome) => ({ nome, descricao: 'Teste', categoria: 'Elétrica', quantidade: 1, unidade: 'un', data_desejada: '2030-02-01', prioridade: 'MEDIA' });
+  const ped = ok(await chamar(P.sol, 'POST', '/api/pedidos', { centro_id: ctx.nab.id, itens: [item('Chave de fenda'), item('Alicate')] }), 201);
+  const naFila = async () => ok(await chamar(P.gerente, 'GET', '/api/aprovacoes')).itens.filter((i) => i.pedido_id === ped.id).length;
+  assert.equal(await naFila(), 2);
+  assert.ok(ok(await chamar(P.gerente, 'GET', '/api/notificacoes')).some((n) => n.titulo.includes('aguardam sua aprovação') && n.titulo.includes(ped.codigo)));
+  // O solicitante vê os efeitos e cancela o pedido inteiro.
+  ok(await chamar(P.sol, 'GET', `/api/pedidos/${ped.id}/efeitos-cancelamento`));
+  ok(await chamar(P.sol, 'POST', `/api/pedidos/${ped.id}/cancelar`, { motivo: 'Não precisa mais' }));
+  assert.equal(await naFila(), 0);
+  assert.ok(ok(await chamar(P.gerente, 'GET', '/api/notificacoes')).some((n) => n.titulo.includes('não precisa mais agir') && n.texto.includes('Não precisa mais')));
+  // Outra pessoa (não Suprimentos) não cancela o pedido dos outros.
+  const ped2 = ok(await chamar(P.sol, 'POST', '/api/pedidos', { centro_id: ctx.nab.id, itens: [item('Multímetro')] }), 201);
+  assert.equal((await chamar(P.fin, 'POST', `/api/pedidos/${ped2.id}/cancelar`, { motivo: 'x' })).status, 403);
+  // O ADM cancela o item em qualquer etapa, com motivo; o solicitante é avisado e vê o motivo no pedido.
+  const it2 = ok(await chamar(P.sol, 'GET', `/api/pedidos/${ped2.id}`)).itens[0];
+  ok(await chamar(P.adm, 'POST', `/api/itens/${it2.id}/cancelar`, { motivo: 'Compra centralizada no estoque', versao: it2.versao }));
+  assert.ok(ok(await chamar(P.sol, 'GET', '/api/notificacoes')).some((n) => n.titulo.includes('cancelado por') && n.texto.includes('Compra centralizada no estoque')));
+  const visto = ok(await chamar(P.sol, 'GET', `/api/pedidos/${ped2.id}`)).itens[0];
+  assert.equal(visto.estado, 'CANCELADO');
+  assert.equal(visto.encerramento.motivo, 'Compra centralizada no estoque');
+});
+
+test('migração 019: itens abertos de pedido cancelado saem das filas', async () => {
+  const ped = ok(await chamar(P.sol, 'POST', '/api/pedidos', { centro_id: ctx.nab.id, itens: [{ nome: 'Trena', descricao: '5 m', categoria: 'Elétrica', quantidade: 1, unidade: 'un', data_desejada: '2030-02-01', prioridade: 'MEDIA' }] }), 201);
+  await db.query('update pedidos set cancelado = true where id = $1', [ped.id]); // como veio da planilha antiga
+  const sql = fs.readFileSync(new URL('../src/db/migrations/019_itens_de_pedidos_cancelados.sql', import.meta.url), 'utf8');
+  await db.tx((q) => q.exec(sql));
+  const it = (await db.query('select estado from pedido_itens where pedido_id = $1', [ped.id])).rows[0];
+  assert.equal(it.estado, 'CANCELADO');
+  assert.equal(ok(await chamar(P.gerente, 'GET', '/api/aprovacoes')).itens.filter((i) => i.pedido_id === ped.id).length, 0);
+});
