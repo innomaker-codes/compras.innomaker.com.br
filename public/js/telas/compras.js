@@ -1141,7 +1141,8 @@ export const comprar = {
           { titulo: 'Centro de custo', ordem: (i) => i.centro_nome, valor: (i) => h`<span class="forte">${i.centro_nome}</span><span class="sub">${i.solicitante_nome}</span>${codigoPequeno(i.pedido_codigo, `#/pedido?id=${i.pedido_id}`)}` },
           { titulo: 'Proposta aprovada', classe: 'num', ordem: (i) => Number(i.cotacao_total), valor: (i) => h`<strong>${moeda(i.cotacao_total)}</strong><span class="sub">${i.cotacao_fornecedor}${i.cotacao_canal ? ` · ${i.cotacao_canal}` : ''}${i.cotacao_prazo != null ? ` · ${i.cotacao_prazo} dias` : ''}</span>` },
           { titulo: 'Desejado para', ordem: (i) => i.data_desejada || '9999', valor: (i) => dataBR(i.data_desejada) || '—' },
-          { titulo: '', valor: (i) => acoes([{ acao: 'comprar', id: i.id, rotulo: 'Registrar compra', principal: true }], [{ acao: 'detalhe', id: i.id, rotulo: 'Detalhes' }]) },
+          { titulo: '', valor: (i) => acoes([{ acao: 'comprar', id: i.id, rotulo: 'Registrar compra', principal: true }],
+            [{ acao: 'detalhe', id: i.id, rotulo: 'Detalhes' }, { acao: 'cancelarItem', id: i.id, rotulo: 'Cancelar item', perigo: true }]) },
         ],
       }).toString();
     };
@@ -1150,6 +1151,19 @@ export const comprar = {
     ligarDetalhe(el);
     aoClicar(el, {
       detalhe: (id) => detalheItem(id),
+      // Item aprovado que não vai mais ser comprado: cancela com motivo (quem pediu é avisado).
+      cancelarItem: (id) => {
+        const i = dados.find((x) => String(x.id) === id);
+        return confirmar({
+          titulo: `Cancelar ${i.nome}`,
+          descricao: `${i.pedido_codigo} · ${i.centro_nome} · pedido por ${i.solicitante_nome}. O item sai da fila de compra e fica no histórico; quem pediu é avisado com o motivo.`,
+          motivo: true, perigo: true, botao: 'Cancelar item',
+          aoEnviar: async (m, opId) => {
+            const r = await api(`/api/itens/${i.id}/cancelar`, { metodo: 'POST', opId, dados: { motivo: m, versao: i.versao } });
+            avisar('Item cancelado.'); await carregar(); return r;
+          },
+        });
+      },
       comprar: async (id) => {
         const i = dados.find((x) => String(x.id) === id);
         const pessoas = await opcoesPessoas();
