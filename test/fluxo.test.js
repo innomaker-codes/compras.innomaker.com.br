@@ -316,10 +316,13 @@ test('voucher, realizado, painel, busca, avisos, indicadores e exportação', as
   assert.ok(v.saldo != null && v.gasto > 0);
   // Vigência nova não reescreve o passado.
   assert.equal((await chamar(P.fin, 'POST', `/api/vouchers/${ctx.lava.id}/vigencias`, { inicio: '2020-01-01', credito_mensal: 1, motivo: 'reajuste antigo' })).status, 400);
-  const res = ok(await chamar(P.sol, 'GET', `/api/projetos/${ctx.lava.id}/resumo`));
+  // Números do projeto: o Gerente vê; o Responsável (Solicitante) não.
+  const res = ok(await chamar(P.gerente, 'GET', `/api/projetos/${ctx.lava.id}/resumo`));
   assert.ok(res.por_categoria.length > 0);
-  const proj = ok(await chamar(P.sol, 'GET', '/api/projetos')).find((p) => p.id === ctx.lava.id);
+  const proj = ok(await chamar(P.gerente, 'GET', '/api/projetos')).find((p) => p.id === ctx.lava.id);
   assert.ok(proj.realizado > 0);
+  assert.equal((await chamar(P.sol, 'GET', `/api/projetos/${ctx.lava.id}/resumo`)).status, 403);
+  assert.equal(ok(await chamar(P.sol, 'GET', '/api/projetos')).find((p) => p.id === ctx.lava.id).realizado, null);
   const painel = ok(await chamar(P.sup, 'GET', '/api/painel'));
   assert.ok('para_cotar' in painel.pendencias);
   const notif = ok(await chamar(P.gerente, 'GET', '/api/notificacoes'));

@@ -85,9 +85,12 @@ export const projetos = {
 export const projeto = {
   titulo: 'Projeto',
   menu: 'projetos',
-  entidades: ['material', 'fechamento', 'pedido', 'compra', 'centro_custo', 'reembolso', 'estoque'],
+  entidades: ['material', 'fechamento', 'pedido', 'compra', 'centro_custo', 'reembolso', 'estoque', 'cotacao_lista'],
   async montar(el, params) {
     const centroId = params.get('id');
+    // Cotações da lista pedidas a Suprimentos (só Gerente, Diretor e ADM veem).
+    let cotacoes = { pedidos: [], ultimas: [] };
+    const ultimaCotacao = (m) => cotacoes.ultimas.find((u) => u.material_id === m.id);
     let aba = params.get('aba') || 'PREVISTA';
     const f = { busca: '', categoria: '', subproduto: '' };
     let p;
@@ -103,7 +106,10 @@ export const projeto = {
       const sit = p.situacao_lista;
       el.querySelector('[data-topo]').innerHTML = h`
         ${cabecalho(p.nome, h`<span class="codigo">${p.codigo}</span> ${selo(SIT_LISTA, sit)} Gerente: ${p.gerente_nome || '—'} · Diretor: ${p.diretor_nome || '—'} · Responsável: ${p.responsavel_nome || '—'}`,
-          h`${p.pode_editar && p.ve_numeros && sit === 'ABERTA' ? h`<button class="btn" data-acao="fechar">Fechar lista prevista</button>` : ''}
+          h`${p.ve_numeros && p.ativo ? (cotacoes.pedidos.some((c) => c.estado === 'ABERTA')
+              ? h`<span class="selo alerta">Cotação pedida a Suprimentos</span>`
+              : h`<button class="btn" data-acao="pedirCotacao">Pedir cotação a Suprimentos</button>`) : ''}
+            ${p.pode_editar && p.ve_numeros && sit === 'ABERTA' ? h`<button class="btn" data-acao="fechar">Fechar lista prevista</button>` : ''}
             ${p.pode_editar ? h`<button class="btn btn-principal" data-acao="solicitar">Solicitar compra</button>` : ''}`)}
         ${!p.ve_numeros ? '' : numeros([
           ['Orçado aprovado', orcado == null ? '—' : moeda(orcado), orcado == null ? `${moeda(previsto)} na lista em edição` : rev(p.fechamento_vigente.revisao)],
@@ -113,7 +119,8 @@ export const projeto = {
         ])}`.toString();
     };
 
-    const podeLista = (lista) => p.pode_editar && (lista === 'PREVISTA' ? p.situacao_lista === 'ABERTA' : p.situacao_lista === 'APROVADA');
+    // Prevista: edita enquanto está aberta. Não prevista: sempre liberada.
+    const podeLista = (lista) => p.pode_editar && (lista === 'PREVISTA' ? p.situacao_lista === 'ABERTA' : true);
     const emPedido = (m) => m.item_estado && !['RECUSADO', 'CANCELADO'].includes(m.item_estado);
     const podePedir = (m) => p.pode_editar && m.ativo && !emPedido(m) && (m.lista === 'NAO_PREVISTA' || p.situacao_lista === 'APROVADA');
 
@@ -128,7 +135,6 @@ export const projeto = {
       let aviso = '';
       if (lista === 'PREVISTA' && p.situacao_lista === 'EM_APROVACAO') aviso = 'A lista prevista está em aprovação: os itens ficam bloqueados até a decisão.';
       if (lista === 'PREVISTA' && p.situacao_lista === 'APROVADA') aviso = 'Lista prevista aprovada e protegida. Novos itens entram na lista não prevista.';
-      if (lista === 'NAO_PREVISTA' && p.situacao_lista !== 'APROVADA') aviso = 'A lista não prevista é liberada depois que a lista prevista for aprovada.';
       return h`
         ${aviso ? h`<p class="nota">${aviso}</p>` : ''}
         <div class="filtros">
@@ -149,8 +155,12 @@ export const projeto = {
             { titulo: 'ID', ordem: (m) => m.codigo, valor: (m) => h`<span class="codigo">${m.codigo}</span>${m.ativo ? '' : h`<span class="sub">Cancelado</span>`}` },
             { titulo: 'Material', ordem: (m) => m.nome, valor: (m) => h`${m.link ? h`<a href="${m.link}" target="_blank" rel="noopener noreferrer">${m.nome}</a>` : m.nome}<span class="sub">${[m.categoria, m.importacao === 'IMP' ? 'Importado' : '', m.subproduto, m.descricao].filter(Boolean).join(' · ')}</span>` },
             { titulo: 'Qtd.', classe: 'num', ordem: (m) => Number(m.quantidade), valor: (m) => h`${num(m.quantidade)} ${m.unidade}${m.aprovado_quantidade != null && Number(m.aprovado_quantidade) !== Number(m.quantidade) ? h`<span class="sub">aprovado ${num(m.aprovado_quantidade)}</span>` : ''}` },
-            { titulo: 'Preço', classe: 'num', ordem: (m) => Number(m.preco), valor: (m) => h`${moeda(m.preco)}${Number(m.frete) ? h`<span class="sub">+ frete ${moeda(m.frete)}</span>` : ''}` },
-            { titulo: 'Total', classe: 'num', ordem: (m) => Number(m.total), valor: (m) => h`<strong>${moeda(m.total)}</strong>` },
+            p.ve_numeros && { titulo: 'Preço', classe: 'num', ordem: (m) => Number(m.preco), valor: (m) => h`${moeda(m.preco)}${Number(m.frete) ? h`<span class="sub">+ frete ${moeda(m.frete)}</span>` : ''}` },
+            p.ve_numeros && { titulo: 'Total', classe: 'num', ordem: (m) => Number(m.total), valor: (m) => h`<strong>${moeda(m.total)}</strong>` },
+            p.ve_numeros && cotacoes.ultimas.length && { titulo: 'Cotação Suprimentos', classe: 'num', valor: (m) => {
+              const u = ultimaCotacao(m);
+              return u ? h`${moeda(u.unitario)}<span class="sub">${[u.fornecedor, u.prazo_dias != null ? `${u.prazo_dias} dias` : ''].filter(Boolean).join(' · ')}</span>` : h`<span class="sub">—</span>`;
+            } },
             { titulo: 'Prioridade', ordem: (m) => ({ ALTA: 1, MEDIA: 2, BAIXA: 3 }[m.prioridade]), valor: (m) => selo(PRIORIDADE, m.prioridade) },
             { titulo: 'Compra', ordem: (m) => m.item_estado || '', valor: (m) => (m.item_id
               ? h`${situacaoItem({ estado: m.item_estado, compra_situacao: m.compra_situacao, quem_paga: 'EMPRESA', pago_em: m.pago_em, pago_legado: m.pago_legado })}
@@ -163,7 +173,7 @@ export const projeto = {
             ) },
           ],
         })}
-        <p class="contagem">${linhas.length} materiais · total ${moeda(total)}${p.pode_editar ? ' · marque os materiais e use "Solicitar compra"' : ''}</p>`;
+        <p class="contagem">${linhas.length} materiais${p.ve_numeros ? ` · total ${moeda(total)}` : ''}${p.pode_editar ? ' · marque os materiais e use "Solicitar compra"' : ''}</p>`;
     };
 
     const desenharPedidos = () => tabela({
@@ -184,7 +194,7 @@ export const projeto = {
       colunas: [
         { titulo: 'Revisão', valor: (x) => h`<span class="codigo">${rev(x.revisao)}</span>` },
         { titulo: 'Enviada', valor: (x) => h`${dataHora(x.enviado_em)}<span class="sub">${x.enviado_por_nome || ''}</span>` },
-        { titulo: 'Total', classe: 'num', valor: (x) => moeda(x.total) },
+        p.ve_numeros && { titulo: 'Total', classe: 'num', valor: (x) => moeda(x.total) },
         { titulo: 'Situação', valor: (x) => selo(SIT_FECH, x.estado) },
         { titulo: '', valor: (x) => acoes([{ acao: 'verFech', id: x.id, rotulo: 'Ver itens' }],
           [p.pode_editar && ['AGUARDANDO_GERENTE', 'AGUARDANDO_DIRETOR'].includes(x.estado) && { acao: 'cancelarFech', id: x.id, rotulo: 'Cancelar fechamento', perigo: true }]) },
@@ -237,17 +247,34 @@ export const projeto = {
       }
       return h`<div class="filtros"><p class="sub">Valores das listas e das compras vinculadas aos materiais de cada subproduto.</p><span class="espaco"></span><button class="btn" data-acao="imprimir">PDF</button></div>${tabela({ linhas: [...grupos.values()], colunas: [
         { titulo: 'Subproduto', valor: (g) => g.nome }, { titulo: 'Materiais', classe: 'num', valor: (g) => String(g.itens) },
-        { titulo: 'Previsto', classe: 'num', valor: (g) => moeda(g.previsto) }, { titulo: 'Não previsto', classe: 'num', valor: (g) => moeda(g.naoPrevisto) },
-        { titulo: 'Comprado', classe: 'num', valor: (g) => moeda(g.comprado) },
+        ...(p.ve_numeros ? [{ titulo: 'Previsto', classe: 'num', valor: (g) => moeda(g.previsto) }, { titulo: 'Não previsto', classe: 'num', valor: (g) => moeda(g.naoPrevisto) },
+          { titulo: 'Comprado', classe: 'num', valor: (g) => moeda(g.comprado) }] : []),
       ] })}`;
     };
+
+    const SIT_COT = { ABERTA: ['Com Suprimentos', 'alerta'], CONCLUIDA: ['Concluída', ''], CANCELADA: ['Cancelada', 'off'] };
+    const NOME_LISTA_COT = { PREVISTA: 'Prevista', NAO_PREVISTA: 'Não prevista', TODAS: 'Prevista e não prevista' };
+    const desenharCotacoes = () => h`<p class="nota">Peça a Suprimentos para cotar a lista quantas vezes precisar. Quando a cotação voltar, use os preços para atualizar a lista (só nos materiais que ainda podem mudar).</p>
+      ${tabela({
+        linhas: cotacoes.pedidos,
+        vazio: 'Nenhuma cotação pedida ainda. Use "Pedir cotação a Suprimentos".',
+        colunas: [
+          { titulo: 'Pedido', valor: (c) => h`<strong>Lista ${NOME_LISTA_COT[c.lista].toLowerCase()}</strong><span class="sub">${dataHora(c.solicitado_em)} · ${c.solicitado_por_nome}</span>${c.observacoes ? h`<span class="sub">${c.observacoes}</span>` : ''}` },
+          { titulo: 'Cotados', classe: 'num', valor: (c) => `${c.cotados} de ${c.materiais}` },
+          { titulo: 'Situação', valor: (c) => h`${selo(SIT_COT, c.estado)}${c.concluido_em ? h`<span class="sub">${dataHora(c.concluido_em)} · ${c.concluido_por_nome || ''}</span>` : ''}` },
+          { titulo: '', valor: (c) => acoes(
+            [{ acao: 'verCotacao', id: c.id, rotulo: 'Ver cotação' }, c.estado === 'CONCLUIDA' && { acao: 'aplicarCotacao', id: c.id, rotulo: 'Usar preços na lista', principal: true }],
+            [c.estado === 'ABERTA' && { acao: 'cancelarCotacao', id: c.id, rotulo: 'Cancelar pedido', perigo: true }],
+          ) },
+        ],
+      })}`;
 
     const desenharCorpo = () => {
       const nPrev = mats.filter((m) => m.lista === 'PREVISTA' && m.ativo).length;
       const nNao = mats.filter((m) => m.lista === 'NAO_PREVISTA' && m.ativo).length;
       el.querySelector('[data-abas]').innerHTML = abas([
         ['PREVISTA', 'Previstos', nPrev], ['NAO_PREVISTA', 'Não previstos', nNao], ['pedidos', 'Pedidos', pedidos.length],
-        ['revisoes', 'Revisões', p.fechamentos.length], p.ve_numeros && ['resumo', 'Resumo'], p.ve_numeros && ['cliente', 'Visão do cliente'], ['subprodutos', 'Subprodutos'],
+        ['revisoes', 'Revisões', p.fechamentos.length], p.ve_numeros && ['cotacoes', 'Cotações', cotacoes.pedidos.filter((c) => c.estado === 'ABERTA').length], p.ve_numeros && ['resumo', 'Resumo'], p.ve_numeros && ['cliente', 'Visão do cliente'], ['subprodutos', 'Subprodutos'],
       ].filter(Boolean), aba).toString();
       const corpo = el.querySelector('[data-corpo]');
       if (aba === 'PREVISTA' || aba === 'NAO_PREVISTA') corpo.innerHTML = desenharMateriais(aba).toString();
@@ -255,6 +282,7 @@ export const projeto = {
       else if (aba === 'revisoes') corpo.innerHTML = desenharRevisoes().toString();
       else if (aba === 'cliente') corpo.innerHTML = desenharCliente().toString();
       else if (aba === 'subprodutos') corpo.innerHTML = desenharSubprodutos().toString();
+      else if (aba === 'cotacoes') corpo.innerHTML = desenharCotacoes().toString();
       else { corpo.innerHTML = desenharResumo().toString(); ajustarBarras(corpo); }
     };
 
@@ -263,7 +291,8 @@ export const projeto = {
         api(`/api/projetos/${centroId}`), api(`/api/projetos/${centroId}/materiais`), api(`/api/pedidos?escopo=todos&centro_id=${centroId}`),
       ]);
       document.title = `${p.nome} · Innomaker`;
-      if (!p.ve_numeros && ['resumo', 'cliente'].includes(aba)) aba = 'PREVISTA';
+      if (!p.ve_numeros && ['resumo', 'cliente', 'cotacoes'].includes(aba)) aba = 'PREVISTA';
+      cotacoes = p.ve_numeros ? await api(`/api/projetos/${centroId}/cotacoes-lista`) : { pedidos: [], ultimas: [] };
       desenharTopo();
       desenharCorpo();
       if (p.ve_numeros) api(`/api/projetos/${centroId}/resumo`).then((r) => { resumo = r; desenharTopo(); if (aba === 'resumo') desenharCorpo(); }).catch(() => {});
@@ -286,8 +315,8 @@ export const projeto = {
         { nome: 'importacao', rotulo: 'Importação', tipo: 'select', vazio: false, opcoes: [{ valor: 'NAC', rotulo: 'Nacional' }, { valor: 'IMP', rotulo: 'Importado' }] },
         { nome: 'quantidade', rotulo: 'Quantidade', tipo: 'decimal', obrigatorio: true, max: 20 },
         { nome: 'unidade', rotulo: 'Unidade', tipo: 'select', opcoes: unids, obrigatorio: true },
-        { nome: 'preco', rotulo: 'Preço unitário (R$)', tipo: 'moeda', max: 20 },
-        { nome: 'frete', rotulo: 'Frete (R$)', tipo: 'moeda', max: 20 },
+        ...(p.ve_numeros ? [{ nome: 'preco', rotulo: 'Preço unitário (R$)', tipo: 'moeda', max: 20 },
+          { nome: 'frete', rotulo: 'Frete (R$)', tipo: 'moeda', max: 20 }] : []),
         { nome: 'prioridade', rotulo: 'Prioridade', tipo: 'select', vazio: false, opcoes: [{ valor: 'ALTA', rotulo: 'Alta' }, { valor: 'MEDIA', rotulo: 'Média' }, { valor: 'BAIXA', rotulo: 'Baixa' }] },
         { nome: 'subproduto', rotulo: 'Subproduto', max: 100, ajuda: 'Opcional. Permite a visão por subproduto.' },
         { nome: 'link', rotulo: 'Link de referência', tipo: 'url', max: 1000, largo: true, placeholder: 'https://' },
@@ -296,8 +325,52 @@ export const projeto = {
       ];
     };
 
+    const cotacaoDe = (cid) => cotacoes.pedidos.find((c) => String(c.id) === cid);
     aoClicar(el, {
       aba: (a) => { aba = a; desenharCorpo(); },
+      // Gerente/Diretor pede a cotação da lista a Suprimentos (quantas vezes precisar).
+      pedirCotacao: () => formulario({
+        titulo: 'Pedir cotação a Suprimentos',
+        descricao: 'Suprimentos recebe a lista (sem os preços do orçamento), cota cada material e devolve para você. Dá para pedir de novo quantas vezes precisar.',
+        campos: [
+          { nome: 'lista', rotulo: 'Qual lista', tipo: 'select', vazio: false, opcoes: [{ valor: 'PREVISTA', rotulo: 'Lista prevista' }, { valor: 'NAO_PREVISTA', rotulo: 'Lista não prevista' }, { valor: 'TODAS', rotulo: 'As duas listas' }] },
+          { nome: 'observacoes', rotulo: 'Observações para Suprimentos', tipo: 'textarea', max: 1000 },
+        ],
+        valores: { lista: p.situacao_lista === 'APROVADA' ? 'NAO_PREVISTA' : 'PREVISTA' },
+        botao: 'Pedir cotação',
+        aoEnviar: async (d, opId) => { const r = await api(`/api/projetos/${p.id}/cotacoes-lista`, { metodo: 'POST', opId, dados: d }); avisar('Cotação pedida. Suprimentos foi avisado.'); aba = 'cotacoes'; await carregar(); return r; },
+      }),
+      verCotacao: async (cid) => {
+        const c = await api(`/api/cotacoes-lista/${cid}`);
+        painel({
+          titulo: `Cotação da lista ${NOME_LISTA_COT[c.lista].toLowerCase()}`,
+          descricao: `${c.cotados} de ${c.materiais} materiais cotados · ${SIT_COT[c.estado][0]}`,
+          corpo: tabela({ linhas: c.itens, colunas: [
+            { titulo: 'Material', valor: (i) => h`${i.nome}<span class="sub">${i.codigo} · ${num(i.quantidade)} ${i.unidade}</span>` },
+            { titulo: 'Unitário', classe: 'num', valor: (i) => (Number(i.unitario) > 0 ? moeda(i.unitario) : h`<span class="sub">Não cotado</span>`) },
+            { titulo: 'Frete', classe: 'num', valor: (i) => (Number(i.frete) ? moeda(i.frete) : '—') },
+            { titulo: 'Total', classe: 'num', valor: (i) => (Number(i.unitario) > 0 ? h`<strong>${moeda(Number(i.unitario) * Number(i.quantidade) + Number(i.frete || 0))}</strong>` : '—') },
+            { titulo: 'Fornecedor', valor: (i) => h`${i.fornecedor || '—'}${i.prazo_dias != null ? h`<span class="sub">${i.prazo_dias} dias</span>` : ''}${i.link ? h`<span class="sub"><a href="${i.link}" target="_blank" rel="noopener noreferrer">link</a></span>` : ''}` },
+          ] }),
+        });
+      },
+      aplicarCotacao: (cid) => confirmar({
+        titulo: 'Usar os preços da cotação na lista',
+        descricao: 'O preço, o frete e o link de cada material cotado passam para a lista. Materiais que já estão em pedido ou numa lista que não pode mudar agora ficam como estão.',
+        botao: 'Usar preços',
+        aoEnviar: async (_m, opId) => {
+          const r = await api(`/api/cotacoes-lista/${cid}/aplicar`, { metodo: 'POST', opId, dados: {} });
+          avisar(`${r.aplicados} ${r.aplicados === 1 ? 'material atualizado' : 'materiais atualizados'}${r.pulados.length ? `; ${r.pulados.length} ficaram como estavam` : ''}.`);
+          await carregar(); return r;
+        },
+      }),
+      cancelarCotacao: (cid) => confirmar({
+        titulo: 'Cancelar pedido de cotação',
+        descricao: `Lista ${NOME_LISTA_COT[cotacaoDe(cid).lista].toLowerCase()}, pedida em ${dataHora(cotacaoDe(cid).solicitado_em)}.`,
+        motivo: true, perigo: true, botao: 'Cancelar pedido',
+        aoEnviar: async (m, opId) => { const r = await api(`/api/cotacoes-lista/${cid}/cancelar`, { metodo: 'POST', opId, dados: { motivo: m } }); avisar('Pedido de cotação cancelado.'); await carregar(); return r; },
+      }),
+
       imprimir: () => window.print(),
       novo: async (lista) => formulario({
         titulo: `Incluir material ${lista === 'PREVISTA' ? 'previsto' : 'não previsto'}`,

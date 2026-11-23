@@ -31,8 +31,9 @@ function limiteMeses(n) {
   return d.toISOString().slice(0, 10);
 }
 
-export async function criarFiltros({ busca = 'Buscar', projeto = true, periodo = true, extras = [] } = {}) {
-  const centros = projeto ? await opcoesCentros() : [];
+// inativos: o filtro de projeto mostra também os centros desativados (marcados), para consultar o histórico.
+export async function criarFiltros({ busca = 'Buscar', projeto = true, periodo = true, extras = [], inativos = false } = {}) {
+  const centros = projeto ? (await opcoesCentros(undefined, { inativos })).map((c) => ({ ...c, rotulo: c.ativo ? c.rotulo : `${c.rotulo} (inativo)` })) : [];
   const v = { busca: '', projeto: '', periodo: '', de: '', ate: '' };
   for (const e of extras) v[e.nome] = e.inicial ?? '';
   const sel = (nome, rotulo, opcoes, todos) => h`<label>${rotulo}<select data-f="${nome}">

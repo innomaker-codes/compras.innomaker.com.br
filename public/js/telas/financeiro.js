@@ -73,7 +73,8 @@ export const SITUACOES_REEMBOLSO = Object.entries(SIT);
 export { SIT as SIT_REEMBOLSO, saldo as saldoReembolso };
 
 // Filtros de reembolso usados em todas as telas de reembolso.
-export const filtrosReembolso = (comSituacao = true) => criarFiltros({
+export const filtrosReembolso = (comSituacao = true, { inativos = false } = {}) => criarFiltros({
+  inativos,
   busca: 'Reembolso, favorecido, solicitante, despesa ou centro',
   extras: [
     comSituacao && { nome: 'situacao', rotulo: 'Situação', opcoes: SITUACOES_REEMBOLSO, todos: 'Todas' },

@@ -121,9 +121,8 @@ async function conferirListaEditavel(q, centro, lista) {
   if (lista === 'PREVISTA') {
     if (estado === 'EM_APROVACAO') throw erro(400, 'A lista prevista está em aprovação: os itens ficam bloqueados até a decisão.');
     if (estado === 'APROVADA') throw erro(400, 'A lista prevista já foi aprovada e está protegida. Inclua novos itens na lista não prevista.');
-  } else if (estado !== 'APROVADA') {
-    throw erro(400, 'A lista não prevista só é liberada depois que a lista prevista for aprovada.');
   }
+  // A lista não prevista fica sempre liberada (não depende da aprovação da prevista).
 }
 
 async function conferirSemPedido(q, materialId) {

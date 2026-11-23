@@ -961,12 +961,76 @@ function cartaoPedidoCotacao(itens, aba) {
   </article>`;
 }
 
+// =====================================================================
+// Cotações › Listas de projetos: o Gerente do projeto pediu a cotação da lista de materiais.
+// Suprimentos vê só os materiais (sem os preços do orçamento), cota cada um e devolve.
+const NOME_LISTA_PEDIDO = { PREVISTA: 'Lista prevista', NAO_PREVISTA: 'Lista não prevista', TODAS: 'Listas prevista e não prevista' };
+
+function cartaoListaCotacao(c) {
+  return h`<article class="cot-pedido">
+    <header class="cot-pedido-cab">
+      <div><h3>${c.projeto_nome} · ${NOME_LISTA_PEDIDO[c.lista]}</h3>
+        <span class="sub">Pedido por ${c.solicitado_por_nome} · ${desde(c.solicitado_em)}</span>
+        ${c.observacoes ? h`<span class="sub">${c.observacoes}</span>` : ''}${codigoPequeno(c.projeto_codigo)}</div>
+      <div class="cot-pedido-lado"><span class="selo ${c.cotados === c.materiais ? '' : 'alerta'}">${c.cotados} de ${c.materiais} cotados</span>
+        <button class="btn btn-pequeno btn-principal" data-acao="cotarLista" data-id="${c.id}">Cotar lista</button></div>
+    </header>
+  </article>`;
+}
+
+async function cotarLista(id, aoConcluir) {
+  const c = await api(`/api/cotacoes-lista/${id}`);
+  const linha = (i) => h`<tr data-mat="${i.material_id}">
+    <td><strong>${i.nome}</strong><span class="sub">${i.codigo} · ${num(i.quantidade)} ${i.unidade}${i.categoria ? ` · ${i.categoria}` : ''}</span>
+      ${i.descricao ? h`<span class="sub">${i.descricao}</span>` : ''}
+      ${i.link_referencia ? h`<span class="sub"><a href="${i.link_referencia}" target="_blank" rel="noopener noreferrer">referência</a></span>` : ''}</td>
+    <td><input name="unitario" inputmode="decimal" value="${Number(i.unitario) > 0 ? String(i.unitario).replace('.', ',') : ''}" placeholder="0,00" aria-label="Valor unitário de ${i.nome}"></td>
+    <td><input name="frete" inputmode="decimal" value="${Number(i.frete) > 0 ? String(i.frete).replace('.', ',') : ''}" placeholder="0,00" aria-label="Frete de ${i.nome}"></td>
+    <td><input name="fornecedor" maxlength="140" value="${i.fornecedor || ''}" aria-label="Fornecedor de ${i.nome}"></td>
+    <td><input name="prazo_dias" inputmode="numeric" value="${i.prazo_dias ?? ''}" aria-label="Prazo em dias de ${i.nome}"></td>
+    <td><input name="link" type="url" maxlength="1000" value="${i.link || ''}" placeholder="https://" aria-label="Link de ${i.nome}"></td>
+  </tr>`;
+  const ler = (form) => [...form.querySelectorAll('tr[data-mat]')].map((tr) => {
+    const v = (n) => tr.querySelector(`[name="${n}"]`).value.trim();
+    return { material_id: Number(tr.dataset.mat), unitario: v('unitario') || 0, frete: v('frete') || 0, fornecedor: v('fornecedor'), prazo_dias: v('prazo_dias'), link: v('link') };
+  });
+  return dialogoEnvio({
+    titulo: `Cotar: ${c.projeto_nome} · ${NOME_LISTA_PEDIDO[c.lista]}`,
+    descricao: `Pedido por ${c.solicitado_por_nome}${c.observacoes ? `: ${c.observacoes}` : ''}. Preencha o valor unitário de cada material; deixe em branco o que não conseguir cotar.`,
+    largo: true,
+    botao: 'Concluir e devolver ao Gerente',
+    corpo: h`<div class="tabela-caixa cot-lista"><table>
+      <thead><tr><th>Material</th><th>Unitário (R$)</th><th>Frete (R$)</th><th>Fornecedor</th><th>Prazo (dias)</th><th>Link</th></tr></thead>
+      <tbody>${c.itens.map(linha)}</tbody></table></div>
+      <div class="acoes"><button type="button" class="btn" data-salvar-lista>Salvar e continuar depois</button></div>`,
+    aoMontar: (dlg, form) => {
+      dlg.querySelector('[data-salvar-lista]').addEventListener('click', async () => {
+        try {
+          await api(`/api/cotacoes-lista/${c.id}/itens`, { metodo: 'PUT', dados: { itens: ler(form) } });
+          avisar('Cotação salva. Dá para continuar depois.');
+          dlg.close();
+          await aoConcluir();
+        } catch (e) { avisar(e.message, 'erro'); }
+      });
+    },
+    validar: (form) => (ler(form).some((i) => Number(String(i.unitario).replace(/\./g, '').replace(',', '.')) > 0) ? null : 'Cote ao menos um material antes de concluir.'),
+    aoEnviar: async (form, opId) => {
+      await api(`/api/cotacoes-lista/${c.id}/itens`, { metodo: 'PUT', dados: { itens: ler(form) } });
+      const atual = await api(`/api/cotacoes-lista/${c.id}`);
+      const r = await api(`/api/cotacoes-lista/${c.id}/concluir`, { metodo: 'POST', opId, dados: { versao: atual.versao } });
+      avisar('Cotação concluída. O Gerente do projeto foi avisado.');
+      await aoConcluir();
+      return r;
+    },
+  });
+}
+
 export const cotacoes = {
   titulo: 'Cotações',
   ver: () => pode('suprimentos'),
-  entidades: ['pedido'],
-  async montar(el) {
-    let aba = 'para_cotar';
+  entidades: ['pedido', 'cotacao_lista'],
+  async montar(el, params) {
+    let aba = params?.get('aba') === 'listas' ? 'listas' : 'para_cotar';
     let dados = [];
     const filtros = await criarFiltros({ busca: 'Pedido, item, solicitante, fornecedor ou centro de custo', extras: [
       { nome: 'origem', rotulo: 'Origem', opcoes: ORIGENS_ITEM, todos: 'Todas' },
@@ -978,7 +1042,13 @@ export const cotacoes = {
     el.innerHTML = h`${cabecalho('Cotações', 'Itens liberados para cotação. Inclua as propostas, escolha uma com justificativa e envie para a aprovação comercial (Gerente e depois Diretor).')}
       <div data-abas></div><div data-filtros></div><div data-corpo></div>`.toString();
     const desenhar = () => {
-      el.querySelector('[data-abas]').innerHTML = abas([['para_cotar', 'Para cotar', estado.pendencias.para_cotar], ['em_aprovacao', 'Em aprovação'], ['concluidos', 'Concluídos']], aba).toString();
+      el.querySelector('[data-abas]').innerHTML = abas([['para_cotar', 'Para cotar', estado.pendencias.para_cotar], ['em_aprovacao', 'Em aprovação'], ['concluidos', 'Concluídos'], ['listas', 'Listas de projetos', estado.pendencias.listas_cotar]], aba).toString();
+      el.querySelector('[data-filtros]').hidden = aba === 'listas';
+      if (aba === 'listas') {
+        el.querySelector('[data-corpo]').innerHTML = (dados.length ? h`${dados.map(cartaoListaCotacao)}`
+          : h`<div class="vazio-grande">Nenhuma lista para cotar. Quando o Gerente de um projeto pedir a cotação da lista de materiais, ela aparece aqui.</div>`).toString();
+        return;
+      }
       // Itens agrupados por pedido: cada pedido vira um cartão com os seus itens e as propostas de cada um.
       const b = filtros.ativo();
       const grupos = new Map();
@@ -993,12 +1063,13 @@ export const cotacoes = {
         ? h`${lista.map((itens) => cartaoPedidoCotacao(itens, aba))}`
         : h`<div class="vazio-grande">${b ? 'Nenhum pedido com esses filtros.' : vazio}</div>`).toString();
     };
-    const carregar = async () => { dados = await api(`/api/cotacoes?aba=${aba}`); desenhar(); };
+    const carregar = async () => { dados = await api(aba === 'listas' ? '/api/cotacoes-lista' : `/api/cotacoes?aba=${aba}`); desenhar(); };
     filtros.montar(el.querySelector('[data-filtros]'), desenhar);
     ligarDetalhe(el);
     aoClicar(el, {
       aba: async (a) => { aba = a; await carregar(); },
       cotar: (id) => abrirCotacao(id, carregar),
+      cotarLista: (id) => cotarLista(id, carregar),
       detalhe: (id) => detalheItem(id),
       // Reenvia só para quem está na etapa atual de cada item do pedido.
       reenviar: (pid) => {
@@ -1599,7 +1670,7 @@ const consultaProdutos = {
     };
 
     const carregar = async () => {
-      const [itens, centros] = await Promise.all([api('/api/consulta/itens'), opcoesCentros()]);
+      const [itens, centros] = await Promise.all([api('/api/consulta/itens'), opcoesCentros(undefined, { inativos: true })]);
       dados = itens.map((i) => {
         const desc = limparDescricao(i.descricao);
         const fornecedor = i.compra_fornecedor || (i.cotacao_fornecedor && i.cotacao_fornecedor !== 'Referência do solicitante' ? i.cotacao_fornecedor : '');
@@ -1609,9 +1680,12 @@ const consultaProdutos = {
           _texto: normal(`${i.nome} ${desc} ${i.pedido_codigo} ${i.centro_nome} ${i.centro_codigo || ''} ${i.solicitante_nome} ${fornecedor} ${i.categoria || ''}`),
         };
       });
-      const usados = new Set(dados.map((i) => String(i.centro_id)));
-      el.querySelector('[data-centros]').innerHTML = h`<option value="">Todos os projetos</option>${centros.filter((c) => usados.has(String(c.valor)))
-        .map((c) => h`<option value="${c.valor}" ${f.centro === String(c.valor) ? 'selected' : ''}>${c.rotulo}</option>`)}`.toString();
+      // Todos os projetos e áreas, inclusive os desativados (marcados), para consultar o histórico.
+      const ordem = (a, b) => Number(b.ativo) - Number(a.ativo) || a.rotulo.localeCompare(b.rotulo, 'pt-BR');
+      const opcao = (c) => h`<option value="${c.valor}" ${f.centro === String(c.valor) ? 'selected' : ''}>${c.rotulo}${c.ativo ? '' : ' (inativo)'}</option>`;
+      el.querySelector('[data-centros]').innerHTML = h`<option value="">Todos os projetos</option>
+        <optgroup label="Projetos">${centros.filter((c) => c.tipo === 'PROJETO').sort(ordem).map(opcao)}</optgroup>
+        <optgroup label="Áreas">${centros.filter((c) => c.tipo !== 'PROJETO').sort(ordem).map(opcao)}</optgroup>`.toString();
       desenharMeses();
       desenhar();
     };
@@ -1647,7 +1721,7 @@ const consultaProdutos = {
 const consultaReembolsos = {
   async montar(el) {
     let lista = [];
-    const filtros = await filtrosReembolso();
+    const filtros = await filtrosReembolso(true, { inativos: true });
     el.innerHTML = h`<div data-filtros></div><div data-kpis></div><div data-lista></div>`.toString();
     const desenhar = () => {
       const linhas = lista.filter((r) => filtros.passa(r, leituraReembolso));

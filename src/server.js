@@ -17,6 +17,7 @@ import { rotasLocais, rotasListas } from './routes/simples.js';
 import { rotasFornecedores } from './routes/fornecedores.js';
 import { rotasUsuarios, rotasConfig, rotasAuditoria, rotasHistorico } from './routes/adm.js';
 import { rotasMateriais } from './routes/materiais.js';
+import { rotasCotacoesLista } from './routes/cotacoesLista.js';
 import { rotasPedidos } from './routes/pedidos.js';
 import { rotasCompras } from './routes/compras.js';
 import { rotasFinanceiro } from './routes/financeiro.js';
@@ -116,6 +117,7 @@ export async function criarServidor() {
   api.use('/historico', rotasHistorico);
   api.use('/importacoes-sc', rotasImportacoes);
   api.use(rotasMateriais);
+  api.use(rotasCotacoesLista);
   api.use(rotasPedidos);
   api.use(rotasCompras);
   api.use(rotasFinanceiro);

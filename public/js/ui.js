@@ -406,7 +406,9 @@ export async function verHistorico(entidade, id, nome) {
 // Colunas: { titulo, valor(l), ordem?(l) (valor para ordenar), classe? }.
 // No celular, cada linha vira um cartão (o título da coluna aparece ao lado do valor).
 // selecionar: { habilitado?(l) } cria uma caixa de seleção por linha (name="sel", value=id).
-export function tabela({ colunas, linhas, vazio = 'Nada para mostrar.', classeLinha, selecionar, chave = 'id' }) {
+export function tabela({ colunas: todasColunas, linhas, vazio = 'Nada para mostrar.', classeLinha, selecionar, chave = 'id' }) {
+  // Colunas condicionais (ex.: só para quem vê os números) podem vir como false: ficam de fora.
+  const colunas = todasColunas.filter(Boolean);
   if (!linhas.length) return h`<div class="tabela-caixa"><p class="vazio">${vazio}</p></div>`;
   const cols = selecionar
     ? [{ titulo: h`<input type="checkbox" data-sel-todos aria-label="Selecionar todos">`, sel: true, valor: (l) => ((selecionar.habilitado?.(l) ?? true)
@@ -529,9 +531,11 @@ export async function opcoesLista(tipo) {
 export async function opcoesPessoas() {
   return (await emCache('/api/usuarios/opcoes')).map((p) => ({ valor: p.id, rotulo: `${p.nome} (${p.email})` }));
 }
-export async function opcoesCentros(tipo) {
+// inativos: true inclui os centros desativados (para filtros de consulta do histórico).
+export async function opcoesCentros(tipo, { inativos = false } = {}) {
   const lista = await emCache('/api/centros');
-  return lista.filter((c) => c.ativo && (!tipo || c.tipo === tipo)).map((c) => ({ valor: c.id, rotulo: c.nome, tipo: c.tipo }));
+  return lista.filter((c) => (inativos || c.ativo) && (!tipo || c.tipo === tipo))
+    .map((c) => ({ valor: c.id, rotulo: c.nome, tipo: c.tipo, ativo: c.ativo }));
 }
 export async function opcoesLocais() {
   return (await emCache('/api/locais')).filter((l) => l.ativo).map((l) => ({ valor: l.id, rotulo: l.nome }));

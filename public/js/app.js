@@ -15,7 +15,7 @@ const MENU = [
   { rota: 'projetos', rotulo: 'Serviços' },
   { rota: 'emprestimos-lava', rotulo: 'Empréstimos LAVA', ver: () => pode('solicitacao', 'estoque', 'suprimentos'), n: ['emprestimos_atrasados'], alerta: true },
   { grupo: 'Suprimentos', ver: () => pode('suprimentos', 'estoque') },
-  { rota: 'cotacoes', rotulo: 'Cotações', ver: () => pode('suprimentos'), n: ['para_cotar'] },
+  { rota: 'cotacoes', rotulo: 'Cotações', ver: () => pode('suprimentos'), n: ['para_cotar', 'listas_cotar'] },
   { rota: 'comprar', rotulo: 'Comprar', ver: () => pode('suprimentos'), n: ['comprar'] },
   { rota: 'acompanhamento', rotulo: 'Acompanhamento', ver: () => pode('suprimentos'), n: ['atrasadas'], alerta: true },
   { rota: 'inspecoes', rotulo: 'Inspeções', ver: () => pode('suprimentos'), n: ['inspecoes_todas'] },
