@@ -1,6 +1,6 @@
 ﻿// Registro único das telas do Sistema Integrado Innomaker.
 import * as cadastros from './telas/cadastros.js';
-import { projetos, projeto } from './telas/materiais.js';
+import { projetos, projeto, dashboard } from './telas/materiais.js';
 import { solicitar, aprovacoes, minhas, pedido, cotacoes, comprar, acompanhamento, calendario, inspecoes, minhasInspecoes, consulta } from './telas/compras.js';
 import { estoque, estoqueItem, etiquetas } from './telas/estoque.js';
 import { pagamentos, reembolsos, vouchers } from './telas/financeiro.js';
@@ -10,7 +10,7 @@ import { importacoes } from './telas/importacoes.js';
 import { reembolso } from './telas/reembolso.js';
 
 export const PAGINAS = {
-  inicio, projetos, projeto, solicitar, aprovacoes, minhas, pedido, cotacoes, comprar,
+  inicio, projetos, projeto, dashboard, solicitar, aprovacoes, minhas, pedido, cotacoes, comprar,
   acompanhamento, calendario, inspecoes, 'minhas-inspecoes': minhasInspecoes, consulta, pagamentos, reembolsos,
   // Meus reembolsos agora é a aba Reembolsos de Solicitações; o endereço antigo continua abrindo.
   'meus-reembolsos': minhas, vouchers, reembolso,

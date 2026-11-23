@@ -13,6 +13,7 @@ const MENU = [
   { rota: 'minhas-inspecoes', rotulo: 'Inspeções', n: ['inspecoes'] },
   // Serviços: todos os projetos, para qualquer pessoa (os números só para quem pode ver).
   { rota: 'projetos', rotulo: 'Serviços' },
+  { rota: 'dashboard', rotulo: 'Dashboard' },
   { rota: 'emprestimos-lava', rotulo: 'Empréstimos LAVA', ver: () => pode('solicitacao', 'estoque', 'suprimentos'), n: ['emprestimos_atrasados'], alerta: true },
   { grupo: 'Suprimentos', ver: () => pode('suprimentos', 'estoque') },
   { rota: 'cotacoes', rotulo: 'Cotações', ver: () => pode('suprimentos'), n: ['para_cotar', 'listas_cotar'] },

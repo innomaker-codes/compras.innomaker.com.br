@@ -4,7 +4,7 @@ import {
   numeros, moeda, num, dataBR, dataHora, normal, selo, situacaoItem, selecionados, opcoesLista, mudarSituacao, confirmar,
   ESTADOS_ITEM, hojeISO, codigoPequeno, tituloPedido, seguro,
 } from '../ui.js';
-import { barrasComparadas, curvaS, ajustarBarras } from '../graficos.js';
+import { barrasComparadas, barrasSimples, curvaS, ajustarBarras } from '../graficos.js';
 import { lerPlanilha } from '../planilha.js';
 
 const SIT_LISTA = {
@@ -45,9 +45,11 @@ export const projetos = {
       const ativos = dados.filter((p) => p.ativo);
       // Números só para quem pode ver (o servidor manda os valores vazios para os demais).
       const veNumeros = dados.some((p) => p.realizado != null);
+      // Planejado = previsto (orçado aprovado ou, sem aprovação, a lista em edição) + não previsto.
+      const planejado = (p) => (p.orcado != null ? Number(p.orcado) : Number(p.previsto || 0)) + Number(p.nao_previsto || 0);
       el.querySelector('[data-kpis]').innerHTML = numeros([
         ['Projetos ativos', String(ativos.length)],
-        veNumeros && ['Orçado aprovado', moeda(ativos.reduce((s, p) => s + Number(p.orcado || 0), 0))],
+        veNumeros && ['Previsto + não previsto', moeda(ativos.reduce((s, p) => s + planejado(p), 0)), 'orçado aprovado (ou lista em edição) + não previsto'],
         veNumeros && ['Realizado', moeda(ativos.reduce((s, p) => s + Number(p.realizado || 0), 0))],
         ['Listas em aprovação', String(ativos.filter((p) => sitLista(p.fechamento_estado) === 'EM_APROVACAO').length)],
       ]).toString();
@@ -60,12 +62,12 @@ export const projetos = {
           { titulo: 'Projeto', ordem: (p) => p.codigo, valor: (p) => h`<a href="#/projeto?id=${p.id}" class="forte">${p.nome}</a><span class="sub">${p.codigo} · ${p.materiais} materiais</span>` },
           { titulo: 'Pessoas', valor: (p) => h`Gerente: ${p.gerente_nome || '—'}<span class="sub">Responsável: ${p.responsavel_nome || '—'}</span>` },
           { titulo: 'Lista prevista', ordem: (p) => p.fechamento_estado || '', valor: (p) => h`${selo(SIT_LISTA, sitLista(p.fechamento_estado))}${p.revisao ? h`<span class="sub">${rev(p.revisao)}</span>` : ''}` },
-          colNumeros({ titulo: 'Orçado', classe: 'num', ordem: (p) => Number(p.orcado || 0), valor: (p) => (p.realizado == null ? '—' : p.orcado == null ? h`<span class="sub">${moeda(p.previsto)} em edição</span>` : moeda(p.orcado)) }),
+          colNumeros({ titulo: 'Previsto', classe: 'num', ordem: (p) => Number(p.orcado || 0), valor: (p) => (p.realizado == null ? '—' : p.orcado == null ? h`<span class="sub">${moeda(p.previsto)} em edição</span>` : moeda(p.orcado)) }),
           colNumeros({ titulo: 'Não previsto', classe: 'num', ordem: (p) => Number(p.nao_previsto || 0), valor: (p) => (p.realizado == null ? '—' : moeda(p.nao_previsto)) }),
           colNumeros({ titulo: 'Realizado', classe: 'num', ordem: (p) => Number(p.realizado || 0), valor: (p) => {
             if (p.realizado == null) return '—';
-            const pct = p.orcado ? Math.round((Number(p.realizado) / Number(p.orcado)) * 100) : null;
-            return h`${moeda(p.realizado)}${pct != null ? h`<span class="sub ${pct > 100 ? 'texto-perigo' : ''}">${pct}% do orçado</span>` : ''}`;
+            const pct = planejado(p) > 0 ? Math.round((Number(p.realizado) / planejado(p)) * 100) : null;
+            return h`${moeda(p.realizado)}${pct != null ? h`<span class="sub ${pct > 100 ? 'texto-perigo' : ''}">${pct}% do previsto + não previsto</span>` : ''}`;
           } }),
         ].filter(Boolean),
       }).toString();
@@ -83,6 +85,45 @@ export const projetos = {
 };
 
 // =====================================================================
+// Dashboard: um cartão por projeto (só os que a pessoa pode ver os números); o cartão abre o
+// dashboard do projeto, com os gráficos.
+export const dashboard = {
+  titulo: 'Dashboard',
+  menu: 'dashboard',
+  entidades: ['material', 'fechamento', 'compra', 'centro_custo', 'reembolso'],
+  async montar(el) {
+    let dados = [];
+    let busca = '';
+    el.innerHTML = h`${cabecalho('Dashboard', 'Escolha o projeto para ver os gráficos: previsto x realizado, curva S, situação dos materiais e maiores compras.')}
+      <div class="filtros"><label>Buscar<input type="search" data-filtro="busca" placeholder="Nome do projeto ou gerente"></label></div>
+      <div data-cartoes></div>`.toString();
+    const desenhar = () => {
+      const b = normal(busca);
+      const lista = dados.filter((p) => p.ativo && p.realizado != null
+        && (!b || normal(`${p.nome} ${p.codigo} ${p.gerente_nome || ''}`).includes(b)));
+      el.querySelector('[data-cartoes]').innerHTML = (lista.length ? h`<div class="cartoes-projeto">${lista.map((p) => {
+        const previsto = p.orcado != null ? Number(p.orcado) : Number(p.previsto || 0);
+        const planejado = previsto + Number(p.nao_previsto || 0);
+        const realizado = Number(p.realizado || 0);
+        const pct = planejado > 0 ? Math.round((realizado / planejado) * 100) : null;
+        return h`<a class="cartao-projeto" href="#/projeto?id=${p.id}&aba=dashboard">
+          <strong>${p.nome}</strong>
+          <span class="sub">Gerente: ${p.gerente_nome || '—'}</span>
+          <span class="cartao-valores"><span>Realizado <b>${moeda(realizado)}</b></span><span>Planejado <b>${moeda(planejado)}</b></span></span>
+          <span class="cartao-pista"><i class="${pct != null && pct > 100 ? 'acima' : ''}" data-w="${Math.min(100, pct ?? 0)}"></i></span>
+          <span class="sub ${pct != null && pct > 100 ? 'texto-perigo' : ''}">${pct == null ? 'Sem previsto nas listas' : `${pct}% do previsto + não previsto`}</span>
+          ${codigoPequeno(p.codigo)}
+        </a>`;
+      })}</div>` : h`<div class="vazio-grande">${dados.some((p) => p.realizado != null) ? 'Nenhum projeto com essa busca.' : 'Nenhum projeto para você aqui. O dashboard mostra os projetos em que você é Gerente ou Diretor.'}</div>`).toString();
+      ajustarBarras(el);
+    };
+    aoDigitar(el, (_c, v) => { busca = v; desenhar(); });
+    const carregar = async () => { dados = await api('/api/projetos'); desenhar(); };
+    await carregar();
+    return { recarregar: carregar };
+  },
+};
+
 export const projeto = {
   titulo: 'Projeto',
   menu: 'projetos',
@@ -99,12 +140,50 @@ export const projeto = {
     let pedidos = [];
     let resumo = null;
 
-    const desenharTopo = () => {
-      const previsto = mats.filter((m) => m.ativo && m.lista === 'PREVISTA').reduce((s, m) => s + Number(m.total), 0);
-      const naoPrev = mats.filter((m) => m.ativo && m.lista === 'NAO_PREVISTA').reduce((s, m) => s + Number(m.total), 0);
-      const orcado = p.fechamento_vigente?.estado === 'APROVADO' ? Number(p.fechamento_vigente.total) : null;
+    // Análise do projeto, uma só para o topo, a aba Geral e o Dashboard.
+    // Previsto = lista prevista (o orçado aprovado, se houver); não previsto = lista não prevista
+    // (valores estimados). Realizado = tudo o que foi gasto: compras (da lista e fora dela),
+    // reembolsos pagos e material do estoque. A diferença entre os dois é explicada item a item.
+    const pago = (m) => (m.compra_situacao && m.compra_situacao !== 'CANCELADO' ? Number(m.compra_valor || 0) : 0);
+    const analisar = (lista = mats) => {
+      const ativos = lista.filter((m) => m.ativo);
+      const soma = (l, fn) => l.reduce((s, m) => s + Number(fn(m) || 0), 0);
+      const prev = ativos.filter((m) => m.lista === 'PREVISTA');
+      const nao = ativos.filter((m) => m.lista === 'NAO_PREVISTA');
+      const listaPrev = soma(prev, (m) => m.total);
+      const aprovado = p.fechamento_vigente?.estado === 'APROVADO' ? Number(p.fechamento_vigente.total) : null;
+      const previsto = aprovado ?? listaPrev;
+      const naoPrev = soma(nao, (m) => m.total);
+      const semPreco = ativos.filter((m) => !(Number(m.total) > 0) && pago(m) > 0);
+      const acima = soma(ativos.filter((m) => Number(m.total) > 0), (m) => Math.max(0, pago(m) - Number(m.total)));
+      const origem = (o) => Number(resumo?.por_origem.find((x) => x.origem === o)?.valor || 0);
+      const fora = resumo ? {
+        compras: Number(resumo.compras?.fora_da_lista || 0), itens: resumo.compras?.itens_fora_da_lista || 0,
+        reembolsos: origem('REEMBOLSO'), estoque: origem('ESTOQUE'),
+      } : null;
       const realizado = resumo ? resumo.por_origem.reduce((s, o) => s + Number(o.valor), 0) : null;
+      return {
+        ativos, prev, nao, listaPrev, aprovado, previsto, naoPrev, planejado: previsto + naoPrev,
+        pagoPrev: soma(prev, pago), pagoNao: soma(nao, pago), totalPago: soma(ativos, pago),
+        semPreco, pagoSemPreco: soma(semPreco, pago), acima, fora, realizado,
+      };
+    };
+    // Por que o realizado passou do planejado (previsto + não previsto).
+    const motivos = (a) => {
+      const l = [];
+      if (!a.aprovado && !(a.listaPrev > 0)) l.push('a lista prevista está vazia ou sem preços (conta como R$ 0)');
+      if (a.semPreco.length) l.push(`${a.semPreco.length} ${a.semPreco.length === 1 ? 'item foi comprado' : 'itens foram comprados'} sem preço estimado na lista: ${moeda(a.pagoSemPreco)} pagos que não estavam no planejado`);
+      if (a.acima > 0.009) l.push(`${moeda(a.acima)} pagos acima do preço estimado nos itens da lista`);
+      if (a.fora?.compras > 0.009) l.push(`${moeda(a.fora.compras)} em compras fora da lista (${a.fora.itens} ${a.fora.itens === 1 ? 'item' : 'itens'} pedidos sem material da lista)`);
+      if (a.fora?.reembolsos > 0.009) l.push(`${moeda(a.fora.reembolsos)} em reembolsos pagos`);
+      if (a.fora?.estoque > 0.009) l.push(`${moeda(a.fora.estoque)} em material tirado do estoque`);
+      return l;
+    };
+
+    const desenharTopo = () => {
+      const a = analisar();
       const sit = p.situacao_lista;
+      const saldo = a.realizado == null ? null : a.planejado - a.realizado;
       el.querySelector('[data-topo]').innerHTML = h`
         ${cabecalho(p.nome, h`${selo(SIT_LISTA, sit)} Gerente: ${p.gerente_nome || '—'} · Diretor: ${p.diretor_nome || '—'} · Responsável: ${p.responsavel_nome || '—'}${codigoPequeno(p.codigo)}`,
           h`${p.ve_numeros && p.ativo ? (cotacoes.pedidos.some((c) => c.estado === 'ABERTA')
@@ -112,12 +191,15 @@ export const projeto = {
               : h`<button class="btn" data-acao="pedirCotacao">Pedir cotação a Suprimentos</button>`) : ''}
             ${p.pode_editar && p.ve_numeros && sit === 'ABERTA' ? h`<button class="btn" data-acao="fechar">Fechar lista prevista</button>` : ''}
             ${p.pode_editar ? h`<button class="btn btn-principal" data-acao="solicitar">Solicitar compra</button>` : ''}`)}
-        ${!p.ve_numeros ? '' : numeros([
-          ['Orçado aprovado', orcado == null ? '—' : moeda(orcado), orcado == null ? `${moeda(previsto)} na lista em edição` : rev(p.fechamento_vigente.revisao)],
-          ['Não previsto', moeda(naoPrev)],
-          ['Realizado', realizado == null ? '…' : moeda(realizado)],
-          ['Saldo do orçado', orcado == null || realizado == null ? '—' : moeda(orcado + naoPrev - realizado), 'orçado + não previsto − realizado'],
-        ])}`.toString();
+        ${!p.ve_numeros ? '' : h`${numeros([
+          ['Previsto', moeda(a.previsto), a.aprovado != null ? `orçado aprovado · ${rev(p.fechamento_vigente.revisao)}` : 'lista prevista em edição, sem aprovação'],
+          ['Não previsto', moeda(a.naoPrev), `${a.nao.length} ${a.nao.length === 1 ? 'item' : 'itens'} · valor estimado`],
+          ['Realizado', a.realizado == null ? '…' : moeda(a.realizado), a.fora ? `compras ${moeda(a.totalPago + a.fora.compras)} · reembolsos ${moeda(a.fora.reembolsos)} · estoque ${moeda(a.fora.estoque)}` : 'compras, reembolsos e estoque'],
+          ['Saldo', saldo == null ? '—' : moeda(saldo), saldo != null && saldo < 0 ? 'acima do previsto + não previsto' : 'previsto + não previsto − realizado'],
+        ])}
+        ${saldo != null && saldo < -0.009 ? h`<div class="nota nota-alerta"><strong>O realizado passou o planejado em ${moeda(-saldo)}.</strong> Por quê:
+          <ul class="lista-simples">${motivos(a).map((m) => h`<li>${m}</li>`)}</ul>
+          Veja tudo na aba <button type="button" class="link" data-acao="aba" data-id="geral">Geral</button>.</div>` : ''}`}`.toString();
     };
 
     // Prevista: edita enquanto está aberta. Não prevista: depois da aprovação da prevista
@@ -217,28 +299,108 @@ export const projeto = {
       ],
     })}`;
 
-    // Resumo: os números vêm prontos do servidor por categoria; o filtro de categoria escolhe as
-    // barras do gráfico. Curva S e origem são do projeto inteiro.
-    const desenharResumo = () => {
+    // Situação de cada material, em poucas etapas (para a aba Geral e o gráfico do Dashboard).
+    const etapaItem = (m) => {
+      if (!m.item_id) return 'Não pedido';
+      if (m.compra_situacao === 'ENTREGUE') return 'Entregue';
+      if (m.compra_situacao && m.compra_situacao !== 'CANCELADO') return 'Comprado, a caminho';
+      if (['RECUSADO', 'CANCELADO'].includes(m.item_estado)) return 'Recusado ou cancelado';
+      if (m.item_estado === 'APROVADO') return 'Aprovado para compra';
+      if (['NAO_ENVIADO', 'NOVA_COTACAO'].includes(m.item_estado)) return 'Em cotação';
+      if (['RASCUNHO', 'CORRECAO_SOLICITACAO'].includes(m.item_estado)) return 'Com o solicitante';
+      return 'Em aprovação';
+    };
+    const ETAPAS = ['Não pedido', 'Com o solicitante', 'Em aprovação', 'Em cotação', 'Aprovado para compra', 'Comprado, a caminho', 'Entregue', 'Recusado ou cancelado'];
+
+    // Geral: as duas listas juntas (como a lista consolidada da planilha), com o previsto, o pago,
+    // o fornecedor e as datas de cada material, e o que foi gasto fora da lista.
+    const desenharGeral = () => {
+      const linhas = mats.filter(passa);
+      const a = analisar(linhas);
+      const base = a.listaPrev + a.naoPrev;
+      const pct = base > 0 ? (a.totalPago / base) * 100 : 0;
+      const entregues = a.ativos.filter((m) => etapaItem(m) === 'Entregue').length;
+      const status = !a.ativos.length ? 'Sem itens' : entregues === a.ativos.length ? 'Concluído'
+        : a.ativos.some((m) => m.item_id) ? 'Em andamento' : 'Planejamento';
+      const qs = new URLSearchParams({ centro_id: p.id, ...(f.categoria ? { categoria: f.categoria } : {}), ...(f.subproduto ? { subproduto: f.subproduto } : {}) });
+      const v = p.ve_numeros;
+      return h`<div class="filtros"><p class="sub">Lista prevista e não prevista juntas, com o que já foi comprado de cada material.</p><span class="espaco"></span>
+          <a class="btn" href="/api/exportar/materiais?${qs}">Excel</a><button class="btn" data-acao="imprimir">PDF</button></div>
+        ${numeros([
+          ['Total de itens', String(a.ativos.length)],
+          ['Itens previstos', String(a.prev.length)],
+          ['Itens não previstos', String(a.nao.length)],
+          v && ['Total previsto', moeda(a.listaPrev + a.naoPrev), 'previsto + não previsto (estimado)'],
+          v && ['Total pago', moeda(a.totalPago), 'compras dos itens da lista'],
+          v && ['Saldo previsto', moeda(a.listaPrev + a.naoPrev - a.totalPago)],
+          v && ['% pago', `${pct.toLocaleString('pt-BR', { maximumFractionDigits: 1 })}%`],
+          ['Status geral', status],
+        ])}
+        ${tabela({
+          linhas,
+          vazio: 'Nenhum material com esses filtros.',
+          classeLinha: (m) => (m.ativo ? '' : 'inativo'),
+          colunas: [
+            { titulo: 'Lista', ordem: (m) => m.lista, valor: (m) => h`<span class="selo ${m.lista === 'PREVISTA' ? 'info' : 'alerta'}">${m.lista === 'PREVISTA' ? 'Prevista' : 'Não prevista'}</span>` },
+            { titulo: 'Material', ordem: (m) => m.nome, valor: (m) => h`<strong>${m.link ? h`<a href="${m.link}" target="_blank" rel="noopener noreferrer">${m.nome}</a>` : m.nome}</strong>${m.ativo ? '' : h` <span class="selo off">Cancelado</span>`}<span class="sub">${[m.categoria, m.importacao === 'IMP' ? 'Importado' : '', m.descricao].filter(Boolean).join(' · ')}</span>${codigoPequeno(m.codigo)}` },
+            { titulo: 'Qtd.', classe: 'num', ordem: (m) => Number(m.quantidade), valor: (m) => `${num(m.quantidade)} ${m.unidade}` },
+            v && { titulo: 'Previsto', classe: 'num', ordem: (m) => Number(m.total), valor: (m) => h`${moeda(m.total)}<span class="sub">${moeda(m.preco)} un.${Number(m.frete) ? ` + frete ${moeda(m.frete)}` : ''}</span>` },
+            v && { titulo: 'Pago', classe: 'num', ordem: (m) => pago(m), valor: (m) => (pago(m) ? h`<strong>${moeda(pago(m))}</strong>${Number(m.total) > 0 && pago(m) > Number(m.total) + 0.009 ? h`<span class="sub texto-perigo">acima do previsto</span>` : !(Number(m.total) > 0) ? h`<span class="sub texto-perigo">sem preço previsto</span>` : ''}` : h`<span class="sub">—</span>`) },
+            { titulo: 'Fornecedor', valor: (m) => m.fornecedor || h`<span class="sub">—</span>` },
+            { titulo: 'Datas', ordem: (m) => m.data_compra || '', valor: (m) => (m.data_compra
+              ? h`Compra ${dataBR(m.data_compra)}${m.previsao_entrega ? h`<span class="sub">Previsão ${dataBR(m.previsao_entrega)}</span>` : ''}${m.data_chegada ? h`<span class="sub">Chegada ${dataBR(m.data_chegada)}</span>` : ''}`
+              : h`<span class="sub">—</span>`) },
+            { titulo: 'Situação', ordem: (m) => ETAPAS.indexOf(etapaItem(m)), valor: (m) => h`${etapaItem(m)}${m.pedido_codigo ? h`<span class="sub"><a href="#/pedido?id=${m.pedido_id}">${m.pedido_codigo}</a></span>` : ''}` },
+            { titulo: 'Prioridade', ordem: (m) => ({ ALTA: 1, MEDIA: 2, BAIXA: 3 }[m.prioridade]), valor: (m) => selo(PRIORIDADE, m.prioridade) },
+          ],
+        })}
+        ${v && a.fora ? h`<section class="bloco"><h2>Gasto fora da lista</h2><p class="sub">Entra no realizado do projeto, mas não é de nenhum material da lista.</p>
+          ${tabela({ linhas: [
+            { id: 1, rotulo: 'Compras de itens pedidos sem material da lista', qtd: `${a.fora.itens} ${a.fora.itens === 1 ? 'item' : 'itens'}`, valor: a.fora.compras },
+            { id: 2, rotulo: 'Reembolsos pagos', qtd: '', valor: a.fora.reembolsos },
+            { id: 3, rotulo: 'Material tirado do estoque', qtd: '', valor: a.fora.estoque },
+          ], colunas: [
+            { titulo: 'Origem', valor: (x) => h`${x.rotulo}${x.qtd ? h`<span class="sub">${x.qtd}</span>` : ''}` },
+            { titulo: 'Valor', classe: 'num', valor: (x) => moeda(x.valor) },
+          ] })}</section>` : ''}`;
+    };
+
+    // Dashboard: gráficos do projeto (o filtro do cabeçalho vale para os materiais; os gastos fora da
+    // lista e a curva S são do projeto inteiro).
+    const desenharDashboard = () => {
       if (!resumo) return h`<p class="carregando">Carregando…</p>`;
+      const a = analisar(mats.filter(passa));
+      const total = analisar();
+      const foraTotal = total.fora.compras + total.fora.reembolsos + total.fora.estoque;
+      // Previsto (estimado) x realizado por categoria: o previsto vem das listas; o realizado, de tudo.
       const cats = new Map();
       const cat = (c) => !f.categoria || c === f.categoria;
-      resumo.orcado_por_categoria.filter((c) => cat(c.categoria)).forEach((c) => cats.set(c.categoria, { rotulo: c.categoria, orcado: Number(c.valor), realizado: 0 }));
+      for (const m of a.ativos) {
+        const x = cats.get(m.categoria) || { rotulo: m.categoria, orcado: 0, realizado: 0 };
+        x.orcado += Number(m.total);
+        cats.set(m.categoria, x);
+      }
       resumo.por_categoria.filter((c) => cat(c.categoria)).forEach((c) => {
         const x = cats.get(c.categoria) || { rotulo: c.categoria || 'Sem categoria', orcado: 0, realizado: 0 };
         x.realizado = Number(c.valor);
         cats.set(c.categoria, x);
       });
-      const ORIGENS = { PREVISTO: 'Previsto', PREVISTO_ACIMA: 'Previsto acima do aprovado', NAO_PREVISTO: 'Não previsto', REEMBOLSO: 'Reembolsos', ESTOQUE: 'Material do estoque' };
-      return h`${f.busca || f.subproduto ? h`<p class="nota">No Resumo, o filtro usa só a categoria. A curva S e o realizado por origem são do projeto inteiro.</p>` : ''}<div class="grade-2">
-        <section class="bloco"><h2>Orçado x realizado por categoria${f.categoria ? ` · ${f.categoria}` : ''}</h2>${barrasComparadas([...cats.values()].sort((a, b) => (b.orcado + b.realizado) - (a.orcado + a.realizado)))}</section>
-        <section class="bloco"><h2>Curva S</h2>${curvaS(resumo.por_mes, resumo.orcado)}</section>
-        <section class="bloco"><h2>Realizado por origem</h2>
-          ${tabela({ linhas: resumo.por_origem, vazio: 'Sem custos ainda.', colunas: [
-            { titulo: 'Origem', valor: (o) => ORIGENS[o.origem] || o.origem },
-            { titulo: 'Valor', classe: 'num', valor: (o) => moeda(o.valor) },
-          ] })}</section>
-      </div>`;
+      const etapas = ETAPAS.map((e) => ({ rotulo: e, valor: a.ativos.filter((m) => etapaItem(m) === e).length })).filter((x) => x.valor);
+      const maiores = a.ativos.filter((m) => pago(m) > 0).sort((x, y) => pago(y) - pago(x)).slice(0, 10).map((m) => ({ rotulo: m.nome, valor: pago(m) }));
+      const ORIGENS = { PREVISTO: 'Itens previstos', PREVISTO_ACIMA: 'Previstos acima do aprovado', NAO_PREVISTO: 'Itens não previstos', REEMBOLSO: 'Reembolsos', ESTOQUE: 'Material do estoque' };
+      return h`${filtroAtivo() ? h`<p class="nota">Filtro ativo: valem para os materiais filtrados os gráficos por lista, categoria, situação e maiores compras. A curva S e o realizado por origem são do projeto inteiro.</p>` : ''}
+        <div class="grade-2">
+          <section class="bloco"><h2>Previsto x realizado por lista</h2>${barrasComparadas([
+            { rotulo: 'Lista prevista', orcado: a.listaPrev, realizado: a.pagoPrev },
+            { rotulo: 'Lista não prevista', orcado: a.naoPrev, realizado: a.pagoNao },
+            ...(filtroAtivo() ? [] : [{ rotulo: 'Fora da lista', orcado: 0, realizado: foraTotal }]),
+          ], ['Previsto', 'Realizado'])}</section>
+          <section class="bloco"><h2>Previsto x realizado por categoria</h2>${barrasComparadas([...cats.values()].sort((x, y) => (y.orcado + y.realizado) - (x.orcado + x.realizado)), ['Previsto', 'Realizado'])}</section>
+          <section class="bloco"><h2>Curva S</h2>${curvaS(resumo.por_mes, total.planejado || null, 'Previsto + não previsto')}</section>
+          <section class="bloco"><h2>Realizado por origem</h2>${barrasSimples(resumo.por_origem.map((o) => ({ rotulo: ORIGENS[o.origem] || o.origem, valor: Number(o.valor) })).sort((x, y) => y.valor - x.valor))}</section>
+          <section class="bloco"><h2>Situação dos materiais</h2>${barrasSimples(etapas, (n) => `${n} ${n === 1 ? 'item' : 'itens'}`)}</section>
+          <section class="bloco"><h2>Maiores compras</h2>${barrasSimples(maiores)}</section>
+        </div>`;
     };
 
     const desenharCliente = () => {
@@ -248,7 +410,6 @@ export const projeto = {
         <section class="bloco"><h2>Materiais do projeto</h2>${tabela({ linhas: itens, vazio: 'Nenhum material com esses filtros.', colunas: [
           { titulo: 'Material', valor: (m) => h`<strong>${m.nome}</strong><span class="sub">${m.descricao}</span>${codigoPequeno(m.codigo)}` },
           { titulo: 'Categoria / Subproduto', valor: (m) => h`${m.categoria}<span class="sub">${m.subproduto || '—'}</span>` },
-          { titulo: 'Lista', valor: (m) => m.lista === 'PREVISTA' ? 'Prevista' : 'Não prevista' },
           { titulo: 'Quantidade', classe: 'num', valor: (m) => `${num(m.quantidade)} ${m.unidade}` },
           { titulo: 'Total previsto', classe: 'num', valor: (m) => moeda(m.total) },
         ] })}<p class="contagem">${itens.length} materiais · ${moeda(itens.reduce((s, m) => s + Number(m.total), 0))} previstos</p></section>`;
@@ -291,17 +452,18 @@ export const projeto = {
       const nPrev = mats.filter((m) => m.lista === 'PREVISTA' && m.ativo).length;
       const nNao = mats.filter((m) => m.lista === 'NAO_PREVISTA' && m.ativo).length;
       el.querySelector('[data-abas]').innerHTML = abas([
-        ['PREVISTA', 'Previstos', nPrev], ['NAO_PREVISTA', 'Não previstos', nNao], ['pedidos', 'Pedidos', pedidos.length],
-        ['revisoes', 'Revisões', p.fechamentos.length], p.ve_numeros && ['cotacoes', 'Cotações', cotacoes.pedidos.filter((c) => c.estado === 'ABERTA').length], p.ve_numeros && ['resumo', 'Resumo'], p.ve_numeros && ['cliente', 'Visão do cliente'], ['subprodutos', 'Subprodutos'],
+        ['geral', 'Geral', nPrev + nNao], ['PREVISTA', 'Previstos', nPrev], ['NAO_PREVISTA', 'Não previstos', nNao], ['pedidos', 'Pedidos', pedidos.length],
+        ['revisoes', 'Revisões', p.fechamentos.length], p.ve_numeros && ['cotacoes', 'Cotações', cotacoes.pedidos.filter((c) => c.estado === 'ABERTA').length], p.ve_numeros && ['dashboard', 'Dashboard'], p.ve_numeros && ['cliente', 'Visão do cliente'], ['subprodutos', 'Subprodutos'],
       ].filter(Boolean), aba).toString();
       const corpo = el.querySelector('[data-corpo]');
       if (aba === 'PREVISTA' || aba === 'NAO_PREVISTA') corpo.innerHTML = desenharMateriais(aba).toString();
+      else if (aba === 'geral') corpo.innerHTML = desenharGeral().toString();
       else if (aba === 'pedidos') corpo.innerHTML = desenharPedidos().toString();
       else if (aba === 'revisoes') corpo.innerHTML = desenharRevisoes().toString();
       else if (aba === 'cliente') corpo.innerHTML = desenharCliente().toString();
       else if (aba === 'subprodutos') corpo.innerHTML = desenharSubprodutos().toString();
       else if (aba === 'cotacoes') corpo.innerHTML = desenharCotacoes().toString();
-      else { corpo.innerHTML = desenharResumo().toString(); ajustarBarras(corpo); }
+      else { corpo.innerHTML = desenharDashboard().toString(); ajustarBarras(corpo); }
     };
 
     const carregar = async () => {
@@ -309,13 +471,14 @@ export const projeto = {
         api(`/api/projetos/${centroId}`), api(`/api/projetos/${centroId}/materiais`), api(`/api/pedidos?escopo=todos&centro_id=${centroId}`),
       ]);
       document.title = `${p.nome} · Innomaker`;
-      if (!p.ve_numeros && ['resumo', 'cliente', 'cotacoes'].includes(aba)) aba = 'PREVISTA';
+      if (aba === 'resumo') aba = 'dashboard'; // endereço antigo
+      if (!p.ve_numeros && ['dashboard', 'cliente', 'cotacoes'].includes(aba)) aba = 'PREVISTA';
       cotacoes = p.ve_numeros ? await api(`/api/projetos/${centroId}/cotacoes-lista`) : { pedidos: [], ultimas: [] };
       desenharTopo();
       // Redesenha o filtro (as opções de categoria e subproduto mudam com a lista), sem tirar o foco de quem digita.
       if (!el.querySelector('[data-filtros]').contains(document.activeElement)) desenharFiltros();
       desenharCorpo();
-      if (p.ve_numeros) api(`/api/projetos/${centroId}/resumo`).then((r) => { resumo = r; desenharTopo(); if (aba === 'resumo') desenharCorpo(); }).catch(() => {});
+      if (p.ve_numeros) api(`/api/projetos/${centroId}/resumo`).then((r) => { resumo = r; desenharTopo(); if (['geral', 'dashboard'].includes(aba)) desenharCorpo(); }).catch(() => {});
       const destaque = params.get('material');
       if (destaque) {
         const m = mats.find((x) => String(x.id) === destaque);

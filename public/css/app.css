@@ -912,3 +912,17 @@ td.cs-col-fornecedor { max-width: 130px; }
 /* Cotação da lista de projeto: campos compactos por linha. */
 .cot-lista input { width: 100%; min-width: 80px; min-height: 36px; padding: 6px 8px; border: 1px solid var(--linha-forte); border-radius: var(--raio-controle); background: var(--superficie); color: var(--tinta); }
 .cot-lista td:first-child { min-width: 220px; }
+
+/* Dashboard: um cartão por projeto, com o realizado sobre o previsto + não previsto. */
+.cartoes-projeto { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 18px; }
+.cartao-projeto { display: flex; flex-direction: column; gap: 6px; padding: 18px 20px; background: var(--superficie); border: 1px solid var(--linha);
+  border-radius: 10px; color: var(--tinta); text-decoration: none; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.05); transition: transform .15s, border-color .15s, box-shadow .15s; }
+.cartao-projeto:hover, .cartao-projeto:focus-visible { transform: translateY(-3px); border-color: var(--verde); box-shadow: 0 6px 14px rgba(0, 0, 0, 0.08); }
+.cartao-projeto strong { font-size: 16px; }
+.cartao-projeto:hover strong { color: var(--verde-forte); }
+.cartao-valores { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; font-size: 13px; color: var(--tinta-2); margin-top: 6px; }
+.cartao-valores b { display: block; font-size: 15px; color: var(--tinta); font-variant-numeric: tabular-nums; }
+.cartao-pista { display: block; height: 8px; border-radius: 4px; background: var(--papel); overflow: hidden; }
+.cartao-pista i { display: block; height: 100%; width: 0; background: var(--verde); border-radius: 4px; }
+.cartao-pista i.acima { background: var(--vermelho); }
+@media (prefers-reduced-motion: reduce) { .cartao-projeto { transition: none; } .cartao-projeto:hover { transform: none; } }

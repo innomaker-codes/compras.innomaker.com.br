@@ -81,7 +81,8 @@ rotasMateriais.get('/projetos/:id/materiais', async (req, res) => {
            fi.quantidade as aprovado_quantidade, fi.total as aprovado_total,
            i.id as item_id, i.estado as item_estado, p.codigo as pedido_codigo, p.id as pedido_id,
            co.situacao as compra_situacao, co.valor_total as compra_valor, co.data_compra, co.previsao_entrega,
-           co.pago_em, co.pago_legado, coalesce(fo.nome, co.fornecedor_nome) as fornecedor
+           co.pago_em, co.pago_legado, coalesce(fo.nome, co.fornecedor_nome) as fornecedor,
+           (select max(rc.data) from recebimentos rc where rc.compra_id = co.id) as data_chegada
       from materiais m
       left join fechamentos f on f.centro_id = m.centro_id and f.estado = 'APROVADO'
       left join fechamento_itens fi on fi.fechamento_id = f.id and fi.material_id = m.id
@@ -343,7 +344,7 @@ rotasMateriais.get('/projetos/:id/resumo', async (req, res) => {
   const db = await obterBanco();
   const centro = await projetoOu404(db, id(req.params.id));
   exigirVerProjeto(req.user, centro);
-  const [porMes, porCategoria, porOrigem, orcadoCat, totais] = await Promise.all([
+  const [porMes, porCategoria, porOrigem, orcadoCat, totais, compras] = await Promise.all([
     db.query(`with custos as (${CUSTOS_SQL}) select to_char(data, 'YYYY-MM') as mes, sum(valor) as valor
                from custos where centro_id = $1 group by 1 order by 1`, [centro.id]),
     db.query(`with custos as (${CUSTOS_SQL}) select categoria, sum(valor) as valor
@@ -356,10 +357,21 @@ rotasMateriais.get('/projetos/:id/resumo', async (req, res) => {
     db.query(`select
                 (select total from fechamentos where centro_id = $1 and estado = 'APROVADO') as orcado,
                 (select coalesce(sum(${TOTAL}), 0) from materiais m where centro_id = $1 and ativo and lista = 'NAO_PREVISTA') as nao_previsto`, [centro.id]),
+    // Compras do projeto separadas: de itens da lista (prevista ou não prevista) e de fora da lista
+    // (itens sem material). É o que explica um realizado maior que o planejado.
+    db.query(`select
+                coalesce(sum(v) filter (where i.material_id is not null), 0) as da_lista,
+                coalesce(sum(v) filter (where i.material_id is null), 0) as fora_da_lista,
+                count(*) filter (where i.material_id is null)::int as itens_fora_da_lista
+                from (select c.item_id, (c.valor_total - coalesce((select sum(d.valor) from devolucoes_fornecedor d where d.compra_id = c.id), 0)) as v
+                        from compras c where c.situacao <> 'CANCELADO') x
+                join pedido_itens i on i.id = x.item_id
+               where i.centro_id = $1`, [centro.id]),
   ]);
   res.json({
     orcado: totais.rows[0].orcado,
     nao_previsto: totais.rows[0].nao_previsto,
+    compras: compras.rows[0],
     por_mes: porMes.rows,
     por_categoria: porCategoria.rows,
     orcado_por_categoria: orcadoCat.rows,

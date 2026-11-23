@@ -118,3 +118,13 @@ test('migração 018: itens digitados nos pedidos viram materiais não previstos
   const n = (await db.query(`select count(*)::int as n from materiais where nome in ('Abraçadeira nylon', 'Fita isolante')`)).rows[0].n;
   assert.equal(n, 2);
 });
+
+test('resumo do projeto: o realizado fecha com compras da lista, fora da lista, reembolsos e estoque', async () => {
+  for (const proj of ok(await chamar(P.adm, 'GET', '/api/projetos'))) {
+    const r = ok(await chamar(P.adm, 'GET', `/api/projetos/${proj.id}/resumo`));
+    const origem = (o) => Number(r.por_origem.find((x) => x.origem === o)?.valor || 0);
+    const realizado = r.por_origem.reduce((s, o) => s + Number(o.valor), 0);
+    const partes = Number(r.compras.da_lista) + Number(r.compras.fora_da_lista) + origem('REEMBOLSO') + origem('ESTOQUE');
+    assert.ok(Math.abs(realizado - partes) < 0.01, `${proj.nome}: realizado ${realizado} x partes ${partes}`);
+  }
+});

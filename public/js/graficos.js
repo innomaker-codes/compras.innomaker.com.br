@@ -15,20 +15,20 @@ const tabelaEquivalente = (cab, linhas) => h`<details class="ver-tabela"><summar
   <tbody>${linhas.map((l) => h`<tr>${l.map((v) => h`<td>${v}</td>`)}</tr>`)}</tbody></table></details>`;
 
 // Orçado x realizado por categoria: duas barras finas por categoria, escala comum.
-export function barrasComparadas(linhas) {
+export function barrasComparadas(linhas, [rotOrcado, rotRealizado] = ['Orçado', 'Realizado']) {
   if (!linhas.length) return h`<p class="vazio">Sem valores ainda.</p>`;
   const max = Math.max(...linhas.flatMap((l) => [l.orcado || 0, l.realizado || 0]), 1);
   const pct = (v) => Math.max(0, (v / max) * 100).toFixed(2);
-  return h`${legenda([['s-orcado', 'Orçado'], ['s-realizado', 'Realizado']])}
+  return h`${legenda([['s-orcado', rotOrcado], ['s-realizado', rotRealizado]])}
     <div class="barras">${linhas.map((l) => h`<div class="barra-linha">
       <span class="barra-rotulo">${l.rotulo}</span>
-      <div class="barra-pista" title="${l.rotulo}: orçado ${moeda(l.orcado)}, realizado ${moeda(l.realizado)}">
+      <div class="barra-pista" title="${l.rotulo}: ${rotOrcado.toLowerCase()} ${moeda(l.orcado)}, ${rotRealizado.toLowerCase()} ${moeda(l.realizado)}">
         <div class="barra s-orcado" data-w="${pct(l.orcado || 0)}"></div>
         <div class="barra s-realizado" data-w="${pct(l.realizado || 0)}"></div>
       </div>
       <span class="barra-valor">${moeda(l.realizado || 0)}<small>de ${moeda(l.orcado || 0)}</small></span>
     </div>`)}</div>
-    ${tabelaEquivalente(['Categoria', 'Orçado', 'Realizado'], linhas.map((l) => [l.rotulo, moeda(l.orcado || 0), moeda(l.realizado || 0)]))}`;
+    ${tabelaEquivalente(['', rotOrcado, rotRealizado], linhas.map((l) => [l.rotulo, moeda(l.orcado || 0), moeda(l.realizado || 0)]))}`;
 }
 
 // Uma série só (gasto por mês, por centro…): barras horizontais com o valor ao lado.
@@ -64,7 +64,7 @@ export function barrasEmpilhadas(linhas) {
 }
 
 // Curva S: realizado acumulado mês a mês, com a linha do orçado aprovado como referência.
-export function curvaS(meses, orcado) {
+export function curvaS(meses, orcado, rotOrcado = 'Orçado aprovado') {
   if (!meses.length) return h`<p class="vazio">Sem custos lançados ainda.</p>`;
   let acc = 0;
   const pts = meses.map((m) => ({ mes: m.mes, valor: Number(m.valor), acum: (acc += Number(m.valor)) }));
@@ -77,7 +77,7 @@ export function curvaS(meses, orcado) {
   const caminho = pts.map((p, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(p.acum).toFixed(1)}`).join(' ');
   const grade = [0, 0.25, 0.5, 0.75, 1].map((f) => max * f);
   const curto = (v) => (v >= 1000 ? `${(v / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} mil` : v.toFixed(0));
-  return h`${legenda([['s-realizado', 'Realizado acumulado'], ...(orcado ? [['s-orcado tracejado', 'Orçado aprovado']] : [])])}
+  return h`${legenda([['s-realizado', 'Realizado acumulado'], ...(orcado ? [['s-orcado tracejado', rotOrcado]] : [])])}
   <svg class="grafico" viewBox="0 0 ${L} ${A}" role="img" aria-label="Curva S do realizado acumulado">
     ${grade.map((v) => h`<line class="grade" x1="${m.e}" x2="${L - m.d}" y1="${y(v)}" y2="${y(v)}"></line>
       <text class="eixo" x="${m.e - 8}" y="${y(v) + 4}" text-anchor="end">${curto(v)}</text>`)}
