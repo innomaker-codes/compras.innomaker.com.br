@@ -425,8 +425,24 @@ export const solicitar = {
 function decidirItens(itens, resultado, aoConcluir) {
   const temComercial = itens.some((i) => COMERCIAL.includes(i.estado));
   const titulos = { APROVADO: 'Aprovar', RECUSADO: 'Recusar', ALTERACAO: 'Pedir alteração' };
+  // Valor de cada item: na aprovação comercial, a proposta escolhida; na de necessidade, o estimado
+  // por quem pediu (unitário × quantidade + frete). Sem valor informado, conta zero e avisa.
+  const cotado = (i) => COMERCIAL.includes(i.estado) && i.cotacao_total != null;
+  const valorItem = (i) => (cotado(i) ? Number(i.cotacao_total)
+    : Number(i.preco_estimado || 0) * Number(i.quantidade || 0) + Number(i.frete || 0));
+  const total = itens.reduce((s, i) => s + valorItem(i), 0);
+  const semValor = itens.filter((i) => !(valorItem(i) > 0)).length;
   const campos = [
-    { tipo: 'html', html: h`<ul class="lista-simples">${itens.map((i) => h`<li><strong>${i.nome}</strong> · ${num(i.quantidade)} ${i.unidade}${i.cotacao_total != null && COMERCIAL.includes(i.estado) ? ` · ${moeda(i.cotacao_total)}` : ''}</li>`)}</ul>` },
+    { tipo: 'html', largo: true, html: h`<div class="tabela-caixa"><table class="itens-decisao"><thead><tr><th>Item</th><th class="num">Qtd.</th><th class="num">Valor</th></tr></thead><tbody>
+      ${itens.map((i) => h`<tr>
+        <td data-rotulo="Item"><strong>${i.nome}</strong><span class="sub">${[i.centro_nome, i.solicitante_nome].filter(Boolean).join(' · ')}</span>${i.pedido_codigo ? codigoPequeno(i.pedido_codigo) : ''}</td>
+        <td data-rotulo="Qtd." class="num">${num(i.quantidade)} ${i.unidade}</td>
+        <td data-rotulo="Valor" class="num">${valorItem(i) > 0
+          ? h`<strong>${moeda(valorItem(i))}</strong><span class="sub">${cotado(i) ? `cotado${i.cotacao_fornecedor ? ` · ${i.cotacao_fornecedor}` : ''}` : 'estimado'}</span>`
+          : h`<span class="sub">sem valor informado</span>`}</td>
+      </tr>`)}</tbody></table></div>` },
+    { tipo: 'html', largo: true, html: h`<div class="total-decisao"><span>Valor total${itens.length > 1 ? ` dos ${itens.length} itens` : ''}</span><strong>${moeda(total)}</strong>
+      ${semValor ? h`<small>${semValor} ${semValor === 1 ? 'item está' : 'itens estão'} sem valor informado e não ${semValor === 1 ? 'entra' : 'entram'} no total.</small>` : ''}</div>` },
   ];
   if (resultado === 'ALTERACAO' && temComercial) {
     campos.push({ nome: 'destino', rotulo: 'Devolver itens da aprovação comercial para', tipo: 'select', vazio: false, largo: true,
