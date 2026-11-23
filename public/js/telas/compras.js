@@ -1278,7 +1278,7 @@ export const acompanhamento = {
           ],
           botao: 'Anexar',
           aoEnviar: async (_d, opId) => {
-            const form = document.querySelector('dialog form');
+            const form = [...document.querySelectorAll('dialog[open] form')].pop(); // a janela de cima
             const arq = form.elements.arquivo.files[0];
             if (!arq) throw new Error('Escolha o arquivo.');
             const doc = await enviarArquivo(arq, form.elements.tipo.value);

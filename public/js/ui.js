@@ -285,14 +285,18 @@ async function lerFormulario(form, campos) {
 // Diálogo de envio com corpo livre. Se o servidor recusar, o erro aparece no próprio diálogo.
 // O identificador da operação é mantido em falha de rede (o reenvio não duplica)
 // e trocado quando o servidor responde com erro (nada foi gravado).
+let contadorDialogos = 0;
 export function dialogoEnvio({ titulo, descricao, corpo, botao = 'Salvar', largo, perigo = false, aoMontar, validar, aoEnviar }) {
   return new Promise((resolve) => {
+    // Cada janela tem o seu formulário: com uma janela aberta por cima de outra (ex.: Nova proposta
+    // sobre a Cotação), o botão precisa enviar o formulário da sua janela, não o da de baixo.
+    const idForm = `form-dlg-${++contadorDialogos}`;
     const dlg = abrirDialogo({
       titulo,
       descricao,
       largo,
-      corpo: h`<form id="form-dlg" novalidate><div class="erro-dlg" hidden></div>${corpo}</form>`,
-      rodape: h`<button type="button" class="btn" data-fechar>Cancelar</button><button type="submit" form="form-dlg" class="btn ${perigo ? 'btn-perigo-cheio' : 'btn-principal'}">${botao}</button>`,
+      corpo: h`<form id="${idForm}" novalidate><div class="erro-dlg" hidden></div>${corpo}</form>`,
+      rodape: h`<button type="button" class="btn" data-fechar>Cancelar</button><button type="submit" form="${idForm}" class="btn ${perigo ? 'btn-perigo-cheio' : 'btn-principal'}">${botao}</button>`,
     });
     const form = dlg.querySelector('form');
     const caixaErro = dlg.querySelector('.erro-dlg');
@@ -309,6 +313,8 @@ export function dialogoEnvio({ titulo, descricao, corpo, botao = 'Salvar', largo
       if (problema) {
         caixaErro.textContent = problema;
         caixaErro.hidden = false;
+        // O aviso fica no topo do formulário: com a janela rolada para baixo, ele precisa aparecer.
+        if (!form.contains(document.activeElement) || document.activeElement === enviar) caixaErro.scrollIntoView({ block: 'nearest' });
         return;
       }
       enviar.disabled = true;

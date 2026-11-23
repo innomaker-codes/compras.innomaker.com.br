@@ -102,7 +102,15 @@ export async function criarServidor() {
     res.redirect(urlSairAuthelia());
   });
 
-  app.use(express.static(path.join(raiz, 'public'), { index: 'index.html', maxAge: producao ? '1h' : 0 }));
+  // Telas (HTML, JS e CSS): o navegador sempre confere com o servidor (resposta 304 rápida se nada
+  // mudou), então uma versão nova aparece logo depois do deploy. Imagens e fontes ficam 1 hora em cache.
+  app.use(express.static(path.join(raiz, 'public'), {
+    index: 'index.html',
+    maxAge: producao ? '1h' : 0,
+    setHeaders: (res, arquivo) => {
+      if (/\.(html|js|mjs|css)$/i.test(arquivo)) res.setHeader('Cache-Control', 'no-cache');
+    },
+  }));
 
   app.use('/api/dev', rotasDev);
 

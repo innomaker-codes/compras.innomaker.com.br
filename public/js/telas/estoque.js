@@ -32,7 +32,9 @@ function escolherImagem() {
 // Ficha completa do item: foto grande, dados e, para o Estoque, editar, trocar foto e dar baixa.
 export async function verMaisItem(id, aoConcluir = async () => {}) {
   const e = await api(`/api/estoque/${id}`);
-  const edita = pode('estoque');
+  // Editar os dados e a foto: Estoque e Suprimentos. Dar baixa: só o Estoque.
+  const edita = pode('estoque', 'suprimentos');
+  const baixa = pode('estoque');
   const dlg = painel({ titulo: e.nome, descricao: `${CLASSES[e.prefixo]} · ${e.categoria} · ${e.codigo}`, lateral: true, corpo: h`
     <figure class="ficha-foto">${e.imagem_id
       ? h`<a href="${urlFoto(e.imagem_id)}" target="_blank" rel="noopener"><img src="${urlFoto(e.imagem_id)}" alt="Foto de ${e.nome}"></a>`
@@ -46,7 +48,7 @@ export async function verMaisItem(id, aoConcluir = async () => {}) {
       <dt>Descrição</dt><dd>${e.descricao || '—'}</dd><dt>Observações</dt><dd>${e.observacoes || '—'}</dd>
       ${pode('estoque', 'suprimentos', 'consulta') ? h`<dt>Valor unitário</dt><dd>${moeda(e.unitario)}</dd>` : ''}
       ${e.emprestavel_lava ? h`<dt>Empréstimos LAVA</dt><dd>${num(e.em_posse_lava)} em posse · ${num(e.em_manutencao_lava)} em manutenção</dd>` : ''}</dl>
-    <div class="acoes">${edita ? h`<button class="btn btn-principal" data-editar>Editar</button>${Number(e.saldo) > 0 ? h`<button class="btn" data-baixa>Dar baixa</button>` : ''}` : ''}
+    <div class="acoes">${edita ? h`<button class="btn btn-principal" data-editar>Editar</button>` : ''}${baixa && Number(e.saldo) > 0 ? h`<button class="btn" data-baixa>Dar baixa</button>` : ''}
       ${pode('estoque', 'suprimentos', 'consulta') ? h`<a class="btn" href="#/estoque-item?id=${e.id}">Movimentações e histórico</a>` : ''}</div>` });
   const depois = async () => { dlg.close(); await aoConcluir(); };
   dlg.querySelector('[data-editar]')?.addEventListener('click', () => editarItem(e, depois).catch((x) => avisar(x.message, 'erro')));
@@ -216,7 +218,7 @@ export const estoqueItem = {
     let e;
     const carregar = async () => {
       e = await api(`/api/estoque/${params.get('id')}`);
-      el.innerHTML = h`<a class="voltar" href="#/estoque">Voltar ao estoque</a>${cabecalho(e.nome, e.codigo, h`${pode('estoque') ? h`<button class="btn" data-acao="editar">Editar</button>${Number(e.saldo) > 0 ? h`<button class="btn btn-principal" data-acao="baixa">Dar baixa</button>` : ''}` : ''}<button class="btn" data-acao="historico">Histórico</button>`)}
+      el.innerHTML = h`<a class="voltar" href="#/estoque">Voltar ao estoque</a>${cabecalho(e.nome, e.codigo, h`${pode('estoque', 'suprimentos') ? h`<button class="btn" data-acao="editar">Editar</button>` : ''}${pode('estoque') && Number(e.saldo) > 0 ? h`<button class="btn btn-principal" data-acao="baixa">Dar baixa</button>` : ''}<button class="btn" data-acao="historico">Histórico</button>`)}
         ${numeros([['Disponível', `${num(e.saldo)} ${e.unidade}`], ['Em posse LAVA', num(e.em_posse_lava)], ['Em manutenção LAVA', num(e.em_manutencao_lava)], ['Valor total do item', moeda(Number(e.saldo_total) * Number(e.unitario))], ['Local', e.local_nome || '—'], ['Destino', e.centro_nome || 'Uso geral']])}
         ${e.emprestavel_lava ? h`<p class="nota">Este equipamento integra o <a href="#/emprestimos-lava">catálogo de empréstimos LAVA</a>. Quantidade total: ${num(e.saldo_total)} ${e.unidade}. Os equipamentos em posse ou manutenção ficam fora do disponível.</p>` : ''}
         <section class="bloco"><h2>Dados do item</h2>

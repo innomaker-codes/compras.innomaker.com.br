@@ -132,7 +132,7 @@ rotasEstoque.post('/estoque', exigir('estoque'), mutacao(async ({ q, user, audit
   return { status: 201, corpo: { criados, sem_serie: semSerie } };
 }));
 
-rotasEstoque.put('/estoque/:id', exigir('estoque'), mutacao(async ({ q, auditar, avisar }, req) => {
+rotasEstoque.put('/estoque/:id', exigir('estoque', 'suprimentos'), mutacao(async ({ q, auditar, avisar }, req) => {
   const e = await buscarOu404(q, 'estoque_itens', id(req.params.id));
   const m = motivo(req.body.motivo);
   const localId = id(req.body.local_id, 'Local');
@@ -171,7 +171,7 @@ rotasEstoque.put('/estoque/:id', exigir('estoque'), mutacao(async ({ q, auditar,
 }));
 
 // Trocar ou remover a foto do item (imagem_id vazio remove).
-rotasEstoque.put('/estoque/:id/imagem', exigir('estoque'), mutacao(async ({ q, user, auditar, avisar }, req) => {
+rotasEstoque.put('/estoque/:id/imagem', exigir('estoque', 'suprimentos'), mutacao(async ({ q, user, auditar, avisar }, req) => {
   const e = await buscarOu404(q, 'estoque_itens', id(req.params.id));
   const foto = req.body.imagem_id ? await fotoLivre(q, req.body.imagem_id, user.id, e.id) : null;
   const novo = await atualizarComVersao(q, 'estoque_itens', e.id, versao(req.body.versao), { imagem_id: foto?.id ?? null });
