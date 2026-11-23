@@ -165,7 +165,7 @@ test('quem fez o pedido adiciona itens e o Gestor é avisado da adição', async
   const hist = ok(await chamar(P.sol, 'GET', `/api/itens/${r.itens[0].id}`));
   assert.ok(hist.decisoes.some((d) => d.etapa === 'ADICAO'));
   const avisos = ok(await chamar(P.gerente, 'GET', '/api/notificacoes'));
-  assert.ok(avisos.some((a) => a.titulo === `${ped.codigo}: 2 itens foram adicionados ao pedido`));
+  assert.ok(avisos.some((a) => a.titulo === `2 itens foram adicionados ao pedido · ${ped.codigo}`));
   // Pedido cancelado não recebe itens.
   ok(await chamar(P.sup, 'POST', `/api/pedidos/${ped.id}/cancelar`, { motivo: 'Teste' }));
   assert.equal((await chamar(P.sol, 'POST', `/api/pedidos/${ped.id}/itens`, { itens: [item('Lixa 600')] })).status, 400);

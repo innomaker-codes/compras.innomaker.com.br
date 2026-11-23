@@ -6,7 +6,7 @@ const SIT = { AGUARDANDO_APROVACAO: 'Aguardando aprovação', APROVADO: 'A pagar
 const saldo = (r) => Math.max(0, Number(r.total ?? r.valor_total) - Number(r.devolvido || 0) - Number(r.pago || 0));
 
 async function pagar(r, reembolso, aoConcluir) {
-  await formulario({ titulo: reembolso ? `Pagar ${r.codigo}` : `Registrar pagamento: ${r.nome}`, descricao: `Valor pendente: ${moeda(saldo(r))}. Anexe o comprovante do pagamento realizado.`,
+  await formulario({ titulo: reembolso ? `Pagar reembolso de ${r.favorecido_nome}` : `Registrar pagamento: ${r.nome}`, descricao: `${reembolso ? `${r.codigo}. ` : ''}Valor pendente: ${moeda(saldo(r))}. Anexe o comprovante do pagamento realizado.`,
     valores: { valor: saldo(r), data: hojeISO(), forma: r.forma_pagamento || 'PIX' }, botao: 'Registrar pagamento', campos: [
       { nome: 'valor', rotulo: 'Valor pago', tipo: 'moeda', obrigatorio: true }, { nome: 'data', rotulo: 'Data do pagamento', tipo: 'data', obrigatorio: true },
       { nome: 'forma', rotulo: 'Forma de pagamento', tipo: 'select', opcoes: FORMAS, obrigatorio: true },
@@ -128,7 +128,7 @@ export const meusReembolsos = telaReembolsos(false);
 
 // Aprovar ou recusar um reembolso (usado no detalhe e na lista de Minhas › Aprovações).
 export function decidirReembolso(r, resultado, aoConcluir) {
-  return confirmar({ titulo: `${resultado === 'APROVADO' ? 'Aprovar' : 'Recusar'} ${r.codigo}`, descricao: `${r.favorecido_nome} · ${moeda(r.total)}`, motivo: resultado === 'RECUSADO', perigo: resultado === 'RECUSADO', aoEnviar: async (motivo, opId) => {
+  return confirmar({ titulo: `${resultado === 'APROVADO' ? 'Aprovar' : 'Recusar'} reembolso de ${r.favorecido_nome}`, descricao: `${moeda(r.total)} · ${r.codigo}`, motivo: resultado === 'RECUSADO', perigo: resultado === 'RECUSADO', aoEnviar: async (motivo, opId) => {
     const ret = await api(`/api/reembolsos/${r.id}/decisao`, { metodo: 'POST', opId, dados: { versao: r.versao, resultado, motivo } });
     avisar(resultado === 'APROVADO' ? 'Reembolso aprovado. O Financeiro foi avisado para pagar.' : 'Reembolso recusado.');
     await aoConcluir();
@@ -141,7 +141,7 @@ export async function abrirReembolso(id, aoConcluir) {
   const r = await api(`/api/reembolsos/${id}`);
   const conflito = [r.solicitante_id, r.favorecido_id].includes(estado.usuario.id);
   const paga = pode('financeiro') && !conflito;
-  const dlg = painel({ titulo: r.codigo, descricao: `${r.centro_nome} · ${SIT[r.estado]}`, corpo: h`
+  const dlg = painel({ titulo: `Reembolso de ${r.favorecido_nome}`, descricao: `${r.centro_nome} · ${SIT[r.estado]} · ${r.codigo}`, corpo: h`
     <dl class="ficha"><dt>Favorecido</dt><dd>${r.favorecido_nome}${r.banco_favorecido ? h`<span class="sub">${r.banco_favorecido}</span>` : h`<span class="sub texto-perigo">Dados bancários não cadastrados</span>`}</dd>${r.departamento ? h`<dt>Departamento</dt><dd>${r.departamento}</dd>` : ""}${r.lote ? h`<dt>Envio</dt><dd>${r.lote}</dd>` : ""}<dt>Solicitante</dt><dd>${r.solicitante_nome}</dd><dt>Total</dt><dd>${moeda(r.total)}</dd><dt>Pendente</dt><dd>${moeda(saldo(r))}</dd>
       ${r.estado === 'AGUARDANDO_APROVACAO' ? h`<dt>Quem aprova</dt><dd>${r.aprovador_nome ? `${r.aprovador_nome} (${r.aprovador_id === r.gerente_id ? 'Gerente' : 'Diretor'} do centro)` : 'Financeiro (o centro não tem Gerente nem Diretor livre de conflito)'}</dd>` : ''}
       <dt>Observações</dt><dd>${r.observacoes || '—'}</dd></dl>
@@ -161,13 +161,13 @@ export async function abrirReembolso(id, aoConcluir) {
   const concluir = async () => { dlg.close(); await aoConcluir(); };
   aoClicar(dlg, {
     estorno: () => formulario({
-      titulo: `Estorno recebido: ${r.codigo}`, descricao: `${r.favorecido_nome} devolveu ${moeda(r.estorno_valor)} à empresa.`,
+      titulo: `Estorno recebido: ${r.favorecido_nome}`, descricao: `${r.codigo}. ${r.favorecido_nome} devolveu ${moeda(r.estorno_valor)} à empresa.`,
       campos: [{ nome: 'data', rotulo: 'Data da devolução', tipo: 'data', obrigatorio: true }, { nome: 'motivo', rotulo: 'Observação', max: 500, largo: true }],
       valores: { data: hojeISO() }, botao: 'Registrar',
       aoEnviar: async (d, opId) => { const ret = await api(`/api/reembolsos/${r.id}/estorno`, { metodo: 'POST', opId, dados: { ...d, versao: r.versao } }); avisar('Estorno registrado.'); await concluir(); return ret; },
     }),
     aprovar: () => decidirReembolso(r, 'APROVADO', concluir), recusar: () => decidirReembolso(r, 'RECUSADO', concluir), pagar: () => pagar(r, true, concluir),
-    cancelar: () => confirmar({ titulo: `Cancelar ${r.codigo}`, motivo: true, perigo: true, aoEnviar: async (motivo, opId) => { const ret = await api(`/api/reembolsos/${r.id}/cancelar`, { metodo: 'POST', opId, dados: { motivo, versao: r.versao } }); avisar('Reembolso cancelado.'); await concluir(); return ret; } }),
+    cancelar: () => confirmar({ titulo: `Cancelar reembolso de ${r.favorecido_nome}`, descricao: r.codigo, motivo: true, perigo: true, aoEnviar: async (motivo, opId) => { const ret = await api(`/api/reembolsos/${r.id}/cancelar`, { metodo: 'POST', opId, dados: { motivo, versao: r.versao } }); avisar('Reembolso cancelado.'); await concluir(); return ret; } }),
   }); ligarAnulacao(dlg, r.pagamentos, aoConcluir);
 }
 
@@ -188,7 +188,7 @@ export const vouchers = {
     aoClicar(el, {
       editar: (id) => {
         const r = dados.find((x) => String(x.centro_id) === id);
-        return formulario({ titulo: `Voucher: ${r.codigo}`, valores: { ...r, inicio: r.inicio ? String(r.inicio).slice(0, 10) : `${hojeISO().slice(0, 7)}-01`, saldo_inicial: r.saldo_inicial || '0', credito_mensal: '0' }, pedirMotivo: true, campos: [
+        return formulario({ titulo: `Voucher: ${r.nome}`, valores: { ...r, inicio: r.inicio ? String(r.inicio).slice(0, 10) : `${hojeISO().slice(0, 7)}-01`, saldo_inicial: r.saldo_inicial || '0', credito_mensal: '0' }, pedirMotivo: true, campos: [
           { nome: 'saldo_inicial', rotulo: 'Saldo inicial', tipo: 'moeda', obrigatorio: true }, { nome: 'inicio', rotulo: 'Mês inicial (dia 1)', tipo: 'data', obrigatorio: true },
           ...(!r.inicio ? [{ nome: 'credito_mensal', rotulo: 'Crédito mensal', tipo: 'moeda', obrigatorio: true }] : []),
         ], aoEnviar: async (d, opId) => { const ret = await api(`/api/vouchers/${id}`, { metodo: 'PUT', opId, dados: { ...d, versao: r.versao } }); avisar('Voucher salvo.'); await carregar(); return ret; } });
@@ -196,7 +196,7 @@ export const vouchers = {
       vigencia: (id) => formulario({ titulo: 'Nova vigência de crédito mensal', descricao: 'Válida a partir do mês informado, sem alterar meses anteriores.', pedirMotivo: true, valores: { inicio: `${hojeISO().slice(0, 7)}-01` }, campos: [
         { nome: 'inicio', rotulo: 'A partir de (dia 1 do mês)', tipo: 'data', obrigatorio: true }, { nome: 'credito_mensal', rotulo: 'Crédito mensal', tipo: 'moeda', obrigatorio: true },
       ], aoEnviar: async (d, opId) => { const ret = await api(`/api/vouchers/${id}/vigencias`, { metodo: 'POST', opId, dados: d }); avisar('Vigência salva.'); await carregar(); return ret; } }),
-      historico: (id) => { const r = dados.find((x) => String(x.centro_id) === id); painel({ titulo: `Vigências: ${r.codigo}`, corpo: tabela({ linhas: r.vigencias || [], colunas: [{ titulo: 'Início', valor: (v) => dataBR(v.inicio) }, { titulo: 'Crédito mensal', valor: (v) => moeda(v.credito_mensal) }] }) }); },
+      historico: (id) => { const r = dados.find((x) => String(x.centro_id) === id); painel({ titulo: `Vigências: ${r.nome}`, corpo: tabela({ linhas: r.vigencias || [], colunas: [{ titulo: 'Início', valor: (v) => dataBR(v.inicio) }, { titulo: 'Crédito mensal', valor: (v) => moeda(v.credito_mensal) }] }) }); },
     }); await carregar(); return { recarregar: carregar };
   },
 };

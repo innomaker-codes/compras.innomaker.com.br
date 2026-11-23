@@ -1,4 +1,4 @@
-import { estado, api, h, avisar, formulario, dialogoEnvio, painel, tabela, aoClicar, aoDigitar, cabecalho, abas, numeros, num, dataHora, normal, pode, campoHtml, selecionados, confirmar } from '../ui.js';
+import { estado, api, h, avisar, formulario, dialogoEnvio, painel, tabela, aoClicar, aoDigitar, cabecalho, abas, numeros, num, dataHora, normal, pode, campoHtml, selecionados, confirmar, codigoPequeno } from '../ui.js';
 import { verMaisItem, miniatura } from './estoque.js';
 
 const CONDICOES = { NORMAL: 'Em boas condições', DANIFICADO: 'Danificado', INCOMPLETO: 'Incompleto', MANUTENCAO: 'Precisa de manutenção' };
@@ -55,7 +55,7 @@ export const emprestimosLava = {
         corpo.innerHTML = h`<p class="nota">As unidades com problema ficam separadas do saldo disponível até a liberação após reparo ou reposição.</p>${tabela({ linhas, vazio: 'Nenhuma devolução com problema registrada.', colunas: [
           { titulo: 'Equipamento', valor: (m) => h`${m.nome}<span class="sub">${m.codigo}${m.serie ? ` · ${m.serie}` : ''}</span>` },
           { titulo: 'Quantidade', classe: 'num', valor: (m) => `${num(m.quantidade)} ${m.unidade}` },
-          { titulo: 'Origem / Problema', valor: (m) => h`${m.emprestimo_codigo} · ${m.usuario_nome}<span class="sub">${m.descricao}</span>` },
+          { titulo: 'Origem / Problema', valor: (m) => h`${m.usuario_nome}<span class="sub">${m.descricao}</span>${codigoPequeno(m.emprestimo_codigo)}` },
           { titulo: 'Situação', valor: (m) => m.concluida_em ? h`<span class="selo">Liberado</span><span class="sub">${dataHora(m.concluida_em)} · ${m.solucao}</span>` : h`<span class="selo alerta">Separado para manutenção</span>` },
           { titulo: '', valor: (m) => !m.concluida_em ? h`<button class="btn btn-pequeno" data-acao="liberar" data-id="${m.id}">Liberar equipamento</button>` : '' },
         ] })}`.toString();
@@ -63,7 +63,7 @@ export const emprestimosLava = {
         const linhas = emprestimos.filter((em) => normal(`${em.codigo} ${em.usuario_nome} ${(em.itens || []).map((i) => `${i.nome} ${i.codigo} ${i.serie}`).join(' ')}`).includes(b));
         el.querySelector('[data-kpis]').innerHTML = numeros([['Em posse', String(emprestimos.filter((em) => !em.devolvido_em).length)], ['Atrasados', String(emprestimos.filter((em) => em.atrasado).length)], ['Devolvidos', String(emprestimos.filter((em) => em.devolvido_em).length)]]).toString();
         corpo.innerHTML = tabela({ linhas, vazio: 'Nenhum empréstimo registrado.', colunas: [
-          { titulo: 'Empréstimo', ordem: (em) => em.codigo, valor: (em) => h`<button class="link forte" data-acao="ver" data-id="${em.id}">${em.codigo}</button><span class="sub">${em.usuario_nome} · ${dataHora(em.criado_em)}${em.kit_nome ? ` · Kit ${em.kit_nome}` : ""}</span>` },
+          { titulo: 'Empréstimo', ordem: (em) => em.codigo, valor: (em) => h`<button class="link forte" data-acao="ver" data-id="${em.id}">${em.usuario_nome}</button><span class="sub">${dataHora(em.criado_em)}${em.kit_nome ? ` · Kit ${em.kit_nome}` : ""}</span>${codigoPequeno(em.codigo)}` },
           { titulo: 'Equipamentos', valor: (em) => h`${(em.itens || []).map((i) => h`<span class="sub">${i.nome} · ${num(i.pendente)} ${i.unidade} pendente(s)</span>`)}` },
           { titulo: 'Devolver até', ordem: (em) => em.prazo_em, valor: (em) => dataHora(em.prazo_em) },
           { titulo: 'Situação', valor: situacao },
@@ -115,7 +115,7 @@ async function disponibilizar(aoConcluir) {
   const estoque = (await api('/api/estoque')).filter((e) => ['ATI', 'TEC'].includes(e.prefixo) && !e.emprestavel_lava);
   if (!estoque.length) return avisar('Nenhum equipamento novo para disponibilizar. Cadastre um ativo ou equipamento técnico no inventário.', 'erro');
   await formulario({ titulo: 'Disponibilizar equipamento no LAVA', descricao: 'O equipamento passa a aparecer no catálogo de empréstimos. Seu ID e histórico do inventário são preservados.', pedirMotivo: true, campos: [
-    { nome: 'estoque_id', rotulo: 'Equipamento do inventário', tipo: 'select', opcoes: estoque.map((e) => ({ valor: e.id, rotulo: `${e.codigo} · ${e.nome}${e.serie ? ` · ${e.serie}` : ''}` })), obrigatorio: true, largo: true },
+    { nome: 'estoque_id', rotulo: 'Equipamento do inventário', tipo: 'select', opcoes: estoque.map((e) => ({ valor: e.id, rotulo: `${e.nome} · ${e.codigo}${e.serie ? ` · ${e.serie}` : ''}` })), obrigatorio: true, largo: true },
   ], aoEnviar: async (d, opId) => {
     const e = estoque.find((x) => String(x.id) === d.estoque_id);
     const r = await api(`/api/estoque/${e.id}`, { metodo: 'PUT', opId, dados: { ...e, emprestavel_lava: true, motivo: d.motivo } });
@@ -163,7 +163,7 @@ async function retirar(itens, prazos, aoConcluir, kit = null) {
 
 async function abrirEmprestimo(id, aoConcluir) {
   const em = await api(`/api/emprestimos-lava/${id}`);
-  const dlg = painel({ titulo: em.codigo, descricao: `${em.usuario_nome} · retirado em ${dataHora(em.criado_em)}`, lateral: true, corpo: h`${situacao(em)}
+  const dlg = painel({ titulo: `Empréstimo de ${em.usuario_nome}`, descricao: `Retirado em ${dataHora(em.criado_em)} · ${em.codigo}`, lateral: true, corpo: h`${situacao(em)}
     <dl class="ficha"><dt>Devolver até</dt><dd>${dataHora(em.prazo_em)}</dd><dt>Finalidade / observação</dt><dd>${em.observacao || '—'}</dd>${em.devolvido_em ? h`<dt>Devolvido em</dt><dd>${dataHora(em.devolvido_em)}</dd>` : ''}</dl>
     ${!em.devolvido_em && (em.usuario_id === estado.usuario.id || gerente()) ? h`<p><button class="btn btn-principal" data-devolver>Registrar devolução</button></p>` : ''}
     ${tabela({ linhas: em.itens, colunas: [
@@ -180,7 +180,7 @@ async function abrirEmprestimo(id, aoConcluir) {
 async function devolver(em, aoConcluir) {
   const itens = em.itens.filter((i) => Number(i.pendente) > 0);
   const condicoes = Object.entries(CONDICOES).map(([valor, rotulo]) => ({ valor, rotulo }));
-  await dialogoEnvio({ titulo: `Devolver ${em.codigo}`, descricao: 'Informe 0 nos itens que continuarão em sua posse. Quantidades com problema ficam separadas do saldo disponível.', largo: true, botao: 'Confirmar devolução',
+  await dialogoEnvio({ titulo: `Devolver equipamentos de ${em.usuario_nome}`, descricao: 'Informe 0 nos itens que continuarão em sua posse. Quantidades com problema ficam separadas do saldo disponível.', largo: true, botao: 'Confirmar devolução',
     corpo: h`${itens.map((i) => h`<fieldset class="despesa"><legend>${i.nome} · ${i.codigo}</legend><p class="sub">Pendente: ${num(i.pendente)} ${i.unidade}${i.serie ? ` · Série ${i.serie}` : ''}</p><div class="campos">
       ${campoHtml({ nome: `qtd-${i.id}`, rotulo: 'Quantidade devolvida', tipo: 'decimal', obrigatorio: true }, i.pendente)}
       ${campoHtml({ nome: `condicao-${i.id}`, rotulo: 'Condição do equipamento', tipo: 'select', opcoes: condicoes, vazio: false }, 'NORMAL')}

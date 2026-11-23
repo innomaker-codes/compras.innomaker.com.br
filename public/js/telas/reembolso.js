@@ -264,12 +264,12 @@ function preparar(form, d, tipo, recarregar) {
         titulo: 'Solicitação enviada',
         descricao: `Total: ${moeda(r.total)}. Você recebe a confirmação por e-mail.`,
         corpo: h`${tabela({ linhas: r.reembolsos, colunas: [
-          { titulo: 'Reembolso', valor: (x) => h`<a href="#/minhas?tipo=reembolsos&id=${x.id}">${x.codigo}</a>` }, { titulo: 'Favorecido', valor: (x) => x.favorecido },
+          { titulo: 'Favorecido', valor: (x) => h`<a href="#/minhas?tipo=reembolsos&id=${x.id}">${x.favorecido}</a><span class="sub">${x.codigo}</span>` },
           { titulo: 'Centro de custo', valor: (x) => x.centro }, { titulo: 'Total', classe: 'num', valor: (x) => moeda(x.total) },
         ] })}<p>O formulário foi limpo para você fazer outra solicitação, se precisar.</p>`,
         largo: true,
       });
-      avisar(`${r.reembolsos.length > 1 ? `${r.reembolsos.length} reembolsos enviados` : `${r.reembolsos[0].codigo} enviado`}.`);
+      avisar(`${r.reembolsos.length > 1 ? `${r.reembolsos.length} reembolsos enviados` : 'Reembolso enviado'}.`);
       document.dispatchEvent(new Event('pendencias'));
       await recarregar();
       return r;

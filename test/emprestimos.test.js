@@ -99,7 +99,7 @@ test('retiradas simultâneas não emprestam a mesma unidade duas vezes', async (
 test('aviso próximo do prazo e aviso diário de atraso não duplicam', async () => {
   const db = await obterBanco();
   await db.query("update emprestimos_lava set prazo_em = now() + interval '20 minutes' where id = $1", [emprestimo.id]);
-  const contar = async () => Number((await db.query("select count(*) as n from notificacoes where titulo like $1", [`${emprestimo.codigo}:%`])).rows[0].n);
+  const contar = async () => Number((await db.query("select count(*) as n from notificacoes where titulo like $1", [`%· ${emprestimo.codigo}`])).rows[0].n);
   await enviarAvisosEmprestimos(); const primeiro = await contar(); await enviarAvisosEmprestimos(); assert.equal(await contar(), primeiro);
   await db.query("update emprestimos_lava set prazo_em = now() - interval '1 minute' where id = $1", [emprestimo.id]);
   await enviarAvisosEmprestimos(); const atrasado = await contar(); assert.ok(atrasado > primeiro);

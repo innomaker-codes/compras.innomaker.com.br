@@ -106,7 +106,7 @@ export const projeto = {
       const realizado = resumo ? resumo.por_origem.reduce((s, o) => s + Number(o.valor), 0) : null;
       const sit = p.situacao_lista;
       el.querySelector('[data-topo]').innerHTML = h`
-        ${cabecalho(p.nome, h`<span class="codigo">${p.codigo}</span> ${selo(SIT_LISTA, sit)} Gerente: ${p.gerente_nome || '—'} · Diretor: ${p.diretor_nome || '—'} · Responsável: ${p.responsavel_nome || '—'}`,
+        ${cabecalho(p.nome, h`${selo(SIT_LISTA, sit)} Gerente: ${p.gerente_nome || '—'} · Diretor: ${p.diretor_nome || '—'} · Responsável: ${p.responsavel_nome || '—'}${codigoPequeno(p.codigo)}`,
           h`${p.ve_numeros && p.ativo ? (cotacoes.pedidos.some((c) => c.estado === 'ABERTA')
               ? h`<span class="selo alerta">Cotação pedida a Suprimentos</span>`
               : h`<button class="btn" data-acao="pedirCotacao">Pedir cotação a Suprimentos</button>`) : ''}
@@ -168,8 +168,7 @@ export const projeto = {
           classeLinha: (m) => (m.ativo ? '' : 'inativo'),
           selecionar: p.pode_editar ? { habilitado: podePedir } : null,
           colunas: [
-            { titulo: 'ID', ordem: (m) => m.codigo, valor: (m) => h`<span class="codigo">${m.codigo}</span>${m.ativo ? '' : h`<span class="sub">Cancelado</span>`}` },
-            { titulo: 'Material', ordem: (m) => m.nome, valor: (m) => h`${m.link ? h`<a href="${m.link}" target="_blank" rel="noopener noreferrer">${m.nome}</a>` : m.nome}<span class="sub">${[m.categoria, m.importacao === 'IMP' ? 'Importado' : '', m.subproduto, m.descricao].filter(Boolean).join(' · ')}</span>` },
+                        { titulo: 'Material', ordem: (m) => m.nome, valor: (m) => h`<strong>${m.link ? h`<a href="${m.link}" target="_blank" rel="noopener noreferrer">${m.nome}</a>` : m.nome}</strong>${m.ativo ? '' : h` <span class="selo off">Cancelado</span>`}<span class="sub">${[m.categoria, m.importacao === 'IMP' ? 'Importado' : '', m.subproduto, m.descricao].filter(Boolean).join(' · ')}</span>${codigoPequeno(m.codigo)}` },
             { titulo: 'Qtd.', classe: 'num', ordem: (m) => Number(m.quantidade), valor: (m) => h`${num(m.quantidade)} ${m.unidade}${m.aprovado_quantidade != null && Number(m.aprovado_quantidade) !== Number(m.quantidade) ? h`<span class="sub">aprovado ${num(m.aprovado_quantidade)}</span>` : ''}` },
             p.ve_numeros && { titulo: 'Preço', classe: 'num', ordem: (m) => Number(m.preco), valor: (m) => h`${moeda(m.preco)}${Number(m.frete) ? h`<span class="sub">+ frete ${moeda(m.frete)}</span>` : ''}` },
             p.ve_numeros && { titulo: 'Total', classe: 'num', ordem: (m) => Number(m.total), valor: (m) => h`<strong>${moeda(m.total)}</strong>` },
@@ -247,7 +246,7 @@ export const projeto = {
       const qs = new URLSearchParams({ centro_id: p.id, visao: 'cliente', ...(f.categoria ? { categoria: f.categoria } : {}), ...(f.subproduto ? { subproduto: f.subproduto } : {}) });
       return h`<div class="filtros"><span class="espaco"></span><a class="btn" href="/api/exportar/materiais?${qs}">Excel</a><button class="btn" data-acao="imprimir">PDF</button></div>
         <section class="bloco"><h2>Materiais do projeto</h2>${tabela({ linhas: itens, vazio: 'Nenhum material com esses filtros.', colunas: [
-          { titulo: 'Material', valor: (m) => h`${m.nome}<span class="sub">${m.codigo} · ${m.descricao}</span>` },
+          { titulo: 'Material', valor: (m) => h`<strong>${m.nome}</strong><span class="sub">${m.descricao}</span>${codigoPequeno(m.codigo)}` },
           { titulo: 'Categoria / Subproduto', valor: (m) => h`${m.categoria}<span class="sub">${m.subproduto || '—'}</span>` },
           { titulo: 'Lista', valor: (m) => m.lista === 'PREVISTA' ? 'Prevista' : 'Não prevista' },
           { titulo: 'Quantidade', classe: 'num', valor: (m) => `${num(m.quantidade)} ${m.unidade}` },
@@ -374,7 +373,7 @@ export const projeto = {
           titulo: `Cotação da lista ${NOME_LISTA_COT[c.lista].toLowerCase()}`,
           descricao: `${c.cotados} de ${c.materiais} materiais cotados · ${SIT_COT[c.estado][0]}`,
           corpo: tabela({ linhas: c.itens, colunas: [
-            { titulo: 'Material', valor: (i) => h`${i.nome}<span class="sub">${i.codigo} · ${num(i.quantidade)} ${i.unidade}</span>` },
+            { titulo: 'Material', valor: (i) => h`<strong>${i.nome}</strong><span class="sub">${num(i.quantidade)} ${i.unidade}</span>${codigoPequeno(i.codigo)}` },
             { titulo: 'Unitário', classe: 'num', valor: (i) => (Number(i.unitario) > 0 ? moeda(i.unitario) : h`<span class="sub">Não cotado</span>`) },
             { titulo: 'Frete', classe: 'num', valor: (i) => (Number(i.frete) ? moeda(i.frete) : '—') },
             { titulo: 'Total', classe: 'num', valor: (i) => (Number(i.unitario) > 0 ? h`<strong>${moeda(Number(i.unitario) * Number(i.quantidade) + Number(i.frete || 0))}</strong>` : '—') },
@@ -410,7 +409,7 @@ export const projeto = {
         botao: 'Incluir',
         aoEnviar: async (d, opId) => {
           const r = await api(`/api/projetos/${p.id}/materiais`, { metodo: 'POST', dados: { ...d, lista }, opId });
-          avisar(`${r.codigo} incluído.`);
+          avisar(`${r.nome} incluído.`);
           await carregar();
           return r;
         },
@@ -418,8 +417,8 @@ export const projeto = {
       editar: async (id) => {
         const m = mats.find((x) => String(x.id) === id);
         return formulario({
-          titulo: `Editar ${m.codigo}`,
-          descricao: 'O ID não muda, mesmo se a categoria mudar.',
+          titulo: `Editar ${m.nome}`,
+          descricao: `ID ${m.codigo}. O ID não muda, mesmo se a categoria mudar.`,
           largo: true,
           campos: await camposMaterial(),
           valores: m,
@@ -434,9 +433,9 @@ export const projeto = {
       },
       situacao: (id) => {
         const m = mats.find((x) => String(x.id) === id);
-        return mudarSituacao({ nome: m.codigo, ativo: m.ativo, url: `/api/materiais/${m.id}/situacao`, versao: m.versao, aoConcluir: carregar });
+        return mudarSituacao({ nome: m.nome, ativo: m.ativo, url: `/api/materiais/${m.id}/situacao`, versao: m.versao, aoConcluir: carregar });
       },
-      historico: (id) => { const m = mats.find((x) => String(x.id) === id); verHistorico('material', m.id, `${m.codigo} ${m.nome}`); },
+      historico: (id) => { const m = mats.find((x) => String(x.id) === id); verHistorico('material', m.id, `${m.nome} (${m.codigo})`); },
       fechar: () => {
         const itens = mats.filter((m) => m.lista === 'PREVISTA' && m.ativo);
         const total = itens.reduce((s, m) => s + Number(m.total), 0);
@@ -635,8 +634,7 @@ export async function verFechamento(id, filtro = null) {
       linhas: itens,
       vazio: 'Nenhum item desta revisão passa no filtro.',
       colunas: [
-        { titulo: 'ID', valor: (i) => h`<span class="codigo">${i.codigo}</span>` },
-        { titulo: 'Material', valor: (i) => h`${i.nome}<span class="sub">${i.categoria}</span>` },
+        { titulo: 'Material', valor: (i) => h`<strong>${i.nome}</strong><span class="sub">${i.categoria}</span>${codigoPequeno(i.codigo)}` },
         { titulo: 'Qtd.', classe: 'num', valor: (i) => `${num(i.quantidade)} ${i.unidade}` },
         { titulo: 'Total', classe: 'num', valor: (i) => moeda(i.total) },
       ],
@@ -651,7 +649,7 @@ function solicitarCompra(p, materiais, aoConcluir) {
   const linha = (m) => {
     const aprovado = m.aprovado_quantidade != null ? Number(m.aprovado_quantidade) : null;
     return h`<tr data-mat="${m.id}">
-      <td data-rotulo="Material"><span class="codigo">${m.codigo}</span><span class="sub">${m.nome}</span></td>
+      <td data-rotulo="Material"><strong>${m.nome}</strong>${codigoPequeno(m.codigo)}</td>
       <td data-rotulo="Quantidade"><input class="qtd" name="q-${m.id}" inputmode="decimal" value="${String(m.quantidade).replace('.', ',')}" data-aprovado="${aprovado ?? ''}" aria-label="Quantidade de ${m.nome}"> ${m.unidade}</td>
       <td data-rotulo="Caminho" data-caminho>${m.lista === 'NAO_PREVISTA' ? h`<span class="selo alerta">Gerente e Diretor aprovam</span>` : h`<span class="selo info">Direto para cotação</span>`}</td>
     </tr>`;

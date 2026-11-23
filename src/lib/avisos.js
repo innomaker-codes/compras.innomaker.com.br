@@ -7,8 +7,16 @@ export async function enfileirarEmail(q, para, assunto, texto) {
   await q.query('insert into fila_emails (para, assunto, texto) values ($1, $2, $3)', [para, assunto.slice(0, 250), texto]);
 }
 
+// O código (PED-023-0001, REE-0012…) nunca é o destaque: "PED-023-0001: itens para cotar" vira
+// "Itens para cotar · PED-023-0001".
+export function codigoNoFim(titulo) {
+  const m = String(titulo).match(/^([A-Z]{2,4}-[A-Z0-9]+(?:-[A-Z0-9]+)*):\s+(.+)$/s);
+  return m ? `${m[2].charAt(0).toUpperCase()}${m[2].slice(1)} · ${m[1]}` : titulo;
+}
+
 // Cria a notificação no sino de cada pessoa e, se pedido, o e-mail com o link para a tela.
-export async function notificar(q, usuarioIds, { titulo, texto = '', link = '', email = true, excetoId = null }) {
+export async function notificar(q, usuarioIds, { titulo: tituloOriginal, texto = '', link = '', email = true, excetoId = null }) {
+  const titulo = codigoNoFim(tituloOriginal);
   const ids = [...new Set((usuarioIds || []).filter(Boolean))].filter((i) => i !== excetoId);
   if (!ids.length) return [];
   const pessoas = (await q.query('select id, email, nome from usuarios where id = any($1) and ativo', [ids])).rows;

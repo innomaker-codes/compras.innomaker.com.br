@@ -507,7 +507,7 @@ rotasPedidos.post('/pedidos/:id/cancelar', exigir('suprimentos'), mutacao(async 
   }
   await q.query('update pedidos set cancelado = true, atualizado_em = now(), versao = versao + 1 where id = $1', [pedido.id]);
   await auditar('pedido', pedido.id, 'Pedido cancelado', { rotulo: pedido.codigo, cancelado: false }, { cancelado: true, compras_canceladas: compras.length }, m);
-  await notificar([pedido.solicitante_id], { titulo: `${pedido.codigo} foi cancelado por Suprimentos`, texto: `Motivo: ${m}`, link: `pedido?id=${pedido.id}` });
+  await notificar([pedido.solicitante_id], { titulo: `${pedido.codigo}: pedido cancelado por Suprimentos`, texto: `Motivo: ${m}`, link: `pedido?id=${pedido.id}` });
   avisar('pedido', pedido.id);
   return { corpo: { cancelados: itens.length, compras: compras.length } };
 }));

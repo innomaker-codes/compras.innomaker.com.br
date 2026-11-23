@@ -191,7 +191,7 @@ export const solicitar = {
 
     el.innerHTML = h`
       ${adicionando
-        ? cabecalho(`Adicionar itens ao pedido ${pedidoAtual.codigo}`, h`Os itens novos entram no mesmo pedido e seguem o fluxo normal. O Gestor de ${pedidoAtual.centro_nome} é avisado de que houve adição de itens. <a href="#/pedido?id=${pedidoAtual.id}">Voltar ao pedido</a>`)
+        ? cabecalho(`Adicionar itens ao pedido de ${pedidoAtual.centro_nome}`, h`Pedido ${pedidoAtual.codigo}. Os itens novos entram no mesmo pedido e seguem o fluxo normal. O Gestor de ${pedidoAtual.centro_nome} é avisado de que houve adição de itens. <a href="#/pedido?id=${pedidoAtual.id}">Voltar ao pedido</a>`)
         : cabecalho('Nova solicitação de compra', 'Preencha os itens e envie. O Gestor do centro de custo aprova a necessidade, Suprimentos faz a cotação e você acompanha tudo em Minhas solicitações.')}
       <form class="solicitacao" novalidate>
         <div class="erro-dlg" hidden role="alert"></div>
@@ -328,7 +328,7 @@ export const solicitar = {
         titulo: `Lista de materiais de ${c.nome}`,
         descricao: 'Marque os materiais que quer pedir. Os que já estão em outro pedido não aparecem.',
         corpo: mats.length
-          ? h`<div class="marcas-lista">${mats.map((m) => h`<label><input type="checkbox" value="${m.id}"><span><strong>${m.codigo}</strong> ${m.nome}<span class="sub">${num(m.quantidade)} ${m.unidade}, lista ${m.lista === 'PREVISTA' ? 'prevista' : 'não prevista'}${Number(m.preco) ? `, ${moeda(m.preco)} cada` : ''}</span></span></label>`)}</div>
+          ? h`<div class="marcas-lista">${mats.map((m) => h`<label><input type="checkbox" value="${m.id}"><span><strong>${m.nome}</strong><span class="sub">${m.codigo} · ${num(m.quantidade)} ${m.unidade}, lista ${m.lista === 'PREVISTA' ? 'prevista' : 'não prevista'}${Number(m.preco) ? `, ${moeda(m.preco)} cada` : ''}</span></span></label>`)}</div>
             <div class="acoes sol-incluir"><button type="button" class="btn btn-principal" data-incluir>Incluir marcados</button></div>`
           : h`<p class="vazio">Nenhum material disponível para pedir neste projeto.</p>`,
       });
@@ -585,7 +585,7 @@ export const aprovacoes = {
     ligarDetalhe(el);
     const fechDe = (id) => dados.fechamentos.find((f) => String(f.id) === id);
     const decidirFech = (f, resultado) => formulario({
-      titulo: `${resultado === 'APROVADO' ? 'Aprovar' : 'Recusar'} lista prevista de ${f.codigo}`,
+      titulo: `${resultado === 'APROVADO' ? 'Aprovar' : 'Recusar'} lista prevista de ${f.projeto_nome}`,
       descricao: `Revisão V${String(f.revisao).padStart(2, '0')} · ${f.itens} itens · ${moeda(f.total)}`,
       campos: [{ nome: 'motivo', rotulo: resultado === 'APROVADO' ? 'Comentário (opcional)' : 'Motivo', tipo: 'textarea', obrigatorio: resultado !== 'APROVADO', max: 500 }],
       botao: resultado === 'APROVADO' ? 'Aprovar' : 'Recusar',
@@ -716,7 +716,7 @@ export const pedido = {
     let p;
     const meu = () => p.solicitante_id === estado.usuario.id;
     const desenhar = () => {
-      document.title = `${p.codigo} · Innomaker`;
+      document.title = `${tituloPedido(p.itens[0]?.nome, p.itens.length)} · Innomaker`;
       const rascunhos = p.itens.filter((i) => i.estado === 'RASCUNHO');
       const total = p.itens.filter((i) => !['RECUSADO', 'CANCELADO'].includes(i.estado))
         .reduce((s, i) => s + Number(i.compra_valor ?? i.cotacao_total ?? i.preco_estimado * i.quantidade), 0);
@@ -759,7 +759,7 @@ export const pedido = {
     aoClicar(el, {
       detalhe: (iid) => detalheItem(iid),
       enviar: () => confirmar({
-        titulo: `Enviar ${p.codigo}`, descricao: 'Os itens em rascunho seguem para aprovação ou cotação.', botao: 'Enviar',
+        titulo: 'Enviar os itens do pedido', descricao: `Pedido ${p.codigo}. Os itens em rascunho seguem para aprovação ou cotação.`, botao: 'Enviar',
         aoEnviar: async (_m, opId) => { const r = await api(`/api/pedidos/${p.id}/enviar`, { metodo: 'POST', opId, dados: {} }); avisar('Pedido enviado.'); await carregar(); return r; },
       }),
       corrigir: async (iid) => {
@@ -803,7 +803,7 @@ export const pedido = {
         });
       },
       cancelarPedido: async () => confirmar({
-        titulo: `Cancelar o pedido ${p.codigo}`, descricao: 'Só é possível enquanto nada foi recebido nem pago ao fornecedor.', motivo: true, perigo: true, botao: 'Cancelar pedido',
+        titulo: `Cancelar o pedido: ${tituloPedido(p.itens[0]?.nome, p.itens.length)}`, descricao: `Pedido ${p.codigo}. Só é possível enquanto nada foi recebido nem pago ao fornecedor.`, motivo: true, perigo: true, botao: 'Cancelar pedido',
         efeitos: (await api(`/api/pedidos/${p.id}/efeitos-cancelamento`)).efeitos,
         aoEnviar: async (m, opId) => { const r = await api(`/api/pedidos/${p.id}/cancelar`, { metodo: 'POST', opId, dados: { motivo: m } }); avisar('Pedido cancelado.'); await carregar(); return r; },
       }),
@@ -1076,7 +1076,7 @@ export const cotacoes = {
         const itens = dados.filter((i) => String(i.pedido_id) === pid);
         const pessoas = [...new Map(itens.filter((i) => i.aprovador_nome).map((i) => [i.aprovador_email, `${i.aprovador_nome} (${i.aprovador_papel}, ${i.aprovador_email})`])).values()];
         return confirmar({
-          titulo: `Reenviar pedido de aprovação: ${itens[0].pedido_codigo}`,
+          titulo: `Reenviar pedido de aprovação: ${tituloPedido(itens[0].nome, itens.length)}`,
           descricao: pessoas.length
             ? `Vai só para quem precisa decidir agora: ${pessoas.join('; ')}. Quem já aprovou não recebe de novo. Cada item pode ser reenviado uma vez a cada 24 horas.`
             : 'O centro de custo não tem aprovador cadastrado para esta etapa. Peça ao ADM para cadastrar.',
@@ -1223,7 +1223,7 @@ export const acompanhamento = {
     const compra = (id) => dados.find((c) => String(c.id) === id);
     aoClicar(el, {
       aba: async (a) => { aba = a; await carregar(); },
-      historico: (id) => { const c = compra(id); verHistorico('compra', c.id, `${c.pedido_codigo} ${c.nome}`); },
+      historico: (id) => { const c = compra(id); verHistorico('compra', c.id, `${c.nome} (${c.pedido_codigo})`); },
       atualizar: (id) => {
         const c = compra(id);
         return formulario({

@@ -33,7 +33,7 @@ function escolherImagem() {
 export async function verMaisItem(id, aoConcluir = async () => {}) {
   const e = await api(`/api/estoque/${id}`);
   const edita = pode('estoque');
-  const dlg = painel({ titulo: `${e.codigo} · ${e.nome}`, descricao: `${CLASSES[e.prefixo]} · ${e.categoria}`, lateral: true, corpo: h`
+  const dlg = painel({ titulo: e.nome, descricao: `${CLASSES[e.prefixo]} · ${e.categoria} · ${e.codigo}`, lateral: true, corpo: h`
     <figure class="ficha-foto">${e.imagem_id
       ? h`<a href="${urlFoto(e.imagem_id)}" target="_blank" rel="noopener"><img src="${urlFoto(e.imagem_id)}" alt="Foto de ${e.nome}"></a>`
       : h`<div class="sem-foto">Sem foto</div>`}</figure>
@@ -68,7 +68,7 @@ export async function verMaisItem(id, aoConcluir = async () => {}) {
 async function editarItem(e, aoConcluir) {
   const [locais, centros, categorias] = await Promise.all([opcoesLocais(), opcoesCentros('PROJETO'), opcoesLista('CATEGORIA')]);
   if (!categorias.some((c) => c.valor === e.categoria)) categorias.unshift({ valor: e.categoria, rotulo: e.categoria });
-  await formulario({ titulo: `Editar ${e.codigo}`, descricao: 'O ID do item não muda.', largo: true, valores: e, pedirMotivo: true, campos: [
+  await formulario({ titulo: `Editar ${e.nome}`, descricao: `ID ${e.codigo}. O ID do item não muda.`, largo: true, valores: e, pedirMotivo: true, campos: [
     { nome: 'nome', rotulo: 'Nome do produto', obrigatorio: true, max: 160, largo: true },
     { nome: 'categoria', rotulo: 'Categoria', tipo: 'select', opcoes: categorias, obrigatorio: true },
     { nome: 'unitario', rotulo: 'Valor unitário', tipo: 'moeda' },
@@ -200,7 +200,7 @@ async function chegadaAvulsa(aoConcluir) {
 }
 
 async function baixar(e, aoConcluir) {
-  await formulario({ titulo: `Dar baixa: ${e.codigo}`, descricao: `${e.nome}. Saldo: ${num(e.saldo)} ${e.unidade}.`, campos: [
+  await formulario({ titulo: `Dar baixa: ${e.nome}`, descricao: `${e.codigo}. Saldo: ${num(e.saldo)} ${e.unidade}.`, campos: [
     { nome: 'quantidade', rotulo: 'Quantidade', tipo: 'decimal', obrigatorio: true, desabilitado: e.manutencao },
     { nome: 'centro_id', rotulo: 'Destino (centro de custo)', tipo: 'select', opcoes: await opcoesCentros(), obrigatorio: true },
     { nome: 'data', rotulo: 'Data da baixa', tipo: 'data', obrigatorio: true },
@@ -216,7 +216,7 @@ export const estoqueItem = {
     let e;
     const carregar = async () => {
       e = await api(`/api/estoque/${params.get('id')}`);
-      el.innerHTML = h`<a class="voltar" href="#/estoque">Voltar ao estoque</a>${cabecalho(e.codigo, e.nome, h`${pode('estoque') ? h`<button class="btn" data-acao="editar">Editar</button>${Number(e.saldo) > 0 ? h`<button class="btn btn-principal" data-acao="baixa">Dar baixa</button>` : ''}` : ''}<button class="btn" data-acao="historico">Histórico</button>`)}
+      el.innerHTML = h`<a class="voltar" href="#/estoque">Voltar ao estoque</a>${cabecalho(e.nome, e.codigo, h`${pode('estoque') ? h`<button class="btn" data-acao="editar">Editar</button>${Number(e.saldo) > 0 ? h`<button class="btn btn-principal" data-acao="baixa">Dar baixa</button>` : ''}` : ''}<button class="btn" data-acao="historico">Histórico</button>`)}
         ${numeros([['Disponível', `${num(e.saldo)} ${e.unidade}`], ['Em posse LAVA', num(e.em_posse_lava)], ['Em manutenção LAVA', num(e.em_manutencao_lava)], ['Valor total do item', moeda(Number(e.saldo_total) * Number(e.unitario))], ['Local', e.local_nome || '—'], ['Destino', e.centro_nome || 'Uso geral']])}
         ${e.emprestavel_lava ? h`<p class="nota">Este equipamento integra o <a href="#/emprestimos-lava">catálogo de empréstimos LAVA</a>. Quantidade total: ${num(e.saldo_total)} ${e.unidade}. Os equipamentos em posse ou manutenção ficam fora do disponível.</p>` : ''}
         <section class="bloco"><h2>Dados do item</h2>
@@ -233,7 +233,7 @@ export const estoqueItem = {
         ] })}`.toString();
     };
     aoClicar(el, {
-      baixa: () => baixar(e, carregar), historico: () => verHistorico('estoque', e.id, e.codigo),
+      baixa: () => baixar(e, carregar), historico: () => verHistorico('estoque', e.id, `${e.nome} (${e.codigo})`),
       estorno: (id) => confirmar({ titulo: 'Estornar baixa', descricao: 'A quantidade volta ao estoque e a baixa original permanece no histórico.', motivo: true, aoEnviar: async (motivo, opId) => { const r = await api(`/api/estoque/movimentos/${id}/estorno`, { metodo: 'POST', dados: { motivo }, opId }); avisar('Baixa estornada.'); await carregar(); return r; } }),
       editar: () => editarItem(e, carregar),
       foto: () => verMaisItem(e.id, carregar),

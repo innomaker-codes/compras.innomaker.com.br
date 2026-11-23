@@ -2,7 +2,7 @@
 import {
   estado, api, h, seguro, avisar, formulario, painel, mudarSituacao, verHistorico, tabela, acoes, aoClicar, aoDigitar,
   cabecalho, abas, situacao, pode, nomeArea, dataHora, dataCurta, documentoFmt, mudancasHtml, normal, filtroSituacao,
-  passaSituacao, opcoesPessoas, opcoesLista, limparCache, numeros, selo, confirmar,
+  passaSituacao, opcoesPessoas, opcoesLista, limparCache, numeros, selo, confirmar, codigoPequeno,
 } from '../ui.js';
 
 const ENTIDADES = {
@@ -93,8 +93,7 @@ export const centros = {
         vazio: 'Nenhum centro de custo com esses filtros.',
         classeLinha: (c) => (c.ativo ? '' : 'inativo'),
         colunas: [
-          { titulo: 'Código', ordem: (c) => c.codigo || 'ZZZ', valor: (c) => h`<span class="codigo">${c.codigo || '—'}</span>` },
-          { titulo: 'Nome', ordem: (c) => c.nome, valor: (c) => h`${c.tipo === 'PROJETO' ? h`<a href="#/projeto?id=${c.id}">${c.nome}</a>` : c.nome}<span class="sub">${c.tipo === 'PROJETO' ? 'Projeto' : 'Área'}</span>` },
+                    { titulo: 'Nome', ordem: (c) => c.nome, valor: (c) => h`${c.tipo === 'PROJETO' ? h`<a href="#/projeto?id=${c.id}">${c.nome}</a>` : c.nome}<span class="sub">${c.tipo === 'PROJETO' ? 'Projeto' : 'Área'}</span>${c.codigo ? codigoPequeno(c.codigo) : ''}` },
           { titulo: 'Aprovadores', ordem: (c) => c.gerente_nome, valor: (c) => h`${c.tipo === 'AREA' ? 'Gestor' : 'Gerente'}: ${c.gerente_nome || '—'}<span class="sub">Diretor: ${c.diretor_nome || '—'}</span>` },
           { titulo: 'Responsável', valor: (c) => (c.tipo === 'PROJETO' ? c.responsavel_nome || '—' : '') },
           { titulo: 'Etiqueta', valor: (c) => (c.etiqueta_obrigatoria ? h`<span class="selo alerta">Obrigatória</span>` : '—') },
