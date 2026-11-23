@@ -401,15 +401,16 @@ export const projeto = {
       const v = p.ve_numeros;
       return h`<div class="filtros"><p class="sub">Lista prevista e não prevista juntas, com o que já foi comprado de cada material.</p><span class="espaco"></span>
           <a class="btn" href="/api/exportar/materiais?${qs}">Excel</a><button class="btn" data-acao="imprimir">PDF</button></div>
+        ${v && !a.prev.length && a.nao.length ? h`<p class="nota">A lista prevista está vazia: todos os valores abaixo são dos itens <strong>não previstos</strong>.</p>` : ''}
+        ${v && a.fora && (a.fora.compras + a.fora.reembolsos + a.fora.estoque) > 0.009 ? h`<p class="sub">Os valores abaixo são só dos materiais da lista. Reembolsos (${moeda(a.fora.reembolsos)}), material do estoque e compras fora da lista estão em "Gasto fora da lista", no fim da página.</p>` : ''}
         ${numeros([
-          ['Total de itens', String(a.ativos.length)],
-          ['Itens previstos', String(a.prev.length)],
-          ['Itens não previstos', String(a.nao.length)],
-          v && ['Total previsto', moeda(a.listaPrev + a.naoPrev), 'previsto + não previsto (estimado)'],
-          v && ['Total pago', moeda(a.totalPago), 'compras dos itens da lista'],
-          v && ['Saldo previsto', moeda(a.listaPrev + a.naoPrev - a.totalPago)],
-          v && ['% pago', `${pct.toLocaleString('pt-BR', { maximumFractionDigits: 1 })}%`],
-          ['Status geral', status],
+          ['Itens', String(a.ativos.length), `${a.prev.length} ${a.prev.length === 1 ? 'previsto' : 'previstos'} · ${a.nao.length} ${a.nao.length === 1 ? 'não previsto' : 'não previstos'}`],
+          // "Estimado" = preço da lista (quantidade × preço + frete). Separado por lista para não confundir.
+          v && ['Valor estimado', moeda(base), `previstos ${moeda(a.listaPrev)} · não previstos ${moeda(a.naoPrev)}`],
+          v && ['Pago', moeda(a.totalPago), `previstos ${moeda(a.pagoPrev)} · não previstos ${moeda(a.pagoNao)}`],
+          v && ['Falta pagar', moeda(Math.max(0, base - a.totalPago)), base - a.totalPago < -0.009 ? `pago ${moeda(a.totalPago - base)} acima do estimado` : 'estimado − pago'],
+          v && ['% pago', base > 0 ? `${pct.toLocaleString('pt-BR', { maximumFractionDigits: 1 })}%` : '—', base > 0 ? 'do valor estimado' : 'sem valor estimado'],
+          ['Situação', status, `${entregues} de ${a.ativos.length} entregues`],
         ])}
         ${tabela({
           linhas,
