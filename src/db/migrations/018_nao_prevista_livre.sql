@@ -47,7 +47,9 @@ with ins as (
          'Trazido da solicitação de compra.' || case when n.quantidade is null then ' Quantidade não informada na origem.' else '' end
            || ' [item ' || n.item_id || ']',
          n.link_referencia, coalesce(n.quantidade, 1), n.unidade, greatest(n.preco_estimado, 0), greatest(n.frete, 0),
-         n.prioridade, n.estado not in ('RECUSADO', 'CANCELADO'), n.criado_por, n.criado_em
+         -- A lista de materiais não tem URGENTE (só o pedido): vira ALTA.
+         case when n.prioridade in ('ALTA', 'MEDIA', 'BAIXA') then n.prioridade when n.prioridade = 'URGENTE' then 'ALTA' else 'MEDIA' end,
+         n.estado not in ('RECUSADO', 'CANCELADO'), n.criado_por, n.criado_em
     from nao_prev_novos n
   returning id, observacoes
 )

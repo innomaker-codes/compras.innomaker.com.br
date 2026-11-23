@@ -93,13 +93,13 @@ test('migração 018: itens digitados nos pedidos viram materiais não previstos
     centro_id: ctx.nab.id,
     itens: [
       { nome: 'Abraçadeira nylon', descricao: 'Pacote com 100', categoria: 'Elétrica', quantidade: 3, unidade: 'un', data_desejada: '2030-01-10', prioridade: 'MEDIA' },
-      { nome: 'Fita isolante', descricao: 'Preta', categoria: 'Elétrica', quantidade: 5, unidade: 'un', data_desejada: '2030-01-10', prioridade: 'ALTA' },
+      { nome: 'Fita isolante', descricao: 'Preta', categoria: 'Elétrica', quantidade: 5, unidade: 'un', data_desejada: '2030-01-10', prioridade: 'URGENTE' },
     ],
   }), 201);
   const sql = fs.readFileSync(new URL('../src/db/migrations/018_nao_prevista_livre.sql', import.meta.url), 'utf8');
   const traz = sql.slice(sql.indexOf('create temp table nao_prev_novos'));
   await db.tx((q) => q.exec(traz));
-  const itens = (await db.query('select i.nome, i.material_id, m.lista, m.codigo, m.ativo, m.observacoes from pedido_itens i left join materiais m on m.id = i.material_id where i.pedido_id = $1 order by i.seq', [pedido.id])).rows;
+  const itens = (await db.query('select i.nome, i.material_id, m.lista, m.codigo, m.ativo, m.observacoes, m.prioridade from pedido_itens i left join materiais m on m.id = i.material_id where i.pedido_id = $1 order by i.seq', [pedido.id])).rows;
   assert.equal(itens.length, 2);
   for (const i of itens) {
     assert.ok(i.material_id, `${i.nome} sem material`);
@@ -108,6 +108,8 @@ test('migração 018: itens digitados nos pedidos viram materiais não previstos
     assert.match(i.codigo, /^PRJ-102-[A-Z]{3}-NAC-\d{3}$/);
     assert.equal(i.observacoes, 'Trazido da solicitação de compra.');
   }
+  // URGENTE (só existe no pedido) vira ALTA na lista.
+  assert.equal(itens.find((i) => i.nome === 'Fita isolante').prioridade, 'ALTA');
   // IDs únicos e o contador continua depois deles.
   const novo = ok(await chamar(P.gerente, 'POST', `/api/projetos/${ctx.nab.id}/materiais`, material({ lista: 'NAO_PREVISTA', nome: 'Depois' })), 201);
   assert.ok(!itens.some((i) => i.codigo === novo.codigo));
