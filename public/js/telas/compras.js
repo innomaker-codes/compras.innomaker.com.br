@@ -4,7 +4,7 @@ import {
   estado, api, h, seguro, avisar, formulario, dialogoEnvio, painel, verHistorico, tabela, acoes, aoClicar, aoDigitar,
   cabecalho, abas, numeros, moeda, num, dataBR, dataHora, normal, selo, situacaoItem, selecionados, opcoesLista,
   opcoesCentros, opcoesPessoas, opcoesLocais, opcoesFornecedores, confirmar, pode, hojeISO, mesISO, enviarArquivo,
-  linkAnexo, ESTADOS_ITEM, COMPRA, TIPOS_ITEM, campoHtml, codigoPequeno, tituloPedido,
+  linkAnexo, ESTADOS_ITEM, COMPRA, TIPOS_ITEM, campoHtml, codigoPequeno, tituloPedido, ICONE_COPIAR, ICONE_LIXEIRA,
 } from '../ui.js';
 import { resumoEstados } from './materiais.js';
 import { criarFiltros, ORIGENS_ITEM, origemItem, ORIGENS_REEMBOLSO, origemReembolso } from '../filtros.js';
@@ -168,8 +168,8 @@ export const solicitar = {
         <td data-rotulo="Prioridade *" class="c-prioridade">${sel('prioridade', OPCOES_PRIORIDADE, it.prioridade, `Prioridade do item ${n}`)}</td>
         <td data-rotulo="Link" class="c-link"><input name="link" type="url" value="${it.link}" placeholder="https://" aria-label="Link de compra do item ${n}"${so(doMaterial)}></td>
         <td class="c-acoes"><div class="acoes">
-          ${doMaterial ? '' : h`<button type="button" class="btn btn-pequeno" data-duplicar="${it.id}">Duplicar</button>`}
-          <button type="button" class="btn btn-pequeno btn-perigo" data-excluir="${it.id}" ${f.itens.length === 1 ? seguro('disabled') : ''}>Excluir</button>
+          ${doMaterial ? '' : h`<button type="button" class="btn btn-icone" data-duplicar="${it.id}" aria-label="Duplicar item ${n}" title="Duplicar">${ICONE_COPIAR}</button>`}
+          <button type="button" class="btn btn-icone" data-excluir="${it.id}" aria-label="Excluir item ${n}" title="Excluir" ${f.itens.length === 1 ? seguro('disabled') : ''}>${ICONE_LIXEIRA}</button>
         </div></td>
       </tr>`;
     };

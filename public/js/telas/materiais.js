@@ -2,9 +2,10 @@
 import {
   api, h, avisar, formulario, dialogoEnvio, painel, verHistorico, tabela, acoes, aoClicar, aoDigitar, cabecalho, abas,
   numeros, moeda, num, dataBR, dataHora, normal, selo, situacaoItem, selecionados, opcoesLista, mudarSituacao, confirmar,
-  ESTADOS_ITEM, hojeISO, codigoPequeno, tituloPedido,
+  ESTADOS_ITEM, hojeISO, codigoPequeno, tituloPedido, seguro,
 } from '../ui.js';
 import { barrasComparadas, curvaS, ajustarBarras } from '../graficos.js';
+import { lerPlanilha } from '../planilha.js';
 
 const SIT_LISTA = {
   ABERTA: ['Lista prevista em edição', 'off'],
@@ -119,29 +120,44 @@ export const projeto = {
         ])}`.toString();
     };
 
-    // Prevista: edita enquanto está aberta. Não prevista: sempre liberada.
-    const podeLista = (lista) => p.pode_editar && (lista === 'PREVISTA' ? p.situacao_lista === 'ABERTA' : true);
+    // Prevista: edita enquanto está aberta. Não prevista: depois da aprovação da prevista
+    // (projetos novos) ou sempre (projetos que já existiam antes da regra).
+    const naoPrevistaLiberada = () => p.nao_prevista_livre || p.situacao_lista === 'APROVADA';
+    const podeLista = (lista) => p.pode_editar && (lista === 'PREVISTA' ? p.situacao_lista === 'ABERTA' : naoPrevistaLiberada());
     const emPedido = (m) => m.item_estado && !['RECUSADO', 'CANCELADO'].includes(m.item_estado);
     const podePedir = (m) => p.pode_editar && m.ativo && !emPedido(m) && (m.lista === 'NAO_PREVISTA' || p.situacao_lista === 'APROVADA');
 
-    const desenharMateriais = (lista) => {
+    // Filtro do cabeçalho do projeto: o mesmo para todas as abas (busca, categoria e subproduto).
+    const passa = (m) => {
       const b = normal(f.busca);
+      return (!b || normal(`${m.codigo} ${m.nome} ${m.descricao} ${m.categoria} ${m.subproduto || ''}`).includes(b))
+        && (!f.categoria || m.categoria === f.categoria) && (!f.subproduto || m.subproduto === f.subproduto);
+    };
+    const filtroAtivo = () => Boolean(f.busca || f.categoria || f.subproduto);
+    const desenharFiltros = () => {
+      const categorias = [...new Set(mats.map((m) => m.categoria).filter(Boolean))].sort();
+      const subprodutos = [...new Set(mats.map((m) => m.subproduto).filter(Boolean))].sort();
+      el.querySelector('[data-filtros]').innerHTML = h`<div class="filtros filtros-projeto">
+        <label>Buscar<input type="search" data-filtro="busca" value="${f.busca}" placeholder="ID, nome, descrição, categoria"></label>
+        <label>Categoria<select data-filtro="categoria"><option value="">Todas</option>${categorias.map((c) => h`<option ${c === f.categoria ? seguro('selected') : ''}>${c}</option>`)}</select></label>
+        <label>Subproduto<select data-filtro="subproduto"><option value="">Todos</option>${subprodutos.map((c) => h`<option ${c === f.subproduto ? seguro('selected') : ''}>${c}</option>`)}</select></label>
+        ${filtroAtivo() ? h`<button type="button" class="btn" data-acao="limparFiltros">Limpar filtros</button>` : ''}
+      </div>`.toString();
+    };
+
+    const desenharMateriais = (lista) => {
       const todos = mats.filter((m) => m.lista === lista);
-      const linhas = todos.filter((m) => (!b || normal(`${m.codigo} ${m.nome} ${m.descricao}`).includes(b))
-        && (!f.categoria || m.categoria === f.categoria) && (!f.subproduto || m.subproduto === f.subproduto));
+      const linhas = todos.filter(passa);
       const total = linhas.filter((m) => m.ativo).reduce((s, m) => s + Number(m.total), 0);
-      const categorias = [...new Set(todos.map((m) => m.categoria))].sort();
-      const subprodutos = [...new Set(todos.map((m) => m.subproduto).filter(Boolean))].sort();
       let aviso = '';
       if (lista === 'PREVISTA' && p.situacao_lista === 'EM_APROVACAO') aviso = 'A lista prevista está em aprovação: os itens ficam bloqueados até a decisão.';
       if (lista === 'PREVISTA' && p.situacao_lista === 'APROVADA') aviso = 'Lista prevista aprovada e protegida. Novos itens entram na lista não prevista.';
+      if (lista === 'NAO_PREVISTA' && !naoPrevistaLiberada()) aviso = 'A lista não prevista é liberada depois que a lista prevista for aprovada.';
       return h`
         ${aviso ? h`<p class="nota">${aviso}</p>` : ''}
         <div class="filtros">
-          <label>Buscar<input type="search" data-filtro="busca" value="${f.busca}" placeholder="ID, nome ou descrição"></label>
-          <label>Categoria<select data-filtro="categoria"><option value="">Todas</option>${categorias.map((c) => h`<option ${c === f.categoria ? 'selected' : ''}>${c}</option>`)}</select></label>
-          ${subprodutos.length ? h`<label>Subproduto<select data-filtro="subproduto"><option value="">Todos</option>${subprodutos.map((c) => h`<option ${c === f.subproduto ? 'selected' : ''}>${c}</option>`)}</select></label>` : ''}
           <span class="espaco"></span>
+          ${p.pode_editar && (podeLista('PREVISTA') || podeLista('NAO_PREVISTA')) ? h`<button class="btn" data-acao="importar">Importar planilha</button>` : ''}
           ${podeLista(lista) ? h`<button class="btn btn-principal" data-acao="novo" data-id="${lista}">Incluir material</button>` : ''}
           <a class="btn" href="/api/exportar/materiais?${new URLSearchParams({ centro_id: p.id, lista, ...(f.categoria ? { categoria: f.categoria } : {}), ...(f.subproduto ? { subproduto: f.subproduto } : {}) })}">Excel</a>
           <button class="btn" data-acao="imprimir">PDF</button>
@@ -177,8 +193,8 @@ export const projeto = {
     };
 
     const desenharPedidos = () => tabela({
-      linhas: pedidos,
-      vazio: 'Nenhum pedido deste projeto ainda.',
+      linhas: pedidos.filter((x) => !f.busca || normal(`${x.codigo} ${x.primeiro_item || ''} ${x.solicitante_nome || ''}`).includes(normal(f.busca))),
+      vazio: pedidos.length ? 'Nenhum pedido com essa busca.' : 'Nenhum pedido deste projeto ainda.',
       colunas: [
         { titulo: 'Pedido', ordem: (x) => x.id, valor: (x) => h`<a href="#/pedido?id=${x.id}" class="forte">${tituloPedido(x.primeiro_item, x.itens)}</a><span class="sub">${dataHora(x.criado_em)}</span>${codigoPequeno(x.codigo)}` },
         { titulo: 'Solicitante', valor: (x) => x.solicitante_nome },
@@ -188,7 +204,8 @@ export const projeto = {
       ],
     });
 
-    const desenharRevisoes = () => tabela({
+    // Revisões: o filtro vale para os itens de cada revisão, ao abrir "Ver itens".
+    const desenharRevisoes = () => h`${filtroAtivo() ? h`<p class="nota">Filtro ativo: ao abrir "Ver itens", a revisão mostra só os itens que passam no filtro.</p>` : ''}${tabela({
       linhas: p.fechamentos,
       vazio: 'A lista prevista ainda não foi enviada para aprovação.',
       colunas: [
@@ -199,20 +216,23 @@ export const projeto = {
         { titulo: '', valor: (x) => acoes([{ acao: 'verFech', id: x.id, rotulo: 'Ver itens' }],
           [p.pode_editar && ['AGUARDANDO_GERENTE', 'AGUARDANDO_DIRETOR'].includes(x.estado) && { acao: 'cancelarFech', id: x.id, rotulo: 'Cancelar fechamento', perigo: true }]) },
       ],
-    });
+    })}`;
 
+    // Resumo: os números vêm prontos do servidor por categoria; o filtro de categoria escolhe as
+    // barras do gráfico. Curva S e origem são do projeto inteiro.
     const desenharResumo = () => {
       if (!resumo) return h`<p class="carregando">Carregando…</p>`;
       const cats = new Map();
-      resumo.orcado_por_categoria.forEach((c) => cats.set(c.categoria, { rotulo: c.categoria, orcado: Number(c.valor), realizado: 0 }));
-      resumo.por_categoria.forEach((c) => {
+      const cat = (c) => !f.categoria || c === f.categoria;
+      resumo.orcado_por_categoria.filter((c) => cat(c.categoria)).forEach((c) => cats.set(c.categoria, { rotulo: c.categoria, orcado: Number(c.valor), realizado: 0 }));
+      resumo.por_categoria.filter((c) => cat(c.categoria)).forEach((c) => {
         const x = cats.get(c.categoria) || { rotulo: c.categoria || 'Sem categoria', orcado: 0, realizado: 0 };
         x.realizado = Number(c.valor);
         cats.set(c.categoria, x);
       });
       const ORIGENS = { PREVISTO: 'Previsto', PREVISTO_ACIMA: 'Previsto acima do aprovado', NAO_PREVISTO: 'Não previsto', REEMBOLSO: 'Reembolsos', ESTOQUE: 'Material do estoque' };
-      return h`<div class="grade-2">
-        <section class="bloco"><h2>Orçado x realizado por categoria</h2>${barrasComparadas([...cats.values()].sort((a, b) => (b.orcado + b.realizado) - (a.orcado + a.realizado)))}</section>
+      return h`${f.busca || f.subproduto ? h`<p class="nota">No Resumo, o filtro usa só a categoria. A curva S e o realizado por origem são do projeto inteiro.</p>` : ''}<div class="grade-2">
+        <section class="bloco"><h2>Orçado x realizado por categoria${f.categoria ? ` · ${f.categoria}` : ''}</h2>${barrasComparadas([...cats.values()].sort((a, b) => (b.orcado + b.realizado) - (a.orcado + a.realizado)))}</section>
         <section class="bloco"><h2>Curva S</h2>${curvaS(resumo.por_mes, resumo.orcado)}</section>
         <section class="bloco"><h2>Realizado por origem</h2>
           ${tabela({ linhas: resumo.por_origem, vazio: 'Sem custos ainda.', colunas: [
@@ -223,11 +243,10 @@ export const projeto = {
     };
 
     const desenharCliente = () => {
-      const itens = mats.filter((m) => m.ativo && (!f.subproduto || m.subproduto === f.subproduto));
-      const subprodutos = [...new Set(mats.filter((m) => m.ativo).map((m) => m.subproduto).filter(Boolean))].sort();
-      const qs = new URLSearchParams({ centro_id: p.id, visao: 'cliente', ...(f.subproduto ? { subproduto: f.subproduto } : {}) });
-      return h`<div class="filtros"><label>Subproduto<select data-filtro="subproduto"><option value="">Todos</option>${subprodutos.map((s) => h`<option ${s === f.subproduto ? 'selected' : ''}>${s}</option>`)}</select></label><span class="espaco"></span><a class="btn" href="/api/exportar/materiais?${qs}">Excel</a><button class="btn" data-acao="imprimir">PDF</button></div>
-        <section class="bloco"><h2>Materiais do projeto</h2>${tabela({ linhas: itens, vazio: 'Nenhum material neste subproduto.', colunas: [
+      const itens = mats.filter((m) => m.ativo && passa(m));
+      const qs = new URLSearchParams({ centro_id: p.id, visao: 'cliente', ...(f.categoria ? { categoria: f.categoria } : {}), ...(f.subproduto ? { subproduto: f.subproduto } : {}) });
+      return h`<div class="filtros"><span class="espaco"></span><a class="btn" href="/api/exportar/materiais?${qs}">Excel</a><button class="btn" data-acao="imprimir">PDF</button></div>
+        <section class="bloco"><h2>Materiais do projeto</h2>${tabela({ linhas: itens, vazio: 'Nenhum material com esses filtros.', colunas: [
           { titulo: 'Material', valor: (m) => h`${m.nome}<span class="sub">${m.codigo} · ${m.descricao}</span>` },
           { titulo: 'Categoria / Subproduto', valor: (m) => h`${m.categoria}<span class="sub">${m.subproduto || '—'}</span>` },
           { titulo: 'Lista', valor: (m) => m.lista === 'PREVISTA' ? 'Prevista' : 'Não prevista' },
@@ -238,14 +257,14 @@ export const projeto = {
 
     const desenharSubprodutos = () => {
       const grupos = new Map();
-      for (const m of mats.filter((x) => x.ativo)) {
+      for (const m of mats.filter((x) => x.ativo && passa(x))) {
         const nome = m.subproduto || 'Sem subproduto';
         const g = grupos.get(nome) || { nome, itens: 0, previsto: 0, naoPrevisto: 0, comprado: 0 };
         g.itens++; g[m.lista === 'PREVISTA' ? 'previsto' : 'naoPrevisto'] += Number(m.total);
         if (m.compra_situacao && m.compra_situacao !== 'CANCELADO') g.comprado += Number(m.compra_valor || 0);
         grupos.set(nome, g);
       }
-      return h`<div class="filtros"><p class="sub">Valores das listas e das compras vinculadas aos materiais de cada subproduto.</p><span class="espaco"></span><button class="btn" data-acao="imprimir">PDF</button></div>${tabela({ linhas: [...grupos.values()], colunas: [
+      return h`<div class="filtros"><p class="sub">Valores das listas e das compras vinculadas aos materiais de cada subproduto.</p><span class="espaco"></span><button class="btn" data-acao="imprimir">PDF</button></div>${tabela({ linhas: [...grupos.values()], vazio: 'Nenhum material com esses filtros.', colunas: [
         { titulo: 'Subproduto', valor: (g) => g.nome }, { titulo: 'Materiais', classe: 'num', valor: (g) => String(g.itens) },
         ...(p.ve_numeros ? [{ titulo: 'Previsto', classe: 'num', valor: (g) => moeda(g.previsto) }, { titulo: 'Não previsto', classe: 'num', valor: (g) => moeda(g.naoPrevisto) },
           { titulo: 'Comprado', classe: 'num', valor: (g) => moeda(g.comprado) }] : []),
@@ -294,18 +313,27 @@ export const projeto = {
       if (!p.ve_numeros && ['resumo', 'cliente', 'cotacoes'].includes(aba)) aba = 'PREVISTA';
       cotacoes = p.ve_numeros ? await api(`/api/projetos/${centroId}/cotacoes-lista`) : { pedidos: [], ultimas: [] };
       desenharTopo();
+      // Redesenha o filtro (as opções de categoria e subproduto mudam com a lista), sem tirar o foco de quem digita.
+      if (!el.querySelector('[data-filtros]').contains(document.activeElement)) desenharFiltros();
       desenharCorpo();
       if (p.ve_numeros) api(`/api/projetos/${centroId}/resumo`).then((r) => { resumo = r; desenharTopo(); if (aba === 'resumo') desenharCorpo(); }).catch(() => {});
       const destaque = params.get('material');
       if (destaque) {
         const m = mats.find((x) => String(x.id) === destaque);
         if (m && m.lista !== aba && ['PREVISTA', 'NAO_PREVISTA'].includes(aba)) { aba = m.lista; desenharCorpo(); }
-        if (m) { f.busca = m.codigo; desenharCorpo(); }
+        if (m) { f.busca = m.codigo; desenharFiltros(); desenharCorpo(); }
       }
     };
 
-    el.innerHTML = '<div data-topo></div><div data-abas></div><div data-corpo></div>';
-    aoDigitar(el, (c, v) => { f[c] = v; desenharCorpo(); el.querySelector(`[data-filtro="${c}"]`)?.focus(); });
+    el.innerHTML = '<div data-topo></div><div data-filtros></div><div data-abas></div><div data-corpo></div>';
+    aoDigitar(el, (c, v) => {
+      f[c] = v;
+      desenharFiltros();
+      desenharCorpo();
+      const campo = el.querySelector(`[data-filtro="${c}"]`);
+      campo?.focus();
+      if (campo?.type === 'search') campo.setSelectionRange(campo.value.length, campo.value.length);
+    });
 
     const camposMaterial = async () => {
       const [cats, unids] = await Promise.all([opcoesLista('CATEGORIA'), opcoesLista('UNIDADE')]);
@@ -372,6 +400,7 @@ export const projeto = {
       }),
 
       imprimir: () => window.print(),
+      importar: () => escolherPlanilha({ p, podeLista, aoConcluir: carregar }),
       novo: async (lista) => formulario({
         titulo: `Incluir material ${lista === 'PREVISTA' ? 'previsto' : 'não previsto'}`,
         descricao: 'O ID (ex.: PRJ-023-ELE-NAC-001) é gerado ao salvar e não muda depois.',
@@ -430,7 +459,8 @@ export const projeto = {
           aoEnviar: async (m, opId) => { await api(`/api/fechamentos/${x.id}/cancelar`, { metodo: 'POST', dados: { motivo: m, versao: x.versao }, opId }); avisar('Fechamento cancelado.'); await carregar(); return true; },
         });
       },
-      verFech: async (id) => verFechamento(id),
+      verFech: async (id) => verFechamento(id, filtroAtivo() ? passa : null),
+      limparFiltros: () => { f.busca = ''; f.categoria = ''; f.subproduto = ''; desenharFiltros(); desenharCorpo(); },
       solicitar: () => {
         const ids = selecionados(el);
         if (!ids.length) {
@@ -447,6 +477,144 @@ export const projeto = {
   },
 };
 
+// ---------------- Importar planilha de materiais ----------------
+// Planilha da lista do projeto (CSV ou Excel). O cabeçalho é achado sozinho (a linha com NOME e
+// QUANTIDADE; na planilha consolidada, a 7ª). Cada linha vai para a lista da coluna ORIGEM
+// (prevista ou não prevista; vazia = prevista) e sempre vira um material novo, com ID novo.
+const COLUNAS_PLANILHA = {
+  origem: ['origem'], importacao: ['importacao'], categoria: ['categoria'], nome: ['nome', 'produto', 'material'],
+  descricao: ['descricao'], observacoes: ['observacoes', 'observacao'], link: ['link'], quantidade: ['quantidade', 'qtd', 'qtde'],
+  unidade: ['un', 'unidade', 'und'], preco: ['preco previsto', 'preco unitario', 'preco'], frete: ['frete previsto', 'frete'],
+  prioridade: ['prioridade'], subproduto: ['subproduto'],
+};
+const chaveTexto = (s) => normal(String(s ?? '').trim()).replace(/[^a-z0-9]+/g, ' ').trim();
+// Mesma regra do cadastro: sem acento, minúscula e cada palavra no singular.
+const chaveCat = (v) => chaveTexto(v).split(' ').filter(Boolean).map((p) => {
+  if (p.length <= 3) return p;
+  if (/(oes|aes|aos)$/.test(p)) return `${p.slice(0, -3)}ao`;
+  if (/eis$/.test(p)) return `${p.slice(0, -3)}el`;
+  if (/ais$/.test(p)) return `${p.slice(0, -3)}al`;
+  if (/ois$/.test(p)) return `${p.slice(0, -3)}ol`;
+  if (/ns$/.test(p)) return `${p.slice(0, -2)}m`;
+  if (/(res|zes)$/.test(p)) return p.slice(0, -2);
+  if (/s$/.test(p) && !/ss$/.test(p)) return p.slice(0, -1);
+  return p;
+}).join(' ');
+const numeroPlanilha = (v) => {
+  let s = String(v ?? '').replace(/R\$|\s/g, '');
+  if (!s) return null;
+  if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.');
+  const n = Number(s);
+  return Number.isFinite(n) ? n : NaN;
+};
+
+function escolherPlanilha(ctx) {
+  const inp = document.createElement('input');
+  inp.type = 'file';
+  inp.accept = '.xlsx,.csv,.txt';
+  inp.addEventListener('change', async () => {
+    const arq = inp.files[0];
+    if (!arq) return;
+    try {
+      await previaImportacao(ctx, arq.name, await lerPlanilha(arq));
+    } catch (e) { avisar(e.message, 'erro'); }
+  });
+  inp.click();
+}
+
+async function previaImportacao({ p, podeLista, aoConcluir }, nomeArquivo, linhas) {
+  const iCab = linhas.findIndex((l) => {
+    const cs = (l || []).map(chaveTexto);
+    return cs.includes('nome') && cs.some((c) => ['quantidade', 'qtd', 'qtde'].includes(c));
+  });
+  if (iCab < 0) throw new Error('Não achei o cabeçalho na planilha: precisa ter as colunas NOME e QUANTIDADE.');
+  const cab = linhas[iCab].map(chaveTexto);
+  const col = {};
+  for (const [campo, nomes] of Object.entries(COLUNAS_PLANILHA)) {
+    for (const nome of nomes) { const i = cab.indexOf(nome); if (i >= 0 && col[campo] == null) col[campo] = i; }
+  }
+  const [cats, unids] = await Promise.all([opcoesLista('CATEGORIA'), opcoesLista('UNIDADE')]);
+  const porCat = new Map(cats.map((c) => [chaveCat(c.valor), c.valor]));
+  const porUn = new Map(unids.map((u) => [chaveTexto(u.valor), u]));
+  const UN = ['un', 'und', 'unid', 'unidade', 'unidades', 'pc', 'pca', 'peca', 'pecas', 'pcs'];
+  const valor = (l, campo) => (col[campo] == null ? '' : String(l[col[campo]] ?? '').trim());
+
+  const itens = [];
+  linhas.slice(iCab + 1).forEach((l, k) => {
+    if (!l || !valor(l, 'nome')) return; // linha vazia
+    const linha = iCab + 2 + k;
+    const problemas = [];
+    const origem = chaveTexto(valor(l, 'origem'));
+    let lista = 'PREVISTA';
+    if (origem.includes('nao prev')) lista = 'NAO_PREVISTA';
+    else if (origem && !origem.includes('prev')) problemas.push(`origem "${valor(l, 'origem')}" não é lista prevista nem não prevista`);
+    if (!problemas.length && !podeLista(lista)) {
+      problemas.push(lista === 'PREVISTA' ? 'a lista prevista não está em edição' : 'a lista não prevista ainda não está liberada');
+    }
+    const catTxt = valor(l, 'categoria');
+    const categoria = porCat.get(chaveCat(catTxt));
+    if (!categoria) problemas.push(catTxt ? `categoria "${catTxt}" não está no cadastro` : 'sem categoria');
+    const unTxt = valor(l, 'unidade');
+    let unChave = chaveTexto(unTxt.replace(/^[0-9]+([.,][0-9]+)?\s*/, ''));
+    if (!unChave || UN.includes(unChave)) unChave = 'un';
+    const un = porUn.get(unChave);
+    if (!un) problemas.push(`unidade "${unTxt}" não está no cadastro`);
+    const quantidade = numeroPlanilha(valor(l, 'quantidade'));
+    if (!(quantidade > 0)) problemas.push('quantidade vazia ou zero');
+    else if (un && !un.fracionavel && !Number.isInteger(quantidade)) problemas.push(`a unidade "${un.valor}" pede quantidade inteira`);
+    const preco = numeroPlanilha(valor(l, 'preco')) ?? 0;
+    const frete = numeroPlanilha(valor(l, 'frete')) ?? 0;
+    if (Number.isNaN(preco) || preco < 0) problemas.push('preço inválido');
+    if (Number.isNaN(frete) || frete < 0) problemas.push('frete inválido');
+    const nome = valor(l, 'nome');
+    if (nome.length > 160) problemas.push('nome com mais de 160 caracteres');
+    let link = valor(l, 'link');
+    let observacoes = valor(l, 'observacoes');
+    if (link && !/^https?:\/\/\S+$/i.test(link)) { observacoes = [observacoes, `Link: ${link}`].filter(Boolean).join('\n'); link = ''; }
+    const prio = chaveTexto(valor(l, 'prioridade'));
+    itens.push({
+      linha, lista, problemas,
+      dados: {
+        linha, lista, nome, categoria: categoria || catTxt, descricao: valor(l, 'descricao').slice(0, 2000), observacoes: observacoes.slice(0, 2000),
+        link: link.slice(0, 1000), subproduto: valor(l, 'subproduto').slice(0, 100), quantidade, unidade: un?.valor || unTxt,
+        preco: Number.isNaN(preco) ? 0 : Math.round(preco * 100) / 100, frete: Number.isNaN(frete) ? 0 : Math.round(frete * 100) / 100,
+        importacao: chaveTexto(valor(l, 'importacao')).startsWith('imp') ? 'IMP' : 'NAC',
+        prioridade: prio.startsWith('alt') ? 'ALTA' : prio.startsWith('bai') ? 'BAIXA' : 'MEDIA',
+      },
+    });
+  });
+  if (!itens.length) throw new Error('A planilha não tem materiais abaixo do cabeçalho.');
+  const ok = itens.filter((i) => !i.problemas.length);
+  const nPrev = ok.filter((i) => i.lista === 'PREVISTA').length;
+  const nNao = ok.length - nPrev;
+  return dialogoEnvio({
+    titulo: `Importar planilha · ${nomeArquivo}`,
+    descricao: `${ok.length} ${ok.length === 1 ? 'material pronto' : 'materiais prontos'} para importar (${nPrev} previstos, ${nNao} não previstos)${itens.length > ok.length ? `; ${itens.length - ok.length} com problema não ${itens.length - ok.length === 1 ? 'será importado' : 'serão importados'}` : ''}. Cada linha vira um material novo, com ID gerado pelo sistema.`,
+    largo: true,
+    botao: ok.length ? `Importar ${ok.length} ${ok.length === 1 ? 'material' : 'materiais'}` : 'Nada para importar',
+    corpo: tabela({
+      linhas: itens,
+      chave: 'linha',
+      classeLinha: (i) => (i.problemas.length ? 'inativo' : ''),
+      colunas: [
+        { titulo: 'Linha', classe: 'num', valor: (i) => String(i.linha) },
+        { titulo: 'Lista', valor: (i) => (i.lista === 'PREVISTA' ? 'Prevista' : 'Não prevista') },
+        { titulo: 'Material', valor: (i) => h`<strong>${i.dados.nome}</strong><span class="sub">${[i.dados.categoria, i.dados.descricao].filter(Boolean).join(' · ')}</span>` },
+        { titulo: 'Qtd.', classe: 'num', valor: (i) => `${Number.isFinite(i.dados.quantidade) ? num(i.dados.quantidade) : '—'} ${i.dados.unidade}` },
+        p.ve_numeros && { titulo: 'Preço', classe: 'num', valor: (i) => h`${moeda(i.dados.preco)}${i.dados.frete ? h`<span class="sub">+ frete ${moeda(i.dados.frete)}</span>` : ''}` },
+        { titulo: 'Situação', valor: (i) => (i.problemas.length ? h`<span class="texto-perigo">${i.problemas.join('; ')}</span>` : h`<span class="selo">Pronto</span>`) },
+      ],
+    }),
+    validar: () => (ok.length ? null : 'Nenhuma linha está pronta para importar. Corrija a planilha e tente de novo.'),
+    aoEnviar: async (_form, opId) => {
+      const r = await api(`/api/projetos/${p.id}/materiais/importar`, { metodo: 'POST', opId, dados: { itens: ok.map((i) => i.dados) } });
+      avisar(`Importados: ${r.previstos} previstos e ${r.nao_previstos} não previstos.`);
+      await aoConcluir();
+      return r;
+    },
+  });
+}
+
 export function resumoEstados(x) {
   if (x.cancelado) return h`<span class="selo off">Cancelado</span>`;
   const est = x.estados || [];
@@ -455,14 +623,17 @@ export function resumoEstados(x) {
   return h`<span class="selo info">Parcial</span><span class="sub">${est.map((e) => ESTADOS_ITEM[e]?.[0] || e).join(', ')}</span>`;
 }
 
-export async function verFechamento(id) {
+// filtro: função opcional (o filtro da página do projeto) para mostrar só parte dos itens.
+export async function verFechamento(id, filtro = null) {
   const f = await api(`/api/fechamentos/${id}`);
+  const itens = filtro ? f.itens.filter(filtro) : f.itens;
   painel({
     titulo: `${f.projeto_nome}: lista prevista ${rev(f.revisao)}`,
-    descricao: `${f.itens.length} itens · ${moeda(f.total)} · enviada por ${f.enviado_por_nome || '—'} em ${dataHora(f.enviado_em)}`,
+    descricao: `${filtro ? `${itens.length} de ` : ''}${f.itens.length} itens · ${moeda(f.total)} · enviada por ${f.enviado_por_nome || '—'} em ${dataHora(f.enviado_em)}`,
     lateral: true,
     corpo: h`${tabela({
-      linhas: f.itens,
+      linhas: itens,
+      vazio: 'Nenhum item desta revisão passa no filtro.',
       colunas: [
         { titulo: 'ID', valor: (i) => h`<span class="codigo">${i.codigo}</span>` },
         { titulo: 'Material', valor: (i) => h`${i.nome}<span class="sub">${i.categoria}</span>` },

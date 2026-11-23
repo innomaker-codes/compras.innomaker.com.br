@@ -23,10 +23,5 @@ export async function notificar(q, usuarioIds, { titulo, texto = '', link = '', 
   return pessoas.map((p) => p.id);
 }
 
-export async function emailsSuprimentos(q) {
-  const cfg = (await q.query(`select valor from configuracoes where chave = 'email_suprimentos'`)).rows[0];
-  return cfg?.valor || '';
-}
-
 // Pessoas com a área (pelos grupos do Authelia ou como extra).
 export { idsComArea } from './auth.js';

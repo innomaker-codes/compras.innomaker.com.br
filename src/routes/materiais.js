@@ -122,7 +122,11 @@ async function conferirListaEditavel(q, centro, lista) {
     if (estado === 'EM_APROVACAO') throw erro(400, 'A lista prevista está em aprovação: os itens ficam bloqueados até a decisão.');
     if (estado === 'APROVADA') throw erro(400, 'A lista prevista já foi aprovada e está protegida. Inclua novos itens na lista não prevista.');
   }
-  // A lista não prevista fica sempre liberada (não depende da aprovação da prevista).
+  // Não prevista: nos projetos novos, só depois da aprovação da prevista. Nos projetos que já
+  // existiam antes dessa regra (nao_prevista_livre), fica sempre liberada.
+  if (lista === 'NAO_PREVISTA' && !centro.nao_prevista_livre && estado !== 'APROVADA') {
+    throw erro(400, 'A lista não prevista é liberada depois que a lista prevista for aprovada.');
+  }
 }
 
 async function conferirSemPedido(q, materialId) {
@@ -133,17 +137,11 @@ async function conferirSemPedido(q, materialId) {
   if (p) throw erro(400, `Este material está no pedido ${p.codigo} e não pode ser alterado enquanto ele estiver em andamento.`);
 }
 
-rotasMateriais.post('/projetos/:id/materiais', mutacao(async ({ q, user, auditar, avisar }, req) => {
-  const centro = await projetoOu404(q, id(req.params.id));
-  if (!centro.ativo) throw erro(400, 'Projeto desativado.');
-  if (!editaLista(user, centro)) throw erro(403, 'Só o responsável, o Gerente e o Diretor do projeto editam a lista de materiais.');
-  const lista = opcao(req.body.lista, ['PREVISTA', 'NAO_PREVISTA'], 'Lista');
-  await conferirListaEditavel(q, centro, lista);
-  const d = lerMaterial(req.body);
+// Inclui um material já lido (lerMaterial) na lista. O ID (PRJ-023-ELE-NAC-001) é gerado aqui e não muda depois.
+async function incluirMaterial({ q, user, auditar, avisar }, centro, lista, d, acao = 'Material incluído') {
   if (!veProjeto(user, centro)) { d.preco = 0; d.frete = 0; }
   const sigla = await conferirCategoria(q, d.categoria);
   await conferirQuantidade(q, d.unidade, d.quantidade);
-  // ID gerado ao salvar: PRJ-023-ELE-NAC-001. Não muda depois.
   const seq = await proximo(q, `mat:${centro.id}:${sigla}:${d.importacao}`);
   const codigo = `${centro.codigo}-${sigla}-${d.importacao}-${pad(seq, 3)}`;
   const novo = (await q.query(
@@ -154,10 +152,49 @@ rotasMateriais.post('/projetos/:id/materiais', mutacao(async ({ q, user, auditar
       d.quantidade, d.unidade, d.preco, d.frete, d.prioridade, user.id],
   )).rows[0];
   // O número do projeto fica travado quando existe o primeiro ID.
-  if (!centro.numero_travado) await q.query('update centros_custo set numero_travado = true where id = $1', [centro.id]);
-  await auditar('material', novo.id, 'Material incluído', null, { ...novo, rotulo: `${codigo} ${d.nome}` });
+  if (!centro.numero_travado) {
+    await q.query('update centros_custo set numero_travado = true where id = $1', [centro.id]);
+    centro.numero_travado = true;
+  }
+  await auditar('material', novo.id, acao, null, { ...novo, rotulo: `${codigo} ${d.nome}` });
   avisar('material', novo.id);
+  return novo;
+}
+
+rotasMateriais.post('/projetos/:id/materiais', mutacao(async (ctx, req) => {
+  const centro = await projetoOu404(ctx.q, id(req.params.id));
+  if (!centro.ativo) throw erro(400, 'Projeto desativado.');
+  if (!editaLista(ctx.user, centro)) throw erro(403, 'Só o responsável, o Gerente e o Diretor do projeto editam a lista de materiais.');
+  const lista = opcao(req.body.lista, ['PREVISTA', 'NAO_PREVISTA'], 'Lista');
+  await conferirListaEditavel(ctx.q, centro, lista);
+  const novo = await incluirMaterial(ctx, centro, lista, lerMaterial(req.body));
   return { status: 201, corpo: novo };
+}));
+
+// Importa materiais de uma planilha (lida no navegador). Cada linha vai para a sua lista
+// (prevista ou não prevista) e sempre vira um material novo, com ID gerado pelo sistema.
+// Tudo ou nada: se uma linha tiver problema, nada é gravado e o erro diz qual linha.
+rotasMateriais.post('/projetos/:id/materiais/importar', mutacao(async (ctx, req) => {
+  const centro = await projetoOu404(ctx.q, id(req.params.id));
+  if (!centro.ativo) throw erro(400, 'Projeto desativado.');
+  if (!editaLista(ctx.user, centro)) throw erro(403, 'Só o responsável, o Gerente e o Diretor do projeto editam a lista de materiais.');
+  const linhas = Array.isArray(req.body.itens) ? req.body.itens : [];
+  if (!linhas.length) throw erro(400, 'Nenhum material para importar.');
+  if (linhas.length > 2000) throw erro(400, 'Materiais demais de uma vez (máximo 2000).');
+  const listas = new Set();
+  for (const b of linhas) listas.add(opcao(b?.lista, ['PREVISTA', 'NAO_PREVISTA'], 'Lista'));
+  for (const l of listas) await conferirListaEditavel(ctx.q, centro, l);
+  const criados = { PREVISTA: 0, NAO_PREVISTA: 0 };
+  for (const [n, b] of linhas.entries()) {
+    const rot = b.linha ? `Linha ${b.linha} da planilha` : `Linha ${n + 1}`;
+    try {
+      await incluirMaterial(ctx, centro, b.lista, lerMaterial({ ...b, importacao: b.importacao || 'NAC' }), 'Material importado da planilha');
+    } catch (e) {
+      throw erro(e.status || 400, `${rot}: ${e.message}`);
+    }
+    criados[b.lista] += 1;
+  }
+  return { status: 201, corpo: { previstos: criados.PREVISTA, nao_previstos: criados.NAO_PREVISTA } };
 }));
 
 rotasMateriais.put('/materiais/:id', mutacao(async ({ q, user, auditar, avisar }, req) => {
@@ -204,7 +241,7 @@ rotasMateriais.get('/fechamentos/:id', async (req, res) => {
   const projetoF = await projetoOu404(db, f.centro_id);
   exigirAcessoProjeto(req.user, projetoF);
   f.itens = (await db.query(
-    `select fi.*, m.codigo, m.nome, m.categoria, m.unidade from fechamento_itens fi join materiais m on m.id = fi.material_id
+    `select fi.*, m.codigo, m.nome, m.categoria, m.unidade, m.subproduto, m.descricao from fechamento_itens fi join materiais m on m.id = fi.material_id
       where fi.fechamento_id = $1 order by m.codigo`, [f.id],
   )).rows;
   f.decisoes = (await db.query(

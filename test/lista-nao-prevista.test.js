@@ -1,0 +1,118 @@
+// Lista não prevista: nos projetos novos só libera depois da aprovação da prevista; nos que já
+// existiam fica sempre liberada. Itens digitados nos pedidos viram materiais não previstos
+// (migração 018). Importação da lista por planilha: cada linha na sua lista, sempre material novo.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+
+process.env.AUTH_MODE = 'dev';
+process.env.PGLITE_DIR = 'memory://';
+process.env.DB_DRIVER = 'pglite';
+process.env.ADMIN_EMAILS = 'rebecacarvalho.innomaker@gmail.com';
+process.env.ROTINAS = 'off';
+process.env.ANEXOS_DIR = './data/anexos-teste';
+
+const { criarServidor } = await import('../src/server.js');
+const { semear } = await import('../src/db/seed.js');
+const { obterBanco } = await import('../src/db/index.js');
+
+let base;
+let servidor;
+let db;
+const P = { adm: 'rebecacarvalho.innomaker@gmail.com', gerente: 'gerente.teste@innomaker.test' };
+
+before(async () => {
+  await semear();
+  db = await obterBanco();
+  ({ server: servidor } = await criarServidor());
+  await new Promise((r) => servidor.listen(0, '127.0.0.1', r));
+  base = `http://127.0.0.1:${servidor.address().port}`;
+});
+after(() => new Promise((r) => servidor.close(r)));
+
+async function chamar(email, metodo, url, dados) {
+  const headers = { Cookie: `dev_email=${email}`, Accept: 'application/json' };
+  if (metodo !== 'GET') {
+    headers['Content-Type'] = 'application/json';
+    headers['X-Request-Id'] = crypto.randomUUID();
+  }
+  const r = await fetch(base + url, { method: metodo, headers, body: dados ? JSON.stringify(dados) : undefined });
+  const txt = await r.text();
+  let corpo;
+  try { corpo = JSON.parse(txt); } catch { corpo = txt; }
+  return { status: r.status, corpo };
+}
+const ok = (r, status = 200) => { assert.equal(r.status, status, JSON.stringify(r.corpo)); return r.corpo; };
+const ctx = {};
+const material = (extra) => ({ importacao: 'NAC', categoria: 'Elétrica', quantidade: 2, unidade: 'un', preco: 5, ...extra });
+
+test('projeto novo: a lista não prevista só libera depois da aprovação da prevista', async () => {
+  ctx.nab = ok(await chamar(P.gerente, 'GET', '/api/projetos')).find((p) => p.codigo === 'PRJ-102');
+  const p = ok(await chamar(P.gerente, 'GET', `/api/projetos/${ctx.nab.id}`));
+  assert.equal(p.situacao_lista, 'ABERTA');
+  assert.equal(p.nao_prevista_livre, false);
+  const r = await chamar(P.gerente, 'POST', `/api/projetos/${ctx.nab.id}/materiais`, material({ lista: 'NAO_PREVISTA', nome: 'Extra' }));
+  assert.equal(r.status, 400);
+  assert.match(r.corpo.erro, /liberada depois/);
+  // Projeto que já existia antes da regra: liberada.
+  await db.query('update centros_custo set nao_prevista_livre = true where id = $1', [ctx.nab.id]);
+  ok(await chamar(P.gerente, 'POST', `/api/projetos/${ctx.nab.id}/materiais`, material({ lista: 'NAO_PREVISTA', nome: 'Extra' })), 201);
+  await db.query('update centros_custo set nao_prevista_livre = false where id = $1', [ctx.nab.id]);
+});
+
+test('importação: cada linha na sua lista, ID novo; linha com problema não grava nada', async () => {
+  const antes = ok(await chamar(P.gerente, 'GET', `/api/projetos/${ctx.nab.id}/materiais`)).length;
+  const itens = [
+    material({ linha: 8, lista: 'PREVISTA', nome: 'Cabo PP 3x1,5', unidade: 'm', quantidade: 12.5 }),
+    material({ linha: 9, lista: 'NAO_PREVISTA', nome: 'Fusível 10A' }),
+  ];
+  // Não prevista ainda bloqueada neste projeto novo: nada é gravado.
+  const r = await chamar(P.gerente, 'POST', `/api/projetos/${ctx.nab.id}/materiais/importar`, { itens });
+  assert.equal(r.status, 400);
+  assert.equal(ok(await chamar(P.gerente, 'GET', `/api/projetos/${ctx.nab.id}/materiais`)).length, antes);
+  // Erro numa linha aponta a linha da planilha e desfaz tudo.
+  await db.query('update centros_custo set nao_prevista_livre = true where id = $1', [ctx.nab.id]);
+  const ruim = await chamar(P.gerente, 'POST', `/api/projetos/${ctx.nab.id}/materiais/importar`, {
+    itens: [...itens, material({ linha: 10, lista: 'PREVISTA', nome: 'X', categoria: 'Inexistente' })],
+  });
+  assert.equal(ruim.status, 400);
+  assert.match(ruim.corpo.erro, /Linha 10 da planilha/);
+  assert.equal(ok(await chamar(P.gerente, 'GET', `/api/projetos/${ctx.nab.id}/materiais`)).length, antes);
+  const feito = ok(await chamar(P.gerente, 'POST', `/api/projetos/${ctx.nab.id}/materiais/importar`, { itens }), 201);
+  assert.deepEqual(feito, { previstos: 1, nao_previstos: 1 });
+  const mats = ok(await chamar(P.gerente, 'GET', `/api/projetos/${ctx.nab.id}/materiais`));
+  const cabo = mats.find((m) => m.nome === 'Cabo PP 3x1,5');
+  assert.equal(cabo.lista, 'PREVISTA');
+  assert.match(cabo.codigo, /^PRJ-102-[A-Z]{3}-NAC-\d{3}$/);
+  assert.equal(mats.find((m) => m.nome === 'Fusível 10A').lista, 'NAO_PREVISTA');
+});
+
+test('migração 018: itens digitados nos pedidos viram materiais não previstos ligados ao item', async () => {
+  const pedido = ok(await chamar(P.gerente, 'POST', '/api/pedidos', {
+    centro_id: ctx.nab.id,
+    itens: [
+      { nome: 'Abraçadeira nylon', descricao: 'Pacote com 100', categoria: 'Elétrica', quantidade: 3, unidade: 'un', data_desejada: '2030-01-10', prioridade: 'MEDIA' },
+      { nome: 'Fita isolante', descricao: 'Preta', categoria: 'Elétrica', quantidade: 5, unidade: 'un', data_desejada: '2030-01-10', prioridade: 'ALTA' },
+    ],
+  }), 201);
+  const sql = fs.readFileSync(new URL('../src/db/migrations/018_nao_prevista_livre.sql', import.meta.url), 'utf8');
+  const traz = sql.slice(sql.indexOf('create temp table nao_prev_novos'));
+  await db.tx((q) => q.exec(traz));
+  const itens = (await db.query('select i.nome, i.material_id, m.lista, m.codigo, m.ativo, m.observacoes from pedido_itens i left join materiais m on m.id = i.material_id where i.pedido_id = $1 order by i.seq', [pedido.id])).rows;
+  assert.equal(itens.length, 2);
+  for (const i of itens) {
+    assert.ok(i.material_id, `${i.nome} sem material`);
+    assert.equal(i.lista, 'NAO_PREVISTA');
+    assert.equal(i.ativo, true);
+    assert.match(i.codigo, /^PRJ-102-[A-Z]{3}-NAC-\d{3}$/);
+    assert.equal(i.observacoes, 'Trazido da solicitação de compra.');
+  }
+  // IDs únicos e o contador continua depois deles.
+  const novo = ok(await chamar(P.gerente, 'POST', `/api/projetos/${ctx.nab.id}/materiais`, material({ lista: 'NAO_PREVISTA', nome: 'Depois' })), 201);
+  assert.ok(!itens.some((i) => i.codigo === novo.codigo));
+  // Rodar de novo não duplica (os itens já têm material).
+  await db.tx((q) => q.exec(traz));
+  const n = (await db.query(`select count(*)::int as n from materiais where nome in ('Abraçadeira nylon', 'Fita isolante')`)).rows[0].n;
+  assert.equal(n, 2);
+});

@@ -99,9 +99,37 @@ rotasListas.get('/', async (req, res) => {
   res.json((await db.query(`select * from listas ${where} order by tipo, ativo desc, ordem, valor`, params)).rows);
 });
 
+// Chave para comparar categorias: sem acento, sem maiúsculas e no singular (cada palavra).
+// "Consumíveis", "consumivel" e "Consumível" dão a mesma chave.
+export function chaveCategoria(valor) {
+  const singular = (p) => {
+    if (p.length <= 3) return p;
+    if (/(oes|aes|aos)$/.test(p)) return `${p.slice(0, -3)}ao`;
+    if (/eis$/.test(p)) return `${p.slice(0, -3)}el`;
+    if (/ais$/.test(p)) return `${p.slice(0, -3)}al`;
+    if (/ois$/.test(p)) return `${p.slice(0, -3)}ol`;
+    if (/ns$/.test(p)) return `${p.slice(0, -2)}m`;
+    if (/(res|zes)$/.test(p)) return p.slice(0, -2);
+    if (/s$/.test(p) && !/ss$/.test(p)) return p.slice(0, -1);
+    return p;
+  };
+  return String(valor || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
+    .split(/[^a-z0-9]+/).filter(Boolean).map(singular).join(' ');
+}
+
 async function itemDuplicado(q, tipo, valor, idAtual = 0) {
+  // Unidade é só a unidade de medida (un, Caixa, m, kg, m²): quantidade vai no campo Quantidade.
+  if (tipo === 'UNIDADE' && /[0-9]/.test(valor)) {
+    throw erro(400, `A unidade não leva número ("${valor}"). Use só a unidade de medida, como un, Caixa, m, kg ou m². A quantidade vai no campo Quantidade.`);
+  }
   const r = (await q.query('select valor from listas where tipo = $1 and lower(valor) = lower($2) and id <> $3', [tipo, valor, idAtual])).rows[0];
   if (r) throw erro(409, `"${r.valor}" já está nesta lista.`);
+  if (tipo !== 'CATEGORIA') return;
+  // Categoria parecida (só muda acento, maiúscula ou plural) também é repetida.
+  const chave = chaveCategoria(valor);
+  const outras = (await q.query(`select valor from listas where tipo = 'CATEGORIA' and id <> $1`, [idAtual])).rows;
+  const igual = outras.find((o) => chaveCategoria(o.valor) === chave);
+  if (igual) throw erro(409, `Já existe a categoria "${igual.valor}". "${valor}" seria a mesma coisa (muda só acento ou plural).`);
 }
 
 rotasListas.post('/', exigir('adm'), mutacao(async ({ q, auditar, avisar }, req) => {

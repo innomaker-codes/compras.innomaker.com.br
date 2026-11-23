@@ -100,6 +100,8 @@ export async function importarSC(db, pacote) {
     const listMap=new Map((await q.query('select * from listas')).rows.map(l=>[`${l.tipo}:${normal(l.valor)}`,l.valor]));
     async function list(tipo,valor) {
       valor=String(valor|| (tipo==='CATEGORIA'?'Sem categoria':'Não informada')).trim();
+      // Unidade da planilha às vezes vem com a quantidade junto ("1un", "2un", "11"): fica só a unidade.
+      if(tipo==='UNIDADE'){const u=valor.replace(/^[0-9]+([.,][0-9]+)?\s*/,'').trim();valor=!u||/^(un|und|unid|unidade|unidades|p[cç]|pe[cç]a|pe[cç]as)\.?$/i.test(u)?'un':u;}
       const key=`${tipo}:${normal(valor)}`;
       if(!listMap.has(key)){await insert('listas',{tipo,valor,sigla:tipo==='CATEGORIA'?'LEG':'',fracionavel:tipo==='UNIDADE'&&['m','kg','l'].includes(normal(valor))});listMap.set(key,valor);}
       return listMap.get(key);

@@ -6,7 +6,7 @@ import { exigir, pode } from '../lib/auth.js';
 import { mutacao, buscarOu404 } from '../lib/mutacao.js';
 import { obterBanco } from '../db/index.js';
 import { texto, textoLongo, id, inteiro, decimal, url, motivo, versao, opcao, erro } from '../lib/http.js';
-import { idsComArea, enfileirarEmail, emailsSuprimentos } from '../lib/avisos.js';
+import { idsComArea } from '../lib/avisos.js';
 import { projetoOu404, veProjeto, situacaoLista } from '../lib/regras.js';
 
 export const rotasCotacoesLista = Router();
@@ -47,8 +47,6 @@ rotasCotacoesLista.post('/projetos/:id/cotacoes-lista', mutacao(async ({ q, user
   await auditar('centro_custo', centro.id, 'Cotação da lista pedida a Suprimentos', null, { rotulo: centro.nome, lista: NOME_LISTA[lista], materiais: n }, obs);
   const titulo = `${centro.nome}: cotar a ${NOME_LISTA[lista]} (${n} ${n > 1 ? 'materiais' : 'material'})`;
   await notificar(await idsComArea(q, 'suprimentos'), { titulo, texto: `Pedido de ${user.nome}.${obs ? ` ${obs}` : ''}`, link: 'cotacoes?aba=listas' });
-  const caixa = await emailsSuprimentos(q);
-  if (caixa) await enfileirarEmail(q, caixa, `[Innomaker] ${titulo}`, `${titulo}.\n\nPedido de ${user.nome}.${obs ? `\n${obs}` : ''}\n\nAbra o sistema em Cotações › Listas de projetos.`);
   avisar('cotacao_lista', cl.id);
   return { status: 201, corpo: cl };
 }));

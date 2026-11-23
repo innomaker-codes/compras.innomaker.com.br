@@ -2,9 +2,7 @@
 // funcionários, com data, centro de custo e comprovante únicos ou por despesa. Um envio pode
 // gerar vários reembolsos (um por favorecido e centro de custo). Depois de enviar, o formulário
 // volta limpo para a próxima solicitação.
-import { api, h, avisar, formulario, painel, tabela, moeda, normal, enviarArquivo, novoId } from '../ui.js';
-
-const LIXEIRA = h`<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"></path></svg>`;
+import { api, h, avisar, formulario, painel, tabela, moeda, normal, enviarArquivo, novoId, ICONE_LIXEIRA as LIXEIRA } from '../ui.js';
 const opcoes = (lista, vazio) => h`<option value="">${vazio}</option>${lista.map((o) => (typeof o === 'string'
   ? h`<option value="${o}">${o}</option>` : h`<option value="${o.id}">${o.nome}</option>`))}`;
 const ACEITA = '.pdf,.png,.jpg,.jpeg';

@@ -8,7 +8,7 @@ import {
   texto, textoLongo, id, idOpcional, inteiro, url, motivo, versao, opcao, decimal, dataISO, erro,
 } from '../lib/http.js';
 import { codigoPedido, pad } from '../lib/codigos.js';
-import { enfileirarEmail, emailsSuprimentos, idsComArea } from '../lib/avisos.js';
+import { idsComArea } from '../lib/avisos.js';
 import {
   ETAPAS_ITEM, ESTADOS_ITEM, ESTADOS_FINAIS, centroOu404, editaLista, registrarDecisao, idAprovador,
   conferirQuantidade, conferirCategoria, podePedirNoCentro, podeUsarListaPrevista, veProjeto, APROVADOR_REEMBOLSO_SQL,
@@ -201,18 +201,8 @@ export async function avisarItens(ctx, itens) {
       if (!grupos.has(chave)) grupos.set(chave, { alvo: a, titulo, link, nomes: [] });
       grupos.get(chave).nomes.push(it.nome);
     }
-    if (['NAO_ENVIADO', 'NOVA_COTACAO'].includes(it.estado)) {
-      const caixa = await emailsSuprimentos(q);
-      if (caixa && !grupos.has(`caixa|${pedido.codigo}`)) {
-        grupos.set(`caixa|${pedido.codigo}`, { caixa, titulo, nomes: [] });
-      }
-    }
   }
   for (const g of grupos.values()) {
-    if (g.caixa) {
-      await enfileirarEmail(q, g.caixa, `[Innomaker] ${g.titulo}`, `${g.titulo}.\n\nAbra o sistema em Cotações para ver os itens.`);
-      continue;
-    }
     await notificar([g.alvo], { titulo: g.titulo, texto: g.nomes.slice(0, 10).join(', ') + (g.nomes.length > 10 ? '…' : ''), link: g.link });
   }
 }

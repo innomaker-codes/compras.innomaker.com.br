@@ -81,6 +81,62 @@ export async function enviarArquivo(arquivo, tipo) {
   return api('/api/documentos', { metodo: 'POST', dados: { tipo, nome: arquivo.name, conteudo } });
 }
 
+// ---------- Ícones dos botões Duplicar (copiar) e Excluir (lixeira vermelha) ----------
+export const ICONE_COPIAR = seguro(`<svg class="icone" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7.5 5.5v-.5a2 2 0 0 1 2-2h.5M12.5 3h2M17 3h1a2 2 0 0 1 2 2v1M20 9v2.5M20 14.5v.5a2 2 0 0 1-2 2h-.5"/><rect x="3" y="8" width="13" height="13" rx="3"/><path d="M9.5 11.5v6M6.5 14.5h6"/></svg>`);
+export const ICONE_LIXEIRA = seguro(`<svg class="icone icone-lixeira" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M8.6 1h6.8a.6.6 0 0 1 .6.6V3H8V1.6a.6.6 0 0 1 .6-.6zM4 5.4A1.9 1.9 0 0 1 5.9 3.5h12.2A1.9 1.9 0 0 1 20 5.4V7H4zM5 8.5h14l-1.1 13.6a1 1 0 0 1-1 .9H7.1a1 1 0 0 1-1-.9z"/><path class="icone-lixeira-riscos" d="M10 12v7M14 12v7" fill="none" stroke-width="1.7" stroke-linecap="round"/></svg>`);
+
+// ---------- Arquivo escolhido (antes de enviar) ----------
+// Todo campo de arquivo do sistema mostra o arquivo escolhido com "Ver" (abre numa aba nova)
+// e "Excluir" (limpa o campo para escolher outro). Vale para compras, reembolso, propostas etc.
+const tamanhoArquivo = (b) => (b >= 1024 * 1024 ? `${(b / 1024 / 1024).toFixed(1).replace('.', ',')} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
+
+function mostrarArquivoEscolhido(inp) {
+  const prox = inp.nextElementSibling;
+  let caixa = prox?.classList?.contains('arq-escolhido') ? prox : null;
+  if (!inp.files?.length) {
+    caixa?.remove();
+    inp.classList.remove('arq-oculto');
+    return;
+  }
+  if (!caixa) {
+    caixa = document.createElement('span');
+    caixa.className = 'arq-escolhido';
+    inp.after(caixa);
+  }
+  caixa.innerHTML = h`${[...inp.files].map((f, n) => h`<span class="arq-item">
+    <span class="arq-nome" title="${f.name}">${f.name}</span><small>${tamanhoArquivo(f.size)}</small>
+    <button type="button" class="link" data-arq-ver="${n}">Ver</button>
+    <button type="button" class="link texto-perigo" data-arq-excluir>Excluir</button></span>`)}`.toString();
+  inp.classList.add('arq-oculto');
+}
+
+document.addEventListener('change', (ev) => {
+  if (ev.target instanceof HTMLInputElement && ev.target.type === 'file') mostrarArquivoEscolhido(ev.target);
+});
+document.addEventListener('click', (ev) => {
+  const b = ev.target.closest?.('[data-arq-ver], [data-arq-excluir]');
+  if (!b) return;
+  ev.preventDefault();
+  ev.stopPropagation();
+  const inp = b.closest('.arq-escolhido')?.previousElementSibling;
+  if (!(inp instanceof HTMLInputElement)) return;
+  if (b.hasAttribute('data-arq-excluir')) {
+    inp.value = '';
+    inp.dispatchEvent(new Event('change', { bubbles: true }));
+    inp.focus();
+    return;
+  }
+  const arq = inp.files?.[Number(b.dataset.arqVer)];
+  if (!arq) return;
+  const url = URL.createObjectURL(arq);
+  window.open(url, '_blank', 'noopener');
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}, true);
+// Formulário limpo (reset): some o arquivo mostrado.
+document.addEventListener('reset', (ev) => {
+  setTimeout(() => ev.target.querySelectorAll?.('input[type="file"]').forEach(mostrarArquivoEscolhido), 0);
+});
+
 // ---------- Avisos ----------
 export function avisar(texto, tipo = 'ok') {
   const caixa = document.getElementById('avisos');

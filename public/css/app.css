@@ -128,6 +128,13 @@ a { color: var(--verde-forte); }
 .btn-perigo { color: var(--vermelho); }
 .btn-perigo:hover { border-color: var(--vermelho); }
 .btn-pequeno { padding: 4px 10px; font-size: 13.5px; }
+/* Botão só com ícone (Duplicar = copiar, Excluir = lixeira vermelha). */
+.btn-icone { display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; padding: 0; }
+.icone { display: block; flex: none; }
+.icone-lixeira { color: #e5141b; }
+.icone-lixeira-riscos { stroke: var(--superficie, #fff); }
+.btn-icone:has(.icone-lixeira):hover { border-color: #e5141b; }
+.btn-icone:disabled { opacity: 0.35; cursor: not-allowed; }
 .btn:disabled { opacity: 0.55; cursor: progress; }
 .acoes { display: flex; gap: 6px; flex-wrap: wrap; }
 
@@ -306,6 +313,14 @@ a.kpi:hover { background: var(--verde-claro); }
 .espaco { flex: 1; }
 .link { background: none; padding: 0; border: 0; color: var(--verde-forte); text-decoration: underline; cursor: pointer; text-align: left; }
 .voltar { display: inline-block; margin-bottom: 14px; font-size: 13px; }
+/* Arquivo escolhido num campo de arquivo: nome, tamanho, Ver e Excluir. */
+input[type="file"].arq-oculto { display: none !important; }
+input[type="file"][hidden] + .arq-escolhido { display: none; }
+.arq-escolhido { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.arq-item { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 6px 10px; border: 1px solid var(--linha); border-radius: 6px; background: var(--papel); font-size: 13px; }
+.arq-nome { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.arq-item small { color: var(--tinta-2); white-space: nowrap; }
+.arq-item .link { font-size: 13px; white-space: nowrap; }
 .ficha { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 18px; margin: 16px 0 22px; }
 .ficha dt { color: var(--tinta-2); font-size: 13px; }
 .ficha dd { margin: 0; overflow-wrap: anywhere; }
