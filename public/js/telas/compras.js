@@ -740,7 +740,7 @@ export const pedido = {
         ${cabecalho(tituloPedido(p.itens[0]?.nome, p.itens.length), h`${p.centro_nome} · ${p.solicitante_nome} · ${dataHora(p.criado_em)}${p.cancelado ? h` <span class="selo off">Cancelado</span>` : ''}${codigoPequeno(`Pedido ${p.codigo}`)}`,
           h`${meu() && rascunhos.length ? h`<button class="btn btn-principal" data-acao="enviar">Enviar ${rascunhos.length} ${rascunhos.length === 1 ? 'item' : 'itens'}</button>` : ''}
             ${(meu() || estado.usuario.adm) && !p.cancelado ? h`<a class="btn" href="#/solicitar?pedido=${p.id}">Adicionar itens</a>` : ''}
-            ${!p.cancelado && (pode('suprimentos') || (meu() && !p.itens.some((i) => i.compra_id && i.compra_situacao !== 'CANCELADO'))) ? h`<button class="btn btn-perigo" data-acao="cancelarPedido">Cancelar pedido</button>` : ''}`)}
+            ${!p.cancelado && estado.usuario.adm ? h`<button class="btn btn-perigo" data-acao="cancelarPedido" title="Só o ADM vê este botão">Cancelar pedido</button>` : ''}`)}
         ${numeros([
           ['Itens', String(p.itens.length)],
           ['Valor', moeda(total), 'comprado, cotado ou estimado'],
@@ -819,9 +819,15 @@ export const pedido = {
         });
       },
       cancelarPedido: async () => confirmar({
-        titulo: `Cancelar o pedido: ${tituloPedido(p.itens[0]?.nome, p.itens.length)}`, descricao: `Pedido ${p.codigo}. Os itens saem das filas de aprovação e de cotação, e quem estava com eles é avisado. Só é possível enquanto nada foi recebido nem pago ao fornecedor.`, motivo: true, perigo: true, botao: 'Cancelar pedido',
+        titulo: `Cancelar o pedido: ${tituloPedido(p.itens[0]?.nome, p.itens.length)}`, descricao: `Pedido ${p.codigo}. Cancelamento pelo ADM, em qualquer etapa. O motivo aparece para quem pediu, e quem estava com os itens é avisado.`, motivo: true, perigo: true, botao: 'Cancelar pedido',
         efeitos: (await api(`/api/pedidos/${p.id}/efeitos-cancelamento`)).efeitos,
-        aoEnviar: async (m, opId) => { const r = await api(`/api/pedidos/${p.id}/cancelar`, { metodo: 'POST', opId, dados: { motivo: m } }); avisar('Pedido cancelado.'); await carregar(); return r; },
+        aoEnviar: async (m, opId) => {
+          const r = await api(`/api/pedidos/${p.id}/cancelar`, { metodo: 'POST', opId, dados: { motivo: m } });
+          avisar(r.mantidas?.length
+            ? `Pedido cancelado. Ficaram registradas ${r.mantidas.length} compra(s) que já chegaram ou já foram pagas: ${r.mantidas.map((x) => x.nome).join(', ')}.`
+            : 'Pedido cancelado.');
+          await carregar(); return r;
+        },
       }),
     });
     await carregar();

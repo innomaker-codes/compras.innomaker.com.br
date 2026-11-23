@@ -350,13 +350,15 @@ test('pedido avulso de área passa só pelo Gestor antes da cotação; Gestor tr
   const det = ok(await chamar(P.sol, 'GET', `/api/itens/${it.id}`));
   assert.equal(det.estado, 'NAO_ENVIADO');
   assert.equal(det.centro_id, oper.id);
-  // Quem fez o pedido cancela o pedido inteiro enquanto nada foi comprado; Suprimentos também.
-  ok(await chamar(P.sol, 'POST', `/api/pedidos/${ped.id}/cancelar`, { motivo: 'Desistiu da compra' }));
-  assert.equal((await chamar(P.sup, 'POST', `/api/pedidos/${ped.id}/cancelar`, { motivo: 'De novo' })).status, 400);
-  // Com compra feita, o solicitante não cancela (precisa de Suprimentos).
-  assert.notEqual((await chamar(P.sol, 'POST', `/api/pedidos/${ctx.pedido.id}/cancelar`, { motivo: 'Desistiu' })).status, 200);
-  // Pedido com pagamento não pode ser cancelado.
-  assert.equal((await chamar(P.sup, 'POST', `/api/pedidos/${ctx.pedido.id}/cancelar`, { motivo: 'Teste de trava' })).status, 400);
+  // Só o ADM cancela o pedido inteiro (em qualquer etapa); quem pediu e Suprimentos, não.
+  assert.equal((await chamar(P.sol, 'POST', `/api/pedidos/${ped.id}/cancelar`, { motivo: 'Desistiu da compra' })).status, 403);
+  assert.equal((await chamar(P.sup, 'POST', `/api/pedidos/${ped.id}/cancelar`, { motivo: 'Desistiu da compra' })).status, 403);
+  assert.equal((await chamar(P.sol, 'GET', `/api/pedidos/${ped.id}/efeitos-cancelamento`)).status, 403);
+  ok(await chamar(P.adm, 'POST', `/api/pedidos/${ped.id}/cancelar`, { motivo: 'Desistiu da compra' }));
+  assert.equal((await chamar(P.adm, 'POST', `/api/pedidos/${ped.id}/cancelar`, { motivo: 'De novo' })).status, 400);
+  // Pedido com compra já paga e recebida: o ADM vê na prévia que essa compra fica registrada.
+  const prev = ok(await chamar(P.adm, 'GET', `/api/pedidos/${ctx.pedido.id}/efeitos-cancelamento`)).efeitos;
+  assert.ok(prev.some((e) => e.startsWith('Mantém a compra')), JSON.stringify(prev));
 });
 
 test('voucher, realizado, painel, busca, avisos, indicadores e exportação', async () => {

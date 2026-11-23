@@ -118,9 +118,10 @@ test('reembolso já pago vira estorno a receber quando a compra é cancelada', a
 test('cancelar o pedido cancela as compras e os reembolsos delas', async () => {
   const { ped, it } = await itemAprovado('Abraçadeira');
   const co = ok(await comprarPorFuncionario(it.id), 201);
-  const ef = ok(await chamar(P.sup, 'GET', `/api/pedidos/${ped.id}/efeitos-cancelamento`)).efeitos;
+  const ef = ok(await chamar('rebecacarvalho.innomaker@gmail.com', 'GET', `/api/pedidos/${ped.id}/efeitos-cancelamento`)).efeitos;
   assert.ok(ef.some((e) => e.includes('Cancela a compra')) && ef.some((e) => e.startsWith('Cancela o reembolso')));
-  ok(await chamar(P.sup, 'POST', `/api/pedidos/${ped.id}/cancelar`, { motivo: 'Projeto adiado' }));
+  assert.equal((await chamar(P.sup, 'POST', `/api/pedidos/${ped.id}/cancelar`, { motivo: 'Projeto adiado' })).status, 403); // só o ADM
+  ok(await chamar('rebecacarvalho.innomaker@gmail.com', 'POST', `/api/pedidos/${ped.id}/cancelar`, { motivo: 'Projeto adiado' }));
   const det = ok(await chamar(P.sup, 'GET', `/api/itens/${it.id}`));
   assert.equal(det.estado, 'CANCELADO');
   assert.equal(det.compras[0].situacao, 'CANCELADO');
@@ -167,7 +168,7 @@ test('quem fez o pedido adiciona itens e o Gestor é avisado da adição', async
   const avisos = ok(await chamar(P.gerente, 'GET', '/api/notificacoes'));
   assert.ok(avisos.some((a) => a.titulo === `2 itens foram adicionados ao pedido · ${ped.codigo}`));
   // Pedido cancelado não recebe itens.
-  ok(await chamar(P.sup, 'POST', `/api/pedidos/${ped.id}/cancelar`, { motivo: 'Teste' }));
+  ok(await chamar('rebecacarvalho.innomaker@gmail.com', 'POST', `/api/pedidos/${ped.id}/cancelar`, { motivo: 'Teste' }));
   assert.equal((await chamar(P.sol, 'POST', `/api/pedidos/${ped.id}/itens`, { itens: [item('Lixa 600')] })).status, 400);
 });
 
