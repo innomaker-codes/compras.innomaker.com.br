@@ -174,20 +174,18 @@ test('proposta de cotação: sem link (compra presencial) e com frete e desconto
   assert.equal(c.link, '');
 });
 
-test('cancelamento: o ADM cancela o pedido em qualquer etapa, sai da aprovação e o Gerente é avisado; o solicitante vê o motivo', async () => {
+test('cancelamento: o solicitante cancela o pedido, sai da aprovação e o Gerente é avisado; o ADM cancela com motivo e o solicitante vê', async () => {
   const item = (nome) => ({ nome, descricao: 'Teste', categoria: 'Elétrica', quantidade: 1, unidade: 'un', data_desejada: '2030-02-01', prioridade: 'MEDIA' });
   const ped = ok(await chamar(P.sol, 'POST', '/api/pedidos', { centro_id: ctx.nab.id, itens: [item('Chave de fenda'), item('Alicate')] }), 201);
   const naFila = async () => ok(await chamar(P.gerente, 'GET', '/api/aprovacoes')).itens.filter((i) => i.pedido_id === ped.id).length;
   assert.equal(await naFila(), 2);
   assert.ok(ok(await chamar(P.gerente, 'GET', '/api/notificacoes')).some((n) => n.titulo.includes('aguardam sua aprovação') && n.titulo.includes(ped.codigo)));
-  // Só o ADM cancela o pedido inteiro: vê os efeitos e cancela.
-  assert.equal((await chamar(P.sol, 'POST', `/api/pedidos/${ped.id}/cancelar`, { motivo: 'Não precisa mais' })).status, 403);
-  ok(await chamar(P.adm, 'GET', `/api/pedidos/${ped.id}/efeitos-cancelamento`));
-  ok(await chamar(P.adm, 'POST', `/api/pedidos/${ped.id}/cancelar`, { motivo: 'Não precisa mais' }));
-  assert.ok(ok(await chamar(P.sol, 'GET', '/api/notificacoes')).some((n) => n.texto.includes('Não precisa mais')));
+  // O solicitante vê os efeitos e cancela o pedido inteiro.
+  ok(await chamar(P.sol, 'GET', `/api/pedidos/${ped.id}/efeitos-cancelamento`));
+  ok(await chamar(P.sol, 'POST', `/api/pedidos/${ped.id}/cancelar`, { motivo: 'Não precisa mais' }));
   assert.equal(await naFila(), 0);
   assert.ok(ok(await chamar(P.gerente, 'GET', '/api/notificacoes')).some((n) => n.titulo.includes('não precisa mais agir') && n.texto.includes('Não precisa mais')));
-  // Ninguém além do ADM cancela o pedido inteiro.
+  // Outra pessoa (não Suprimentos) não cancela o pedido dos outros.
   const ped2 = ok(await chamar(P.sol, 'POST', '/api/pedidos', { centro_id: ctx.nab.id, itens: [item('Multímetro')] }), 201);
   assert.equal((await chamar(P.fin, 'POST', `/api/pedidos/${ped2.id}/cancelar`, { motivo: 'x' })).status, 403);
   // O ADM cancela o item em qualquer etapa, com motivo; o solicitante é avisado e vê o motivo no pedido.

@@ -740,7 +740,7 @@ export const pedido = {
         ${cabecalho(tituloPedido(p.itens[0]?.nome, p.itens.length), h`${p.centro_nome} · ${p.solicitante_nome} · ${dataHora(p.criado_em)}${p.cancelado ? h` <span class="selo off">Cancelado</span>` : ''}${codigoPequeno(`Pedido ${p.codigo}`)}`,
           h`${meu() && rascunhos.length ? h`<button class="btn btn-principal" data-acao="enviar">Enviar ${rascunhos.length} ${rascunhos.length === 1 ? 'item' : 'itens'}</button>` : ''}
             ${(meu() || estado.usuario.adm) && !p.cancelado ? h`<a class="btn" href="#/solicitar?pedido=${p.id}">Adicionar itens</a>` : ''}
-            ${!p.cancelado && estado.usuario.adm ? h`<button class="btn btn-perigo" data-acao="cancelarPedido" title="Só o ADM vê este botão">Cancelar pedido</button>` : ''}`)}
+            ${!p.cancelado && (pode('suprimentos') || (meu() && !p.itens.some((i) => i.compra_id && i.compra_situacao !== 'CANCELADO'))) ? h`<button class="btn btn-perigo" data-acao="cancelarPedido">${estado.usuario.adm ? 'Cancelar pedido (ADM)' : 'Cancelar pedido'}</button>` : ''}`)}
         ${numeros([
           ['Itens', String(p.itens.length)],
           ['Valor', moeda(total), 'comprado, cotado ou estimado'],
@@ -763,7 +763,7 @@ export const pedido = {
               [meu() && ['RASCUNHO', 'CORRECAO_SOLICITACAO'].includes(i.estado) && { acao: 'corrigir', id: i.id, rotulo: 'Corrigir', principal: i.estado === 'CORRECAO_SOLICITACAO' },
                 meu() && i.estado === 'CORRECAO_SOLICITACAO' && { acao: 'reenviar', id: i.id, rotulo: 'Reenviar' }],
               [{ acao: 'detalhe', id: i.id, rotulo: 'Detalhes e rastreio' },
-                !['RECUSADO', 'CANCELADO'].includes(i.estado) && !i.compra_id && (pode('suprimentos') || (meu() && ['RASCUNHO', 'CORRECAO_SOLICITACAO', 'AGUARDANDO_NECESSIDADE', 'AGUARDANDO_DIRETOR_NECESSIDADE', 'NAO_ENVIADO'].includes(i.estado)))
+                !['RECUSADO', 'CANCELADO'].includes(i.estado) && (estado.usuario.adm || (!i.compra_id && (pode('suprimentos') || (meu() && ['RASCUNHO', 'CORRECAO_SOLICITACAO', 'AGUARDANDO_NECESSIDADE', 'AGUARDANDO_DIRETOR_NECESSIDADE', 'NAO_ENVIADO'].includes(i.estado)))))
                   && { acao: 'cancelarItem', id: i.id, rotulo: 'Cancelar item', perigo: true }],
             ) },
           ],
@@ -814,12 +814,12 @@ export const pedido = {
       cancelarItem: (iid) => {
         const i = item(iid);
         return confirmar({
-          titulo: `Cancelar ${i.nome}`, descricao: 'O item é encerrado e fica no histórico.', motivo: true, perigo: true, botao: 'Cancelar item',
+          titulo: `Cancelar ${i.nome}`, descricao: i.compra_id && i.compra_situacao !== 'CANCELADO' ? 'O item já foi comprado: como ADM, a compra é cancelada junto (se ainda não chegou nem foi paga). Fica tudo no histórico.' : 'O item é encerrado e fica no histórico.', motivo: true, perigo: true, botao: 'Cancelar item',
           aoEnviar: async (m, opId) => { const r = await api(`/api/itens/${i.id}/cancelar`, { metodo: 'POST', opId, dados: { motivo: m, versao: i.versao } }); avisar('Item cancelado.'); await carregar(); return r; },
         });
       },
       cancelarPedido: async () => confirmar({
-        titulo: `Cancelar o pedido: ${tituloPedido(p.itens[0]?.nome, p.itens.length)}`, descricao: `Pedido ${p.codigo}. Cancelamento pelo ADM, em qualquer etapa. O motivo aparece para quem pediu, e quem estava com os itens é avisado.`, motivo: true, perigo: true, botao: 'Cancelar pedido',
+        titulo: `Cancelar o pedido: ${tituloPedido(p.itens[0]?.nome, p.itens.length)}`, descricao: `Pedido ${p.codigo}. ${estado.usuario.adm ? 'Como ADM, você cancela em qualquer etapa.' : 'Só é possível enquanto nada foi recebido nem pago ao fornecedor.'} O motivo aparece para quem pediu, e quem estava com os itens é avisado.`, motivo: true, perigo: true, botao: 'Cancelar pedido',
         efeitos: (await api(`/api/pedidos/${p.id}/efeitos-cancelamento`)).efeitos,
         aoEnviar: async (m, opId) => {
           const r = await api(`/api/pedidos/${p.id}/cancelar`, { metodo: 'POST', opId, dados: { motivo: m } });

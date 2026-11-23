@@ -502,7 +502,7 @@ async function separarCompras(q, compras) {
 rotasPedidos.get('/pedidos/:id/efeitos-cancelamento', async (req, res) => {
   const db = await obterBanco();
   const pedido = await buscarOu404(db, 'pedidos', id(req.params.id));
-  if (!req.user.adm) throw erro(403, 'Só o ADM cancela o pedido inteiro.');
+  if (pedido.solicitante_id !== req.user.id && !pode(req.user, 'suprimentos')) throw erro(403, 'Você não tem permissão para esta ação.');
   const efeitos = [];
   const { cancelaveis, mantidas } = await separarCompras(db, await comprasAbertasDoPedido(db, pedido.id));
   const comMantida = new Set(mantidas.map((c) => c.item_id));
@@ -514,7 +514,11 @@ rotasPedidos.get('/pedidos/:id/efeitos-cancelamento', async (req, res) => {
     const lista = await efeitosCancelarCompra(db, co);
     efeitos.push(`Cancela a compra de ${co.nome}.`, ...lista.filter((e) => e.startsWith('Cancela o reembolso') || e.startsWith('Tira a compra de Contas')));
   }
-  for (const co of mantidas) efeitos.push(`Mantém a compra de ${co.nome}: ${co.porque}. Ela continua registrada (trate em Acompanhamento ou na inspeção).`);
+  for (const co of mantidas) {
+    efeitos.push(req.user.adm
+      ? `Mantém a compra de ${co.nome}: ${co.porque}. Ela continua registrada (trate em Acompanhamento ou na inspeção).`
+      : `Não dá para cancelar a compra de ${co.nome}: ${co.porque}. Enquanto isso, cancele só os itens que ainda não foram comprados.`);
+  }
   res.json({ efeitos });
 });
 
@@ -545,16 +549,24 @@ async function avisarCancelamento(ctx, pedido, itensAntes, m) {
   }
 }
 
-// Cancelar o pedido inteiro: só o ADM, em qualquer etapa. Itens ainda não comprados são cancelados
-// (saem das filas de aprovação e cotação); compras que ainda não chegaram nem foram pagas são
-// canceladas junto; compras que já chegaram ou já foram pagas ficam registradas.
+// Cancelar o pedido inteiro. Quem fez o pedido: enquanto nada foi comprado. Suprimentos: com as
+// compras junto, enquanto nenhuma chegou nem foi paga. ADM: em qualquer etapa; compras que já
+// chegaram ou já foram pagas ficam registradas e o resto é cancelado.
 rotasPedidos.post('/pedidos/:id/cancelar', mutacao(async (ctx, req) => {
   const { q, user, auditar, avisar } = ctx;
   const pedido = await buscarOu404(q, 'pedidos', id(req.params.id));
-  if (!user.adm) throw erro(403, 'Só o ADM cancela o pedido inteiro. Para tirar um item, use "Cancelar item".');
   if (pedido.cancelado) throw erro(400, 'Pedido já cancelado.');
+  const doSolicitante = pedido.solicitante_id === user.id;
+  if (!doSolicitante && !pode(user, 'suprimentos')) throw erro(403, 'Só quem fez o pedido, Suprimentos ou o ADM cancelam o pedido.');
   const m = motivo(req.body.motivo);
-  const { cancelaveis, mantidas } = await separarCompras(q, await comprasAbertasDoPedido(q, pedido.id));
+  const compras = await comprasAbertasDoPedido(q, pedido.id);
+  if (compras.length && !pode(user, 'suprimentos')) {
+    throw erro(400, 'Já há item comprado neste pedido. Para cancelar, fale com Suprimentos (a compra precisa ser cancelada junto).');
+  }
+  const { cancelaveis, mantidas } = await separarCompras(q, compras);
+  if (mantidas.length && !user.adm) {
+    throw erro(400, `${mantidas[0].nome}: não dá para cancelar a compra, ${mantidas[0].porque}. Enquanto isso, cancele só os itens que ainda não foram comprados.`);
+  }
   const comMantida = mantidas.map((c) => c.item_id);
   const itensAntes = (await q.query(
     `select id, nome, estado, centro_id from pedido_itens where pedido_id = $1 and estado not in ('RECUSADO', 'CANCELADO') and not (id = any($2)) order by seq`,
@@ -575,7 +587,7 @@ rotasPedidos.post('/pedidos/:id/cancelar', mutacao(async (ctx, req) => {
   // Com compra mantida, o pedido continua aberto só com ela; sem nenhuma, fica cancelado.
   const inteiro = !mantidas.length;
   if (inteiro) await q.query('update pedidos set cancelado = true, atualizado_em = now(), versao = versao + 1 where id = $1', [pedido.id]);
-  await auditar('pedido', pedido.id, inteiro ? 'Pedido cancelado pelo ADM' : 'Pedido cancelado pelo ADM (compras já recebidas ou pagas mantidas)',
+  await auditar('pedido', pedido.id, inteiro ? 'Pedido cancelado' : 'Pedido cancelado pelo ADM (compras já recebidas ou pagas mantidas)',
     { rotulo: pedido.codigo, cancelado: false },
     { cancelado: inteiro, itens_cancelados: itens.length, compras_canceladas: cancelaveis.length, compras_mantidas: mantidas.map((c) => `${c.nome}: ${c.porque}`) }, m);
   await avisarCancelamento(ctx, pedido, itensAntes, m);
@@ -639,8 +651,19 @@ rotasPedidos.post('/itens/:id/cancelar', mutacao(async (ctx, req) => {
   const doSolicitante = pedido.solicitante_id === user.id
     && ['RASCUNHO', 'CORRECAO_SOLICITACAO', 'AGUARDANDO_NECESSIDADE', 'AGUARDANDO_DIRETOR_NECESSIDADE', 'NAO_ENVIADO'].includes(it.estado);
   if (!doSolicitante && !pode(user, 'suprimentos')) throw erro(403, 'Neste ponto, só Suprimentos pode cancelar o item.');
-  const compra = (await q.query(`select id from compras where item_id = $1 and situacao <> 'CANCELADO'`, [it.id])).rows[0];
-  if (compra) throw erro(400, 'O item já foi comprado. Cancele a compra em Acompanhamento.');
+  const compra = (await q.query(`select * from compras where item_id = $1 and situacao <> 'CANCELADO'`, [it.id])).rows[0];
+  if (compra && !user.adm) throw erro(400, 'O item já foi comprado. Cancele a compra em Acompanhamento.');
+  if (compra) {
+    // ADM: cancela a compra junto, se ela ainda não chegou nem foi paga.
+    try {
+      await conferirCancelavel(q, compra);
+    } catch (e) {
+      throw erro(400, `Não dá para cancelar este item: ${e.message}`);
+    }
+    const { reembolso } = await cancelarCompra(ctx, compra, m, 'CANCELADA');
+    if (reembolso) avisar('reembolso', reembolso.id);
+    avisar('compra', compra.id);
+  }
   const novo = await atualizarComVersao(q, 'pedido_itens', it.id, versao(req.body.versao), { estado: 'CANCELADO' });
   await registrarDecisao(q, { entidade: 'item', entidadeId: it.id, etapa: 'CANCELAMENTO', resultado: 'CANCELADO', motivo: m, usuarioId: user.id });
   await auditar('item', it.id, 'Item cancelado', { estado: it.estado, rotulo: `${pedido.codigo} ${it.nome}` }, { estado: 'CANCELADO' }, m);
