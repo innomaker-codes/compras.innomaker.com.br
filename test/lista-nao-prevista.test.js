@@ -20,7 +20,10 @@ const { obterBanco } = await import('../src/db/index.js');
 let base;
 let servidor;
 let db;
-const P = { adm: 'rebecacarvalho.innomaker@gmail.com', gerente: 'gerente.teste@innomaker.test' };
+const P = {
+  adm: 'rebecacarvalho.innomaker@gmail.com', gerente: 'gerente.teste@innomaker.test',
+  fin: 'financeiro.teste@innomaker.test', sup: 'suprimentos.teste@innomaker.test', sol: 'solicitante.teste@innomaker.test',
+};
 
 before(async () => {
   await semear();
@@ -126,5 +129,22 @@ test('resumo do projeto: o realizado fecha com compras da lista, fora da lista, 
     const realizado = r.por_origem.reduce((s, o) => s + Number(o.valor), 0);
     const partes = Number(r.compras.da_lista) + Number(r.compras.fora_da_lista) + origem('REEMBOLSO') + origem('ESTOQUE');
     assert.ok(Math.abs(realizado - partes) < 0.01, `${proj.nome}: realizado ${realizado} x partes ${partes}`);
+  }
+});
+
+test('dashboard em Serviços: Gerente e Diretor dos seus projetos, Financeiro e ADM; os demais não', async () => {
+  const doFin = ok(await chamar(P.fin, 'GET', '/api/dashboard/projetos'));
+  const doAdm = ok(await chamar(P.adm, 'GET', '/api/dashboard/projetos'));
+  assert.ok(doAdm.length > 0);
+  assert.equal(doFin.length, doAdm.length);
+  assert.ok(doFin.every((p) => p.realizado != null));
+  const det = ok(await chamar(P.fin, 'GET', `/api/dashboard/projetos/${doFin[0].id}`));
+  assert.ok(Array.isArray(det.materiais) && det.resumo.por_origem);
+  assert.equal(det.projeto.abre_projeto, false); // o Financeiro vê o dashboard, não a lista do projeto
+  const doGerente = ok(await chamar(P.gerente, 'GET', '/api/dashboard/projetos'));
+  assert.ok(doGerente.some((p) => p.id === ctx.nab.id));
+  for (const quem of [P.sup, P.sol]) {
+    assert.deepEqual(ok(await chamar(quem, 'GET', '/api/dashboard/projetos')), []);
+    assert.equal((await chamar(quem, 'GET', `/api/dashboard/projetos/${doAdm[0].id}`)).status, 403);
   }
 });

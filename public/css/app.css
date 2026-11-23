@@ -926,3 +926,8 @@ td.cs-col-fornecedor { max-width: 130px; }
 .cartao-pista i { display: block; height: 100%; width: 0; background: var(--verde); border-radius: 4px; }
 .cartao-pista i.acima { background: var(--vermelho); }
 @media (prefers-reduced-motion: reduce) { .cartao-projeto { transition: none; } .cartao-projeto:hover { transform: none; } }
+
+/* Abas feitas com link (Serviços: Projetos | Dashboard). */
+.abas a { flex: none; padding: 11px 16px; color: var(--tinta-2); text-decoration: none; border-bottom: 3px solid transparent; font-weight: 500; font-size: 14.5px; }
+.abas a:hover { color: var(--tinta); }
+.abas a[aria-current="page"] { color: var(--tinta); font-weight: 600; border-bottom-color: var(--verde); }

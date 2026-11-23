@@ -2,6 +2,7 @@
 // Cada projeto tem a lista prevista (aprovada uma vez como base de orçamento, em revisões V01, V02…)
 // e a lista não prevista, liberada depois dessa aprovação.
 import { Router } from 'express';
+import { pode } from '../lib/auth.js';
 import { mutacao, atualizarComVersao, buscarOu404 } from '../lib/mutacao.js';
 import { obterBanco } from '../db/index.js';
 import {
@@ -18,9 +19,8 @@ export const rotasMateriais = Router();
 const TOTAL = '(m.quantidade * m.preco + m.frete)';
 
 // ---------------- Projetos ----------------
-rotasMateriais.get('/projetos', async (req, res) => {
-  const db = await obterBanco();
-  const r = await db.query(`
+async function projetosComNumeros(db) {
+  return (await db.query(`
     with custos as (${CUSTOS_SQL})
     select c.id, c.tipo, c.codigo, c.nome, c.ativo, c.gerente_id, c.diretor_id, c.responsavel_id, c.grupo_acesso,
            g.nome as gerente_nome, d.nome as diretor_nome, r.nome as responsavel_nome,
@@ -35,7 +35,12 @@ rotasMateriais.get('/projetos', async (req, res) => {
       left join usuarios r on r.id = c.responsavel_id
       left join fechamentos f on f.centro_id = c.id and f.estado in ('AGUARDANDO_GERENTE', 'AGUARDANDO_DIRETOR', 'APROVADO')
      where c.tipo = 'PROJETO'
-     order by c.ativo desc, c.codigo`);
+     order by c.ativo desc, c.codigo`)).rows;
+}
+
+rotasMateriais.get('/projetos', async (req, res) => {
+  const db = await obterBanco();
+  const r = { rows: await projetosComNumeros(db) };
   // Só os projetos da pessoa (grupo do projeto, Responsável, Gerente, Diretor; o ADM vê todos).
   // Os valores só vão para quem pode ver os números de cada projeto.
   res.json(r.rows.filter((p) => acessaProjeto(req.user, p)).map((p) => (veProjeto(req.user, p) ? p
@@ -76,7 +81,14 @@ rotasMateriais.get('/projetos/:id/materiais', async (req, res) => {
   const centroId = id(req.params.id);
   const centro = await projetoOu404(db, centroId);
   exigirAcessoProjeto(req.user, centro);
-  const r = await db.query(`
+  const r = { rows: await materiaisComCompra(db, centroId) };
+  // Preços e valores só para o Gerente, o Diretor e o ADM.
+  res.json(veProjeto(req.user, centro) ? r.rows
+    : r.rows.map((m) => ({ ...m, preco: null, frete: null, total: null, aprovado_total: null, compra_valor: null })));
+});
+
+async function materiaisComCompra(db, centroId) {
+  return (await db.query(`
     select m.*, ${TOTAL} as total,
            fi.quantidade as aprovado_quantidade, fi.total as aprovado_total,
            i.id as item_id, i.estado as item_estado, p.codigo as pedido_codigo, p.id as pedido_id,
@@ -93,11 +105,8 @@ rotasMateriais.get('/projetos/:id/materiais', async (req, res) => {
       left join compras co on co.item_id = i.id and co.situacao <> 'CANCELADO'
       left join fornecedores fo on fo.id = co.fornecedor_id
      where m.centro_id = $1
-     order by m.lista, m.ativo desc, m.codigo`, [centroId]);
-  // Preços e valores só para o Gerente, o Diretor e o ADM.
-  res.json(veProjeto(req.user, centro) ? r.rows
-    : r.rows.map((m) => ({ ...m, preco: null, frete: null, total: null, aprovado_total: null, compra_valor: null })));
-});
+     order by m.lista, m.ativo desc, m.codigo`, [centroId])).rows;
+}
 
 function lerMaterial(body) {
   return {
@@ -344,6 +353,10 @@ rotasMateriais.get('/projetos/:id/resumo', async (req, res) => {
   const db = await obterBanco();
   const centro = await projetoOu404(db, id(req.params.id));
   exigirVerProjeto(req.user, centro);
+  res.json(await resumoDoProjeto(db, centro));
+});
+
+async function resumoDoProjeto(db, centro) {
   const [porMes, porCategoria, porOrigem, orcadoCat, totais, compras] = await Promise.all([
     db.query(`with custos as (${CUSTOS_SQL}) select to_char(data, 'YYYY-MM') as mes, sum(valor) as valor
                from custos where centro_id = $1 group by 1 order by 1`, [centro.id]),
@@ -368,7 +381,7 @@ rotasMateriais.get('/projetos/:id/resumo', async (req, res) => {
                 join pedido_itens i on i.id = x.item_id
                where i.centro_id = $1`, [centro.id]),
   ]);
-  res.json({
+  return {
     orcado: totais.rows[0].orcado,
     nao_previsto: totais.rows[0].nao_previsto,
     compras: compras.rows[0],
@@ -376,5 +389,28 @@ rotasMateriais.get('/projetos/:id/resumo', async (req, res) => {
     por_categoria: porCategoria.rows,
     orcado_por_categoria: orcadoCat.rows,
     por_origem: porOrigem.rows,
+  };
+}
+
+// ---------------- Dashboard (em Serviços) ----------------
+// Só leitura. Veem: o Gerente e o Diretor de cada projeto, o Financeiro (todos os projetos) e o ADM.
+const veDashboard = (user, c) => veProjeto(user, c) || pode(user, 'financeiro');
+
+rotasMateriais.get('/dashboard/projetos', async (req, res) => {
+  const db = await obterBanco();
+  res.json((await projetosComNumeros(db)).filter((p) => p.ativo && veDashboard(req.user, p)));
+});
+
+rotasMateriais.get('/dashboard/projetos/:id', async (req, res) => {
+  const db = await obterBanco();
+  const c = await projetoOu404(db, id(req.params.id));
+  if (!veDashboard(req.user, c)) throw erro(403, 'O dashboard do projeto é do Gerente, do Diretor, do Financeiro e do ADM.');
+  const sit = await situacaoLista(db, c.id);
+  const gerente = c.gerente_id ? (await db.query('select nome from usuarios where id = $1', [c.gerente_id])).rows[0]?.nome : '';
+  const [materiais, resumo] = await Promise.all([materiaisComCompra(db, c.id), resumoDoProjeto(db, c)]);
+  res.json({
+    projeto: { id: c.id, nome: c.nome, codigo: c.codigo, gerente_nome: gerente || '', fechamento_vigente: sit.vigente, abre_projeto: acessaProjeto(req.user, c) },
+    materiais,
+    resumo,
   });
 });
