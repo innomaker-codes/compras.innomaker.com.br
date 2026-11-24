@@ -238,7 +238,7 @@ export const dashboard = {
   entidades: ['material', 'fechamento', 'compra', 'centro_custo', 'reembolso', 'estoque', 'voucher'],
   async montar(el, params) {
     const id = params?.get('id');
-    if (id) return montarDashboardProjeto(el, id);
+    if (id) return montarDashboardProjeto(el, id, params.get('de'));
     let dados = [];
     const f = { busca: '', voucher: '' };
     el.innerHTML = h`${cabecalho('Serviços', 'Dashboard: escolha o projeto para ver os números e os gráficos.')}
@@ -311,7 +311,7 @@ function blocoVoucher(v) {
 }
 
 // Dashboard de um projeto: os quatro números (e o porquê, se o realizado passou o planejado) e os gráficos.
-async function montarDashboardProjeto(el, id) {
+async function montarDashboardProjeto(el, id, de = '') {
   let p;
   const carregar = async () => {
     const r = await api(`/api/dashboard/projetos/${id}`);
@@ -319,7 +319,7 @@ async function montarDashboardProjeto(el, id) {
     const { materiais, resumo, voucher } = r;
     document.title = `${p.nome} · Dashboard · Innomaker`;
     const a = analisarProjeto(p, materiais, resumo);
-    el.innerHTML = h`<a class="voltar" href="#/dashboard">Voltar ao dashboard</a>
+    el.innerHTML = h`${de === 'centros' ? h`<a class="voltar" href="#/centros-gastos">Voltar aos centros de custo</a>` : h`<a class="voltar" href="#/dashboard">Voltar ao dashboard</a>`}
       ${cabecalho(p.nome, h`Gerente: ${p.gerente_nome || '—'}${codigoPequeno(p.codigo)}`,
         h`${p.pode_teto ? h`<button class="btn" data-acao="teto">Teto de gastos</button>` : ''}${p.abre_projeto ? h`<a class="btn" href="#/projeto?id=${p.id}&aba=geral">Abrir o projeto</a>` : ''}`)}
       ${numerosProjeto(p, a, false)}

@@ -25,8 +25,9 @@ const MENU = [
   { grupo: 'Financeiro', ver: () => pode('financeiro') },
   { rota: 'pagamentos', rotulo: 'Contas a pagar', ver: () => pode('financeiro'), n: ['a_pagar'] },
   { rota: 'reembolsos', rotulo: 'Reembolsos', ver: () => pode('financeiro'), n: ['reembolsos_pagar', 'estornos'] },
-  // O Financeiro propõe mudanças nos centros de custo; quem decide é o ADM (a tela fica no grupo ADM para ele).
-  { rota: 'centros', rotulo: 'Centros de custo', ver: () => pode('financeiro') && !estado.usuario.adm },
+  // Centros de custo do Financeiro: abre no acompanhamento (gasto x voucher x teto); o cadastro é a outra aba.
+  // O Financeiro propõe mudanças no cadastro; quem decide é o ADM (a tela fica no grupo ADM para ele).
+  { rota: 'centros-gastos', rotulo: 'Centros de custo', ver: () => pode('financeiro') && !estado.usuario.adm },
   { grupo: 'ADM', ver: () => estado.usuario.adm },
   { rota: 'indicadores', rotulo: 'Indicadores', ver: () => estado.usuario.adm },
   { rota: 'vouchers', rotulo: 'Vouchers', ver: () => estado.usuario.adm },

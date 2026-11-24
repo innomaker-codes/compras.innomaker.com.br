@@ -4,6 +4,7 @@ import {
   cabecalho, abas, situacao, pode, nomeArea, dataHora, dataCurta, documentoFmt, mudancasHtml, normal, filtroSituacao,
   passaSituacao, opcoesPessoas, opcoesLista, limparCache, numeros, selo, confirmar, codigoPequeno,
 } from '../ui.js';
+import { abasCentros } from './financeiro.js';
 
 const ENTIDADES = {
   centro_custo: 'Centro de custo', fornecedor: 'Fornecedor', local: 'Local', lista: 'Lista', usuario: 'Acesso',
@@ -30,6 +31,7 @@ export const centros = {
         ? 'Projetos e áreas. Quem define o Gerente (ou Gestor) e o Diretor de cada centro é o ADM: eles aprovam as compras. O Financeiro pode propor alterações, que aparecem abaixo e só valem depois da sua aprovação.'
         : 'Projetos e áreas. Quem define o Gerente (ou Gestor) e o Diretor de cada centro é o ADM. Você pode propor alterações aqui; elas só valem depois que o ADM aprovar.',
       edita ? h`<button class="btn" data-acao="novaArea">${adm ? 'Nova área' : 'Propor nova área'}</button><button class="btn btn-principal" data-acao="novoProjeto">${adm ? 'Novo projeto' : 'Propor novo projeto'}</button>` : '')}
+      ${pode('financeiro') || adm ? abasCentros('cadastro') : ''}
       <div data-pedidos></div>
       <div class="filtros">
         <label>Buscar<input type="search" data-filtro="busca" placeholder="Nome, código ou pessoa"></label>

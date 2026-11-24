@@ -1,4 +1,4 @@
-﻿import { estado, api, h, avisar, formulario, dialogoEnvio, painel, tabela, aoClicar, cabecalho, abas, numeros, moeda, dataBR, dataHora, pode, hojeISO, confirmar, linkAnexo, codigoPequeno, opcoesLista, dataCurta, enviarArquivo, ICONE_LIXEIRA } from '../ui.js';
+﻿import { estado, api, h, normal, aoDigitar, avisar, formulario, dialogoEnvio, painel, tabela, aoClicar, cabecalho, abas, numeros, moeda, dataBR, dataHora, pode, hojeISO, confirmar, linkAnexo, codigoPequeno, opcoesLista, dataCurta, enviarArquivo, ICONE_LIXEIRA } from '../ui.js';
 import { criarFiltros, ORIGENS_REEMBOLSO, origemReembolso } from '../filtros.js';
 
 const FORMAS = [['PIX', 'Pix'], ['BOLETO', 'Boleto'], ['CARTAO', 'Cartão'], ['TRANSFERENCIA', 'Transferência'], ['DINHEIRO', 'Dinheiro']].map(([valor, rotulo]) => ({ valor, rotulo }));
@@ -290,3 +290,89 @@ export const vouchers = {
 };
 
 
+
+// ---------------- Centros de custo: gasto x voucher x teto (Financeiro e ADM) ----------------
+// Abas da área de centros de custo: o acompanhamento de gastos e o cadastro.
+export const abasCentros = (atual) => h`<nav class="abas" aria-label="Centros de custo">
+  <a href="#/centros-gastos" aria-current="${atual === 'gastos' ? 'page' : 'false'}">Gastos, vouchers e tetos</a>
+  <a href="#/centros" aria-current="${atual === 'cadastro' ? 'page' : 'false'}">Cadastro</a></nav>`;
+
+const FILTROS_GASTOS = [
+  ['', 'Todos os projetos'], ['voucher', 'Com voucher'], ['teto', 'Com teto de gastos'],
+  ['nenhum', 'Sem voucher nem teto'], ['atencao', 'Precisam de atenção'],
+];
+
+export const centrosGastos = {
+  titulo: 'Centros de custo',
+  ver: () => pode('financeiro') || estado.usuario?.adm,
+  entidades: ['material', 'fechamento', 'compra', 'centro_custo', 'reembolso', 'estoque', 'voucher'],
+  async montar(el) {
+    let dados = [];
+    const f = { busca: '', tipo: '' };
+    el.innerHTML = h`${cabecalho('Centros de custo', 'Gasto de cada projeto ativo comparado com o voucher e o teto de gastos. Clique no projeto para abrir o dashboard dele.')}
+      ${abasCentros('gastos')}
+      <div data-kpis></div>
+      <div class="filtros">
+        <label>Buscar<input type="search" data-filtro="busca" placeholder="Projeto, código ou gerente"></label>
+        <label>Mostrar<select data-filtro="tipo">${FILTROS_GASTOS.map(([v, r]) => h`<option value="${v}">${r}</option>`)}</select></label>
+      </div>
+      <div data-lista></div>`.toString();
+
+    const passouTeto = (p) => p.teto != null && Number(p.realizado) > Number(p.teto) + 0.009;
+    const voucherNegativo = (p) => p.voucher && Number(p.voucher.saldo) < -0.009;
+    const atencao = (p) => passouTeto(p) || voucherNegativo(p);
+    const planejado = (p) => (p.fechamento_estado === 'APROVADO' ? Number(p.orcado || 0) : Number(p.previsto || 0)) + Number(p.nao_previsto || 0);
+    const passa = (p) => {
+      const b = normal(f.busca);
+      if (b && !normal(`${p.nome} ${p.codigo} ${p.gerente_nome || ''}`).includes(b)) return false;
+      if (f.tipo === 'voucher') return Boolean(p.voucher);
+      if (f.tipo === 'teto') return p.teto != null;
+      if (f.tipo === 'nenhum') return !p.voucher && p.teto == null;
+      if (f.tipo === 'atencao') return atencao(p);
+      return true;
+    };
+
+    const desenhar = () => {
+      const comVoucher = dados.filter((p) => p.voucher);
+      el.querySelector('[data-kpis]').innerHTML = numeros([
+        ['Projetos ativos', String(dados.length), `${moeda(dados.reduce((s, p) => s + Number(p.realizado || 0), 0))} gastos ao todo`],
+        ['Com voucher', String(comVoucher.length), comVoucher.length ? `saldo somado ${moeda(comVoucher.reduce((s, p) => s + Number(p.voucher.saldo), 0))}` : 'nenhum projeto com voucher'],
+        ['Com teto de gastos', String(dados.filter((p) => p.teto != null).length), `${dados.filter(passouTeto).length} passaram do teto`],
+        ['Precisam de atenção', String(dados.filter(atencao).length), 'voucher negativo ou acima do teto'],
+      ]).toString();
+      el.querySelector('[data-lista]').innerHTML = tabela({
+        linhas: dados.filter(passa),
+        vazio: dados.length ? 'Nenhum projeto com esses filtros.' : 'Nenhum projeto ativo.',
+        classeLinha: () => 'clicavel',
+        colunas: [
+          { titulo: 'Projeto', ordem: (p) => p.codigo, valor: (p) => h`<a href="#/dashboard?id=${p.id}&de=centros" class="forte">${p.nome}</a>
+            <span class="sub">Gerente: ${p.gerente_nome || '—'}</span>${codigoPequeno(p.codigo)}` },
+          { titulo: 'Gasto (realizado)', classe: 'num', ordem: (p) => Number(p.realizado || 0), valor: (p) => h`<strong>${moeda(p.realizado)}</strong>
+            ${p.voucher ? '' : planejado(p) > 0 ? h`<span class="sub">de ${moeda(planejado(p))} planejados</span>` : h`<span class="sub">sem lista com valores</span>`}` },
+          { titulo: 'Voucher', classe: 'num', ordem: (p) => (p.voucher ? Number(p.voucher.saldo) : -Infinity), valor: (p) => (p.voucher
+            ? h`<strong class="${voucherNegativo(p) ? 'texto-perigo' : ''}">saldo ${moeda(p.voucher.saldo)}</strong>
+              <span class="sub">disponível ${moeda(p.voucher.disponivel)} · gasto ${moeda(p.voucher.gasto)}</span>
+              <span class="sub">crédito ${moeda(p.voucher.credito_atual)}/mês</span>`
+            : h`<span class="sub">—</span>`) },
+          { titulo: 'Teto de gastos', classe: 'num', ordem: (p) => (p.teto == null ? -Infinity : Number(p.realizado) / Number(p.teto)), valor: (p) => (p.teto == null
+            ? h`<span class="sub">—</span>`
+            : h`${moeda(p.teto)}<span class="sub ${passouTeto(p) ? 'texto-perigo' : ''}">${passouTeto(p) ? `passou ${moeda(Number(p.realizado) - Number(p.teto))}` : `${Math.round((Number(p.realizado) / Number(p.teto)) * 100)}% usado`}</span>`) },
+          { titulo: 'Situação', valor: (p) => (atencao(p)
+            ? h`${voucherNegativo(p) ? h`<span class="selo perigo">Voucher negativo</span> ` : ''}${passouTeto(p) ? h`<span class="selo perigo">Passou do teto</span>` : ''}`
+            : h`<span class="selo">Em dia</span>`) },
+          { titulo: '', valor: (p) => h`<a class="btn btn-pequeno" href="#/dashboard?id=${p.id}&de=centros">Dashboard</a>` },
+        ],
+      }).toString();
+    };
+
+    aoDigitar(el, (c, v) => { f[c] = v; desenhar(); });
+    // A linha inteira abre o dashboard do projeto.
+    el.addEventListener('click', (ev) => {
+      const tr = ev.target.closest?.('tr.clicavel');
+      if (tr && !ev.target.closest('a,button')) tr.querySelector('a')?.click();
+    });
+    const carregar = async () => { dados = await api('/api/dashboard/projetos'); desenhar(); };
+    await carregar();
+    return { recarregar: carregar };
+  },
+};

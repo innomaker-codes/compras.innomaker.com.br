@@ -127,6 +127,23 @@ test('dashboard de Serviços mostra o voucher no cartão e no projeto que tem vo
   await fetch(`/api/projetos/${lava.id}/teto`, { method: 'PUT', headers: { 'Content-Type': 'application/json', 'X-Request-Id': crypto.randomUUID() }, body: JSON.stringify({ valor: '', motivo: 'Fim do teste' }) });
 });
 
+test('Centros de custo do Financeiro: gasto, voucher e teto de cada projeto, com link para o dashboard', async () => {
+  const el = new Saida();
+  await PAGINAS['centros-gastos'].montar(el, new URLSearchParams());
+  const t = el.texto();
+  for (const trecho of ['Gastos, vouchers e tetos', 'Com voucher', 'Teto de gastos', 'saldo ', '&de=centros']) assert.ok(t.includes(trecho), trecho);
+  assert.ok(!t.includes('NaN') && !t.includes('[object Object]') && !t.includes('undefined'));
+  // O dashboard aberto daqui volta para os centros de custo.
+  const nitee = (await (await fetch('/api/dashboard/projetos')).json()).find((p) => p.voucher);
+  const d = new Saida();
+  await PAGINAS.dashboard.montar(d, new URLSearchParams({ id: String(nitee.id), de: 'centros' }));
+  assert.ok(d.texto().includes('#/centros-gastos'));
+  // A tela de cadastro tem as mesmas abas.
+  const cad = new Saida();
+  await PAGINAS.centros.montar(cad, new URLSearchParams());
+  assert.ok(cad.texto().includes('Gastos, vouchers e tetos'));
+});
+
 test('inventário preserva modelo, responsável e manual ao criar e editar', async () => {
   const locais = await (await fetch('/api/locais')).json();
   const enviar = async (url, method, dados) => {
@@ -169,7 +186,7 @@ test('perfis de solicitante não liberam financeiro, estoque ou administração'
   email = 'solicitante.teste@innomaker.test'; limparCache();
   const me = await (await fetch('/api/me')).json();
   estado.usuario = me.usuario;
-  for (const rota of ['pagamentos', 'vouchers', 'estoque', 'etiquetas']) assert.equal(Boolean(PAGINAS[rota].ver()), false, rota);
+  for (const rota of ['pagamentos', 'vouchers', 'centros-gastos', 'estoque', 'etiquetas']) assert.equal(Boolean(PAGINAS[rota].ver()), false, rota);
   for (const rota of ['acessos', 'configuracoes', 'auditoria', 'indicadores', 'emails']) assert.equal(PAGINAS[rota].adm, true, rota);
 });
 
