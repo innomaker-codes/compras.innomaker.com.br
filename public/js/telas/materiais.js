@@ -68,7 +68,7 @@ export const projetos = {
           colNumeros({ titulo: 'Realizado', classe: 'num', ordem: (p) => Number(p.realizado || 0), valor: (p) => {
             if (p.realizado == null) return '—';
             const pct = planejado(p) > 0 ? Math.round((Number(p.realizado) / planejado(p)) * 100) : null;
-            return h`${moeda(p.realizado)}${pct != null ? h`<span class="sub ${pct > 100 ? 'texto-perigo' : ''}">${pct}% do previsto + não previsto</span>` : ''}`;
+            return h`${moeda(p.realizado)}${pct != null ? h`<span class="sub ${pct > 100 ? 'texto-perigo' : ''}">${pct}% do previsto + não previsto</span>` : ''}${p.teto != null ? h`<span class="sub ${passouTeto(p.teto, p.realizado) ? 'texto-perigo' : ''}">teto ${moeda(p.teto)}${passouTeto(p.teto, p.realizado) ? ' · passou' : ''}</span>` : ''}`;
           } }),
         ].filter(Boolean),
       }).toString();
@@ -88,6 +88,27 @@ export const projetos = {
     return { recarregar: carregar };
   },
 };
+
+// ---------------- Teto de gastos ----------------
+// Não bloqueia: passar do teto só gera alerta (Gerente, Diretor e ADM são avisados pelo servidor).
+const passouTeto = (teto, realizado) => teto != null && realizado != null && Number(realizado) > Number(teto) + 0.009;
+const avisoTeto = (teto, realizado) => (passouTeto(teto, realizado)
+  ? h`<div class="nota nota-alerta"><strong>Os gastos passaram do teto de ${moeda(teto)} em ${moeda(Number(realizado) - Number(teto))}.</strong> O sistema não bloqueia novas compras; Gerente, Diretor e ADM foram avisados.</div>`
+  : '');
+const editarTeto = (p, aoConcluir) => formulario({
+  titulo: `Teto de gastos: ${p.nome}`,
+  descricao: 'Limite de gasto do projeto (compras, reembolsos e material do estoque). Não bloqueia nada: se o realizado passar do teto, Gerente, Diretor e ADM recebem um alerta. Deixe em branco para tirar o teto.',
+  campos: [{ nome: 'valor', rotulo: 'Teto de gastos (R$)', tipo: 'moeda', max: 20 }],
+  valores: { valor: p.teto ?? '' },
+  pedirMotivo: true,
+  botao: 'Salvar teto',
+  aoEnviar: async (d, opId) => {
+    const r = await api(`/api/projetos/${p.id}/teto`, { metodo: 'PUT', opId, dados: d });
+    avisar(r.teto == null ? 'Teto de gastos retirado.' : `Teto de gastos: ${moeda(r.teto)}.`);
+    await aoConcluir();
+    return r;
+  },
+});
 
 // =====================================================================
 // ---------------- Análise e gráficos do projeto (aba do projeto e Dashboard de Serviços) ----------------
@@ -132,19 +153,23 @@ function motivosProjeto(a) {
 }
 // Os quatro números do projeto e, se o realizado passou do planejado, o porquê.
 function numerosProjeto(p, a, linkGeral = true) {
+  const teto = p.teto != null ? ['Teto de gastos', moeda(p.teto), a.realizado == null ? '' : passouTeto(p.teto, a.realizado) ? `${moeda(a.realizado - p.teto)} acima do teto` : `${moeda(p.teto - a.realizado)} até o teto`] : null;
+  const alertaTeto = avisoTeto(p.teto, a.realizado);
   // Projeto com voucher: sem lista prevista; o saldo que importa é o do voucher (bloco Voucher).
   if (p.tem_voucher) {
-    return numeros([
+    return h`${alertaTeto}${numeros([
       ['Lista do voucher', moeda(a.naoPrev), `${a.nao.length} ${a.nao.length === 1 ? 'item' : 'itens'} · valor estimado`],
       ['Realizado', a.realizado == null ? '…' : moeda(a.realizado), a.fora ? `compras ${moeda(a.totalPago + a.fora.compras)} · reembolsos ${moeda(a.fora.reembolsos)} · estoque ${moeda(a.fora.estoque)}` : 'compras, reembolsos e estoque'],
-    ]);
+      teto,
+    ])}`;
   }
   const saldo = a.realizado == null ? null : a.planejado - a.realizado;
-  return h`${numeros([
+  return h`${alertaTeto}${numeros([
     ['Previsto', moeda(a.previsto), a.aprovado != null ? `orçado aprovado · ${rev(p.fechamento_vigente.revisao)}` : 'lista prevista em edição, sem aprovação'],
     ['Não previsto', moeda(a.naoPrev), `${a.nao.length} ${a.nao.length === 1 ? 'item' : 'itens'} · valor estimado`],
     ['Realizado', a.realizado == null ? '…' : moeda(a.realizado), a.fora ? `compras ${moeda(a.totalPago + a.fora.compras)} · reembolsos ${moeda(a.fora.reembolsos)} · estoque ${moeda(a.fora.estoque)}` : 'compras, reembolsos e estoque'],
     ['Saldo', saldo == null ? '—' : moeda(saldo), saldo != null && saldo < 0 ? 'acima do previsto + não previsto' : 'previsto + não previsto − realizado'],
+    teto,
   ])}
   ${saldo != null && saldo < -0.009 ? h`<div class="nota nota-alerta"><strong>O realizado passou o planejado em ${moeda(-saldo)}.</strong> Por quê:
     <ul class="lista-simples">${motivosProjeto(a).map((m) => h`<li>${m}</li>`)}</ul>
@@ -233,12 +258,13 @@ export const dashboard = {
         const pct = planejado > 0 ? Math.round((realizado / planejado) * 100) : null;
         const acima = realizado > planejado + 0.009;
         return h`<a class="cartao-projeto" href="#/dashboard?id=${p.id}">
-          <strong>${p.nome}${p.voucher ? h` <span class="selo azul">Voucher</span>` : ''}</strong>
+          <strong>${p.nome}${p.voucher ? h` <span class="selo azul">Voucher</span>` : ''}${passouTeto(p.teto, p.realizado) ? h` <span class="selo perigo">Passou do teto</span>` : ''}</strong>
           <span class="sub">Gerente: ${p.gerente_nome || '—'}</span>
           ${p.voucher ? h`<span class="cartao-valores"><span>Realizado <b>${moeda(realizado)}</b></span><span>Voucher disponível <b>${moeda(p.voucher.disponivel)}</b></span></span>
           ${cartaoVoucher(p.voucher)}` : h`<span class="cartao-valores"><span>Realizado <b>${moeda(realizado)}</b></span><span>Planejado <b>${moeda(planejado)}</b></span></span>
           <span class="cartao-pista"><i class="${acima ? 'acima' : ''}" data-w="${Math.min(100, pct ?? (realizado > 0 ? 100 : 0))}"></i></span>
           <span class="sub ${acima ? 'texto-perigo' : ''}">${pct == null ? (realizado > 0 ? 'Gasto sem nada previsto nas listas' : 'Sem valores ainda') : `${pct}% do previsto + não previsto`}</span>`}
+          ${p.teto != null ? h`<span class="sub ${passouTeto(p.teto, p.realizado) ? 'texto-perigo' : ''}">Teto de gastos ${moeda(p.teto)}${passouTeto(p.teto, p.realizado) ? ` · ${moeda(Number(p.realizado) - Number(p.teto))} acima` : ''}</span>` : ''}
           ${codigoPequeno(p.codigo)}
         </a>`;
       })}</div>` : h`<div class="vazio-grande">${dados.length ? 'Nenhum projeto com essa busca.' : 'Nenhum projeto para você aqui. O dashboard mostra os projetos ativos ao Gerente e ao Diretor de cada um, ao Financeiro e ao ADM.'}</div>`).toString();
@@ -287,18 +313,22 @@ function blocoVoucher(v) {
 
 // Dashboard de um projeto: os quatro números (e o porquê, se o realizado passou o planejado) e os gráficos.
 async function montarDashboardProjeto(el, id) {
+  let p;
   const carregar = async () => {
-    const { projeto: p, materiais, resumo, voucher } = await api(`/api/dashboard/projetos/${id}`);
+    const r = await api(`/api/dashboard/projetos/${id}`);
+    p = r.projeto;
+    const { materiais, resumo, voucher } = r;
     document.title = `${p.nome} · Dashboard · Innomaker`;
     const a = analisarProjeto(p, materiais, resumo);
     el.innerHTML = h`<a class="voltar" href="#/dashboard">Voltar ao dashboard</a>
       ${cabecalho(p.nome, h`Gerente: ${p.gerente_nome || '—'}${codigoPequeno(p.codigo)}`,
-        p.abre_projeto ? h`<a class="btn" href="#/projeto?id=${p.id}&aba=geral">Abrir o projeto</a>` : '')}
+        h`${p.pode_teto ? h`<button class="btn" data-acao="teto">Teto de gastos</button>` : ''}${p.abre_projeto ? h`<a class="btn" href="#/projeto?id=${p.id}&aba=geral">Abrir o projeto</a>` : ''}`)}
       ${numerosProjeto(p, a, false)}
       ${voucher ? blocoVoucher(voucher) : ''}
       ${graficosProjeto({ p, mats: materiais, resumo })}`.toString();
     ajustarBarras(el);
   };
+  aoClicar(el, { teto: () => editarTeto(p, carregar) });
   await carregar();
   return { recarregar: carregar };
 }
@@ -332,6 +362,7 @@ export const projeto = {
               ? h`<span class="selo alerta">Cotação pedida a Suprimentos</span>`
               : h`<button class="btn" data-acao="pedirCotacao">Pedir cotação a Suprimentos</button>`) : ''}
             ${p.pode_editar && p.ve_numeros && sit === 'ABERTA' && !p.tem_voucher ? h`<button class="btn" data-acao="fechar">Fechar lista prevista</button>` : ''}
+            ${p.pode_teto ? h`<button class="btn" data-acao="teto">Teto de gastos</button>` : ''}
             ${p.pode_editar ? h`<button class="btn btn-principal" data-acao="solicitar">Solicitar compra</button>` : ''}`)}`.toString();
       // Os números do projeto (previsto, não previsto, realizado, saldo) ficam só na aba Dashboard.
     };
@@ -451,6 +482,7 @@ export const projeto = {
           <a class="btn" href="/api/exportar/materiais?${qs}">Excel</a><button class="btn" data-acao="imprimir">PDF</button></div>
         ${v && !p.tem_voucher && !a.prev.length && a.nao.length ? h`<p class="nota">A lista prevista está vazia: todos os valores abaixo são dos itens <strong>não previstos</strong>.</p>` : ''}
         ${v && a.fora && (a.fora.compras + a.fora.reembolsos + a.fora.estoque) > 0.009 ? h`<p class="sub">Os valores abaixo são só dos materiais da lista. Reembolsos (${moeda(a.fora.reembolsos)}), material do estoque e compras fora da lista estão em "Gasto fora da lista", no fim da página.</p>` : ''}
+        ${v ? avisoTeto(p.teto, a.realizado) : ''}
         ${numeros([
           ['Itens', String(a.ativos.length), `${a.prev.length} ${a.prev.length === 1 ? 'previsto' : 'previstos'} · ${a.nao.length} ${a.nao.length === 1 ? 'não previsto' : 'não previstos'}`],
           // "Estimado" = preço da lista (quantidade × preço + frete). Separado por lista para não confundir.
@@ -669,6 +701,7 @@ export const projeto = {
         aoEnviar: async (m, opId) => { const r = await api(`/api/cotacoes-lista/${cid}/cancelar`, { metodo: 'POST', opId, dados: { motivo: m } }); avisar('Pedido de cotação cancelado.'); await carregar(); return r; },
       }),
 
+      teto: () => editarTeto(p, carregar),
       imprimir: () => window.print(),
       importar: () => escolherPlanilha({ p, podeLista, aoConcluir: carregar }),
       novo: async (lista) => formulario({

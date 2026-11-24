@@ -102,11 +102,24 @@ test('dashboard de Serviços mostra o voucher no cartão e no projeto que tem vo
   await PAGINAS.dashboard.montar(lista, new URLSearchParams());
   assert.ok(lista.texto().includes('Saldo do voucher'));
   const lava = (await (await fetch('/api/dashboard/projetos')).json()).find((p) => p.voucher);
+  // Teto de gastos estourado aparece no dashboard e na aba Geral.
+  const rt = await fetch(`/api/projetos/${lava.id}/teto`, { method: 'PUT', headers: { 'Content-Type': 'application/json', 'X-Request-Id': crypto.randomUUID() }, body: JSON.stringify({ valor: 0.01, motivo: 'Teste de tela' }) });
+  assert.equal(rt.status, 200, await rt.clone().text());
+  const cartoes = new Saida();
+  await PAGINAS.dashboard.montar(cartoes, new URLSearchParams());
+  if (Number(lava.realizado) > 0.01) assert.ok(cartoes.texto().includes('Passou do teto'));
   const el = new Saida();
   await PAGINAS.dashboard.montar(el, new URLSearchParams({ id: String(lava.id) }));
   const t = el.texto();
   for (const trecho of ['<h2>Voucher</h2>', 'Disponível até hoje', 'Gasto acumulado', 'Curva S']) assert.ok(t.includes(trecho), trecho);
   assert.ok(!t.includes('[object Object]') && !t.includes('NaN') && !t.includes('undefined'));
+  assert.ok(t.includes('Teto de gastos'));
+  if (Number(lava.realizado) > 0.01) assert.ok(t.includes('passaram do teto'));
+  const geral = new Saida();
+  await PAGINAS.projeto.montar(geral, new URLSearchParams({ id: String(lava.id), aba: 'geral' }));
+  await new Promise((r) => setTimeout(r, 300)); // o resumo chega depois
+  assert.ok(!geral.texto().includes('NaN') && !geral.texto().includes('[object Object]'));
+  await fetch(`/api/projetos/${lava.id}/teto`, { method: 'PUT', headers: { 'Content-Type': 'application/json', 'X-Request-Id': crypto.randomUUID() }, body: JSON.stringify({ valor: '', motivo: 'Fim do teste' }) });
 });
 
 test('inventário preserva modelo, responsável e manual ao criar e editar', async () => {

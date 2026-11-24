@@ -245,3 +245,40 @@ test('projeto com voucher: sem lista prevista, a lista do voucher fica liberada 
   assert.equal(ok(await chamar(P.gerente, 'GET', '/api/projetos')).find((x) => x.id === lin.id).tem_voucher, true);
   assert.equal(ok(await chamar(P.fin, 'GET', `/api/dashboard/projetos/${lin.id}`)).projeto.tem_voucher, true);
 });
+
+test('teto de gastos: ADM ou Diretor define; passar do teto não bloqueia e avisa Gerente, Diretor e ADM uma vez', async () => {
+  const lava = ok(await chamar(P.adm, 'GET', '/api/projetos')).find((p) => p.codigo === 'PRJ-101');
+  // Gerente, Financeiro e Suprimentos não definem o teto.
+  for (const quem of [P.gerente, P.fin, P.sup]) {
+    const c = (await db.query('select diretor_id from centros_custo where id = $1', [lava.id])).rows[0];
+    const u = (await db.query('select id from usuarios where email = $1', [quem])).rows[0];
+    if (u?.id === c.diretor_id) continue;
+    assert.equal((await chamar(quem, 'PUT', `/api/projetos/${lava.id}/teto`, { valor: 100, motivo: 'teste' })).status, 403, quem);
+  }
+  const alertas = async () => (await db.query(`select usuario_id from notificacoes where titulo like $1`, ['LAVA: gastos passaram do teto%'])).rows;
+  // Teto acima do realizado: sem alerta.
+  ok(await chamar(P.adm, 'PUT', `/api/projetos/${lava.id}/teto`, { valor: Number(lava.realizado) + 1000, motivo: 'Teto do contrato' }));
+  assert.equal((await alertas()).length, 0);
+  const p = ok(await chamar(P.adm, 'GET', `/api/projetos/${lava.id}`));
+  assert.equal(Number(p.teto), Number(lava.realizado) + 1000);
+  assert.equal(p.pode_teto, true);
+  // Um gasto que passa do teto (baixa de estoque de R$ 2.000 para o projeto): alerta na hora, para
+  // Gerente, Diretor e ADM; a baixa não é bloqueada.
+  ok(await chamar(P.adm, 'PUT', `/api/projetos/${lava.id}/teto`, { valor: Number(lava.realizado) + 1000, motivo: 'Teto menor' }));
+  const item = (await db.query(`select e.* from estoque_itens e where e.prefixo <> 'CON' and e.centro_origem_id is distinct from $1 and not e.manutencao order by e.id limit 1`, [lava.id])).rows[0];
+  await db.query('update estoque_itens set unitario = 2000 where id = $1', [item.id]);
+  await db.query(`insert into estoque_movimentos (item_id, tipo, quantidade, data, usuario_id) values ($1, 'ENTRADA', 1, current_date, (select id from usuarios where email = $2))`, [item.id, P.adm]);
+  const v = (await db.query('select versao from estoque_itens where id = $1', [item.id])).rows[0].versao;
+  ok(await chamar('estoque.teste@innomaker.test', 'POST', `/api/estoque/${item.id}/baixas`, { quantidade: 1, centro_id: lava.id, versao: v }), 201);
+  const quem = new Set((await alertas()).map((a) => a.usuario_id));
+  const c = (await db.query('select gerente_id, diretor_id from centros_custo where id = $1', [lava.id])).rows[0];
+  const adm = (await db.query('select id from usuarios where email = $1', [P.adm])).rows[0].id;
+  for (const i of [c.gerente_id, c.diretor_id, adm].filter(Boolean)) assert.ok(quem.has(i), `usuário ${i} sem alerta`);
+  const n = (await alertas()).length;
+  // Outra gravação qualquer não repete o alerta (já avisado), e nada é bloqueado.
+  ok(await chamar(P.adm, 'POST', `/api/projetos/${lava.id}/materiais`, material({ lista: 'NAO_PREVISTA', nome: 'Depois do teto' })), 201);
+  assert.equal((await alertas()).length, n);
+  // Tirar o teto.
+  assert.equal(ok(await chamar(P.adm, 'PUT', `/api/projetos/${lava.id}/teto`, { valor: '', motivo: 'Sem teto' })).teto, null);
+  assert.equal(ok(await chamar(P.adm, 'GET', `/api/projetos/${lava.id}`)).teto, null);
+});
