@@ -62,9 +62,11 @@ export function podeUsarListaPrevista(user, c) {
 
 // Quem vê o projeto em Minhas › Serviços: o ADM (todos), o Gerente e o Diretor do
 // projeto e quem está no grupo do projeto no login da Innomaker. Os números ficam para veProjeto.
-export const acessaProjeto = (user, c) => podeUsarListaPrevista(user, c);
+// Projeto desativado: só o ADM, o Gerente e o Diretor continuam vendo; o grupo do projeto deixa de ver.
+export const acessaProjeto = (user, c) => (c.ativo === false ? editaLista(user, c) : podeUsarListaPrevista(user, c));
 export function exigirAcessoProjeto(user, c) {
   if (!acessaProjeto(user, c)) {
+    if (c.ativo === false) throw erro(403, `O projeto ${c.nome} foi desativado: só o ADM, o Gerente e o Diretor do projeto continuam vendo.`);
     throw erro(403, `Você não está no grupo do projeto ${c.nome} no login da Innomaker. Peça ao administrador para incluir você.`);
   }
 }
