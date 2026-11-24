@@ -3,7 +3,7 @@
 // (ADM/Financeiro) e pelo Dashboard de Serviços.
 import { CUSTOS_SQL } from './regras.js';
 
-// Projeto com voucher não usa lista prevista: os materiais vão todos para a lista do voucher (não prevista).
+// Projeto com voucher não tem lista de materiais: as compras são feitas direto por solicitação.
 export const temVoucher = async (q, centroId) => (await q.query('select 1 from vouchers where centro_id = $1', [centroId])).rows.length > 0;
 export const TEM_VOUCHER_SQL = (col) => `exists (select 1 from vouchers vv where vv.centro_id = ${col})`;
 

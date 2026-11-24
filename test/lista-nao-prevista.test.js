@@ -146,7 +146,7 @@ test('dashboard em Serviços: Gerente e Diretor dos seus projetos, Financeiro e 
   assert.ok(doGerente.every((p) => 'voucher' in p));
   // Voucher: o cartão traz o saldo; o detalhe traz a série mês a mês, que fecha com o total.
   const comVoucher = doFin.find((p) => p.voucher);
-  assert.ok(comVoucher, 'o LAVA do seed tem voucher');
+  assert.ok(comVoucher, 'o NITEE do seed tem voucher');
   assert.ok(doFin.some((p) => p.voucher === null));
   const dv = ok(await chamar(P.fin, 'GET', `/api/dashboard/projetos/${comVoucher.id}`)).voucher;
   assert.ok(dv.meses.length >= 4);
@@ -222,25 +222,26 @@ test('migração 019: itens abertos de pedido cancelado saem das filas', async (
   assert.equal(ok(await chamar(P.gerente, 'GET', '/api/aprovacoes')).itens.filter((i) => i.pedido_id === ped.id).length, 0);
 });
 
-test('projeto com voucher: sem lista prevista, a lista do voucher fica liberada e o Gerente é avisado', async () => {
+test('projeto com voucher: sem lista de materiais (compra direto por solicitação) e o Gerente é avisado', async () => {
   const lin = ok(await chamar(P.gerente, 'GET', '/api/projetos')).find((p) => p.codigo === 'PRJ-109');
   assert.equal(lin.tem_voucher, false);
   assert.equal((await chamar(P.gerente, 'POST', `/api/projetos/${lin.id}/materiais`, material({ lista: 'NAO_PREVISTA', nome: 'Antes do voucher' }))).status, 400);
   ok(await chamar(P.fin, 'PUT', `/api/vouchers/${lin.id}`, { saldo_inicial: 2000, inicio: '2026-01-01', credito_mensal: 500, motivo: 'Contrato com voucher' }));
   const p = ok(await chamar(P.gerente, 'GET', `/api/projetos/${lin.id}`));
   assert.equal(p.tem_voucher, true);
-  // A lista do voucher (não prevista) libera sem aprovação da prevista; a prevista e o fechamento não existem.
-  ok(await chamar(P.gerente, 'POST', `/api/projetos/${lin.id}/materiais`, material({ lista: 'NAO_PREVISTA', nome: 'Do voucher' })), 201);
-  const prev = await chamar(P.gerente, 'POST', `/api/projetos/${lin.id}/materiais`, material({ lista: 'PREVISTA', nome: 'Previsto' }));
-  assert.equal(prev.status, 400);
-  assert.match(prev.corpo.erro, /voucher/);
+  // Nenhuma lista: nem prevista, nem não prevista, nem importação, nem fechamento.
+  for (const lista of ['PREVISTA', 'NAO_PREVISTA']) {
+    const r = await chamar(P.gerente, 'POST', `/api/projetos/${lin.id}/materiais`, material({ lista, nome: 'Material' }));
+    assert.equal(r.status, 400);
+    assert.match(r.corpo.erro, /voucher e não tem lista de materiais/);
+  }
+  assert.equal((await chamar(P.gerente, 'POST', `/api/projetos/${lin.id}/materiais/importar`, { itens: [material({ linha: 8, lista: 'NAO_PREVISTA', nome: 'Da planilha' })] })).status, 400);
   assert.equal((await chamar(P.gerente, 'POST', `/api/projetos/${lin.id}/fechamentos`, {})).status, 400);
-  // Planilha com linhas "previstas" entra toda na lista do voucher.
-  const imp = ok(await chamar(P.gerente, 'POST', `/api/projetos/${lin.id}/materiais/importar`, { itens: [material({ linha: 8, lista: 'PREVISTA', nome: 'Da planilha' })] }), 201);
-  assert.deepEqual(imp, { previstos: 0, nao_previstos: 1 });
+  // A compra é feita direto por solicitação, com item digitado.
+  ok(await chamar(P.gerente, 'POST', '/api/pedidos', { centro_id: lin.id, itens: [{ nome: 'Compra do voucher', descricao: 'Sem lista', categoria: 'Elétrica', quantidade: 1, unidade: 'un', data_desejada: '2030-01-10', prioridade: 'MEDIA' }] }), 201);
   const aviso = (await db.query(`select n.* from notificacoes n join usuarios u on u.id = n.usuario_id where u.email = $1 and n.titulo like '%agora tem voucher%'`, [P.gerente])).rows;
   assert.equal(aviso.length, 1);
-  assert.match(aviso[0].texto, /não usa lista prevista/);
+  assert.match(aviso[0].texto, /não tem lista de materiais/);
   // Lista de projetos e dashboard sabem que é projeto com voucher.
   assert.equal(ok(await chamar(P.gerente, 'GET', '/api/projetos')).find((x) => x.id === lin.id).tem_voucher, true);
   assert.equal(ok(await chamar(P.fin, 'GET', `/api/dashboard/projetos/${lin.id}`)).projeto.tem_voucher, true);

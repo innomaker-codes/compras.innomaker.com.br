@@ -142,6 +142,8 @@ export const solicitar = {
     const guardar = () => { try { localStorage.setItem(chave, JSON.stringify(f)); } catch { /* sem armazenamento */ } };
     f.itens.forEach((it) => { if (!it.id) it.id = crypto.randomUUID(); });
     if (adicionando) f.centro_id = String(pedidoAtual.centro_id);
+    // ?centro=ID: vindo do botão "Solicitar compra" de um projeto (ex.: projeto com voucher).
+    else if (params?.get('centro')) f.centro_id = params.get('centro');
     if (f.centro_id && !centros.some((c) => String(c.id) === String(f.centro_id))) f.centro_id = '';
     let opId = crypto.randomUUID();
 

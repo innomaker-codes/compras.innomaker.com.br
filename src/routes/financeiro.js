@@ -620,11 +620,11 @@ rotasFinanceiro.put('/vouchers/:centroId', exigir('financeiro'), mutacao(async (
     { saldo_inicial: saldoInicial, inicio, rotulo: centro.codigo }, m);
   avisar('voucher', centro.id);
   avisar('centro_custo', centro.id);
-  // Projeto passou a ter voucher: deixa de usar a lista prevista. Gerente e Diretor ficam sabendo.
+  // Projeto passou a ter voucher: deixa de ter lista de materiais. Gerente e Diretor ficam sabendo.
   if (!atual) {
     await notificar([centro.gerente_id, centro.diretor_id].filter(Boolean), {
       titulo: `${centro.nome}: projeto agora tem voucher`,
-      texto: `Saldo inicial ${fmt(saldoInicial)}, a partir de ${inicio.split('-').reverse().join('/')}. Projeto com voucher não usa lista prevista: os materiais entram direto na lista do voucher, sem fechamento nem aprovação da lista. Acompanhe o saldo no Dashboard de Serviços.`,
+      texto: `Saldo inicial ${fmt(saldoInicial)}, a partir de ${inicio.split('-').reverse().join('/')}. Projeto com voucher não tem lista de materiais: as compras são feitas direto por solicitação (Nova solicitação ou "Solicitar compra" no projeto), e o gasto sai do saldo do voucher. Acompanhe o saldo no Dashboard de Serviços.`,
       link: `dashboard?id=${centro.id}`,
     });
   }

@@ -158,7 +158,6 @@ function numerosProjeto(p, a, linkGeral = true) {
   // Projeto com voucher: sem lista prevista; o saldo que importa é o do voucher (bloco Voucher).
   if (p.tem_voucher) {
     return h`${alertaTeto}${numeros([
-      ['Lista do voucher', moeda(a.naoPrev), `${a.nao.length} ${a.nao.length === 1 ? 'item' : 'itens'} · valor estimado`],
       ['Realizado', a.realizado == null ? '…' : moeda(a.realizado), a.fora ? `compras ${moeda(a.totalPago + a.fora.compras)} · reembolsos ${moeda(a.fora.reembolsos)} · estoque ${moeda(a.fora.estoque)}` : 'compras, reembolsos e estoque'],
       teto,
     ])}`;
@@ -214,8 +213,8 @@ function graficosProjeto({ p, mats, resumo, passa = () => true, filtrado = false
     <div class="grade-2">
       <section class="bloco"><h2>Previsto x realizado por lista</h2>${barrasComparadas([
         ...(p.tem_voucher && !a.prev.length ? [] : [{ rotulo: 'Lista prevista', orcado: a.listaPrev, realizado: a.pagoPrev }]),
-        { rotulo: p.tem_voucher ? 'Lista do voucher' : 'Lista não prevista', orcado: a.naoPrev, realizado: a.pagoNao },
-        ...(filtrado ? [] : [{ rotulo: 'Fora da lista', orcado: 0, realizado: foraTotal }]),
+        ...(p.tem_voucher && !a.nao.length ? [] : [{ rotulo: 'Lista não prevista', orcado: a.naoPrev, realizado: a.pagoNao }]),
+        ...(filtrado ? [] : [{ rotulo: p.tem_voucher ? 'Compras por solicitação' : 'Fora da lista', orcado: 0, realizado: foraTotal }]),
       ], ['Previsto', 'Realizado'])}</section>
       <section class="bloco"><h2>Previsto x realizado por categoria</h2>${barrasComparadas([...cats.values()].sort((x, y) => (y.orcado + y.realizado) - (x.orcado + x.realizado)), ['Previsto', 'Realizado'])}</section>
       <section class="bloco"><h2>Curva S</h2>${resumo.voucher ? curvaS(resumo.por_mes, resumo.voucher.disponivel || null, 'Voucher disponível hoje') : curvaS(resumo.por_mes, total.planejado || null, 'Previsto + não previsto')}</section>
@@ -358,21 +357,22 @@ export const projeto = {
       const sit = p.situacao_lista;
       el.querySelector('[data-topo]').innerHTML = h`
         ${cabecalho(p.nome, h`${p.tem_voucher ? h`<span class="selo azul">Projeto com voucher</span>` : selo(SIT_LISTA, sit)} Gerente: ${p.gerente_nome || '—'} · Diretor: ${p.diretor_nome || '—'}${codigoPequeno(p.codigo)}`,
-          h`${p.ve_numeros && p.ativo ? (cotacoes.pedidos.some((c) => c.estado === 'ABERTA')
+          h`${p.ve_numeros && p.ativo && !p.tem_voucher ? (cotacoes.pedidos.some((c) => c.estado === 'ABERTA')
               ? h`<span class="selo alerta">Cotação pedida a Suprimentos</span>`
               : h`<button class="btn" data-acao="pedirCotacao">Pedir cotação a Suprimentos</button>`) : ''}
             ${p.pode_editar && p.ve_numeros && sit === 'ABERTA' && !p.tem_voucher ? h`<button class="btn" data-acao="fechar">Fechar lista prevista</button>` : ''}
             ${p.pode_teto ? h`<button class="btn" data-acao="teto">Teto de gastos</button>` : ''}
-            ${p.pode_editar ? h`<button class="btn btn-principal" data-acao="solicitar">Solicitar compra</button>` : ''}`)}`.toString();
+            ${p.tem_voucher && p.ativo && pode('solicitacao') ? h`<a class="btn btn-principal" href="#/solicitar?centro=${p.id}">Solicitar compra</a>`
+              : p.pode_editar ? h`<button class="btn btn-principal" data-acao="solicitar">Solicitar compra</button>` : ''}`)}`.toString();
       // Os números do projeto (previsto, não previsto, realizado, saldo) ficam só na aba Dashboard.
     };
 
     // Prevista: edita enquanto está aberta. Não prevista: depois da aprovação da prevista
     // (projetos novos) ou sempre (projetos que já existiam antes da regra).
-    const naoPrevistaLiberada = () => p.tem_voucher || p.nao_prevista_livre || p.situacao_lista === 'APROVADA';
-    const podeLista = (lista) => p.pode_editar && (lista === 'PREVISTA' ? p.situacao_lista === 'ABERTA' && !p.tem_voucher : naoPrevistaLiberada());
+    const naoPrevistaLiberada = () => p.nao_prevista_livre || p.situacao_lista === 'APROVADA';
+    const podeLista = (lista) => p.pode_editar && !p.tem_voucher && (lista === 'PREVISTA' ? p.situacao_lista === 'ABERTA' : naoPrevistaLiberada());
     const emPedido = (m) => m.item_estado && !['RECUSADO', 'CANCELADO'].includes(m.item_estado);
-    const podePedir = (m) => p.pode_editar && m.ativo && !emPedido(m) && (m.lista === 'NAO_PREVISTA' || p.situacao_lista === 'APROVADA');
+    const podePedir = (m) => p.pode_editar && !p.tem_voucher && m.ativo && !emPedido(m) && (m.lista === 'NAO_PREVISTA' || p.situacao_lista === 'APROVADA');
 
     // Filtro do cabeçalho do projeto: o mesmo para todas as abas (busca, categoria e subproduto).
     const passa = (m) => {
@@ -399,8 +399,7 @@ export const projeto = {
       let aviso = '';
       if (lista === 'PREVISTA' && p.situacao_lista === 'EM_APROVACAO') aviso = 'A lista prevista está em aprovação: os itens ficam bloqueados até a decisão.';
       if (lista === 'PREVISTA' && p.situacao_lista === 'APROVADA') aviso = 'Lista prevista aprovada e protegida. Novos itens entram na lista não prevista.';
-      if (lista === 'NAO_PREVISTA' && p.tem_voucher) aviso = 'Projeto com voucher: não há lista prevista. Os materiais entram direto aqui, sem fechamento nem aprovação da lista, e o gasto sai do saldo do voucher.';
-      if (lista === 'PREVISTA' && p.tem_voucher) aviso = 'Projeto com voucher: não usa lista prevista. Inclua os materiais em "Lista do voucher".';
+      if (p.tem_voucher) aviso = 'Projeto com voucher: não tem lista de materiais. Estes materiais são de antes do voucher e ficam só para consulta; as compras novas são feitas por "Solicitar compra".';
       if (lista === 'NAO_PREVISTA' && !naoPrevistaLiberada()) aviso = 'A lista não prevista é liberada depois que a lista prevista for aprovada.';
       return h`
         ${aviso ? h`<p class="nota">${aviso}</p>` : ''}
@@ -440,7 +439,7 @@ export const projeto = {
         <p class="contagem">${linhas.length} materiais${p.ve_numeros ? ` · total ${moeda(total)}` : ''}${p.pode_editar ? ' · marque os materiais e use "Solicitar compra"' : ''}</p>`;
     };
 
-    const desenharPedidos = () => tabela({
+    const desenharPedidos = () => h`${p.tem_voucher ? h`<p class="nota">Projeto com voucher: não tem lista de materiais. As compras são feitas direto por "Solicitar compra" (ou Nova solicitação), e o gasto sai do saldo do voucher.</p>` : ''}${tabela({
       linhas: pedidos.filter((x) => !f.busca || normal(`${x.codigo} ${x.primeiro_item || ''} ${x.solicitante_nome || ''}`).includes(normal(f.busca))),
       vazio: pedidos.length ? 'Nenhum pedido com essa busca.' : 'Nenhum pedido deste projeto ainda.',
       colunas: [
@@ -450,7 +449,7 @@ export const projeto = {
         { titulo: 'Situação', valor: (x) => resumoEstados(x) },
         { titulo: 'Data desejada', ordem: (x) => x.data_desejada || '', valor: (x) => dataBR(x.data_desejada) || '—' },
       ],
-    });
+    })}`;
 
     // Revisões: o filtro vale para os itens de cada revisão, ao abrir "Ver itens".
     const desenharRevisoes = () => h`${filtroAtivo() ? h`<p class="nota">Filtro ativo: ao abrir "Ver itens", a revisão mostra só os itens que passam no filtro.</p>` : ''}${tabela({
@@ -578,14 +577,17 @@ export const projeto = {
         ],
       })}`;
 
-    // Projeto com voucher sem nada na lista prevista: as abas da prevista somem.
+    // Projeto com voucher não tem lista de materiais: as abas das listas só aparecem se sobrou
+    // material de antes do voucher (para consulta).
     const semPrevista = () => p.tem_voucher && !mats.some((m) => m.lista === 'PREVISTA');
+    const semNaoPrevista = () => p.tem_voucher && !mats.some((m) => m.lista === 'NAO_PREVISTA');
+    const semMateriais = () => p.tem_voucher && !mats.length;
     const desenharCorpo = () => {
       const nPrev = mats.filter((m) => m.lista === 'PREVISTA' && m.ativo).length;
       const nNao = mats.filter((m) => m.lista === 'NAO_PREVISTA' && m.ativo).length;
       el.querySelector('[data-abas]').innerHTML = abas([
-        ['geral', 'Geral', nPrev + nNao], semPrevista() ? null : ['PREVISTA', 'Previstos', nPrev], ['NAO_PREVISTA', p.tem_voucher ? 'Lista do voucher' : 'Não previstos', nNao], ['pedidos', 'Pedidos', pedidos.length],
-        semPrevista() && !p.fechamentos.length ? null : ['revisoes', 'Revisões', p.fechamentos.length], p.ve_numeros && ['cotacoes', 'Cotações', cotacoes.pedidos.filter((c) => c.estado === 'ABERTA').length], p.ve_numeros && ['dashboard', 'Dashboard'], p.ve_numeros && ['cliente', 'Visão do cliente'], ['subprodutos', 'Subprodutos'],
+        semMateriais() ? null : ['geral', 'Geral', nPrev + nNao], semPrevista() ? null : ['PREVISTA', 'Previstos', nPrev], semNaoPrevista() ? null : ['NAO_PREVISTA', 'Não previstos', nNao], ['pedidos', 'Pedidos', pedidos.length],
+        semPrevista() && !p.fechamentos.length ? null : ['revisoes', 'Revisões', p.fechamentos.length], p.ve_numeros && !(p.tem_voucher && !cotacoes.pedidos.length) && ['cotacoes', 'Cotações', cotacoes.pedidos.filter((c) => c.estado === 'ABERTA').length], p.ve_numeros && ['dashboard', 'Dashboard'], p.ve_numeros && !semMateriais() && ['cliente', 'Visão do cliente'], !semMateriais() && ['subprodutos', 'Subprodutos'],
       ].filter(Boolean), aba).toString();
       const corpo = el.querySelector('[data-corpo]');
       if (aba === 'PREVISTA' || aba === 'NAO_PREVISTA') corpo.innerHTML = desenharMateriais(aba).toString();
@@ -604,7 +606,8 @@ export const projeto = {
       ]);
       document.title = `${p.nome} · Innomaker`;
       if (aba === 'resumo') aba = 'dashboard'; // endereço antigo
-      if (aba === 'PREVISTA' && semPrevista()) aba = 'NAO_PREVISTA';
+      // Projeto com voucher: abre nos pedidos se a aba pedida não existe para ele.
+      if (p.tem_voucher && ((aba === 'PREVISTA' && semPrevista()) || (aba === 'NAO_PREVISTA' && semNaoPrevista()) || (['geral', 'cliente', 'subprodutos'].includes(aba) && semMateriais()))) aba = 'pedidos';
       if (!p.ve_numeros && ['dashboard', 'cliente', 'cotacoes'].includes(aba)) aba = 'PREVISTA';
       cotacoes = p.ve_numeros ? await api(`/api/projetos/${centroId}/cotacoes-lista`) : { pedidos: [], ultimas: [] };
       desenharTopo();
@@ -705,7 +708,7 @@ export const projeto = {
       imprimir: () => window.print(),
       importar: () => escolherPlanilha({ p, podeLista, aoConcluir: carregar }),
       novo: async (lista) => formulario({
-        titulo: `Incluir material ${lista === 'PREVISTA' ? 'previsto' : p.tem_voucher ? 'na lista do voucher' : 'não previsto'}`,
+        titulo: `Incluir material ${lista === 'PREVISTA' ? 'previsto' : 'não previsto'}`,
         descricao: 'O ID (ex.: PRJ-023-ELE-NAC-001) é gerado ao salvar e não muda depois.',
         largo: true,
         campos: await camposMaterial(),
@@ -826,16 +829,90 @@ function escolherPlanilha(ctx) {
   inp.click();
 }
 
-async function previaImportacao({ p, podeLista, aoConcluir }, nomeArquivo, linhas) {
-  const iCab = linhas.findIndex((l) => {
-    const cs = (l || []).map(chaveTexto);
-    return cs.includes('nome') && cs.some((c) => ['quantidade', 'qtd', 'qtde'].includes(c));
-  });
-  if (iCab < 0) throw new Error('Não achei o cabeçalho na planilha: precisa ter as colunas NOME e QUANTIDADE.');
-  const cab = linhas[iCab].map(chaveTexto);
+// Campos que a importação lê, na ordem em que aparecem na janela "Qual coluna é o quê".
+const CAMPOS_PLANILHA = [
+  ['nome', 'Nome do material', true], ['quantidade', 'Quantidade', true], ['unidade', 'Unidade'], ['categoria', 'Categoria'],
+  ['preco', 'Preço unitário'], ['frete', 'Frete'], ['descricao', 'Descrição'], ['observacoes', 'Observações'], ['link', 'Link'],
+  ['prioridade', 'Prioridade'], ['subproduto', 'Subproduto'], ['origem', 'Origem (prevista ou não prevista)'], ['importacao', 'Importação (nacional ou importado)'],
+];
+const ROTULO_CAMPO = Object.fromEntries(CAMPOS_PLANILHA.map(([c, r]) => [c, r]));
+// 0 -> A, 25 -> Z, 26 -> AA (como no Excel).
+const letraColuna = (i) => { let s = ''; for (let n = i + 1; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + ((n - 1) % 26)) + s; return s; };
+// A linha do cabeçalho é a que tem NOME e QUANTIDADE (na planilha consolidada, a 7ª).
+const acharCabecalho = (linhas) => linhas.findIndex((l) => {
+  const cs = (l || []).map(chaveTexto);
+  return cs.includes('nome') && cs.some((c) => ['quantidade', 'qtd', 'qtde'].includes(c));
+});
+// Palpite de qual coluna é cada campo, pelos nomes no cabeçalho.
+const adivinharColunas = (cabecalho) => {
+  const cab = (cabecalho || []).map(chaveTexto);
   const col = {};
   for (const [campo, nomes] of Object.entries(COLUNAS_PLANILHA)) {
     for (const nome of nomes) { const i = cab.indexOf(nome); if (i >= 0 && col[campo] == null) col[campo] = i; }
+  }
+  return col;
+};
+
+// Janela "Qual coluna é o quê": a pessoa escolhe a linha do cabeçalho e a coluna de cada campo.
+// Devolve { iCab, col } (iCab = -1: sem cabeçalho, os materiais começam na linha 1) ou null se cancelar.
+function mapearColunas(linhas, atual, motivo = '') {
+  const texto = (v) => String(v ?? '').trim();
+  const candidatas = linhas.slice(0, 30).map((l, i) => ({ i, l: l || [] })).filter((x) => x.l.some((c) => texto(c)));
+  const largura = Math.max(1, ...linhas.slice(0, 300).map((l) => (l || []).length));
+  const iCab = atual?.iCab ?? (candidatas[0]?.i ?? -1);
+  const inicial = atual?.col ?? adivinharColunas(linhas[iCab]);
+  const resumoLinha = (l) => l.map(texto).filter(Boolean).join(' | ').slice(0, 90);
+  const opcoes = (cab, sel) => h`<option value="">— não tem —</option>${Array.from({ length: largura }, (_, i) => {
+    const nome = texto((cab || [])[i]);
+    return h`<option value="${i}" ${sel === i ? seguro('selected') : ''}>Coluna ${letraColuna(i)}${nome ? ` · ${nome.slice(0, 40)}` : ''}</option>`;
+  })}`;
+  return dialogoEnvio({
+    titulo: 'Qual coluna é o quê',
+    descricao: `${motivo ? `${motivo} ` : ''}Escolha a linha do cabeçalho e diga em qual coluna está cada informação. Nome e Quantidade são obrigatórios; o resto é opcional.`,
+    largo: true,
+    botao: 'Continuar',
+    corpo: h`<div class="campos">
+      <label class="campo largo" for="map-cab"><span>Linha do cabeçalho</span><select name="cabecalho" id="map-cab">
+        <option value="-1" ${iCab === -1 ? seguro('selected') : ''}>Sem cabeçalho: os materiais começam na linha 1</option>
+        ${candidatas.map((x) => h`<option value="${x.i}" ${x.i === iCab ? seguro('selected') : ''}>Linha ${x.i + 1}: ${resumoLinha(x.l)}</option>`)}
+      </select><small>Os materiais são lidos das linhas abaixo dela.</small></label>
+      ${CAMPOS_PLANILHA.map(([campo, rotulo, obrig]) => h`<label class="campo" for="map-${campo}"><span>${rotulo}${obrig ? ' *' : ''}</span>
+        <select name="col_${campo}" id="map-${campo}" data-campo="${campo}">${opcoes(linhas[iCab], inicial[campo])}</select></label>`)}
+    </div>`,
+    // Trocou a linha do cabeçalho: as colunas mostram os nomes dessa linha e o palpite é refeito.
+    aoMontar: (_dlg, form) => form.elements.cabecalho.addEventListener('change', () => {
+      const novo = Number(form.elements.cabecalho.value);
+      const palpite = adivinharColunas(linhas[novo]);
+      form.querySelectorAll('select[data-campo]').forEach((sel) => { sel.innerHTML = opcoes(linhas[novo], palpite[sel.dataset.campo]).toString(); });
+    }),
+    validar: (form) => {
+      const falta = CAMPOS_PLANILHA.find(([campo, , obrig]) => obrig && form.elements[`col_${campo}`].value === '');
+      if (falta) return `Escolha a coluna de "${falta[1]}".`;
+      const usadas = CAMPOS_PLANILHA.map(([campo]) => form.elements[`col_${campo}`].value).filter((v) => v !== '');
+      if (new Set(usadas).size !== usadas.length) return 'Cada coluna só pode ser usada para uma informação.';
+      return null;
+    },
+    aoEnviar: async (form) => {
+      const col = {};
+      for (const [campo] of CAMPOS_PLANILHA) { const v = form.elements[`col_${campo}`].value; if (v !== '') col[campo] = Number(v); }
+      return { iCab: Number(form.elements.cabecalho.value), col };
+    },
+  });
+}
+
+async function previaImportacao(ctx, nomeArquivo, linhas, mapa = null) {
+  const { p, podeLista, aoConcluir } = ctx;
+  let iCab;
+  let col;
+  if (mapa) ({ iCab, col } = mapa);
+  else {
+    iCab = acharCabecalho(linhas);
+    if (iCab >= 0) col = adivinharColunas(linhas[iCab]);
+    else {
+      // Cabeçalho fora do padrão: a pessoa diz qual coluna é o quê.
+      const m = await mapearColunas(linhas, null, 'Não achei as colunas NOME e QUANTIDADE no cabeçalho.');
+      return m ? previaImportacao(ctx, nomeArquivo, linhas, m) : null;
+    }
   }
   const [cats, unids] = await Promise.all([opcoesLista('CATEGORIA'), opcoesLista('UNIDADE')]);
   const porCat = new Map(cats.map((c) => [chaveCat(c.valor), c.valor]));
@@ -852,7 +929,6 @@ async function previaImportacao({ p, podeLista, aoConcluir }, nomeArquivo, linha
     let lista = 'PREVISTA';
     if (origem.includes('nao prev')) lista = 'NAO_PREVISTA';
     else if (origem && !origem.includes('prev')) problemas.push(`origem "${valor(l, 'origem')}" não é lista prevista nem não prevista`);
-    if (p.tem_voucher) lista = 'NAO_PREVISTA'; // projeto com voucher não tem lista prevista
     if (!problemas.length && !podeLista(lista)) {
       problemas.push(lista === 'PREVISTA' ? 'a lista prevista não está em edição' : 'a lista não prevista ainda não está liberada');
     }
@@ -888,16 +964,22 @@ async function previaImportacao({ p, podeLista, aoConcluir }, nomeArquivo, linha
       },
     });
   });
-  if (!itens.length) throw new Error('A planilha não tem materiais abaixo do cabeçalho.');
+  if (!itens.length) {
+    const m = await mapearColunas(linhas, { iCab, col }, 'Nenhum material abaixo do cabeçalho com essas colunas.');
+    return m ? previaImportacao(ctx, nomeArquivo, linhas, m) : null;
+  }
   const ok = itens.filter((i) => !i.problemas.length);
   const nPrev = ok.filter((i) => i.lista === 'PREVISTA').length;
   const nNao = ok.length - nPrev;
-  return dialogoEnvio({
+  let ajustar = false;
+  const usadas = CAMPOS_PLANILHA.filter(([c]) => col[c] != null).map(([c]) => `${ROTULO_CAMPO[c]} = ${letraColuna(col[c])}`).join(' · ');
+  const r = await dialogoEnvio({
     titulo: `Importar planilha · ${nomeArquivo}`,
     descricao: `${ok.length} ${ok.length === 1 ? 'material pronto' : 'materiais prontos'} para importar (${nPrev} previstos, ${nNao} não previstos)${itens.length > ok.length ? `; ${itens.length - ok.length} com problema não ${itens.length - ok.length === 1 ? 'será importado' : 'serão importados'}` : ''}. Cada linha vira um material novo, com ID gerado pelo sistema.`,
     largo: true,
     botao: ok.length ? `Importar ${ok.length} ${ok.length === 1 ? 'material' : 'materiais'}` : 'Nada para importar',
-    corpo: tabela({
+    corpo: h`<div class="filtros"><p class="sub">Colunas lidas: ${usadas}.</p><span class="espaco"></span>
+      <button type="button" class="btn" data-ajustar>Ajustar colunas</button></div>${tabela({
       linhas: itens,
       chave: 'linha',
       classeLinha: (i) => (i.problemas.length ? 'inativo' : ''),
@@ -909,15 +991,19 @@ async function previaImportacao({ p, podeLista, aoConcluir }, nomeArquivo, linha
         p.ve_numeros && { titulo: 'Preço', classe: 'num', valor: (i) => h`${moeda(i.dados.preco)}${i.dados.frete ? h`<span class="sub">+ frete ${moeda(i.dados.frete)}</span>` : ''}` },
         { titulo: 'Situação', valor: (i) => (i.problemas.length ? h`<span class="texto-perigo">${i.problemas.join('; ')}</span>` : h`<span class="selo">Pronto</span>`) },
       ],
-    }),
-    validar: () => (ok.length ? null : 'Nenhuma linha está pronta para importar. Corrija a planilha e tente de novo.'),
+    })}`,
+    validar: () => (ok.length ? null : 'Nenhuma linha está pronta para importar. Corrija a planilha ou use "Ajustar colunas".'),
+    aoMontar: (dlg) => dlg.querySelector('[data-ajustar]').addEventListener('click', () => { ajustar = true; dlg.close(); }),
     aoEnviar: async (_form, opId) => {
-      const r = await api(`/api/projetos/${p.id}/materiais/importar`, { metodo: 'POST', opId, dados: { itens: ok.map((i) => i.dados) } });
-      avisar(`Importados: ${r.previstos} previstos e ${r.nao_previstos} não previstos.`);
+      const res = await api(`/api/projetos/${p.id}/materiais/importar`, { metodo: 'POST', opId, dados: { itens: ok.map((i) => i.dados) } });
+      avisar(`Importados: ${res.previstos} previstos e ${res.nao_previstos} não previstos.`);
       await aoConcluir();
-      return r;
+      return res;
     },
   });
+  if (!ajustar) return r;
+  const m = await mapearColunas(linhas, { iCab, col });
+  return m ? previaImportacao(ctx, nomeArquivo, linhas, m) : null;
 }
 
 export function resumoEstados(x) {
@@ -1000,3 +1086,6 @@ function solicitarCompra(p, materiais, aoConcluir) {
   });
 }
 
+
+// Para os testes.
+export { letraColuna, acharCabecalho, adivinharColunas };

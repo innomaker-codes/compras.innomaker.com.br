@@ -119,6 +119,11 @@ test('dashboard de Serviços mostra o voucher no cartão e no projeto que tem vo
   await PAGINAS.projeto.montar(geral, new URLSearchParams({ id: String(lava.id), aba: 'geral' }));
   await new Promise((r) => setTimeout(r, 300)); // o resumo chega depois
   assert.ok(!geral.texto().includes('NaN') && !geral.texto().includes('[object Object]'));
+  // Projeto com voucher: sem lista de materiais; "Solicitar compra" abre a Nova solicitação com o projeto.
+  assert.ok(!geral.texto().includes('Incluir material') && !geral.texto().includes('Importar planilha'));
+  assert.ok(!geral.texto().includes('Fechar lista prevista'));
+  assert.ok(geral.texto().includes(`#/solicitar?centro=${lava.id}`));
+  assert.ok(geral.texto().includes('não tem lista de materiais'));
   await fetch(`/api/projetos/${lava.id}/teto`, { method: 'PUT', headers: { 'Content-Type': 'application/json', 'X-Request-Id': crypto.randomUUID() }, body: JSON.stringify({ valor: '', motivo: 'Fim do teste' }) });
 });
 

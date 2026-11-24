@@ -363,10 +363,13 @@ test('pedido avulso de área passa só pelo Gestor antes da cotação; Gestor tr
 
 test('voucher, realizado, painel, busca, avisos, indicadores e exportação', async () => {
   const vouchers = ok(await chamar(P.fin, 'GET', '/api/vouchers'));
-  const v = vouchers.find((x) => x.codigo === 'PRJ-101');
-  assert.ok(v.saldo != null && v.gasto > 0);
+  const v = vouchers.find((x) => x.codigo === 'PRJ-103');
+  assert.ok(v.saldo != null && v.disponivel > 0);
+  assert.equal(vouchers.find((x) => x.codigo === 'PRJ-101').saldo, null); // LAVA não tem voucher
   // Vigência nova não reescreve o passado.
-  assert.equal((await chamar(P.fin, 'POST', `/api/vouchers/${ctx.lava.id}/vigencias`, { inicio: '2020-01-01', credito_mensal: 1, motivo: 'reajuste antigo' })).status, 400);
+  const antiga = await chamar(P.fin, 'POST', `/api/vouchers/${v.centro_id}/vigencias`, { inicio: '2020-01-01', credito_mensal: 1, motivo: 'reajuste antigo' });
+  assert.equal(antiga.status, 400);
+  assert.match(antiga.corpo.erro, /passado não é reescrito/);
   // Números do projeto: o Gerente vê; o Responsável (Solicitante) não.
   const res = ok(await chamar(P.gerente, 'GET', `/api/projetos/${ctx.lava.id}/resumo`));
   assert.ok(res.por_categoria.length > 0);

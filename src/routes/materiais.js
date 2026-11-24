@@ -131,11 +131,8 @@ function lerMaterial(body) {
 // Confere se a lista aceita edição agora.
 async function conferirListaEditavel(q, centro, lista) {
   const { estado } = await situacaoLista(q, centro.id);
-  // Projeto com voucher: sem lista prevista; a lista do voucher (não prevista) fica sempre liberada.
-  if (await temVoucher(q, centro.id)) {
-    if (lista === 'PREVISTA') throw erro(400, 'Este projeto tem voucher e não usa lista prevista. Inclua os materiais na lista do voucher.');
-    return;
-  }
+  // Projeto com voucher não tem lista de materiais (nem prevista nem não prevista): compra direto por solicitação.
+  if (await temVoucher(q, centro.id)) throw erro(400, 'Este projeto tem voucher e não tem lista de materiais: as compras são feitas direto por solicitação.');
   if (lista === 'PREVISTA') {
     if (estado === 'EM_APROVACAO') throw erro(400, 'A lista prevista está em aprovação: os itens ficam bloqueados até a decisão.');
     if (estado === 'APROVADA') throw erro(400, 'A lista prevista já foi aprovada e está protegida. Inclua novos itens na lista não prevista.');
@@ -199,14 +196,8 @@ rotasMateriais.post('/projetos/:id/materiais/importar', mutacao(async (ctx, req)
   const linhas = Array.isArray(req.body.itens) ? req.body.itens : [];
   if (!linhas.length) throw erro(400, 'Nenhum material para importar.');
   if (linhas.length > 2000) throw erro(400, 'Materiais demais de uma vez (máximo 2000).');
-  // Projeto com voucher não tem lista prevista: toda linha vai para a lista do voucher.
-  const voucher = await temVoucher(ctx.q, centro.id);
   const listas = new Set();
-  for (const b of linhas) {
-    listas.add(opcao(b?.lista, ['PREVISTA', 'NAO_PREVISTA'], 'Lista'));
-    if (voucher) b.lista = 'NAO_PREVISTA';
-  }
-  if (voucher) listas.clear(), listas.add('NAO_PREVISTA');
+  for (const b of linhas) listas.add(opcao(b?.lista, ['PREVISTA', 'NAO_PREVISTA'], 'Lista'));
   for (const l of listas) await conferirListaEditavel(ctx.q, centro, l);
   const criados = { PREVISTA: 0, NAO_PREVISTA: 0 };
   for (const [n, b] of linhas.entries()) {
@@ -283,7 +274,7 @@ rotasMateriais.post('/projetos/:id/fechamentos', mutacao(async ({ q, user, audit
   const centro = await projetoOu404(q, id(req.params.id));
   if (!centro.ativo) throw erro(400, 'Projeto desativado.');
   if (!veProjeto(user, centro)) throw erro(403, 'Só o Gerente e o Diretor do projeto fecham a lista prevista.');
-  if (await temVoucher(q, centro.id)) throw erro(400, 'Este projeto tem voucher e não usa lista prevista: não há lista para fechar.');
+  if (await temVoucher(q, centro.id)) throw erro(400, 'Este projeto tem voucher e não tem lista de materiais: as compras são feitas direto por solicitação.');
   // Sem Gerente ou Diretor, a revisão ficaria parada sem ninguém para aprovar (e a lista travada).
   if (!centro.gerente_id || !centro.diretor_id) {
     throw erro(400, `O projeto ${centro.nome} está sem ${!centro.gerente_id ? 'Gerente' : 'Diretor'}. Peça ao ADM para cadastrar em Centros de custo antes de enviar a lista.`);

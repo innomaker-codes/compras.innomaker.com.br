@@ -70,9 +70,10 @@ async function exemplosModulos(q, { gerente, diretora }) {
   await q.query(`insert into decisoes (entidade, entidade_id, etapa, resultado, usuario_id) values ('fechamento', $1, 'GERENTE', 'APROVADO', $2), ('fechamento', $1, 'DIRETOR', 'APROVADO', $3)`, [f.id, gerente, diretora]);
   // NAB com a lista prevista ainda aberta, para testar o fechamento.
   for (const l of [['NAC', 'Elétrica', 'Disjuntor DC 63A', 3, 'un', 150, 0, 'ALTA'], ['NAC', 'Consumíveis', 'Fita isolante 19 mm', 20, 'un', 6.5, 0, 'BAIXA']]) await mat(nab, 'PREVISTA', l);
-  // Voucher do LAVA.
-  await q.query(`insert into vouchers (centro_id, saldo_inicial, inicio) values ($1, 5000, date_trunc('month', now() - interval '3 months'))`, [lava.id]);
-  await q.query(`insert into voucher_vigencias (centro_id, inicio, credito_mensal) values ($1, date_trunc('month', now() - interval '3 months'), 1500)`, [lava.id]);
+  // Voucher do NITEE: projeto com voucher não tem lista de materiais (compra direto por solicitação).
+  const nitee = (await q.query(`select id from centros_custo where codigo = 'PRJ-103'`)).rows[0];
+  await q.query(`insert into vouchers (centro_id, saldo_inicial, inicio) values ($1, 5000, date_trunc('month', now() - interval '3 months'))`, [nitee.id]);
+  await q.query(`insert into voucher_vigencias (centro_id, inicio, credito_mensal) values ($1, date_trunc('month', now() - interval '3 months'), 1500)`, [nitee.id]);
   // Estoque com alguns itens avulsos.
   const local = (await q.query(`select id from locais where nome = 'Almoxarifado'`)).rows[0].id;
   const oficina = (await q.query(`select id from locais where nome = 'Oficina'`)).rows[0].id;
