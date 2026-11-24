@@ -402,6 +402,7 @@ input[type="checkbox"] { accent-color: var(--verde-forte); min-width: 16px; min-
 .grafico .grade { stroke: var(--linha); }
 .grafico .eixo { fill: var(--tinta-2); font-size: 11px; }
 .linha-realizado { fill: none; stroke: var(--serie-realizado); stroke-width: 2px; }
+.linha-disponivel { fill: none; stroke: var(--serie-orcado); stroke-width: 2px; }
 .ref-orcado { stroke: var(--serie-orcado); stroke-width: 2px; stroke-dasharray: 5 4; }
 .grafico .marca { fill: var(--serie-realizado); stroke: var(--superficie); stroke-width: 2px; }
 .alvo { fill: transparent; }
@@ -889,6 +890,7 @@ td button.link.forte, td a.forte { white-space: nowrap; }
 .cs-mes select { min-width: 120px; }
 .cs-pedido { display: block; font-weight: 700; font-size: 13px; word-break: break-all; max-width: 150px; }
 .cs-chip { display: inline-block; margin-top: 6px; font-size: 11.5px; font-weight: 600; padding: 2px 9px; border-radius: 999px; background: var(--papel); color: var(--tinta-2); border: 1px solid var(--linha); white-space: nowrap; }
+.cs-chip.imprevisto { background: var(--ambar-fundo); color: var(--ambar); border-color: transparent; }
 .cs-nome { display: block; }
 .cs-desc { display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 13px; color: var(--tinta-2); max-width: 520px; }
 .cs-acoes { flex-direction: column; align-items: stretch; gap: 6px; }
@@ -925,6 +927,11 @@ td.cs-col-fornecedor { max-width: 130px; }
 .cartao-pista { display: block; height: 8px; border-radius: 4px; background: var(--papel); overflow: hidden; }
 .cartao-pista i { display: block; height: 100%; width: 0; background: var(--verde); border-radius: 4px; }
 .cartao-pista i.acima { background: var(--vermelho); }
+.cartao-voucher { display: grid; gap: 4px; margin-top: 4px; padding-top: 8px; border-top: 1px dashed var(--linha); font-size: 13px; color: var(--tinta-2); }
+.cartao-voucher .cartao-linha { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.cartao-voucher b { color: var(--tinta); font-variant-numeric: tabular-nums; }
+.cartao-voucher b.texto-perigo { color: var(--vermelho); }
+.cartao-pista.voucher i { background: var(--serie-orcado); }
 @media (prefers-reduced-motion: reduce) { .cartao-projeto { transition: none; } .cartao-projeto:hover { transform: none; } }
 
 /* Abas feitas com link (Serviços: Projetos | Dashboard). */

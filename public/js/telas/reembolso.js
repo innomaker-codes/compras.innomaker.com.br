@@ -271,7 +271,7 @@ function preparar(form, d, tipo, recarregar) {
       });
       avisar(`${r.reembolsos.length > 1 ? `${r.reembolsos.length} reembolsos enviados` : 'Reembolso enviado'}.`);
       document.dispatchEvent(new Event('pendencias'));
-      await recarregar();
+      await recarregar().catch(() => {});
       return r;
     },
   });

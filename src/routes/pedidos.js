@@ -5,7 +5,7 @@ import { exigir, pode } from '../lib/auth.js';
 import { mutacao, atualizarComVersao, buscarOu404 } from '../lib/mutacao.js';
 import { obterBanco } from '../db/index.js';
 import {
-  texto, textoLongo, id, idOpcional, inteiro, url, motivo, versao, opcao, decimal, dataISO, erro,
+  texto, textoLongo, id, idOpcional, inteiro, url, motivo, versao, opcao, decimal, dataISO, erro, hojeISO,
 } from '../lib/http.js';
 import { codigoPedido, pad } from '../lib/codigos.js';
 import { idsComArea } from '../lib/avisos.js';
@@ -23,7 +23,7 @@ const TOTAL_COT = '(ct.unitario * i.quantidade + ct.frete - ct.desconto)';
 
 // ---------------- Consultas ----------------
 export const SELECT_ITENS = `
-  select i.*, p.codigo as pedido_codigo, p.solicitante_id, p.data_desejada, p.origem, p.criado_em as pedido_criado_em,
+  select i.*, p.codigo as pedido_codigo, p.solicitante_id, coalesce(i.data_desejada, p.data_desejada) as data_desejada, p.origem, p.criado_em as pedido_criado_em,
          s.nome as solicitante_nome, c.codigo as centro_codigo, c.nome as centro_nome, c.tipo as centro_tipo,
          c.gerente_id, c.diretor_id, m.codigo as material_codigo,
          ct.id as cotacao_id, coalesce(fc.nome, ct.fornecedor_nome) as cotacao_fornecedor,
@@ -373,7 +373,7 @@ async function inserirItens(q, { pedido, centro, linhas, enviar, seqInicial, dat
     }
     if (enviar) {
       await registrarDecisao(q, { entidade: 'item', entidadeId: it.id, etapa: 'ENVIO', resultado: 'ENVIADO', usuarioId });
-      it = await dispensarNecessidadePropria(q, it, usuarioId);
+      it = await dispensarNecessidadePropria(q, it, pedido.solicitante_id);
     }
     criados.push(it);
   }
@@ -768,8 +768,9 @@ rotasPedidos.post('/itens/:id/centro', mutacao(async (ctx, req) => {
   const novoCentro = await centroOu404(q, id(req.body.centro_id, 'Centro de custo'));
   if (!novoCentro.ativo) throw erro(400, 'Centro de custo desativado.');
   const m = motivo(req.body.motivo);
+  // O tipo segue o centro: em projeto é não previsto (passa também pelo Diretor); em área, item de área.
   let novo = await atualizarComVersao(q, 'pedido_itens', it.id, versao(req.body.versao), {
-    centro_id: novoCentro.id, aguardando_desde: new Date(), lembretes: 0,
+    centro_id: novoCentro.id, tipo: novoCentro.tipo === 'PROJETO' ? 'NAO_PREVISTO' : 'AREA', aguardando_desde: new Date(), lembretes: 0,
   });
   await registrarDecisao(q, { entidade: 'item', entidadeId: it.id, etapa: 'TROCA_CENTRO', resultado: novoCentro.nome, motivo: m, usuarioId: user.id });
   // No centro novo, quem pediu pode ser o Gerente: a etapa dele é dispensada.
@@ -802,18 +803,19 @@ rotasPedidos.post('/itens/reenviar-aprovacao', exigir('suprimentos'), mutacao(as
   if (ids.length > 100) throw erro(400, 'Itens demais de uma vez.');
   const itens = (await q.query(`select i.*, p.codigo as pedido_codigo, c.tipo as centro_tipo, c.nome as centro_nome,
       ${ID_ATUAL} as aprovador_id, ${PAPEL_ATUAL} as aprovador_papel,
+      (select ua.ativo from usuarios ua where ua.id = ${ID_ATUAL}) as aprovador_ativo,
       (select max(dl.data) from decisoes dl where dl.entidade = 'item' and dl.entidade_id = i.id and dl.etapa = 'LEMBRETE') as ultimo_lembrete
       from pedido_itens i join pedidos p on p.id = i.pedido_id join centros_custo c on c.id = i.centro_id where i.id = any($1)`, [ids])).rows;
   const emAprovacao = itens.filter((i) => ETAPAS_ITEM[i.estado]);
   if (!emAprovacao.length) throw erro(409, 'Nenhum destes itens está aguardando aprovação. A tela foi atualizada.');
-  const semAprovador = emAprovacao.filter((i) => !i.aprovador_id);
+  const semAprovador = emAprovacao.filter((i) => !i.aprovador_id || !i.aprovador_ativo);
   if (semAprovador.length === emAprovacao.length) {
-    throw erro(400, `O centro de custo ${semAprovador[0].centro_nome} não tem ${semAprovador[0].aprovador_papel} cadastrado. Peça ao ADM para cadastrar em Centros de custo.`);
+    throw erro(400, `O centro de custo ${semAprovador[0].centro_nome} não tem ${semAprovador[0].aprovador_papel} ${semAprovador[0].aprovador_id ? 'ativo' : 'cadastrado'}. Peça ao ADM para corrigir em Centros de custo.`);
   }
   const limite = Date.now() - 24 * 3600 * 1000;
-  const liberados = emAprovacao.filter((i) => i.aprovador_id && (!i.ultimo_lembrete || new Date(i.ultimo_lembrete).getTime() < limite));
+  const liberados = emAprovacao.filter((i) => i.aprovador_id && i.aprovador_ativo && (!i.ultimo_lembrete || new Date(i.ultimo_lembrete).getTime() < limite));
   if (!liberados.length) {
-    const ultimo = emAprovacao.map((i) => i.ultimo_lembrete).filter(Boolean).sort().pop();
+    const ultimo = emAprovacao.map((i) => new Date(i.ultimo_lembrete)).filter((d) => !Number.isNaN(d.getTime())).sort((a, b) => a - b).pop();
     const quando = new Date(ultimo).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' });
     throw erro(429, `O pedido de aprovação já foi reenviado em ${quando}. Dá para reenviar de novo 24 horas depois.`);
   }
@@ -961,7 +963,7 @@ rotasPedidos.post('/itens/:id/enviar-aprovacao', exigir('suprimentos'), mutacao(
   if (cot.item_id !== it.id || !cot.ativo) throw erro(400, 'Proposta inválida para este item.');
   const outras = (await q.query('select count(*)::int as n from cotacoes where item_id = $1 and ativo and id <> $2', [it.id, cot.id])).rows[0].n;
   const justificativa = texto(req.body.justificativa, 'Justificativa da escolha', { max: 500, obrigatorio: outras > 0 });
-  if (cot.validade && cot.validade < new Date().toISOString().slice(0, 10)) throw erro(400, 'A validade desta proposta já passou. Atualize a proposta.');
+  if (cot.validade && cot.validade < hojeISO()) throw erro(400, 'A validade desta proposta já passou. Atualize a proposta.');
   await q.query('update cotacoes set escolhida = false, atualizado_em = now() where item_id = $1 and escolhida', [it.id]);
   await q.query('update cotacoes set escolhida = true, justificativa = $2, atualizado_em = now(), versao = versao + 1 where id = $1', [cot.id, justificativa]);
   const novo = await atualizarComVersao(q, 'pedido_itens', it.id, versao(req.body.versao), {

@@ -97,6 +97,18 @@ test('visões do cliente e subprodutos renderizam os materiais do projeto', asyn
   }
 });
 
+test('dashboard de Serviços mostra o voucher no cartão e no projeto que tem voucher', async () => {
+  const lista = new Saida();
+  await PAGINAS.dashboard.montar(lista, new URLSearchParams());
+  assert.ok(lista.texto().includes('Saldo do voucher'));
+  const lava = (await (await fetch('/api/dashboard/projetos')).json()).find((p) => p.voucher);
+  const el = new Saida();
+  await PAGINAS.dashboard.montar(el, new URLSearchParams({ id: String(lava.id) }));
+  const t = el.texto();
+  for (const trecho of ['<h2>Voucher</h2>', 'Disponível até hoje', 'Gasto acumulado', 'Curva S']) assert.ok(t.includes(trecho), trecho);
+  assert.ok(!t.includes('[object Object]') && !t.includes('NaN') && !t.includes('undefined'));
+});
+
 test('inventário preserva modelo, responsável e manual ao criar e editar', async () => {
   const locais = await (await fetch('/api/locais')).json();
   const enviar = async (url, method, dados) => {
@@ -121,6 +133,7 @@ test('exportação de materiais aplica o filtro de subproduto e a visão do clie
   assert.equal(r.status, 201);
   const csv = await (await fetch(`/api/exportar/materiais?centro_id=${projeto.id}&subproduto=${encodeURIComponent('Módulo de teste')}&visao=cliente`)).text();
   assert.ok(csv.includes('Material para relatório')); assert.ok(!csv.includes('Observação interna'));
+  assert.ok(!/^﻿?ID;/.test(csv), 'a visão do cliente não leva o ID do material');
   const vazio = await (await fetch(`/api/exportar/materiais?centro_id=${projeto.id}&subproduto=inexistente`)).text();
   assert.ok(!vazio.includes('Material para relatório'));
 });

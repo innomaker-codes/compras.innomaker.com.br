@@ -13,6 +13,7 @@ import {
   projetoOu404, editaLista, situacaoLista, registrarDecisao, CUSTOS_SQL, conferirQuantidade, conferirCategoria,
   veProjeto, exigirVerProjeto, acessaProjeto, exigirAcessoProjeto,
 } from '../lib/regras.js';
+import { vouchersDosProjetos, voucherCurto, voucherDoProjeto } from '../lib/voucher.js';
 
 export const rotasMateriais = Router();
 
@@ -267,6 +268,10 @@ rotasMateriais.post('/projetos/:id/fechamentos', mutacao(async ({ q, user, audit
   const centro = await projetoOu404(q, id(req.params.id));
   if (!centro.ativo) throw erro(400, 'Projeto desativado.');
   if (!veProjeto(user, centro)) throw erro(403, 'Só o Gerente e o Diretor do projeto fecham a lista prevista.');
+  // Sem Gerente ou Diretor, a revisão ficaria parada sem ninguém para aprovar (e a lista travada).
+  if (!centro.gerente_id || !centro.diretor_id) {
+    throw erro(400, `O projeto ${centro.nome} está sem ${!centro.gerente_id ? 'Gerente' : 'Diretor'}. Peça ao ADM para cadastrar em Centros de custo antes de enviar a lista.`);
+  }
   const { estado } = await situacaoLista(q, centro.id);
   if (estado !== 'ABERTA') throw erro(400, estado === 'APROVADA' ? 'A lista prevista já foi aprovada.' : 'A lista prevista já está em aprovação.');
   const itens = (await q.query(
@@ -356,7 +361,7 @@ rotasMateriais.get('/projetos/:id/resumo', async (req, res) => {
 
 async function resumoDoProjeto(db, centro) {
   const [porMes, porCategoria, porOrigem, orcadoCat, totais, compras] = await Promise.all([
-    db.query(`with custos as (${CUSTOS_SQL}) select to_char(data, 'YYYY-MM') as mes, sum(valor) as valor
+    db.query(`with custos as (${CUSTOS_SQL}) select coalesce(to_char(data, 'YYYY-MM'), '0000-00') as mes, sum(valor) as valor
                from custos where centro_id = $1 group by 1 order by 1`, [centro.id]),
     db.query(`with custos as (${CUSTOS_SQL}) select categoria, sum(valor) as valor
                from custos where centro_id = $1 group by 1 order by 2 desc`, [centro.id]),
@@ -396,7 +401,10 @@ const veDashboard = (user, c) => veProjeto(user, c) || pode(user, 'financeiro');
 
 rotasMateriais.get('/dashboard/projetos', async (req, res) => {
   const db = await obterBanco();
-  res.json((await projetosComNumeros(db)).filter((p) => p.ativo && veDashboard(req.user, p)));
+  const lista = (await projetosComNumeros(db)).filter((p) => p.ativo && veDashboard(req.user, p));
+  // Voucher no cartão: quem vê o dashboard do projeto (Gerente, Diretor, Financeiro e ADM) vê o saldo.
+  const vouchers = new Map((await vouchersDosProjetos(db, lista.map((p) => p.id))).map((v) => [v.centro_id, v]));
+  res.json(lista.map((p) => ({ ...p, voucher: voucherCurto(vouchers.get(p.id)) })));
 });
 
 rotasMateriais.get('/dashboard/projetos/:id', async (req, res) => {
@@ -405,10 +413,11 @@ rotasMateriais.get('/dashboard/projetos/:id', async (req, res) => {
   if (!veDashboard(req.user, c)) throw erro(403, 'O dashboard do projeto é do Gerente, do Diretor, do Financeiro e do ADM.');
   const sit = await situacaoLista(db, c.id);
   const gerente = c.gerente_id ? (await db.query('select nome from usuarios where id = $1', [c.gerente_id])).rows[0]?.nome : '';
-  const [materiais, resumo] = await Promise.all([materiaisComCompra(db, c.id), resumoDoProjeto(db, c)]);
+  const [materiais, resumo, voucher] = await Promise.all([materiaisComCompra(db, c.id), resumoDoProjeto(db, c), voucherDoProjeto(db, c.id)]);
   res.json({
     projeto: { id: c.id, nome: c.nome, codigo: c.codigo, gerente_nome: gerente || '', fechamento_vigente: sit.vigente, abre_projeto: acessaProjeto(req.user, c) },
     materiais,
     resumo,
+    voucher,
   });
 });

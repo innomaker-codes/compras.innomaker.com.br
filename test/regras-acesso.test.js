@@ -107,7 +107,7 @@ test('comprovante do pagamento do reembolso: só o Financeiro e quem recebe', as
   // O Gerente pede o reembolso para a Diretora (favorecida).
   const r = ok(await chamar(P.gerente, 'POST', '/api/reembolsos', {
     centro_id: prj.id, favorecido_id: diretora.id,
-    despesas: [{ data: '2030-01-05', descricao: 'Táxi', categoria: 'Transporte', valor: 30, documento_id: doc.id }],
+    despesas: [{ data: '2026-01-05', descricao: 'Táxi', categoria: 'Transporte', valor: 30, documento_id: doc.id }],
   }), 201);
   ok(await chamar(P.fin, 'POST', `/api/reembolsos/${r.id}/decisao`, { resultado: 'APROVADO', versao: r.versao }));
   const det = ok(await chamar(P.fin, 'GET', `/api/reembolsos/${r.id}`));

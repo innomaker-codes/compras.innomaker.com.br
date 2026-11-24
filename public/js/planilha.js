@@ -48,34 +48,34 @@ async function lerXlsx(buf) {
   // Primeira aba do livro.
   const livro = await xml('xl/workbook.xml');
   if (!livro) throw new Error('Não foi possível ler o arquivo Excel.');
-  const aba = livro.getElementsByTagName('sheet')[0];
+  const aba = livro.getElementsByTagNameNS('*', 'sheet')[0];
   const rid = aba?.getAttribute('r:id') || aba?.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id');
   const rels = await xml('xl/_rels/workbook.xml.rels');
   let alvo = 'worksheets/sheet1.xml';
-  for (const r of rels ? [...rels.getElementsByTagName('Relationship')] : []) {
+  for (const r of rels ? [...rels.getElementsByTagNameNS('*', 'Relationship')] : []) {
     if (r.getAttribute('Id') === rid) alvo = r.getAttribute('Target');
   }
   const caminhoAba = alvo.startsWith('/') ? alvo.slice(1) : `xl/${alvo.replace(/^\.\//, '')}`;
   const textos = [];
   const comp = await xml('xl/sharedStrings.xml');
-  for (const si of comp ? [...comp.getElementsByTagName('si')] : []) {
-    textos.push([...si.getElementsByTagName('t')].map((t) => t.textContent).join(''));
+  for (const si of comp ? [...comp.getElementsByTagNameNS('*', 'si')] : []) {
+    textos.push([...si.getElementsByTagNameNS('*', 't')].map((t) => t.textContent).join(''));
   }
   const folha = await xml(caminhoAba);
   if (!folha) throw new Error('Não foi possível ler a primeira aba do Excel.');
   const linhas = [];
-  for (const row of folha.getElementsByTagName('row')) {
+  for (const row of folha.getElementsByTagNameNS('*', 'row')) {
     const n = Number(row.getAttribute('r')) - 1;
     const linha = [];
     let col = 0;
-    for (const c of row.getElementsByTagName('c')) {
+    for (const c of row.getElementsByTagNameNS('*', 'c')) {
       const ref = c.getAttribute('r');
       if (ref) col = colunaDe(ref);
       const tipo = c.getAttribute('t');
-      const v = c.getElementsByTagName('v')[0]?.textContent ?? '';
+      const v = c.getElementsByTagNameNS('*', 'v')[0]?.textContent ?? '';
       let valor = v;
       if (tipo === 's') valor = textos[Number(v)] ?? '';
-      else if (tipo === 'inlineStr') valor = [...c.getElementsByTagName('t')].map((t) => t.textContent).join('');
+      else if (tipo === 'inlineStr') valor = [...c.getElementsByTagNameNS('*', 't')].map((t) => t.textContent).join('');
       else if (tipo === 'b') valor = v === '1' ? 'VERDADEIRO' : 'FALSO';
       linha[col] = valor;
       col += 1;

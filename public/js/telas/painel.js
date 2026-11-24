@@ -17,7 +17,7 @@ export const inicio = {
       ].filter(([, n]) => n > 0);
       const ativos = projetos.filter((x) => x.ativo);
       el.innerHTML = h`${cabecalho(`Olá, ${(estado.usuario.nome || '').split(' ')[0]}`, 'Acompanhe os materiais dos projetos, as compras e o estoque em um só lugar.', pode('solicitacao') ? h`<a class="btn btn-principal" href="#/solicitar">Nova solicitação</a>` : '')}
-        ${numeros([['Projetos ativos', String(ativos.length), '', 'projetos'], ['Orçado aprovado', moeda(ativos.reduce((s, x) => s + Number(x.orcado || 0), 0)), 'listas previstas aprovadas dos projetos ativos'], ['Realizado', moeda(ativos.reduce((s, x) => s + Number(x.realizado || 0), 0)), 'projetos ativos, desde o início'], ['Suas pendências', String(tarefas.reduce((s, [, n]) => s + n, 0))]])}
+        ${numeros([['Projetos ativos', String(ativos.length), '', 'projetos'], ['Orçado aprovado', moeda(ativos.reduce((s, x) => s + (x.fechamento_estado === 'APROVADO' ? Number(x.orcado || 0) : 0), 0)), 'listas previstas aprovadas dos projetos ativos'], ['Realizado', moeda(ativos.reduce((s, x) => s + Number(x.realizado || 0), 0)), 'projetos ativos, desde o início'], ['Suas pendências', String(tarefas.reduce((s, [, n]) => s + n, 0))]])}
         <div class="grade-2"><section class="bloco"><h2>O que precisa de atenção</h2>
           ${tarefas.length ? h`<ul class="pendencias">${tarefas.map(([texto, n, rota]) => h`<li><a href="#/${rota}"><span>${texto}</span><strong>${n}</strong></a></li>`)}</ul>` : h`<p class="vazio">Tudo em dia. Nenhuma pendência para seu perfil.</p>`}</section>
           <section class="bloco"><h2>Acesso rápido</h2><div class="atalhos"><a href="#/projetos"><strong>Lista de materiais</strong><span>Previstos, não previstos e resumo por projeto</span></a>

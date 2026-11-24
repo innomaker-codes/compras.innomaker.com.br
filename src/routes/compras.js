@@ -56,7 +56,8 @@ rotasCompras.get('/compras', exigir('suprimentos', 'consulta', 'financeiro'), as
     todas: 'true',
   };
   if (!filtros[aba]) throw erro(400, 'Aba inválida.');
-  const r = await db.query(`${SELECT_COMPRAS} where ${filtros[aba]} order by co.previsao_entrega nulls last, co.id desc limit 500`);
+  const ordem = aba === 'andamento' ? 'co.previsao_entrega nulls last, co.id desc' : 'co.id desc';
+  const r = await db.query(`${SELECT_COMPRAS} where ${filtros[aba]} order by ${ordem} limit 500`);
   res.json(r.rows);
 });
 
@@ -87,7 +88,16 @@ rotasCompras.post('/compras', exigir('suprimentos'), mutacao(async ({ q, user, a
   }
   const cot = (await q.query('select * from cotacoes where item_id = $1 and escolhida and ativo', [it.id])).rows[0];
   if (!cot) throw erro(400, 'O item não tem proposta escolhida.');
-  const valorAprovado = Math.round((Number(cot.unitario) * Number(it.quantidade) + Number(cot.frete) - Number(cot.desconto)) * 100) / 100;
+  // Item da planilha antiga sem quantidade: quem compra informa a quantidade, que passa para o item.
+  let quantidade = Number(it.quantidade);
+  if (!(quantidade > 0)) {
+    if (req.body.quantidade == null || String(req.body.quantidade).trim() === '') {
+      throw erro(400, 'Este item veio da planilha antiga sem quantidade: informe a quantidade comprada.');
+    }
+    quantidade = decimal(req.body.quantidade, 'Quantidade comprada', { min: 0.001, casas: 3 });
+    await q.query('update pedido_itens set quantidade = $2, atualizado_em = now(), versao = versao + 1 where id = $1', [it.id, quantidade]);
+  }
+  const valorAprovado = Math.round((Number(cot.unitario) * quantidade + Number(cot.frete) - Number(cot.desconto)) * 100) / 100;
   const quemPaga = opcao(req.body.quem_paga, ['EMPRESA', 'FUNCIONARIO'], 'Quem paga');
   const funcionarioId = quemPaga === 'FUNCIONARIO' ? id(req.body.funcionario_id, 'Funcionário que pagou') : null;
   if (funcionarioId) {
@@ -106,7 +116,7 @@ rotasCompras.post('/compras', exigir('suprimentos'), mutacao(async ({ q, user, a
     `insert into compras (item_id, cotacao_id, fornecedor_id, fornecedor_nome, quem_paga, funcionario_id, quantidade, valor_total,
        valor_aprovado, forma_pagamento, numero_pedido_fornecedor, data_compra, previsao_entrega, observacoes, criado_por)
      values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) returning *`,
-    [it.id, cot.id, cot.fornecedor_id, cot.fornecedor_nome, quemPaga, funcionarioId, it.quantidade, d.valor_total, valorAprovado,
+    [it.id, cot.id, cot.fornecedor_id, cot.fornecedor_nome, quemPaga, funcionarioId, quantidade, d.valor_total, valorAprovado,
       d.forma_pagamento, d.numero_pedido_fornecedor, d.data_compra, d.previsao_entrega, d.observacoes, user.id],
   )).rows[0];
   await anexar(q, req.body.anexos, 'compra', co.id, user.id);
@@ -126,7 +136,9 @@ rotasCompras.post('/compras', exigir('suprimentos'), mutacao(async ({ q, user, a
     });
   }
   // Atraso: previsão depois da data desejada.
-  if (pedido.data_desejada && d.previsao_entrega && d.previsao_entrega > pedido.data_desejada) {
+  // Cada item tem a sua data desejada; a do pedido (a mais próxima) só vale para itens antigos sem data.
+  const desejada = it.data_desejada || pedido.data_desejada;
+  if (desejada && d.previsao_entrega && d.previsao_entrega > desejada) {
     await notificar([pedido.solicitante_id], {
       titulo: `${pedido.codigo}: entrega prevista depois da data desejada`,
       texto: `${it.nome}: previsão ${d.previsao_entrega.split('-').reverse().join('/')}.`,
@@ -173,7 +185,8 @@ rotasCompras.put('/compras/:id/acompanhamento', exigir('suprimentos'), mutacao(a
   const it = await buscarOu404(q, 'pedido_itens', co.item_id);
   const pedido = await buscarOu404(q, 'pedidos', it.pedido_id);
   await auditar('compra', co.id, 'Acompanhamento atualizado', { ...co, rotulo: `${pedido.codigo} ${it.nome}` }, novo);
-  if (dados.previsao_entrega && dados.previsao_entrega !== co.previsao_entrega && pedido.data_desejada && dados.previsao_entrega > pedido.data_desejada) {
+  const desejada = it.data_desejada || pedido.data_desejada;
+  if (dados.previsao_entrega && dados.previsao_entrega !== co.previsao_entrega && desejada && dados.previsao_entrega > desejada) {
     await notificar([pedido.solicitante_id], {
       titulo: `${pedido.codigo}: entrega prevista depois da data desejada`,
       texto: `${it.nome}: nova previsão ${dados.previsao_entrega.split('-').reverse().join('/')}.`,
@@ -288,6 +301,8 @@ export async function atualizarSituacaoCompra(q, compraId) {
   let situacao = r.situacao;
   const aceitos = Number(r.recebido) - Number(r.reprovado);
   if (r.pendentes > 0) situacao = 'AGUARDANDO_INSPECAO';
+  // Tudo devolvido ao fornecedor (nada aceito e nada mais esperado) não é entrega: fica PARCIAL.
+  else if (Number(r.esperado) <= 0.0005 && aceitos <= 0.0005) situacao = Number(r.recebido) > 0 ? 'PARCIAL' : situacao;
   else if (aceitos >= Number(r.esperado) - 0.0005) situacao = 'ENTREGUE';
   else if (Number(r.recebido) > 0) situacao = 'PARCIAL';
   if (situacao !== r.situacao) {
@@ -417,7 +432,7 @@ rotasCompras.post('/inspecoes/:id/concluir', mutacao(async (ctx, req) => {
       centro_id: centroDestino,
       centro_origem_id: it.centro_id,
       inspecao_id: ins.id,
-      unitario: Math.round((Number(co.valor_total) / Number(co.quantidade)) * 100) / 100,
+      unitario: Number(co.quantidade) > 0 ? Math.round((Number(co.valor_total) / Number(co.quantidade)) * 1e6) / 1e6 : 0,
       origem: 'COMPRA',
       referencia: texto(req.body.referencia, 'Modelo / referência', { max: 200 }),
       responsavel: texto(req.body.responsavel, 'Responsável', { max: 160 }),

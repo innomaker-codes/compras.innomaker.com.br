@@ -10,10 +10,18 @@ import {
 import { proximo, pad } from '../lib/codigos.js';
 import { idsComArea, enfileirarEmail } from '../lib/avisos.js';
 import {
-  centroOu404, registrarDecisao, conferirCategoria, CUSTOS_SQL, APROVADOR_REEMBOLSO_SQL, aprovadorReembolso,
+  centroOu404, registrarDecisao, conferirCategoria, APROVADOR_REEMBOLSO_SQL, aprovadorReembolso,
 } from '../lib/regras.js';
+import { vouchersDosProjetos } from '../lib/voucher.js';
 
 export const rotasFinanceiro = Router();
+
+// Data de despesa: não pode ser no futuro.
+function dataNaoFutura(valor, campo) {
+  const d = dataISO(valor, campo);
+  if (d > hojeISO()) throw erro(400, `${campo}: a data não pode ser no futuro.`);
+  return d;
+}
 
 const fmt = (v) => `R$ ${Number(v || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const FORMAS = ['PIX', 'BOLETO', 'CARTAO', 'TRANSFERENCIA', 'DINHEIRO'];
@@ -42,7 +50,7 @@ rotasFinanceiro.get('/financeiro/compras', exigir('financeiro'), async (req, res
       from compras co join pedido_itens i on i.id = co.item_id join pedidos p on p.id = i.pedido_id
       join centros_custo c on c.id = i.centro_id left join fornecedores f on f.id = co.fornecedor_id
      where co.quem_paga = 'EMPRESA' and co.situacao <> 'CANCELADO' and ${pagas ? '(co.pago_em is not null or co.pago_legado)' : '(co.pago_em is null and not co.pago_legado)'}
-     order by co.data_compra, co.id limit 500`);
+     order by ${pagas ? 'co.pago_em desc nulls last, co.data_compra desc nulls last, co.id desc' : 'co.data_compra nulls first, co.id'} limit 500`);
   res.json(r.rows);
 });
 
@@ -51,7 +59,7 @@ rotasFinanceiro.post('/compras/:id/pagamentos', exigir('financeiro'), mutacao(as
   if (co.situacao === 'CANCELADO') throw erro(400, 'Compra cancelada.');
   if (co.quem_paga !== 'EMPRESA') throw erro(400, 'Compra paga por funcionário: o pagamento é feito pelo reembolso.');
   if (co.pago_em || co.pago_legado) throw erro(409, 'Esta compra já está paga.');
-  const forma = opcao(req.body.forma || co.forma_pagamento, FORMAS, 'Forma de pagamento');
+  const forma = opcao(req.body.forma || (FORMAS.includes(co.forma_pagamento) ? co.forma_pagamento : 'PIX'), FORMAS, 'Forma de pagamento');
   const valor = decimal(req.body.valor, 'Valor pago', { min: 0.01 });
   const data = dataISO(req.body.data || hojeISO(), 'Data do pagamento');
   const comprovante = await documentoLivre(q, id(req.body.comprovante_id, 'Comprovante'), user.id, ['COMPROVANTE'], 'Comprovante');
@@ -100,7 +108,7 @@ rotasFinanceiro.post('/pagamentos/:id/anular', exigir('financeiro'), mutacao(asy
         [r.id, Math.max(resta, 0), resta > 0.009]);
     }
     if (r.estado === 'PAGO') await q.query(`update reembolsos set estado = 'APROVADO', atualizado_em = now(), versao = versao + 1 where id = $1`, [r.id]);
-    await auditar('reembolso', r.id, 'Pagamento anulado', { rotulo: r.codigo, valor: Number(pg.valor), estado: r.estado }, { anulado: true, estado: 'APROVADO' }, m);
+    await auditar('reembolso', r.id, 'Pagamento anulado', { rotulo: r.codigo, valor: Number(pg.valor), estado: r.estado }, { anulado: true, estado: r.estado === 'PAGO' ? 'APROVADO' : r.estado }, m);
     avisar('reembolso', r.id);
   }
   avisar('pagamento', pg.id);
@@ -338,7 +346,7 @@ rotasFinanceiro.post('/reembolsos', mutacao(async ({ q, user, auditar, avisar, n
     const docId = id(d.documento_id, `Comprovante da despesa ${n + 1}`);
     await documentoLivre(q, docId, user.id, null, `Comprovante da despesa ${n + 1}`);
     lidas.push({
-      data: dataISO(d.data, `Data da despesa ${n + 1}`),
+      data: dataNaoFutura(d.data, `Data da despesa ${n + 1}`),
       descricao: texto(d.descricao, `Descrição da despesa ${n + 1}`, { max: 200, obrigatorio: true }),
       categoria,
       valor: decimal(d.valor, `Valor da despesa ${n + 1}`, { min: 0.01 }),
@@ -484,7 +492,7 @@ rotasFinanceiro.post('/reembolsos/:id/corrigir', mutacao(async ({ q, user, audit
     const categoria = texto(d.categoria, `Categoria da despesa ${n + 1}`, { max: 60, obrigatorio: true });
     await conferirCategoria(q, categoria);
     const dados = {
-      data: dataISO(d.data, `Data da despesa ${n + 1}`),
+      data: dataNaoFutura(d.data, `Data da despesa ${n + 1}`),
       descricao: texto(d.descricao, `Descrição da despesa ${n + 1}`, { max: 200, obrigatorio: true }),
       categoria,
       valor: decimal(d.valor, `Valor da despesa ${n + 1}`, { min: 0.01 }),
@@ -513,7 +521,12 @@ rotasFinanceiro.post('/reembolsos/:id/corrigir', mutacao(async ({ q, user, audit
   }
   // Despesas tiradas na correção (ex.: lançada em dobro). O histórico guarda o que havia antes.
   const tiradas = atuais.filter((x) => !mantidas.has(x.id));
-  for (const x of tiradas) await q.query('delete from reembolso_despesas where id = $1', [x.id]);
+  for (const x of tiradas) {
+    const outra = (await q.query('select id from reembolso_despesas where documento_id = $1 and id <> $2 and not (id = any($3)) limit 1',
+      [x.documento_id, x.id, tiradas.map((t) => t.id)])).rows[0];
+    if (outra) await q.query(`update documentos set entidade = 'despesa', entidade_id = $2 where id = $1 and entidade_id = $3`, [x.documento_id, outra.id, x.id]);
+    await q.query('delete from reembolso_despesas where id = $1', [x.id]);
+  }
   const total = (await q.query('select coalesce(sum(valor), 0) as t from reembolso_despesas where reembolso_id = $1', [r.id])).rows[0].t;
   const obs = textoLongo(req.body.observacoes, 'Observações', { max: 1000 });
   const novo = (await q.query(
@@ -543,6 +556,8 @@ rotasFinanceiro.post('/reembolsos/:id/cancelar', mutacao(async ({ q, user, audit
   if (!permitidos.includes(r.estado)) {
     throw erro(400, user.adm ? 'Só reembolsos ainda não pagos podem ser cancelados.' : 'Só reembolsos aguardando aprovação podem ser cancelados.');
   }
+  const pagos = (await q.query('select count(*)::int as n from pagamentos where reembolso_id = $1 and not anulado', [r.id])).rows[0].n;
+  if (pagos) throw erro(400, 'Este reembolso já tem pagamento registrado. Anule o pagamento antes de cancelar.');
   const m = motivo(req.body.motivo);
   const aprovadores = r.estado === 'AGUARDANDO_APROVACAO' ? await quemAprovaReembolso(q, r) : await idsComArea(q, 'financeiro');
   const novo = await atualizarComVersao(q, 'reembolsos', r.id, versao(req.body.versao), { estado: 'CANCELADO' });
@@ -575,31 +590,7 @@ rotasFinanceiro.post('/reembolsos/:id/estorno', exigir('financeiro'), mutacao(as
 // ---------------- Vouchers ----------------
 // Saldo = saldo inicial + créditos mensais acumulados (cada mês usa a vigência daquele mês) − custos do projeto.
 rotasFinanceiro.get('/vouchers', exigir('financeiro'), async (_req, res) => {
-  const db = await obterBanco();
-  const r = await db.query(`
-    with custos as (${CUSTOS_SQL}),
-    meses as (
-      select v.centro_id, generate_series(date_trunc('month', v.inicio), date_trunc('month', now()), interval '1 month')::date as mes
-        from vouchers v
-    ),
-    creditos as (
-      select m.centro_id, sum(coalesce((select vg.credito_mensal from voucher_vigencias vg
-                where vg.centro_id = m.centro_id and vg.inicio <= m.mes order by vg.inicio desc limit 1), 0)) as credito
-        from meses m group by 1
-    )
-    select c.id as centro_id, c.codigo, c.nome, c.ativo, v.saldo_inicial, v.inicio, v.versao,
-           coalesce(cr.credito, 0) as creditos,
-           (select coalesce(sum(valor), 0) from custos where custos.centro_id = c.id and (v.inicio is null or custos.data >= v.inicio)) as gasto,
-           (select vg.credito_mensal from voucher_vigencias vg where vg.centro_id = c.id and vg.inicio <= current_date order by vg.inicio desc limit 1) as credito_atual,
-           (select json_agg(json_build_object('inicio', vg.inicio, 'credito_mensal', vg.credito_mensal) order by vg.inicio)
-              from voucher_vigencias vg where vg.centro_id = c.id) as vigencias
-      from centros_custo c left join vouchers v on v.centro_id = c.id left join creditos cr on cr.centro_id = c.id
-     where c.tipo = 'PROJETO'
-     order by c.ativo desc, c.codigo`);
-  res.json(r.rows.map((x) => ({
-    ...x,
-    saldo: x.inicio == null ? null : Math.round((Number(x.saldo_inicial) + Number(x.creditos) - Number(x.gasto)) * 100) / 100,
-  })));
+  res.json(await vouchersDosProjetos(await obterBanco()));
 });
 
 const primeiroDoMes = (s) => `${s.slice(0, 7)}-01`;

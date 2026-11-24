@@ -143,6 +143,21 @@ test('dashboard em Serviços: Gerente e Diretor dos seus projetos, Financeiro e 
   assert.equal(det.projeto.abre_projeto, false); // o Financeiro vê o dashboard, não a lista do projeto
   const doGerente = ok(await chamar(P.gerente, 'GET', '/api/dashboard/projetos'));
   assert.ok(doGerente.some((p) => p.id === ctx.nab.id));
+  assert.ok(doGerente.every((p) => 'voucher' in p));
+  // Voucher: o cartão traz o saldo; o detalhe traz a série mês a mês, que fecha com o total.
+  const comVoucher = doFin.find((p) => p.voucher);
+  assert.ok(comVoucher, 'o LAVA do seed tem voucher');
+  assert.ok(doFin.some((p) => p.voucher === null));
+  const dv = ok(await chamar(P.fin, 'GET', `/api/dashboard/projetos/${comVoucher.id}`)).voucher;
+  assert.ok(dv.meses.length >= 4);
+  assert.equal(dv.saldo, comVoucher.voucher.saldo);
+  const somaGasto = dv.gasto_sem_data + dv.meses.reduce((s, m) => s + m.gasto, 0);
+  assert.ok(Math.abs(somaGasto - dv.gasto) < 0.01, `gasto ${dv.gasto} x meses ${somaGasto}`);
+  const somaDisp = dv.saldo_inicial + dv.meses.reduce((s, m) => s + m.credito, 0);
+  assert.ok(Math.abs(somaDisp - dv.disponivel) < 0.01);
+  assert.ok(['NEGATIVO', 'COBRE', 'ACABA', 'SEM_HISTORICO'].includes(dv.previsao.tipo));
+  const semVoucher = doFin.find((p) => p.voucher === null);
+  assert.equal(ok(await chamar(P.fin, 'GET', `/api/dashboard/projetos/${semVoucher.id}`)).voucher, null);
   for (const quem of [P.sup, P.sol]) {
     assert.deepEqual(ok(await chamar(quem, 'GET', '/api/dashboard/projetos')), []);
     assert.equal((await chamar(quem, 'GET', `/api/dashboard/projetos/${doAdm[0].id}`)).status, 403);

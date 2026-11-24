@@ -1,9 +1,9 @@
-import { api, h, avisar, formulario, dialogoEnvio, painel, verHistorico, tabela, aoClicar, aoDigitar, cabecalho, abas, acoes, numeros, moeda, num, dataBR, normal, pode, hojeISO, opcoesLista, opcoesLocais, opcoesCentros, campoHtml, confirmar, enviarArquivo } from '../ui.js';
+import { api, h, avisar, formulario, dialogoEnvio, painel, verHistorico, tabela, aoClicar, aoDigitar, cabecalho, abas, acoes, numeros, moeda, num, dataBR, dataCurta, normal, pode, hojeISO, opcoesLista, opcoesLocais, opcoesCentros, campoHtml, confirmar, enviarArquivo } from '../ui.js';
 import { locais as locaisTela } from './cadastros.js';
 
 const CLASSES = { ATI: 'Ativo / Bem permanente', TEC: 'Componente / Equipamento técnico', CON: 'Consumível / Uso e consumo' };
 const classes = Object.entries(CLASSES).map(([valor, rotulo]) => ({ valor, rotulo }));
-const decimal = (s) => Number(String(s).replace(/\./g, '').replace(',', '.'));
+const decimal = (s) => { const t = String(s ?? '').trim(); return Number(t.includes(',') ? t.replace(/\./g, '').replace(',', '.') : t); };
 const options = (lista) => lista.map((c) => h`<option value="${c.valor}">${c.rotulo}</option>`);
 const camposInventario = [
   { nome: 'emprestavel_lava', rotulo: 'Disponibilizar para empréstimos de equipamentos LAVA', tipo: 'checkbox', largo: true },
@@ -69,7 +69,7 @@ export async function verMaisItem(id, aoConcluir = async () => {}) {
 // Editar o item: nome, categoria, valor, local, destino, série e dados do inventário.
 async function editarItem(e, aoConcluir) {
   const [locais, centros, categorias] = await Promise.all([opcoesLocais(), opcoesCentros('PROJETO'), opcoesLista('CATEGORIA')]);
-  if (!categorias.some((c) => c.valor === e.categoria)) categorias.unshift({ valor: e.categoria, rotulo: e.categoria });
+  if (e.categoria && !categorias.some((c) => c.valor === e.categoria)) categorias.unshift({ valor: e.categoria, rotulo: e.categoria });
   await formulario({ titulo: `Editar ${e.nome}`, descricao: `ID ${e.codigo}. O ID do item não muda.`, largo: true, valores: e, pedirMotivo: true, campos: [
     { nome: 'nome', rotulo: 'Nome do produto', obrigatorio: true, max: 160, largo: true },
     { nome: 'categoria', rotulo: 'Categoria', tipo: 'select', opcoes: categorias, obrigatorio: true },
@@ -225,7 +225,7 @@ export const estoqueItem = {
         <button type="button" class="ficha-foto pequena" data-acao="foto" aria-label="Ver foto e dados">${e.imagem_id ? h`<img src="${urlFoto(e.imagem_id)}" alt="Foto de ${e.nome}">` : h`<span class="sem-foto">${pode('estoque') ? 'Adicionar foto' : 'Sem foto'}</span>`}</button>
         <dl class="ficha"><dt>Classificação</dt><dd>${CLASSES[e.prefixo]}</dd>${e.codigo_antigo ? h`<dt>Código antigo</dt><dd>${e.codigo_antigo}</dd>` : ''}<dt>Categoria</dt><dd>${e.categoria}</dd><dt>Manutenção</dt><dd>${e.manutencao ? 'Controle individual por unidade' : 'Controle por quantidade'}</dd><dt>Série</dt><dd>${e.serie || (e.manutencao ? 'Unidade sem número de série' : 'Não se aplica')}</dd><dt>Descrição</dt><dd>${e.descricao || '—'}</dd><dt>Observações</dt><dd>${e.observacoes || '—'}</dd></dl>
         <dl class="ficha"><dt>Modelo / referência</dt><dd>${e.referencia || '—'}</dd><dt>Responsável</dt><dd>${e.responsavel || '—'}</dd><dt>Manual</dt><dd>${/^https?:\/\//i.test(e.manual) ? h`<a href="${e.manual}" target="_blank" rel="noopener noreferrer">Abrir manual</a>` : e.manual || '—'}</dd></dl>
-        ${e.origem_compra ? h`<p>Origem: <a href="#/pedido?id=${e.origem_compra.pedido_id}">${e.origem_compra.pedido_codigo}</a>, ${e.origem_compra.fornecedor}. Inspeção por ${e.origem_compra.inspetor_nome || '—'} em ${dataBR(e.origem_compra.concluida_em)}.</p>` : h`<p class="sub">Origem: chegada avulsa.</p>`}</section>
+        ${e.origem_compra ? h`<p>Origem: <a href="#/pedido?id=${e.origem_compra.pedido_id}">${e.origem_compra.pedido_codigo}</a>, ${e.origem_compra.fornecedor}. Inspeção por ${e.origem_compra.inspetor_nome || '—'} em ${dataCurta(e.origem_compra.concluida_em)}.</p>` : h`<p class="sub">Origem: chegada avulsa.</p>`}</section>
         <h2>Movimentações</h2>${tabela({ linhas: e.movimentos, colunas: [
           { titulo: 'Data', valor: (m) => dataBR(m.data) },
           { titulo: 'Movimento', valor: (m) => h`${{ ENTRADA: 'Entrada', BAIXA: 'Baixa', ESTORNO: 'Estorno' }[m.tipo]}${m.estornado_por ? h` <span class="selo off">Estornada</span>` : ''}` },

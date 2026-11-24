@@ -4,7 +4,7 @@ import {
   numeros, moeda, num, dataBR, dataHora, normal, selo, situacaoItem, selecionados, opcoesLista, mudarSituacao, confirmar,
   ESTADOS_ITEM, hojeISO, codigoPequeno, tituloPedido, seguro, estado, pode,
 } from '../ui.js';
-import { barrasComparadas, barrasSimples, curvaS, ajustarBarras } from '../graficos.js';
+import { barrasComparadas, barrasSimples, curvaS, curvaVoucher, ajustarBarras, mesBR } from '../graficos.js';
 import { lerPlanilha } from '../planilha.js';
 
 const SIT_LISTA = {
@@ -47,7 +47,7 @@ export const projetos = {
       // Números só para quem pode ver (o servidor manda os valores vazios para os demais).
       const veNumeros = dados.some((p) => p.realizado != null);
       // Planejado = previsto (orçado aprovado ou, sem aprovação, a lista em edição) + não previsto.
-      const planejado = (p) => (p.orcado != null ? Number(p.orcado) : Number(p.previsto || 0)) + Number(p.nao_previsto || 0);
+      const planejado = (p) => (p.fechamento_estado === 'APROVADO' ? Number(p.orcado || 0) : Number(p.previsto || 0)) + Number(p.nao_previsto || 0);
       el.querySelector('[data-kpis]').innerHTML = numeros([
         ['Projetos ativos', String(ativos.length)],
         veNumeros && ['Previsto + não previsto', moeda(ativos.reduce((s, p) => s + planejado(p), 0)), 'orçado aprovado (ou lista em edição) + não previsto'],
@@ -63,7 +63,7 @@ export const projetos = {
           { titulo: 'Projeto', ordem: (p) => p.codigo, valor: (p) => h`<a href="#/projeto?id=${p.id}" class="forte">${p.nome}</a><span class="sub">${p.codigo} · ${p.materiais} materiais</span>` },
           { titulo: 'Pessoas', valor: (p) => h`Gerente: ${p.gerente_nome || '—'}<span class="sub">Diretor: ${p.diretor_nome || '—'}</span>` },
           { titulo: 'Lista prevista', ordem: (p) => p.fechamento_estado || '', valor: (p) => h`${selo(SIT_LISTA, sitLista(p.fechamento_estado))}${p.revisao ? h`<span class="sub">${rev(p.revisao)}</span>` : ''}` },
-          colNumeros({ titulo: 'Previsto', classe: 'num', ordem: (p) => Number(p.orcado || 0), valor: (p) => (p.realizado == null ? '—' : p.orcado == null ? h`<span class="sub">${moeda(p.previsto)} em edição</span>` : moeda(p.orcado)) }),
+          colNumeros({ titulo: 'Previsto', classe: 'num', ordem: (p) => Number(p.orcado || 0), valor: (p) => (p.realizado == null ? '—' : p.fechamento_estado === 'APROVADO' ? moeda(p.orcado) : h`${moeda(p.previsto)}<span class="sub">${p.fechamento_estado ? 'em aprovação' : 'em edição'}</span>`) }),
           colNumeros({ titulo: 'Não previsto', classe: 'num', ordem: (p) => Number(p.nao_previsto || 0), valor: (p) => (p.realizado == null ? '—' : moeda(p.nao_previsto)) }),
           colNumeros({ titulo: 'Realizado', classe: 'num', ordem: (p) => Number(p.realizado || 0), valor: (p) => {
             if (p.realizado == null) return '—';
@@ -166,7 +166,7 @@ function graficosProjeto({ p, mats, resumo, passa = () => true, filtrado = false
   // Previsto (estimado) x realizado por categoria: o previsto vem das listas; o realizado, de tudo.
   const cats = new Map();
   for (const m of a.ativos) {
-    const x = cats.get(m.categoria) || { rotulo: m.categoria, orcado: 0, realizado: 0 };
+    const x = cats.get(m.categoria) || { rotulo: m.categoria || 'Sem categoria', orcado: 0, realizado: 0 };
     x.orcado += Number(m.total);
     cats.set(m.categoria, x);
   }
@@ -177,7 +177,7 @@ function graficosProjeto({ p, mats, resumo, passa = () => true, filtrado = false
   });
   const etapas = ETAPAS.map((e) => ({ rotulo: e, valor: a.ativos.filter((m) => etapaItem(m) === e).length })).filter((x) => x.valor);
   const maiores = a.ativos.filter((m) => pagoItem(m) > 0).sort((x, y) => pagoItem(y) - pagoItem(x)).slice(0, 10).map((m) => ({ rotulo: m.nome, valor: pagoItem(m) }));
-  const ORIGENS = { PREVISTO: 'Itens previstos', PREVISTO_ACIMA: 'Previstos acima do aprovado', NAO_PREVISTO: 'Itens não previstos', REEMBOLSO: 'Reembolsos', ESTOQUE: 'Material do estoque' };
+  const ORIGENS = { PREVISTO: 'Itens previstos', PREVISTO_ACIMA: 'Previstos acima do aprovado', NAO_PREVISTO: 'Itens não previstos', AREA: 'Itens de área', REEMBOLSO: 'Reembolsos', ESTOQUE: 'Material do estoque' };
   return h`${filtrado ? h`<p class="nota">Filtro ativo: valem para os materiais filtrados os gráficos por lista, categoria, situação e maiores compras. A curva S e o realizado por origem são do projeto inteiro.</p>` : ''}
     <div class="grade-2">
       <section class="bloco"><h2>Previsto x realizado por lista</h2>${barrasComparadas([
@@ -187,7 +187,7 @@ function graficosProjeto({ p, mats, resumo, passa = () => true, filtrado = false
       ], ['Previsto', 'Realizado'])}</section>
       <section class="bloco"><h2>Previsto x realizado por categoria</h2>${barrasComparadas([...cats.values()].sort((x, y) => (y.orcado + y.realizado) - (x.orcado + x.realizado)), ['Previsto', 'Realizado'])}</section>
       <section class="bloco"><h2>Curva S</h2>${curvaS(resumo.por_mes, total.planejado || null, 'Previsto + não previsto')}</section>
-      <section class="bloco"><h2>Realizado por origem</h2>${barrasSimples(resumo.por_origem.map((o) => ({ rotulo: ORIGENS[o.origem] || o.origem, valor: Number(o.valor) })).sort((x, y) => y.valor - x.valor))}</section>
+      <section class="bloco"><h2>Realizado por origem</h2>${barrasSimples(resumo.por_origem.map((o) => ({ rotulo: ORIGENS[o.origem] || o.origem || 'Sem origem', valor: Number(o.valor) })).sort((x, y) => y.valor - x.valor))}</section>
       <section class="bloco"><h2>Situação dos materiais</h2>${barrasSimples(etapas, (n) => `${n} ${n === 1 ? 'item' : 'itens'}`)}</section>
       <section class="bloco"><h2>Maiores compras</h2>${barrasSimples(maiores)}</section>
     </div>`;
@@ -209,14 +209,16 @@ export const dashboard = {
     const id = params?.get('id');
     if (id) return montarDashboardProjeto(el, id);
     let dados = [];
-    let busca = '';
+    const f = { busca: '', voucher: '' };
     el.innerHTML = h`${cabecalho('Serviços', 'Dashboard: escolha o projeto para ver os números e os gráficos.')}
       ${abasServicos('dashboard')}
-      <div class="filtros"><label>Buscar<input type="search" data-filtro="busca" placeholder="Nome do projeto ou gerente"></label></div>
+      <div class="filtros"><label>Buscar<input type="search" data-filtro="busca" placeholder="Nome do projeto ou gerente"></label>
+        <label data-filtro-voucher hidden>Voucher<select data-filtro="voucher"><option value="">Todos os projetos</option><option value="com">Só com voucher</option></select></label></div>
       <div data-cartoes></div>`.toString();
     const desenhar = () => {
-      const b = normal(busca);
-      const lista = dados.filter((p) => !b || normal(`${p.nome} ${p.codigo} ${p.gerente_nome || ''}`).includes(b));
+      const b = normal(f.busca);
+      el.querySelector('[data-filtro-voucher]').hidden = !dados.some((p) => p.voucher);
+      const lista = dados.filter((p) => (!b || normal(`${p.nome} ${p.codigo} ${p.gerente_nome || ''}`).includes(b)) && (f.voucher !== 'com' || p.voucher));
       el.querySelector('[data-cartoes]').innerHTML = (lista.length ? h`<div class="cartoes-projeto">${lista.map((p) => {
         const previsto = p.orcado != null && p.fechamento_estado === 'APROVADO' ? Number(p.orcado) : Number(p.previsto || 0);
         const planejado = previsto + Number(p.nao_previsto || 0);
@@ -224,33 +226,69 @@ export const dashboard = {
         const pct = planejado > 0 ? Math.round((realizado / planejado) * 100) : null;
         const acima = realizado > planejado + 0.009;
         return h`<a class="cartao-projeto" href="#/dashboard?id=${p.id}">
-          <strong>${p.nome}</strong>
+          <strong>${p.nome}${p.voucher ? h` <span class="selo azul">Voucher</span>` : ''}</strong>
           <span class="sub">Gerente: ${p.gerente_nome || '—'}</span>
           <span class="cartao-valores"><span>Realizado <b>${moeda(realizado)}</b></span><span>Planejado <b>${moeda(planejado)}</b></span></span>
           <span class="cartao-pista"><i class="${acima ? 'acima' : ''}" data-w="${Math.min(100, pct ?? (realizado > 0 ? 100 : 0))}"></i></span>
           <span class="sub ${acima ? 'texto-perigo' : ''}">${pct == null ? (realizado > 0 ? 'Gasto sem nada previsto nas listas' : 'Sem valores ainda') : `${pct}% do previsto + não previsto`}</span>
+          ${p.voucher ? cartaoVoucher(p.voucher) : ''}
           ${codigoPequeno(p.codigo)}
         </a>`;
       })}</div>` : h`<div class="vazio-grande">${dados.length ? 'Nenhum projeto com essa busca.' : 'Nenhum projeto para você aqui. O dashboard mostra os projetos ativos ao Gerente e ao Diretor de cada um, ao Financeiro e ao ADM.'}</div>`).toString();
       ajustarBarras(el);
     };
-    aoDigitar(el, (_c, v) => { busca = v; desenhar(); });
+    aoDigitar(el, (c, v) => { f[c] = v; desenhar(); });
     const carregar = async () => { dados = await api('/api/dashboard/projetos'); desenhar(); };
     await carregar();
     return { recarregar: carregar };
   },
 };
 
+// ---------------- Voucher no Dashboard ----------------
+// Saldo = saldo inicial + créditos mensais acumulados − gastos desde o início do voucher.
+const cartaoVoucher = (v) => {
+  const negativo = v.saldo < -0.009;
+  const uso = v.disponivel > 0 ? Math.round((v.gasto / v.disponivel) * 100) : (v.gasto > 0 ? 100 : 0);
+  return h`<span class="cartao-voucher">
+    <span class="cartao-linha"><span>Saldo do voucher</span><b class="${negativo ? 'texto-perigo' : ''}">${moeda(v.saldo)}</b></span>
+    <span class="cartao-pista voucher"><i class="${negativo ? 'acima' : ''}" data-w="${Math.min(100, uso)}"></i></span>
+    <span class="sub ${negativo ? 'texto-perigo' : ''}">${uso}% de ${moeda(v.disponivel)} usado · crédito ${moeda(v.credito_atual)}/mês</span>
+  </span>`;
+};
+
+const textoPrevisao = (v) => {
+  const pv = v.previsao;
+  const ritmo = pv.media != null ? ` Ritmo: ${moeda(pv.media)}/mês de gasto (média dos últimos ${pv.base === 1 ? 'mês fechado' : `${pv.base} meses fechados`}) contra ${moeda(v.credito_atual)}/mês de crédito.` : '';
+  if (pv.tipo === 'NEGATIVO') return h`<div class="nota nota-alerta"><strong>O voucher está negativo em ${moeda(-v.saldo)}.</strong> Os gastos passaram o que entrou desde ${dataBR(v.inicio)}.</div>`;
+  if (pv.tipo === 'SEM_HISTORICO') return h`<p class="nota">A previsão aparece depois do primeiro mês fechado do voucher.</p>`;
+  if (pv.tipo === 'COBRE') return h`<p class="nota"><strong>O crédito mensal cobre o ritmo atual:</strong> o saldo não deve acabar.${ritmo}</p>`;
+  return h`<div class="nota ${pv.meses <= 2 ? 'nota-alerta' : ''}"><strong>No ritmo atual, o saldo acaba em ${mesBR(pv.mes)}${pv.meses === 0 ? ' (ainda este mês)' : ` (em ${pv.meses} ${pv.meses === 1 ? 'mês' : 'meses'})`}.</strong>${ritmo}</div>`;
+};
+
+function blocoVoucher(v) {
+  return h`<section class="bloco"><h2>Voucher</h2>
+    <p class="sub">Desde ${dataBR(v.inicio)}: saldo inicial de ${moeda(v.saldo_inicial)} + créditos mensais − gastos do projeto a partir dessa data. Por isso o gasto aqui pode ser menor que o Realizado acima, que conta o projeto inteiro.</p>
+    ${numeros([
+      ['Disponível até hoje', moeda(v.disponivel), `saldo inicial ${moeda(v.saldo_inicial)} + créditos ${moeda(v.creditos)}`],
+      ['Gasto', moeda(v.gasto), v.gasto_sem_data > 0.009 ? `inclui ${moeda(v.gasto_sem_data)} sem data (histórico)` : 'desde o início do voucher'],
+      ['Saldo', moeda(v.saldo), v.saldo < -0.009 ? 'gastos acima do disponível' : 'disponível − gasto'],
+      ['Crédito mensal', moeda(v.credito_atual), 'vigência atual'],
+    ])}
+    ${textoPrevisao(v)}
+    ${curvaVoucher(v)}</section>`;
+}
+
 // Dashboard de um projeto: os quatro números (e o porquê, se o realizado passou o planejado) e os gráficos.
 async function montarDashboardProjeto(el, id) {
   const carregar = async () => {
-    const { projeto: p, materiais, resumo } = await api(`/api/dashboard/projetos/${id}`);
+    const { projeto: p, materiais, resumo, voucher } = await api(`/api/dashboard/projetos/${id}`);
     document.title = `${p.nome} · Dashboard · Innomaker`;
     const a = analisarProjeto(p, materiais, resumo);
     el.innerHTML = h`<a class="voltar" href="#/dashboard">Voltar ao dashboard</a>
       ${cabecalho(p.nome, h`Gerente: ${p.gerente_nome || '—'}${codigoPequeno(p.codigo)}`,
         p.abre_projeto ? h`<a class="btn" href="#/projeto?id=${p.id}&aba=geral">Abrir o projeto</a>` : '')}
       ${numerosProjeto(p, a, false)}
+      ${voucher ? blocoVoucher(voucher) : ''}
       ${graficosProjeto({ p, mats: materiais, resumo })}`.toString();
     ajustarBarras(el);
   };
@@ -274,6 +312,7 @@ export const projeto = {
     let pedidos = [];
     let resumo = null;
     let erroResumo = '';
+    let destacado = false;
 
     const pago = pagoItem;
     const analisar = (lista = mats) => analisarProjeto(p, lista, resumo);
@@ -458,7 +497,7 @@ export const projeto = {
       const qs = new URLSearchParams({ centro_id: p.id, visao: 'cliente', ...(f.categoria ? { categoria: f.categoria } : {}), ...(f.subproduto ? { subproduto: f.subproduto } : {}) });
       return h`<div class="filtros"><span class="espaco"></span><a class="btn" href="/api/exportar/materiais?${qs}">Excel</a><button class="btn" data-acao="imprimir">PDF</button></div>
         <section class="bloco"><h2>Materiais do projeto</h2>${tabela({ linhas: itens, vazio: 'Nenhum material com esses filtros.', colunas: [
-          { titulo: 'Material', valor: (m) => h`<strong>${m.nome}</strong><span class="sub">${m.descricao}</span>${codigoPequeno(m.codigo)}` },
+          { titulo: 'Material', valor: (m) => h`<strong>${m.nome}</strong><span class="sub">${m.descricao}</span>` },
           { titulo: 'Categoria / Subproduto', valor: (m) => h`${m.categoria}<span class="sub">${m.subproduto || '—'}</span>` },
           { titulo: 'Quantidade', classe: 'num', valor: (m) => `${num(m.quantidade)} ${m.unidade}` },
           { titulo: 'Total previsto', classe: 'num', valor: (m) => moeda(m.total) },
@@ -534,8 +573,10 @@ export const projeto = {
           .catch((e) => { erroResumo = e.message; console.error('[resumo do projeto]', e); })
           .finally(() => { if (['geral', 'dashboard'].includes(aba)) desenharCorpo(); });
       }
-      const destaque = params.get('material');
+      // Material vindo da busca: destaca só na primeira carga (as atualizações automáticas não mexem no filtro).
+      const destaque = destacado ? null : params.get('material');
       if (destaque) {
+        destacado = true;
         const m = mats.find((x) => String(x.id) === destaque);
         if (m && m.lista !== aba && ['PREVISTA', 'NAO_PREVISTA'].includes(aba)) { aba = m.lista; desenharCorpo(); }
         if (m) { f.busca = m.codigo; desenharFiltros(); desenharCorpo(); }
@@ -721,6 +762,7 @@ const numeroPlanilha = (v) => {
   let s = String(v ?? '').replace(/R\$|\s/g, '');
   if (!s) return null;
   if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.');
+  else if (/^-?\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, '');
   const n = Number(s);
   return Number.isFinite(n) ? n : NaN;
 };

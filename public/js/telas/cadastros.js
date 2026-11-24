@@ -245,7 +245,7 @@ export const fornecedores = {
       const b = normal(f.busca);
       const bDig = f.busca.replace(/\D/g, '');
       const linhas = dados.filter((x) => passaSituacao(x.ativo, f.situacao)
-        && (!b || normal(`${x.nome} ${x.razao_social} ${x.categorias} ${x.contato} ${x.canais.map((c) => `${c.canal} ${c.vendedor}`).join(' ')}`).includes(b) || (bDig && x.documento.includes(bDig))));
+        && (!b || normal(`${x.nome} ${x.razao_social} ${x.categorias} ${x.contato} ${x.canais.map((c) => `${c.canal} ${c.vendedor}`).join(' ')}`).includes(b) || (bDig && String(x.documento || '').includes(bDig))));
       lista.innerHTML = h`${tabela({
         linhas,
         vazio: 'Nenhum fornecedor com esses filtros.',
@@ -765,7 +765,7 @@ export const auditoria = {
         painel({
           titulo: a.acao,
           lateral: true,
-          descricao: `${dataHora(a.data)} · ${a.usuario_nome || 'Sistema'} (${a.usuario_email})`,
+          descricao: `${dataHora(a.data)} · ${a.usuario_nome || 'Sistema'}${a.usuario_email ? ` (${a.usuario_email})` : ''}`,
           corpo: h`<p><strong>${ENTIDADES[a.entidade] || a.entidade}:</strong> ${a.rotulo || a.entidade_id}</p>${a.motivo ? h`<p>Motivo: ${a.motivo}</p>` : ''}${mudancasHtml(a.antes, a.depois) || h`<p class="vazio">Sem detalhes de campos.</p>`}`,
         });
       },

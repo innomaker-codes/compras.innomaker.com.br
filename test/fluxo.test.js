@@ -211,7 +211,7 @@ test('reembolso: o Gerente do centro aprova; quem pediu ou recebe não aprova ne
   // Reembolso pedido pelo próprio Gerente: quem aprova é a Diretora.
   const doc = await anexo(P.gerente, 'COMPROVANTE');
   const novo = ok(await chamar(P.gerente, 'POST', '/api/reembolsos', {
-    centro_id: ctx.lava.id, favorecido_id: 5, despesas: [{ data: '2030-01-05', descricao: 'Táxi para o estaleiro', categoria: 'Transporte', valor: 58.4, documento_id: doc.id }],
+    centro_id: ctx.lava.id, favorecido_id: 5, despesas: [{ data: '2026-01-05', descricao: 'Táxi para o estaleiro', categoria: 'Transporte', valor: 58.4, documento_id: doc.id }],
   }), 201);
   assert.equal((await chamar(P.gerente, 'POST', `/api/reembolsos/${novo.id}/decisao`, { resultado: 'APROVADO', versao: novo.versao })).status, 403);
   assert.equal((await chamar(P.fin, 'POST', `/api/reembolsos/${novo.id}/decisao`, { resultado: 'APROVADO', versao: novo.versao })).status, 403);
@@ -225,8 +225,8 @@ test('reembolso: o Financeiro pede correção; quem pediu corrige e ele volta pa
   const [d1, d2] = [await anexo(P.gerente, 'COMPROVANTE'), await anexo(P.gerente, 'COMPROVANTE')];
   const r = ok(await chamar(P.gerente, 'POST', '/api/reembolsos', {
     centro_id: ctx.lava.id, despesas: [
-      { data: '2030-01-06', descricao: 'Almoço com fornecedor', categoria: 'Alimentação', valor: 80, documento_id: d1.id },
-      { data: '2030-01-06', descricao: 'Almoço com fornecedor (repetido)', categoria: 'Alimentação', valor: 80, documento_id: d2.id },
+      { data: '2026-01-06', descricao: 'Almoço com fornecedor', categoria: 'Alimentação', valor: 80, documento_id: d1.id },
+      { data: '2026-01-06', descricao: 'Almoço com fornecedor (repetido)', categoria: 'Alimentação', valor: 80, documento_id: d2.id },
     ],
   }), 201);
   // Só o Financeiro pede correção, com o motivo.
@@ -245,7 +245,7 @@ test('reembolso: o Financeiro pede correção; quem pediu corrige e ele volta pa
   assert.equal((await chamar(P.sol, 'POST', `/api/reembolsos/${r.id}/corrigir`, { versao: emCorrecao.versao, despesas: [{ ...a }] })).status, 403);
   ok(await chamar(P.gerente, 'POST', `/api/reembolsos/${r.id}/corrigir`, {
     versao: emCorrecao.versao, observacoes: 'Valor da nota e despesa repetida tirada',
-    despesas: [{ id: a.id, data: '2030-01-06', descricao: a.descricao, categoria: a.categoria, valor: '85,00', documento_id: novoDoc.id }],
+    despesas: [{ id: a.id, data: '2026-01-06', descricao: a.descricao, categoria: a.categoria, valor: '85,00', documento_id: novoDoc.id }],
   }));
   const corrigido = ok(await chamar(P.gerente, 'GET', `/api/reembolsos/${r.id}`));
   assert.equal(corrigido.estado, 'AGUARDANDO_APROVACAO');
@@ -417,7 +417,7 @@ test('Acessos: excluir pessoa sem histórico apaga; com histórico, sai da lista
   const pessoa = ok(await chamar(P.adm, 'POST', '/api/usuarios', { email, nome: 'Com Histórico', permissoes: [] }), 201);
   const doc = await anexo(P.gerente, 'COMPROVANTE');
   ok(await chamar(P.gerente, 'POST', '/api/reembolsos', {
-    centro_id: ctx.lava.id, favorecido_id: pessoa.id, despesas: [{ data: '2030-01-05', descricao: 'Táxi', categoria: 'Transporte', valor: 20, documento_id: doc.id }],
+    centro_id: ctx.lava.id, favorecido_id: pessoa.id, despesas: [{ data: '2026-01-05', descricao: 'Táxi', categoria: 'Transporte', valor: 20, documento_id: doc.id }],
   }), 201);
   assert.equal(ok(await chamar(P.adm, 'DELETE', `/api/usuarios/${pessoa.id}`, { motivo: 'Saiu da empresa' })).apagado, false);
   assert.ok(!ok(await chamar(P.adm, 'GET', '/api/usuarios')).some((u) => u.id === pessoa.id));

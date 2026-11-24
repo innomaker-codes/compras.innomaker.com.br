@@ -11,12 +11,11 @@ import { h, normal, hojeISO, opcoesCentros } from './ui.js';
 
 export const PERIODOS = [['', 'Todo o histórico'], ['3', 'Últimos 3 meses'], ['6', 'Últimos 6 meses'], ['12', 'Últimos 12 meses']];
 
-// Origem de um item de pedido.
-export const ORIGENS_ITEM = [
-  ['WEB', 'Solicitação web'], ['PLANILHA', 'Planilha de projeto'], ['RECOTACAO', 'Recotação'], ['HISTORICO', 'Histórico da planilha'],
-];
-export const origemItem = (i) => (i.legado_id ? 'HISTORICO' : i.item_origem_id ? 'RECOTACAO'
-  : ['PREVISTO', 'PREVISTO_ACIMA'].includes(i.tipo) ? 'PLANILHA' : 'WEB');
+// Origem de um item de pedido: previsto (lista prevista aprovada) ou imprevisto (lista não prevista
+// e previsto comprado acima do aprovado, como nos Indicadores). Pedido de área não é de projeto.
+export const ORIGENS_ITEM = [['PREVISTO', 'Previsto'], ['IMPREVISTO', 'Imprevisto'], ['AREA', 'Área']];
+export const ROTULO_ORIGEM_ITEM = Object.fromEntries(ORIGENS_ITEM);
+export const origemItem = (i) => (i.tipo === 'PREVISTO' ? 'PREVISTO' : i.tipo === 'AREA' ? 'AREA' : 'IMPREVISTO');
 
 // Origem de um reembolso.
 export const ORIGENS_REEMBOLSO = [

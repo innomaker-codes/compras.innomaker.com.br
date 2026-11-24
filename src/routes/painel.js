@@ -33,7 +33,7 @@ rotasPainel.get('/painel', async (req, res) => {
     rascunhos: await n(`select count(distinct p.id)::int as n from pedido_itens i join pedidos p on p.id = i.pedido_id
         where p.solicitante_id = $1 and i.estado = 'RASCUNHO'`, [u.id]),
     // Os reembolsos em andamento de quem recebe e os que voltaram para quem pediu corrigir.
-    meus_reembolsos: await n(`select count(*)::int as n from reembolsos where (favorecido_id = $1 and estado in ('AGUARDANDO_APROVACAO', 'APROVADO', 'CORRECAO')) or (solicitante_id = $1 and estado = 'CORRECAO')`, [u.id]),
+    meus_reembolsos: await n(`select count(*)::int as n from reembolsos where (favorecido_id = $1 and estado in ('AGUARDANDO_APROVACAO', 'APROVADO')) or (solicitante_id = $1 and estado = 'CORRECAO')`, [u.id]),
     inspecoes: await n(`select count(*)::int as n from inspecoes where estado = 'PENDENTE' and inspetor_id = $1`, [u.id]),
     notificacoes: await n('select count(*)::int as n from notificacoes where usuario_id = $1 and not lida', [u.id]),
     emprestimos_atrasados: await n('select count(*)::int as n from emprestimos_lava where usuario_id = $1 and devolvido_em is null and prazo_em < now()', [u.id]),
@@ -230,7 +230,7 @@ rotasPainel.get('/indicadores', exigir('adm'), async (req, res) => {
     db.query(`select count(*)::int as itens, coalesce(sum(ref.total - co.valor_total), 0) as valor
                 from compras co join lateral (select ct.unitario * co.quantidade + ct.frete - ct.desconto as total from cotacoes ct
                   where ct.item_id = co.item_id and ct.origem = 'SOLICITANTE' and ct.unitario > 0 order by ct.id limit 1) ref on true
-               where co.situacao <> 'CANCELADO' and ${noPeriodo('co.data_compra')}`),
+               where co.situacao <> 'CANCELADO' and co.quantidade is not null and ${noPeriodo('co.data_compra')}`),
     db.query(`select u.nome, count(distinct r.id)::int as quantidade, sum(d.valor) as valor
                 from reembolsos r join reembolso_despesas d on d.reembolso_id = r.id join usuarios u on u.id = r.favorecido_id
                where r.estado in ('APROVADO', 'PAGO') and ${noPeriodo('coalesce(d.data, r.criado_em::date)')}
@@ -314,7 +314,7 @@ const EXPORTS = {
     areas: ['consulta', 'suprimentos', 'financeiro'],
     async dados(db, query) { return consultaItens(db, query); },
     colunas: [['Pedido', 'pedido_codigo'], ['Centro de custo', 'centro_nome'], ['Código do centro', 'centro_codigo'], ['Material', 'material_codigo'],
-      ['Produto', 'nome'], ['Categoria', 'categoria'], ['Quantidade', (l) => Number(l.quantidade)], ['Unidade', 'unidade'], ['Tipo', 'tipo'],
+      ['Produto', 'nome'], ['Categoria', 'categoria'], ['Quantidade', (l) => (l.quantidade == null ? '' : Number(l.quantidade))], ['Unidade', 'unidade'], ['Tipo', 'tipo'],
       ['Situação', 'estado'], ['Solicitante', 'solicitante_nome'], ['Fornecedor', (l) => l.compra_fornecedor || l.cotacao_fornecedor],
       ['Valor cotado', (l) => (l.cotacao_total == null ? '' : Number(l.cotacao_total))], ['Valor comprado', (l) => (l.compra_valor == null ? '' : Number(l.compra_valor))],
       ['Compra', 'compra_situacao'], ['Data da compra', 'data_compra'], ['Previsão', 'previsao_entrega'], ['Pago em', 'pago_em'], ['Quitado no histórico', (l) => l.pago_legado ? 'Sim' : '']],
@@ -344,7 +344,7 @@ const EXPORTS = {
       if (query.visao === 'cliente') filtros.push('m.ativo');
       return (await db.query(`select m.*, (m.quantidade * m.preco + m.frete) as total from materiais m where ${filtros.join(' and ')} order by m.lista, m.codigo`, valores)).rows;
     },
-    colunasCliente: [['ID', 'codigo'], ['Nome', 'nome'], ['Descrição', 'descricao'], ['Categoria', 'categoria'], ['Subproduto', 'subproduto'], ['Quantidade', (l) => Number(l.quantidade)], ['Unidade', 'unidade'], ['Total previsto', (l) => Number(l.total)]],
+    colunasCliente: [['Nome', 'nome'], ['Descrição', 'descricao'], ['Categoria', 'categoria'], ['Subproduto', 'subproduto'], ['Quantidade', (l) => Number(l.quantidade)], ['Unidade', 'unidade'], ['Total previsto', (l) => Number(l.total)]],
     colunas: [['ID', 'codigo'], ['Lista', (l) => (l.lista === 'PREVISTA' ? 'Prevista' : 'Não prevista')], ['Importação', 'importacao'],
       ['Categoria', 'categoria'], ['Nome', 'nome'], ['Descrição', 'descricao'], ['Subproduto', 'subproduto'], ['Quantidade', (l) => Number(l.quantidade)],
       ['Unidade', 'unidade'], ['Preço', (l) => Number(l.preco)], ['Frete', (l) => Number(l.frete)], ['Total', (l) => Number(l.total)],

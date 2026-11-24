@@ -141,8 +141,8 @@ rotasEstoque.put('/estoque/:id', exigir('estoque', 'suprimentos'), mutacao(async
   const centroId = idOpcional(req.body.centro_id, 'Projeto de destino');
   if (centroId) await centroOu404(q, centroId);
   // Nome, categoria e valor unitário podem ser corrigidos (o ID permanente do item não muda).
-  const categoria = texto(req.body.categoria ?? e.categoria, 'Categoria', { max: 60, obrigatorio: true });
-  if (categoria !== e.categoria) await conferirCategoria(q, categoria);
+  const categoria = texto(req.body.categoria ?? e.categoria, 'Categoria', { max: 60, obrigatorio: Boolean(e.categoria || req.body.categoria) });
+  if (categoria && categoria !== e.categoria) await conferirCategoria(q, categoria);
   const dados = {
     nome: texto(req.body.nome ?? e.nome, 'Nome', { max: 160, obrigatorio: true }),
     categoria,
