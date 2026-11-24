@@ -18,6 +18,7 @@ export const ESTADOS_ITEM = {
 // Quem decide em cada estado e qual é o próximo passo ao aprovar.
 export const ETAPAS_ITEM = {
   AGUARDANDO_NECESSIDADE: { etapa: 'NECESSIDADE_GERENTE', papel: 'gerente', comercial: false },
+  // Etapa antiga (o Diretor não aprova mais a necessidade): só para itens que ainda estejam nela.
   AGUARDANDO_DIRETOR_NECESSIDADE: { etapa: 'NECESSIDADE_DIRETOR', papel: 'diretor', comercial: false, proximo: 'NAO_ENVIADO' },
   AGUARDANDO_GESTOR: { etapa: 'COMERCIAL_GERENTE', papel: 'gerente', comercial: true, proximo: 'AGUARDANDO_DIRETOR' },
   AGUARDANDO_DIRETOR: { etapa: 'COMERCIAL_DIRETOR', papel: 'diretor', comercial: true, proximo: 'APROVADO' },

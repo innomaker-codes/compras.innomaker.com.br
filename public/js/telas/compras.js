@@ -440,6 +440,33 @@ const avisoReaprovacao = (i) => (i.reaprovacao && COMERCIAL.includes(i.estado)
   ? h`<span class="aviso-reaprovacao"><strong>${i.reaprovacao.tipo === 'REAJUSTE' ? 'Reajuste' : 'Já aprovado antes'}:</strong> ${textoReaprovacao(i.reaprovacao)} Motivo: ${i.reaprovacao.motivo}</span>`
   : '');
 
+// Trocar o centro de custo na aprovação: o Gerente (ou Gestor) do centro atual, antes ou depois da cotação.
+// Item da lista de materiais fica no projeto da lista.
+const trocaCentro = (i) => ['AGUARDANDO_NECESSIDADE', 'AGUARDANDO_GESTOR'].includes(i.estado) && !i.material_id;
+async function trocarCentroDe(itens, outrosDoPedido, aoConcluir) {
+  const atuais = new Set(itens.map((i) => i.centro_id));
+  const opcoes = (await opcoesCentros()).filter((c) => !(atuais.size === 1 && atuais.has(c.valor)));
+  return formulario({
+    titulo: itens.length === 1 ? `Trocar centro de custo de ${itens[0].nome}` : `Trocar centro de custo de ${itens.length} itens`,
+    descricao: `De ${[...new Set(itens.map((i) => i.centro_nome))].join(', ')}. O item passa para o Gerente (ou Gestor) do novo centro, na mesma etapa, mesmo que seja outra pessoa; quem pediu é avisado.`,
+    campos: [
+      { nome: 'centro_id', rotulo: 'Novo centro de custo', tipo: 'select', opcoes, obrigatorio: true, largo: true },
+      ...(outrosDoPedido.length ? [{ nome: 'pedido_todo', tipo: 'checkbox', largo: true,
+        rotulo: `Trocar também os outros ${outrosDoPedido.length} ${outrosDoPedido.length === 1 ? 'item' : 'itens'} deste pedido que estão com você (${outrosDoPedido.map((x) => x.nome).join(', ')})` }] : []),
+    ],
+    valores: { pedido_todo: true },
+    pedirMotivo: 'Motivo da troca',
+    botao: 'Trocar centro de custo',
+    aoEnviar: async (d, opId) => {
+      const lista = [...itens, ...(d.pedido_todo ? outrosDoPedido : [])];
+      const r = await api('/api/itens/centro', { metodo: 'POST', opId, dados: { itens: lista.map((i) => ({ item_id: i.id, versao: i.versao })), centro_id: d.centro_id, motivo: d.motivo } });
+      avisar(`Centro de custo trocado (${r.trocados} ${r.trocados === 1 ? 'item' : 'itens'}).`);
+      await aoConcluir();
+      return r;
+    },
+  });
+}
+
 // =====================================================================
 // Decisão de um lote de itens: aprovar, recusar ou pedir alteração.
 function decidirItens(itens, resultado, aoConcluir) {
@@ -599,7 +626,8 @@ export const aprovacoes = {
         <div class="barra-lote"><strong data-n>Nenhum item marcado</strong>
           <button class="btn btn-principal btn-pequeno" data-acao="lote" data-id="APROVADO">Aprovar marcados</button>
           <button class="btn btn-pequeno" data-acao="lote" data-id="ALTERACAO">Pedir alteração</button>
-          <button class="btn btn-pequeno btn-perigo" data-acao="lote" data-id="RECUSADO">Recusar</button></div>
+          <button class="btn btn-pequeno btn-perigo" data-acao="lote" data-id="RECUSADO">Recusar</button>
+          <button class="btn btn-pequeno" data-acao="centroLote">Trocar centro de custo</button></div>
         ${tabela({
           linhas: itensVisiveis,
           selecionar: {},
@@ -613,7 +641,7 @@ export const aprovacoes = {
             { titulo: '', valor: (i) => acoes(
               [{ acao: 'um', id: `${i.id}:APROVADO`, rotulo: 'Aprovar', principal: true }],
               [{ acao: 'um', id: `${i.id}:ALTERACAO`, rotulo: 'Pedir alteração' }, { acao: 'um', id: `${i.id}:RECUSADO`, rotulo: 'Recusar', perigo: true },
-                i.estado === 'AGUARDANDO_NECESSIDADE' && !i.material_id && { acao: 'centro', id: i.id, rotulo: 'Trocar centro de custo' },
+                trocaCentro(i) && { acao: 'centro', id: i.id, rotulo: 'Trocar centro de custo' },
                 { acao: 'detalhe', id: i.id, rotulo: 'Detalhes' }],
             ) },
           ],
@@ -662,15 +690,19 @@ export const aprovacoes = {
         return decidirItens(dados.itens.filter((i) => ids.includes(String(i.id))), resultado, carregar);
       },
       detalhe: (id) => detalheItem(id),
-      centro: async (id) => {
+      centro: (id) => {
         const i = dados.itens.find((x) => String(x.id) === id);
-        return formulario({
-          titulo: `Trocar centro de custo de ${i.nome}`,
-          descricao: 'O item passa a ser aprovado pelos responsáveis do novo centro de custo.',
-          campos: [{ nome: 'centro_id', rotulo: 'Novo centro de custo', tipo: 'select', opcoes: (await opcoesCentros()).filter((c) => c.valor !== i.centro_id), obrigatorio: true, largo: true }],
-          pedirMotivo: true,
-          aoEnviar: async (d, opId) => { const r = await api(`/api/itens/${i.id}/centro`, { metodo: 'POST', opId, dados: { ...d, versao: i.versao } }); avisar('Centro de custo trocado.'); await carregar(); return r; },
-        });
+        // Outros itens do mesmo pedido que também estão com você: dá para trocar o pedido inteiro.
+        const doPedido = dados.itens.filter((x) => x.pedido_id === i.pedido_id && x.id !== i.id && trocaCentro(x));
+        return trocarCentroDe([i], doPedido, carregar);
+      },
+      centroLote: () => {
+        const ids = selecionados(el);
+        if (!ids.length) return avisar('Marque os itens primeiro.', 'erro');
+        const marcados = dados.itens.filter((i) => ids.includes(String(i.id)));
+        const fora = marcados.filter((i) => !trocaCentro(i));
+        if (fora.length) return avisar(`Não dá para trocar o centro de: ${fora.map((i) => i.nome).join(', ')} (item da lista de materiais ou já com o Diretor).`, 'erro');
+        return trocarCentroDe(marcados, [], carregar);
       },
       verFech: async (id) => (await import('./materiais.js')).verFechamento(id),
       aprovarFech: (id) => decidirFech(fechDe(id), 'APROVADO'),

@@ -159,13 +159,14 @@ async function classificarMaterial(q, material, quantidade) {
 
 const estadoAoEnviar = (tipo) => (tipo === 'PREVISTO' ? 'NAO_ENVIADO' : 'AGUARDANDO_NECESSIDADE');
 
-// Aprovação do Gerente antes da cotação: se quem pediu é o próprio Gerente do centro, essa etapa
-// é dispensada e o item segue. Só ela: depois da cotação, Gerente e Diretor aprovam normalmente.
+// Aprovação da necessidade (antes da cotação) é só do Gerente (ou Gestor). Se quem pediu é o próprio
+// Gerente do centro, ela é dispensada e o item vai para a cotação. Depois da cotação, Gerente e
+// Diretor aprovam normalmente.
 export async function dispensarNecessidadePropria(q, it, solicitanteId) {
   if (it.estado !== 'AGUARDANDO_NECESSIDADE') return it;
   const centro = await centroOu404(q, it.centro_id);
   if (centro.gerente_id !== solicitanteId) return it;
-  const estado = it.tipo === 'AREA' ? 'NAO_ENVIADO' : 'AGUARDANDO_DIRETOR_NECESSIDADE';
+  const estado = 'NAO_ENVIADO';
   await registrarDecisao(q, {
     entidade: 'item', entidadeId: it.id, etapa: 'NECESSIDADE_GERENTE', resultado: 'DISPENSADA',
     motivo: 'Quem pediu é o Gerente do centro de custo; a aprovação antes da cotação não precisa ser dele mesmo.', usuarioId: solicitanteId,
@@ -730,7 +731,8 @@ rotasPedidos.post('/itens/decisoes', mutacao(async (ctx, req) => {
     let estado;
     let destino = '';
     if (resultado === 'APROVADO') {
-      if (etapa.etapa === 'NECESSIDADE_GERENTE') estado = it.tipo === 'AREA' ? 'NAO_ENVIADO' : 'AGUARDANDO_DIRETOR_NECESSIDADE';
+      // Necessidade aprovada pelo Gerente: vai para a cotação (o Diretor só aprova depois, na cotação).
+      if (etapa.etapa === 'NECESSIDADE_GERENTE') estado = 'NAO_ENVIADO';
       else estado = etapa.proximo;
     } else if (resultado === 'RECUSADO') {
       estado = 'RECUSADO';
@@ -758,29 +760,66 @@ rotasPedidos.post('/itens/decisoes', mutacao(async (ctx, req) => {
 }));
 
 // Na aprovação de necessidade, o Gerente pode trocar o centro de custo antes da cotação.
-rotasPedidos.post('/itens/:id/centro', mutacao(async (ctx, req) => {
-  const { q, user, auditar, avisar } = ctx;
-  const it = await buscarOu404(q, 'pedido_itens', id(req.params.id));
-  if (it.estado !== 'AGUARDANDO_NECESSIDADE') throw erro(400, 'O centro de custo só muda na aprovação de necessidade.');
-  if (it.material_id) throw erro(400, 'Item da lista de materiais fica no projeto da lista.');
+// O Gerente (ou Gestor) que vai aprovar troca o centro de custo, antes ou depois da cotação. O item passa
+// para o aprovador do novo centro (mesmo que seja outra pessoa), na mesma etapa; o solicitante é avisado.
+const TROCA_CENTRO_ESTADOS = ['AGUARDANDO_NECESSIDADE', 'AGUARDANDO_GESTOR'];
+async function trocarCentro(ctx, it, novoCentro, m, versaoLida) {
+  const { q, user, auditar } = ctx;
+  if (!TROCA_CENTRO_ESTADOS.includes(it.estado)) throw erro(400, `"${it.nome}": o centro de custo só muda enquanto o item espera a aprovação do Gerente.`);
+  if (it.material_id) throw erro(400, `"${it.nome}" é da lista de materiais e fica no projeto da lista.`);
   const atual = await centroOu404(q, it.centro_id);
-  if (atual.gerente_id !== user.id) throw erro(403, 'Só o Gerente/Gestor do centro de custo atual pode trocá-lo.');
-  const novoCentro = await centroOu404(q, id(req.body.centro_id, 'Centro de custo'));
-  if (!novoCentro.ativo) throw erro(400, 'Centro de custo desativado.');
-  const m = motivo(req.body.motivo);
-  // O tipo segue o centro: em projeto é não previsto (passa também pelo Diretor); em área, item de área.
-  let novo = await atualizarComVersao(q, 'pedido_itens', it.id, versao(req.body.versao), {
+  if (atual.gerente_id !== user.id && !user.adm) throw erro(403, `"${it.nome}": só o Gerente/Gestor do centro de custo atual (${atual.nome}) pode trocá-lo.`);
+  if (novoCentro.id === atual.id) throw erro(400, `"${it.nome}" já está em ${novoCentro.nome}.`);
+  // O tipo segue o centro: em projeto é não previsto; em área, item de área.
+  let novo = await atualizarComVersao(q, 'pedido_itens', it.id, versaoLida, {
     centro_id: novoCentro.id, tipo: novoCentro.tipo === 'PROJETO' ? 'NAO_PREVISTO' : 'AREA', aguardando_desde: new Date(), lembretes: 0,
   });
-  await registrarDecisao(q, { entidade: 'item', entidadeId: it.id, etapa: 'TROCA_CENTRO', resultado: novoCentro.nome, motivo: m, usuarioId: user.id });
-  // No centro novo, quem pediu pode ser o Gerente: a etapa dele é dispensada.
+  await registrarDecisao(q, { entidade: 'item', entidadeId: it.id, etapa: 'TROCA_CENTRO', resultado: novoCentro.nome, motivo: `De ${atual.nome} para ${novoCentro.nome}. ${m}`, usuarioId: user.id });
+  // No centro novo, quem pediu pode ser o Gerente: a etapa da necessidade é dispensada.
   const { solicitante_id: solicitanteId } = (await q.query('select solicitante_id from pedidos where id = $1', [it.pedido_id])).rows[0];
   novo = await dispensarNecessidadePropria(q, novo, solicitanteId);
-  await auditar('item', it.id, 'Centro de custo do item trocado',
-    { centro: atual.nome, rotulo: it.nome }, { centro: novoCentro.nome }, m);
-  await avisarItens(ctx, [novo]);
-  avisar('pedido', it.pedido_id);
+  await auditar('item', it.id, 'Centro de custo do item trocado', { centro: atual.nome, rotulo: it.nome }, { centro: novoCentro.nome }, m);
+  return { novo, atual, solicitanteId };
+}
+
+async function trocarCentroItens(ctx, itens, novoCentroId, motivoTxt) {
+  const { q, avisar, notificar } = ctx;
+  const novoCentro = await centroOu404(q, id(novoCentroId, 'Centro de custo'));
+  if (!novoCentro.ativo) throw erro(400, 'Centro de custo desativado.');
+  const m = motivo(motivoTxt);
+  const mudados = [];
+  for (const { item_id: itemId, versao: v } of itens) {
+    const it = await buscarOu404(q, 'pedido_itens', id(itemId, 'Item'));
+    mudados.push({ ...(await trocarCentro(ctx, it, novoCentro, m, versao(v))), it });
+  }
+  await avisarItens(ctx, mudados.map((x) => x.novo));
+  // Quem pediu fica sabendo que o centro de custo mudou.
+  const porPedido = new Map();
+  for (const x of mudados) porPedido.set(x.it.pedido_id, [...(porPedido.get(x.it.pedido_id) || []), x]);
+  for (const [pedidoId, lista] of porPedido) {
+    const { codigo } = (await q.query('select codigo from pedidos where id = $1', [pedidoId])).rows[0];
+    await notificar([lista[0].solicitanteId], {
+      titulo: `${codigo}: centro de custo trocado`,
+      texto: `${lista.map((x) => x.it.nome).join(', ')}: de ${lista[0].atual.nome} para ${novoCentro.nome}. Motivo: ${m}`,
+      link: `pedido?id=${pedidoId}`,
+    });
+    avisar('pedido', pedidoId);
+  }
+  return mudados.map((x) => x.novo);
+}
+
+rotasPedidos.post('/itens/:id/centro', mutacao(async (ctx, req) => {
+  const [novo] = await trocarCentroItens(ctx, [{ item_id: req.params.id, versao: req.body.versao }], req.body.centro_id, req.body.motivo);
   return { corpo: novo };
+}));
+
+// Vários itens de uma vez (marcados na fila ou o pedido inteiro).
+rotasPedidos.post('/itens/centro', mutacao(async (ctx, req) => {
+  const itens = Array.isArray(req.body.itens) ? req.body.itens : [];
+  if (!itens.length) throw erro(400, 'Marque ao menos um item.');
+  if (itens.length > 200) throw erro(400, 'Itens demais de uma vez.');
+  const novos = await trocarCentroItens(ctx, itens, req.body.centro_id, req.body.motivo);
+  return { corpo: { trocados: novos.length } };
 }));
 
 // ---------------- Cotações (Suprimentos) ----------------

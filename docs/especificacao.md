@@ -37,7 +37,7 @@ Vai direto para cotação, sem nova aprovação de necessidade.
 Item previsto acima do aprovado (quantidade ou valor)
 Segue o fluxo do não previsto: Gerente e depois Diretor.
 Item não previsto
-Necessidade aprovada pelo Gerente e depois pelo Diretor.
+Necessidade aprovada só pelo Gerente (ou Gestor). O Diretor aprova depois, na cotação (Gerente e depois Diretor).
 Reembolso
 Só gerentes e diretores de projetos ativos (e o ADM) solicitam.
 Dados atuais
@@ -293,7 +293,7 @@ Recusar: encerra só aquele item, com motivo.
 Pedir alteração: devolve o item com motivo. Na necessidade, volta ao solicitante. Na comercial, o aprovador escolhe se volta para Suprimentos (cotação) ou para o solicitante (dados do item).
 Ao devolver um item, o aprovador escolhe se os aprovados do mesmo pedido seguem agora ou esperam o devolvido voltar. Na aprovação de necessidade, o Gerente pode trocar o centro de custo antes da cotação.
 Estados do item de compra
-Cada item segue sozinho do rascunho ao estoque. O estado AGUARDANDO_DIRETOR_NECESSIDADE é novo: ele existe porque o não previsto agora passa pelo Diretor na necessidade.
+Cada item segue sozinho do rascunho ao estoque. O estado AGUARDANDO_DIRETOR_NECESSIDADE não é mais usado: desde 11/2026 o Diretor não aprova a necessidade (migração 026); ele fica só para o histórico.
 Em qualquer aprovação, recusar encerra o item e pedir alteração o devolve ao solicitante ou a Suprimentos. Itens avulsos de área passam só pelo Gestor antes da cotação.
 Estado técnico
 Onde o item está

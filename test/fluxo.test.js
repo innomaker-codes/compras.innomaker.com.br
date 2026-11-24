@@ -115,7 +115,7 @@ test('pedido de projeto: previsto vai direto para cotação; acima e não previs
   assert.equal(edit.status, 400);
 });
 
-test('aprovação de necessidade: Gerente e depois Diretor; quem não é aprovador é recusado', async () => {
+test('aprovação de necessidade: só o Gerente, antes da cotação; quem não é aprovador é recusado', async () => {
   const [, i2, i3] = ctx.pedido.itens;
   assert.equal((await chamar(P.sol, 'POST', '/api/itens/decisoes', { decisoes: [{ item_id: i2.id, versao: i2.versao, resultado: 'APROVADO' }] })).status, 403);
   const ap = ok(await chamar(P.gerente, 'GET', '/api/aprovacoes'));
@@ -130,10 +130,9 @@ test('aprovação de necessidade: Gerente e depois Diretor; quem não é aprovad
   const re = ok(await chamar(P.sol, 'POST', `/api/itens/${i3.id}/reenviar`, { versao: cor.versao }));
   assert.equal(re.revisao, 1);
   assert.equal(re.estado, 'AGUARDANDO_NECESSIDADE');
-  const it2 = ok(await chamar(P.sol, 'GET', `/api/itens/${i2.id}`));
-  assert.equal(it2.estado, 'AGUARDANDO_DIRETOR_NECESSIDADE');
-  ok(await chamar(P.diretora, 'POST', '/api/itens/decisoes', { decisoes: [{ item_id: i2.id, versao: it2.versao, resultado: 'APROVADO' }] }));
+  // Aprovado pelo Gerente: vai direto para a cotação; o Diretor não aprova a necessidade.
   assert.equal(ok(await chamar(P.sol, 'GET', `/api/itens/${i2.id}`)).estado, 'NAO_ENVIADO');
+  assert.ok(!ok(await chamar(P.diretora, 'GET', '/api/aprovacoes')).itens.some((x) => x.id === i2.id));
   // Recusa encerra só aquele item, com motivo obrigatório.
   assert.equal((await chamar(P.gerente, 'POST', '/api/itens/decisoes', { decisoes: [{ item_id: i3.id, versao: re.versao, resultado: 'RECUSADO' }] })).status, 400);
   ok(await chamar(P.gerente, 'POST', '/api/itens/decisoes', { decisoes: [{ item_id: i3.id, versao: re.versao, resultado: 'RECUSADO', motivo: 'Não precisa agora' }] }));

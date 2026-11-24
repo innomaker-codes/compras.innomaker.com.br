@@ -49,12 +49,11 @@ function antesDaCompra() {
     losango(L, 400, 240, 100, 'Gestor da área\naprova a\nnecessidade?', 'apr'),
     seta([[C, 306], [C, 350]]),
     losango(C, 400, 240, 96, 'Gerente aprova\na necessidade?', 'apr'),
-    seta([[C, 448], [C, 480]]), rotulo(C + 10, 466, 'aprova'),
-    losango(C, 530, 240, 96, 'Diretor aprova\na necessidade?', 'apr'),
 
     // Cotação.
     seta([[L, 450], [L, 650], [340, 650]]), rotulo(L + 10, 560, 'aprova'),
-    seta([[C, 578], [C, 622]]), rotulo(C + 10, 600, 'aprova'),
+    seta([[C, 448], [C, 622]]), rotulo(C + 10, 535, 'aprova'),
+    nota(C - 14, 535, 'o Diretor não aprova\nantes da cotação', 'end'),
     seta([[R, 302], [R, 642], [660, 642]]), rotulo(R + 12, 470, 'vai direto\npara a cotação'),
     caixa(C, 660, 320, 72, 'Cotação · Suprimentos\npropostas dos fornecedores e escolha\nde uma, com justificativa', 'sup'),
 
@@ -137,7 +136,8 @@ const legenda = () => h`<div class="fx-legenda">
 
 const regras = () => h`<ul class="lista-simples fx-regras">
   <li><strong>Em toda aprovação:</strong> Aprovar segue; Recusar encerra o item; Pedir alteração devolve o item. Na necessidade, ele volta ao solicitante, que corrige e reenvia. Na cotação, quem aprova escolhe: Suprimentos refaz a cotação ou o solicitante corrige.</li>
-  <li><strong>Quem pede é o próprio Gerente (ou Gestor) do centro:</strong> a aprovação da necessidade dele é dispensada. A da cotação continua.</li>
+  <li><strong>Antes da cotação só o Gerente (ou Gestor) aprova.</strong> Gerente e depois Diretor aprovam na cotação.</li>
+  <li><strong>Quem pede é o próprio Gerente (ou Gestor) do centro:</strong> a aprovação da necessidade é dispensada e o item vai direto para a cotação. A da cotação continua.</li>
   <li><strong>Projeto:</strong> a lista prevista é aprovada antes pelo Gerente e pelo Diretor (revisões V01, V02…). Material dessa lista, dentro do aprovado, vai direto para a cotação.</li>
   <li><strong>Projeto com voucher</strong> não tem lista de materiais: os itens passam pela aprovação da necessidade, e o gasto sai do saldo do voucher.</li>
   <li><strong>Sem Gerente, Gestor ou Diretor ativo no centro:</strong> o item não fica parado em silêncio; o ADM é avisado para corrigir o cadastro.</li>
@@ -147,7 +147,7 @@ const regras = () => h`<ul class="lista-simples fx-regras">
 // Versão em texto, para leitura em tela pequena ou por leitor de tela.
 const emTexto = () => h`<details class="ver-tabela"><summary>Ver o fluxo em texto</summary><ol class="fx-texto">
   <li>O solicitante faz a solicitação (Minhas › Solicitações › Solicitar compra).</li>
-  <li>Aprovação da necessidade: item de área, pelo Gestor da área; item de projeto fora da lista (não previsto, acima do aprovado ou projeto com voucher), pelo Gerente e depois pelo Diretor. Material da lista prevista aprovada, dentro do aprovado, pula esta etapa.</li>
+  <li>Aprovação da necessidade: item de área, pelo Gestor da área; item de projeto fora da lista (não previsto, acima do aprovado ou projeto com voucher), pelo Gerente. O Diretor não aprova nesta etapa. Material da lista prevista aprovada, dentro do aprovado, pula esta etapa.</li>
   <li>Cotação (Suprimentos): propostas dos fornecedores e escolha de uma, com justificativa.</li>
   <li>Aprovação comercial: Gerente (ou Gestor) e depois Diretor. Pedir alteração volta para nova cotação ou para o solicitante.</li>
   <li>Aprovado para compra (Suprimentos › Comprar). Trocar o fornecedor ou pedir reajuste volta para a aprovação comercial, que vê o que já estava aprovado e o que mudou.</li>

@@ -66,7 +66,7 @@ test('Gerente que pede na própria área pula a aprovação de necessidade e vai
   assert.equal(outro.itens[0].estado, 'AGUARDANDO_NECESSIDADE');
 });
 
-test('Diretora que pede no projeto continua passando pelo Gerente e por ela mesma antes da cotação', async () => {
+test('Diretora que pede no projeto passa pelo Gerente antes da cotação (o Diretor não aprova a necessidade)', async () => {
   const prj = ok(await chamar(P.diretora, 'GET', '/api/projetos')).find((p) => p.codigo === 'PRJ-101');
   const mat = ok(await chamar(P.diretora, 'POST', `/api/projetos/${prj.id}/materiais`, {
     lista: 'NAO_PREVISTA', importacao: 'NAC', categoria: 'Elétrica', nome: 'Disjuntor extra', quantidade: 1, unidade: 'un', preco: 50,
@@ -75,8 +75,8 @@ test('Diretora que pede no projeto continua passando pelo Gerente e por ela mesm
   const it = ped.itens[0];
   assert.equal(it.estado, 'AGUARDANDO_NECESSIDADE');
   ok(await chamar(P.gerente, 'POST', '/api/itens/decisoes', { decisoes: [{ item_id: it.id, versao: it.versao, resultado: 'APROVADO' }] }));
-  // Só a etapa do Gerente pode ser dispensada; a do Diretor não.
-  assert.equal(ok(await chamar(P.diretora, 'GET', `/api/itens/${it.id}`)).estado, 'AGUARDANDO_DIRETOR_NECESSIDADE');
+  // Aprovado pelo Gerente, segue para a cotação; o Diretor aprova só depois, na cotação.
+  assert.equal(ok(await chamar(P.diretora, 'GET', `/api/itens/${it.id}`)).estado, 'NAO_ENVIADO');
 });
 
 test('Gerente e Diretor sendo a mesma pessoa: necessidade dispensada, mas a cotação volta para ela aprovar', async () => {
@@ -139,4 +139,38 @@ test('CPF/CNPJ e contatos de fornecedores só para Suprimentos e Financeiro', as
   // A busca por CNPJ não acha nada para quem não pode ver o documento.
   const busca = ok(await chamar(P.sol, 'GET', '/api/busca?q=11222333'));
   assert.ok(!busca.some((x) => x.tipo === 'Fornecedor'));
+});
+
+test('o Gerente que vai aprovar troca o centro do pedido inteiro, antes ou depois da cotação, mesmo indo para outro Gerente', async () => {
+  const todos = await pessoas();
+  const diretora = todos.find((p) => p.email === P.diretora);
+  const gerente = todos.find((p) => p.email === P.gerente);
+  // Área com outra pessoa como Gerente (a Diretora de Teste).
+  const outra = ok(await chamar(P.adm, 'POST', '/api/centros', { tipo: 'AREA', nome: 'Área da Diretora', gerente_id: diretora.id, diretor_id: gerente.id }), 201);
+  const manut = ok(await chamar(P.sol, 'GET', '/api/centros')).find((c) => c.nome === 'Manutenção');
+  const ped = ok(await chamar(P.sol, 'POST', '/api/pedidos', { centro_id: manut.id, itens: [item, { ...item, nome: 'Lixa 120' }] }), 201);
+  const [a, b] = ped.itens;
+  assert.equal(a.estado, 'AGUARDANDO_NECESSIDADE');
+  // Só o Gerente do centro atual troca.
+  assert.equal((await chamar(P.sup, 'POST', '/api/itens/centro', { itens: [{ item_id: a.id, versao: a.versao }], centro_id: outra.id, motivo: 'Tentativa de troca' })).status, 403);
+  // Antes da cotação: o pedido inteiro vai para a outra área e para a outra Gerente.
+  ok(await chamar(P.gerente, 'POST', '/api/itens/centro', { itens: [{ item_id: a.id, versao: a.versao }, { item_id: b.id, versao: b.versao }], centro_id: outra.id, motivo: 'É da outra área' }));
+  const filaDir = ok(await chamar(P.diretora, 'GET', '/api/aprovacoes')).itens;
+  assert.ok([a.id, b.id].every((x) => filaDir.some((i) => i.id === x && i.estado === 'AGUARDANDO_NECESSIDADE' && i.centro_id === outra.id)));
+  assert.ok(!ok(await chamar(P.gerente, 'GET', '/api/aprovacoes')).itens.some((i) => [a.id, b.id].includes(i.id)));
+  assert.ok(ok(await chamar(P.sol, 'GET', '/api/notificacoes')).some((n) => /centro de custo trocado/i.test(n.titulo)));
+  // A nova Gerente aprova a necessidade; Suprimentos cota; o item chega a ela na aprovação comercial.
+  const x = filaDir.find((i) => i.id === a.id);
+  ok(await chamar(P.diretora, 'POST', '/api/itens/decisoes', { decisoes: [{ item_id: x.id, versao: x.versao, resultado: 'APROVADO' }] }));
+  const forn = ok(await chamar(P.sup, 'GET', '/api/fornecedores'))[0];
+  const cot = ok(await chamar(P.sup, 'POST', `/api/itens/${a.id}/cotacoes`, { fornecedor_id: forn.id, unitario: 5, frete: 0, prazo_dias: 2 }), 201);
+  const det = ok(await chamar(P.sup, 'GET', `/api/itens/${a.id}`));
+  ok(await chamar(P.sup, 'POST', `/api/itens/${a.id}/enviar-aprovacao`, { cotacao_id: cot.id, justificativa: 'Menor preço', versao: det.versao }));
+  const com = ok(await chamar(P.diretora, 'GET', '/api/aprovacoes')).itens.find((i) => i.id === a.id);
+  assert.equal(com.estado, 'AGUARDANDO_GESTOR');
+  // Depois da cotação: ela devolve para Manutenção; o item continua na aprovação comercial, agora com o outro Gerente.
+  ok(await chamar(P.diretora, 'POST', `/api/itens/${a.id}/centro`, { centro_id: manut.id, motivo: 'Era da manutenção mesmo', versao: com.versao }));
+  const volta = ok(await chamar(P.gerente, 'GET', '/api/aprovacoes')).itens.find((i) => i.id === a.id);
+  assert.equal(volta.estado, 'AGUARDANDO_GESTOR');
+  assert.equal(volta.centro_id, manut.id);
 });

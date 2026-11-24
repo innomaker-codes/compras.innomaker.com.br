@@ -307,3 +307,20 @@ test('projeto desativado some de Serviços para o grupo do projeto; ADM, Gerente
     await db.query('update centros_custo set ativo = true where id = $1', [lava.id]);
   }
 });
+
+test('migração 026: item parado com o Diretor na necessidade vai para a cotação, com registro', async () => {
+  const nab = ok(await chamar(P.adm, 'GET', '/api/projetos')).find((p) => p.codigo === 'PRJ-102');
+  await db.query('update centros_custo set nao_prevista_livre = true where id = $1', [nab.id]);
+  const ped = ok(await chamar(P.sol, 'POST', '/api/pedidos', {
+    centro_id: nab.id, itens: [{ nome: 'Item com o Diretor', descricao: 'teste', categoria: 'Elétrica', quantidade: 1, unidade: 'un', data_desejada: '2030-01-10', prioridade: 'MEDIA' }],
+  }), 201);
+  const itemId = ped.itens[0].id;
+  // Estado antigo (de antes da regra nova).
+  await db.query(`update pedido_itens set estado = 'AGUARDANDO_DIRETOR_NECESSIDADE' where id = $1`, [itemId]);
+  const sql = fs.readFileSync(new URL('../src/db/migrations/026_necessidade_so_gerente.sql', import.meta.url), 'utf8');
+  await db.tx((q) => q.exec(sql));
+  const it = ok(await chamar(P.adm, 'GET', `/api/itens/${itemId}`));
+  assert.equal(it.estado, 'NAO_ENVIADO');
+  assert.ok(it.decisoes.some((d) => d.etapa === 'NECESSIDADE_DIRETOR' && d.resultado === 'DISPENSADA'));
+  await db.query('update centros_custo set nao_prevista_livre = false where id = $1', [nab.id]);
+});
