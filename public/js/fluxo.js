@@ -61,6 +61,7 @@ function antesDaCompra() {
     seta([[C, 696], [C, 740]]),
     losango(C, 790, 250, 96, 'Gerente ou Gestor\naprova a cotação?', 'apr'),
     seta([[C, 838], [C, 870]]), rotulo(C + 10, 856, 'aprova'),
+    nota(C - 14, 852, 'até a alçada (Configurações):\naprovado sem o Diretor', 'end'),
     losango(C, 920, 250, 96, 'Diretor aprova\na cotação?', 'apr'),
     // Pedir alteração na cotação: volta para Suprimentos.
     seta([[625, 790], [720, 790]], false),
@@ -136,7 +137,8 @@ const legenda = () => h`<div class="fx-legenda">
 
 const regras = () => h`<ul class="lista-simples fx-regras">
   <li><strong>Em toda aprovação:</strong> Aprovar segue; Recusar encerra o item; Pedir alteração devolve o item. Na necessidade, ele volta ao solicitante, que corrige e reenvia. Na cotação, quem aprova escolhe: Suprimentos refaz a cotação ou o solicitante corrige.</li>
-  <li><strong>Antes da cotação só o Gerente (ou Gestor) aprova.</strong> Gerente e depois Diretor aprovam na cotação.</li>
+  <li><strong>Antes da cotação só o Gerente (ou Gestor) aprova.</strong> Gerente e depois Diretor aprovam na cotação. Cotação até o valor da alçada (ADM › Configurações) é aprovada só pelo Gerente.</li>
+  <li><strong>Substituto nas férias:</strong> durante o período cadastrado, o substituto também aprova no lugar do titular, e a decisão fica registrada como substituto.</li>
   <li><strong>Quem pede é o próprio Gerente (ou Gestor) do centro:</strong> a aprovação da necessidade é dispensada e o item vai direto para a cotação. A da cotação continua.</li>
   <li><strong>Projeto:</strong> a lista prevista é aprovada antes pelo Gerente e pelo Diretor (revisões V01, V02…). Material dessa lista, dentro do aprovado, vai direto para a cotação.</li>
   <li><strong>Projeto com voucher</strong> não tem lista de materiais: os itens passam pela aprovação da necessidade, e o gasto sai do saldo do voucher.</li>

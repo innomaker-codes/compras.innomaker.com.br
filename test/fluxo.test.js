@@ -3,6 +3,7 @@
 // mais reembolso, voucher, fechamento da lista, pedido de área, busca, indicadores e exportação.
 // Roda num banco em memória, sem tocar nos seus dados.
 import { test, before, after } from 'node:test';
+import { XML_NFE } from './apoio-nfe.js';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 
@@ -222,6 +223,14 @@ test('compra: empresa paga com comprovante e NFe; funcionário gera reembolso um
   assert.ok(ok(await chamar(P.sup, 'GET', '/api/notificacoes')).some((n) => /financeiro pediu nota fiscal/i.test(n.titulo)));
   const nfe = await anexo(P.sup, 'NFE');
   ok(await chamar(P.sup, 'POST', `/api/compras/${c1.id}/documentos`, { anexos: [nfe.id] }));
+  // XML da nota: lido, confere com a compra (valor diferente aponta divergência) e preenche o vencimento.
+  const xml = ok(await chamar(P.sup, 'POST', '/api/documentos', { tipo: 'NFE', nome: 'nota.xml', conteudo: Buffer.from(XML_NFE('650.00')).toString('base64') }), 201);
+  ok(await chamar(P.sup, 'POST', `/api/compras/${c1.id}/documentos`, { anexos: [xml.id] }));
+  const lida = ok(await chamar(P.fin, 'GET', '/api/financeiro/compras')).find((x) => x.id === c1.id);
+  assert.equal(lida.notas[0].numero, '1234');
+  assert.ok(lida.notas[0].divergencias.some((d) => /valor da nota/.test(d)));
+  assert.equal(String(lida.vencimento).slice(0, 10), '2030-01-15');
+  assert.ok(ok(await chamar(P.fin, 'GET', '/api/notificacoes')).some((n) => /nota fiscal não bate/i.test(n.titulo)));
   // Nota anexada: o pedido fecha e o Financeiro é avisado.
   assert.equal(ok(await chamar(P.fin, 'GET', '/api/financeiro/compras')).find((x) => x.id === c1.id).docs_pedidos, null);
   assert.ok(ok(await chamar(P.fin, 'GET', '/api/notificacoes')).some((n) => /documentos anexados/i.test(n.titulo)));

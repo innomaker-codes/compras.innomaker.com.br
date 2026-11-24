@@ -496,7 +496,8 @@ export const listas = {
             titulo: '',
             valor: (i) => acoes(
               [adm && { acao: 'editar', id: i.id, rotulo: 'Editar' }],
-              [adm && { acao: 'situacao', id: i.id, rotulo: i.ativo ? 'Desativar' : 'Reativar', perigo: i.ativo }, { acao: 'historico', id: i.id, rotulo: 'Histórico' }],
+              [adm && { acao: 'situacao', id: i.id, rotulo: i.ativo ? 'Desativar' : 'Reativar', perigo: i.ativo }, { acao: 'historico', id: i.id, rotulo: 'Histórico' },
+                adm && { acao: 'apagar', id: i.id, rotulo: 'Apagar', perigo: true }],
             ),
           },
         ],
@@ -529,6 +530,26 @@ export const listas = {
         mudarSituacao({ nome: i.valor, ativo: i.ativo, url: `/api/listas/${i.id}/situacao`, versao: i.versao, aoConcluir: carregar });
       },
       historico: (id) => { const i = dados.find((x) => String(x.id) === id); verHistorico('lista', i.id, i.valor); },
+      // Apagar: se algo usa o valor, escolhe-se outro da mesma lista para ficar no lugar.
+      apagar: async (id) => {
+        const i = dados.find((x) => String(x.id) === id);
+        const { usos } = await api(`/api/listas/${i.id}/uso`);
+        const nome = i.tipo === 'CATEGORIA' ? 'categoria' : 'unidade';
+        const total = usos.reduce((s, u) => s + u.n, 0);
+        const outras = dados.filter((x) => x.tipo === i.tipo && x.id !== i.id && x.ativo).map((x) => ({ valor: x.id, rotulo: x.valor }));
+        return formulario({
+          titulo: `Apagar ${nome} "${i.valor}"`,
+          descricao: total ? `Em uso: ${usos.map((u) => `${u.n} ${u.rotulo}`).join(', ')}. Escolha a ${nome} que fica no lugar: todos passam para ela.`
+            : `Nada usa esta ${nome}. Ela sai da lista.`,
+          campos: total ? [{ nome: 'substituto_id', rotulo: `${nome[0].toUpperCase()}${nome.slice(1)} que fica no lugar`, tipo: 'select', opcoes: outras, obrigatorio: true, largo: true }] : [],
+          pedirMotivo: true, perigo: true, botao: total ? `Trocar ${total} e apagar` : 'Apagar',
+          aoEnviar: async (d, opId) => {
+            const r = await api(`/api/listas/${i.id}/apagar`, { metodo: 'POST', opId, dados: d });
+            avisar(r.substituto ? `"${r.apagado}" apagada; os registros passaram para "${r.substituto}".` : `"${r.apagado}" apagada.`);
+            limparCache(); await carregar(); return r;
+          },
+        });
+      },
     });
     await carregar();
     return { recarregar: carregar };

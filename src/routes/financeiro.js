@@ -10,7 +10,7 @@ import {
 import { proximo, pad } from '../lib/codigos.js';
 import { idsComArea, enfileirarEmail } from '../lib/avisos.js';
 import {
-  centroOu404, registrarDecisao, conferirCategoria, APROVADOR_REEMBOLSO_SQL, aprovadorReembolso,
+  centroOu404, registrarDecisao, conferirCategoria, APROVADOR_REEMBOLSO_SQL, aprovadorReembolso, podeAprovarPor, comSubstitutos,
 } from '../lib/regras.js';
 import { vouchersDosProjetos } from '../lib/voucher.js';
 
@@ -44,6 +44,11 @@ rotasFinanceiro.get('/financeiro/compras', exigir('financeiro'), async (req, res
            (select coalesce(sum(valor), 0) from devolucoes_fornecedor d where d.compra_id = co.id) as devolvido,
            (select json_agg(json_build_object('id', d.id, 'nome', d.nome, 'tipo', d.tipo)) from documentos d
              where d.entidade = 'compra' and d.entidade_id = co.id and d.ativo) as documentos,
+           (select json_agg(json_build_object('numero', nf.numero, 'chave', nf.chave, 'emitente', nf.nome_emitente, 'valor', nf.valor,
+                    'emissao', nf.emissao, 'divergencias', nf.divergencias) order by nf.id desc)
+              from notas_fiscais nf where nf.compra_id = co.id) as notas,
+           co.quantidade - co.quantidade_cancelada as qtd_esperada,
+           (select coalesce(sum(re.quantidade), 0) from recebimentos re where re.compra_id = co.id) as qtd_recebida,
            (select json_build_object('tipos', sd.tipos, 'em', sd.solicitado_em, 'observacao', sd.observacao, 'por', us.nome)
               from solicitacoes_documento sd left join usuarios us on us.id = sd.solicitado_por
              where sd.compra_id = co.id and sd.atendido_em is null order by sd.id desc limit 1) as docs_pedidos,
@@ -53,7 +58,7 @@ rotasFinanceiro.get('/financeiro/compras', exigir('financeiro'), async (req, res
       from compras co join pedido_itens i on i.id = co.item_id join pedidos p on p.id = i.pedido_id
       join centros_custo c on c.id = i.centro_id left join fornecedores f on f.id = co.fornecedor_id
      where co.quem_paga = 'EMPRESA' and co.situacao <> 'CANCELADO' and ${pagas ? '(co.pago_em is not null or co.pago_legado)' : '(co.pago_em is null and not co.pago_legado)'}
-     order by ${pagas ? 'co.pago_em desc nulls last, co.data_compra desc nulls last, co.id desc' : 'co.data_compra nulls first, co.id'} limit 500`);
+     order by ${pagas ? 'co.pago_em desc nulls last, co.data_compra desc nulls last, co.id desc' : 'co.vencimento nulls last, co.data_compra nulls first, co.id'} limit 500`);
   res.json(r.rows);
 });
 
@@ -70,6 +75,14 @@ rotasFinanceiro.post('/compras/:id/pagamentos', exigir('financeiro'), mutacao(as
   const exigeNfe = (await q.query(`select valor from configuracoes where chave = 'exigir_nfe_para_pagar'`)).rows[0]?.valor;
   if (exigeNfe && !docs.includes('NFE')) throw erro(400, 'Anexe a nota fiscal (NFe) à compra antes de registrar o pagamento.');
   if (forma === 'BOLETO' && !docs.includes('BOLETO')) throw erro(400, 'Pagamento por boleto exige o documento de cobrança (boleto) anexado à compra.');
+  // Conferência antes de pagar (pedido × recebimento × nota), quando a configuração está ligada.
+  const exigeConferencia = (await q.query(`select valor from configuracoes where chave = 'exigir_conferencia_para_pagar'`)).rows[0]?.valor;
+  if (exigeConferencia) {
+    const nf = (await q.query('select divergencias from notas_fiscais where compra_id = $1 order by id desc limit 1', [co.id])).rows[0];
+    if (!nf) throw erro(400, 'Conferência ligada: anexe o XML da nota fiscal à compra antes de pagar.');
+    if (nf.divergencias.length) throw erro(400, `Conferência ligada: a nota não bate com a compra (${nf.divergencias.join('; ')}).`);
+    if (co.situacao !== 'ENTREGUE') throw erro(400, 'Conferência ligada: a compra só é paga depois de entregue (chegada e inspeção registradas).');
+  }
   const devido = (await q.query(
     `select co.valor_total - coalesce((select sum(valor) from devolucoes_fornecedor where compra_id = co.id), 0)
             - coalesce((select sum(valor) from pagamentos where compra_id = co.id and not anulado), 0) as devido
@@ -437,7 +450,7 @@ function conferirSemConflito(user, r, acao) {
 // Quem recebe o aviso de reembolso aguardando aprovação: o aprovador ou, sem ele, o Financeiro.
 export async function quemAprovaReembolso(q, r) {
   const ap = aprovadorReembolso(await centroOu404(q, r.centro_id), r);
-  return ap.id ? [ap.id] : idsComArea(q, 'financeiro');
+  return ap.id ? (await comSubstitutos(q, [ap.id])).filter((i) => ![r.solicitante_id, r.favorecido_id].includes(i)) : idsComArea(q, 'financeiro');
 }
 
 rotasFinanceiro.post('/reembolsos/:id/decisao', mutacao(async ({ q, user, auditar, avisar, notificar }, req) => {
@@ -446,7 +459,7 @@ rotasFinanceiro.post('/reembolsos/:id/decisao', mutacao(async ({ q, user, audita
   if (r.estado !== 'AGUARDANDO_APROVACAO') throw erro(409, 'Este reembolso não está aguardando aprovação.');
   const centro = await centroOu404(q, r.centro_id);
   const ap = aprovadorReembolso(centro, r);
-  if (ap.id ? ap.id !== user.id : !pode(user, 'financeiro')) {
+  if (ap.id ? !(await podeAprovarPor(q, ap.id, user.id)) : !pode(user, 'financeiro')) {
     throw erro(403, ap.id
       ? `Este reembolso é aprovado pelo ${ap.etapa === 'GERENTE' ? 'Gerente' : 'Diretor'} de ${centro.nome}.`
       : 'Este centro de custo não tem Gerente nem Diretor que possa aprovar; quem aprova é o Financeiro.');
@@ -649,15 +662,31 @@ rotasFinanceiro.get('/vouchers', exigir('financeiro'), async (_req, res) => {
 const primeiroDoMes = (s) => `${s.slice(0, 7)}-01`;
 
 // Aplica a alteração do voucher (criar ou alterar). Usada direto pelo ADM e na aprovação do pedido do Financeiro.
+// Créditos mensais acumulados do mês de início até o mês atual (cada mês com a vigência daquele mês).
+async function creditosDesde(q, centroId, inicio, creditoNovo = null) {
+  const r = await q.query(`
+    select count(*)::int as meses,
+           coalesce(sum(coalesce((select vg.credito_mensal from voucher_vigencias vg
+             where vg.centro_id = $1 and vg.inicio <= m.mes order by vg.inicio desc limit 1), 0)), 0) as creditos
+      from generate_series(date_trunc('month', $2::date), date_trunc('month', now()), interval '1 month') as m(mes)`, [centroId, inicio]);
+  // Voucher novo: ainda sem vigência, o crédito informado vale para todos os meses.
+  return creditoNovo != null ? Number(r.rows[0].meses) * creditoNovo : Number(r.rows[0].creditos);
+}
+
 async function aplicarVoucher({ q, user, auditar, avisar, notificar }, centroId, body, motivoTxt) {
   const centro = await centroOu404(q, centroId);
   if (centro.tipo !== 'PROJETO') throw erro(400, 'Voucher existe só para projetos.');
-  const saldoInicial = decimal(body.saldo_inicial, 'Saldo inicial', { min: -999999999 });
   const inicio = primeiroDoMes(dataISO(body.inicio, 'Início'));
   const atual = (await q.query('select * from vouchers where centro_id = $1', [centro.id])).rows[0];
+  const credito = atual ? null : decimal(body.credito_mensal ?? 0, 'Crédito mensal');
+  // Quem edita pode informar o acumulado (saldo inicial + créditos até hoje) em vez do saldo inicial:
+  // o saldo inicial é recalculado para o acumulado ficar com o valor informado.
+  const informouAcumulado = body.acumulado !== undefined && body.acumulado !== null && body.acumulado !== '';
+  const saldoInicial = informouAcumulado
+    ? Math.round((decimal(body.acumulado, 'Acumulado', { min: -999999999 }) - await creditosDesde(q, centro.id, inicio, credito)) * 100) / 100
+    : decimal(body.saldo_inicial, 'Saldo inicial', { min: -999999999 });
   let novo;
   if (!atual) {
-    const credito = decimal(body.credito_mensal ?? 0, 'Crédito mensal');
     novo = (await q.query('insert into vouchers (centro_id, saldo_inicial, inicio) values ($1, $2, $3) returning *', [centro.id, saldoInicial, inicio])).rows[0];
     await q.query('insert into voucher_vigencias (centro_id, inicio, credito_mensal, criado_por) values ($1, $2, $3, $4)', [centro.id, inicio, credito, user.id]);
   } else {
@@ -716,7 +745,7 @@ const ROTULO_VOUCHER = { VOUCHER: 'alteração do voucher', VIGENCIA: 'novo cré
 // Resumo legível do pedido (para o ADM decidir e para o histórico).
 const descreverPedidoVoucher = (acao, d) => (acao === 'VIGENCIA'
   ? `crédito mensal de ${fmt(d.credito_mensal)} a partir de ${String(d.inicio).slice(0, 7).split('-').reverse().join('/')}`
-  : `saldo inicial ${fmt(d.saldo_inicial)}, início em ${String(d.inicio).slice(0, 7).split('-').reverse().join('/')}${d.credito_mensal != null && d.credito_mensal !== '' ? `, crédito mensal ${fmt(d.credito_mensal)}` : ''}`);
+  : `${d.acumulado != null && d.acumulado !== '' ? `acumulado ${fmt(d.acumulado)}` : `saldo inicial ${fmt(d.saldo_inicial)}`}, início em ${String(d.inicio).slice(0, 7).split('-').reverse().join('/')}${d.credito_mensal != null && d.credito_mensal !== '' ? `, crédito mensal ${fmt(d.credito_mensal)}` : ''}`);
 
 async function pedirAlteracaoVoucher(ctx, { acao, centroId, body, m }) {
   const { q, user, auditar, avisar, notificar } = ctx;
@@ -724,7 +753,7 @@ async function pedirAlteracaoVoucher(ctx, { acao, centroId, body, m }) {
   if ((await q.query(`select 1 from vouchers_alteracoes where centro_id = $1 and estado = 'PENDENTE'`, [centroId])).rows[0]) {
     throw erro(409, 'Já existe um pedido de alteração do voucher deste projeto aguardando o ADM.');
   }
-  const campos = acao === 'VIGENCIA' ? ['inicio', 'credito_mensal'] : ['saldo_inicial', 'inicio', 'credito_mensal', 'versao'];
+  const campos = acao === 'VIGENCIA' ? ['inicio', 'credito_mensal'] : ['saldo_inicial', 'acumulado', 'inicio', 'credito_mensal', 'versao'];
   const dados = Object.fromEntries(campos.filter((k) => body[k] !== undefined && body[k] !== '').map((k) => [k, body[k]]));
   const a = (await q.query(
     `insert into vouchers_alteracoes (centro_id, acao, dados, motivo, versao_voucher, solicitante_id) values ($1, $2, $3, $4, $5, $6) returning *`,

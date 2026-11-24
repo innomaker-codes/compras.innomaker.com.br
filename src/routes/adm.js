@@ -185,11 +185,13 @@ rotasUsuarios.put('/:id/dados-bancarios', exigir('adm'), mutacao(async ({ q, use
 export const CONFIGS = {
   emprestimos_lava_permitir_atraso: { rotulo: 'Permitir nova retirada LAVA com devolução atrasada', ajuda: 'Quando desligado, a pessoa precisa devolver os equipamentos atrasados antes de retirar outros.', tipo: 'bool' },
   margem_dias_prazo: { rotulo: 'Margem de dias no prazo de compra', ajuda: 'Dias de folga subtraídos da data desejada para calcular a data limite de compra.', tipo: 'inteiro', min: 0, max: 30 },
+  exigir_conferencia_para_pagar: { rotulo: 'Exigir conferência antes de pagar (pedido × recebimento × nota)', ajuda: 'Quando ligado, o Financeiro só paga compra com o XML da nota anexado, sem divergência de CNPJ ou valor, e com a mercadoria entregue. Desligado, a conferência aparece só como aviso em Contas a pagar.', tipo: 'bool' },
   exigir_nfe_para_pagar: { rotulo: 'Exigir nota fiscal antes de registrar pagamento', ajuda: 'Quando ligado, o Financeiro só registra pagamento de compra com a NFe anexada.', tipo: 'bool' },
   lembrete_intervalo_dias: { rotulo: 'Dias úteis entre lembretes de aprovação', ajuda: 'Tempo parado antes de reenviar o e-mail ao aprovador.', tipo: 'inteiro', min: 1, max: 15 },
   lembrete_maximo: { rotulo: 'Máximo de lembretes por aprovação', ajuda: 'Depois disso, quem enviou e o ADM são avisados.', tipo: 'inteiro', min: 1, max: 20 },
   lembrete_hora: { rotulo: 'Hora do envio dos lembretes', ajuda: 'Hora do dia, de 0 a 23, horário de Brasília.', tipo: 'inteiro', min: 0, max: 23 },
   inspecao_dispensa_categorias: { rotulo: 'Categorias sem inspeção', ajuda: 'Itens destas categorias vão direto para a entrada no estoque, sem aprovar ou reprovar unidades.', tipo: 'categorias' },
+  alcada_diretor_valor: { rotulo: 'Alçada do Diretor na cotação (R$)', ajuda: 'Cotações até este valor são aprovadas só pelo Gerente (ou Gestor); acima, também pelo Diretor. 0 = o Diretor aprova todas.', tipo: 'inteiro', min: 0, max: 10000000 },
   pendencias_semanais: { rotulo: 'Enviar pendências da semana', ajuda: 'Toda segunda-feira, às 9h, cada pessoa recebe o resumo do que depende dela.', tipo: 'bool' },
 };
 

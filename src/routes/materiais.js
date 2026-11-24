@@ -10,7 +10,7 @@ import {
 } from '../lib/http.js';
 import { proximo, pad } from '../lib/codigos.js';
 import {
-  projetoOu404, centroOu404, editaLista, situacaoLista, registrarDecisao, CUSTOS_SQL, conferirQuantidade, conferirCategoria,
+  projetoOu404, centroOu404, editaLista, situacaoLista, registrarDecisao, CUSTOS_SQL, podeAprovarPor, comSubstitutos, comoSubstituto, conferirQuantidade, conferirCategoria,
   veProjeto, exigirVerProjeto, acessaProjeto, exigirAcessoProjeto,
 } from '../lib/regras.js';
 import { vouchersDosProjetos, voucherCurto, voucherDoProjeto, temVoucher, TEM_VOUCHER_SQL } from '../lib/voucher.js';
@@ -301,7 +301,7 @@ rotasMateriais.post('/projetos/:id/fechamentos', mutacao(async ({ q, user, audit
   const rotRev = `V${pad(revisao, 2)}`;
   await registrarDecisao(q, { entidade: 'fechamento', entidadeId: f.id, etapa: 'ENVIO', resultado: 'ENVIADO', usuarioId: user.id });
   await auditar('fechamento', f.id, `Lista prevista enviada para aprovação (${rotRev})`, null, { rotulo: `${centro.codigo} ${rotRev}`, itens: itens.length, total });
-  await notificar([centro.gerente_id], {
+  await notificar(await comSubstitutos(q, [centro.gerente_id]), {
     titulo: `Lista prevista de ${centro.nome} (${rotRev}) aguarda sua aprovação`,
     texto: `${itens.length} itens, total de R$ ${total.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}.`,
     link: 'aprovacoes',
@@ -317,8 +317,8 @@ rotasMateriais.post('/fechamentos/:id/decisao', mutacao(async ({ q, user, audita
   const papel = { AGUARDANDO_GERENTE: 'gerente', AGUARDANDO_DIRETOR: 'diretor' }[f.estado];
   if (!papel) throw erro(400, 'Este fechamento não está aguardando aprovação.');
   const esperado = papel === 'gerente' ? centro.gerente_id : centro.diretor_id;
-  if (esperado !== user.id) throw erro(403, `Só o ${papel === 'gerente' ? 'Gerente' : 'Diretor'} do projeto decide esta etapa.`);
-  const m = resultado === 'RECUSADO' ? motivo(req.body.motivo) : texto(req.body.motivo, 'Comentário', { max: 500 });
+  if (!(await podeAprovarPor(q, esperado, user.id))) throw erro(403, `Só o ${papel === 'gerente' ? 'Gerente' : 'Diretor'} do projeto (ou o substituto dele) decide esta etapa.`);
+  const m = `${await comoSubstituto(q, esperado, user.id)}${resultado === 'RECUSADO' ? motivo(req.body.motivo) : texto(req.body.motivo, 'Comentário', { max: 500 })}`.trim();
   let estado;
   if (resultado === 'RECUSADO') estado = 'RECUSADO';
   else estado = papel === 'gerente' ? 'AGUARDANDO_DIRETOR' : 'APROVADO';

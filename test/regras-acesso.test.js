@@ -174,3 +174,52 @@ test('o Gerente que vai aprovar troca o centro do pedido inteiro, antes ou depoi
   assert.equal(volta.estado, 'AGUARDANDO_GESTOR');
   assert.equal(volta.centro_id, manut.id);
 });
+
+test('substituto nas férias aprova pelo Gerente; encerrado, deixa de ver', async () => {
+  const todos = await pessoas();
+  const sup = todos.find((p) => p.email === P.sup);
+  const manut = ok(await chamar(P.sol, 'GET', '/api/centros')).find((c) => c.nome === 'Manutenção');
+  // Quem não aprova nada não cadastra substituto.
+  assert.equal((await chamar(P.sol, 'POST', '/api/substitutos', { substituto_id: sup.id, inicio: '2026-01-01', fim: '2030-01-01' })).status, 400);
+  const hoje = new Date().toISOString().slice(0, 10);
+  const d = ok(await chamar(P.gerente, 'POST', '/api/substitutos', { substituto_id: sup.id, inicio: hoje, fim: '2030-12-31', motivo: 'Férias' }), 201);
+  assert.ok(ok(await chamar(P.sup, 'GET', '/api/notificacoes')).some((n) => /Você aprova por/i.test(n.titulo)));
+  const ped = ok(await chamar(P.sol, 'POST', '/api/pedidos', { centro_id: manut.id, itens: [{ ...item, nome: 'Item do substituto' }] }), 201);
+  const it = ped.itens[0];
+  // O substituto vê e decide; o histórico registra que foi como substituto.
+  const fila = ok(await chamar(P.sup, 'GET', '/api/aprovacoes'));
+  assert.ok(fila.itens.some((x) => x.id === it.id));
+  assert.ok(fila.saldos[manut.id], 'saldos do centro na fila');
+  ok(await chamar(P.sup, 'POST', '/api/itens/decisoes', { decisoes: [{ item_id: it.id, versao: it.versao, resultado: 'APROVADO' }] }));
+  const det = ok(await chamar(P.gerente, 'GET', `/api/itens/${it.id}`));
+  assert.equal(det.estado, 'NAO_ENVIADO');
+  assert.ok(det.decisoes.some((x) => x.etapa === 'NECESSIDADE_GERENTE' && /substituto de Gerente de Teste/.test(x.motivo)));
+  // Encerrado: o substituto não vê mais.
+  ok(await chamar(P.gerente, 'POST', `/api/substitutos/${d.id}/encerrar`, {}));
+  const ped2 = ok(await chamar(P.sol, 'POST', '/api/pedidos', { centro_id: manut.id, itens: [{ ...item, nome: 'Depois das férias' }] }), 201);
+  assert.ok(!ok(await chamar(P.sup, 'GET', '/api/aprovacoes')).itens.some((x) => x.id === ped2.itens[0].id));
+  assert.equal((await chamar(P.sup, 'POST', '/api/itens/decisoes', { decisoes: [{ item_id: ped2.itens[0].id, versao: ped2.itens[0].versao, resultado: 'APROVADO' }] })).status, 403);
+});
+
+test('alçada: cotação até o valor configurado é aprovada só pelo Gerente', async () => {
+  ok(await chamar(P.adm, 'PUT', '/api/configuracoes/alcada_diretor_valor', { valor: 1000, motivo: 'Teste de alçada' }));
+  const manut = ok(await chamar(P.sol, 'GET', '/api/centros')).find((c) => c.nome === 'Manutenção');
+  const forn = ok(await chamar(P.sup, 'GET', '/api/fornecedores'))[0];
+  const aprovarAteGerente = async (nome, unitario) => {
+    const ped = ok(await chamar(P.sol, 'POST', '/api/pedidos', { centro_id: manut.id, itens: [{ ...item, nome }] }), 201);
+    const it = ped.itens[0];
+    ok(await chamar(P.gerente, 'POST', '/api/itens/decisoes', { decisoes: [{ item_id: it.id, versao: it.versao, resultado: 'APROVADO' }] }));
+    const cot = ok(await chamar(P.sup, 'POST', `/api/itens/${it.id}/cotacoes`, { fornecedor_id: forn.id, unitario, frete: 0, prazo_dias: 2 }), 201);
+    const det = ok(await chamar(P.sup, 'GET', `/api/itens/${it.id}`));
+    ok(await chamar(P.sup, 'POST', `/api/itens/${it.id}/enviar-aprovacao`, { cotacao_id: cot.id, justificativa: 'Menor preço', versao: det.versao }));
+    const x = ok(await chamar(P.gerente, 'GET', '/api/aprovacoes')).itens.find((y) => y.id === it.id);
+    ok(await chamar(P.gerente, 'POST', '/api/itens/decisoes', { decisoes: [{ item_id: x.id, versao: x.versao, resultado: 'APROVADO' }] }));
+    return ok(await chamar(P.gerente, 'GET', `/api/itens/${it.id}`));
+  };
+  const barato = await aprovarAteGerente('Barato', 100); // 2 × 100 = 200
+  assert.equal(barato.estado, 'APROVADO');
+  assert.ok(barato.decisoes.some((x) => x.etapa === 'COMERCIAL_DIRETOR' && x.resultado === 'DISPENSADA'));
+  const caro = await aprovarAteGerente('Caro', 900); // 2 × 900 = 1800
+  assert.equal(caro.estado, 'AGUARDANDO_DIRETOR');
+  ok(await chamar(P.adm, 'PUT', '/api/configuracoes/alcada_diretor_valor', { valor: 0, motivo: 'Fim do teste' }));
+});

@@ -10,6 +10,7 @@ import { notificar } from './avisos.js';
 import { emitirPara } from './realtime.js';
 import { idsComArea } from './auth.js';
 import { enviarAvisosEmprestimos } from './emprestimos.js';
+import { comSubstitutos } from './regras.js';
 
 const agoraBrasilia = () => new Date(Date.now() - 3 * 3600 * 1000);
 const diaBrasilia = () => agoraBrasilia().toISOString().slice(0, 10);
@@ -76,7 +77,7 @@ export async function enviarLembretes() {
       const dias = diasUteisDesde(x.aguardando_desde);
       if (dias < intervalo * (x.lembretes + 1)) continue;
       if (x.lembretes < maximo) {
-        let ids = await notificar(q, [x.aprovador], {
+        let ids = await notificar(q, await comSubstitutos(q, [x.aprovador]), {
           titulo: `Lembrete: ${x.codigo} ${x.nome} aguarda sua aprovação há ${dias} dias úteis`, link: 'aprovacoes',
         });
         // Aprovador desativado ou não cadastrado no centro: avisa o ADM em vez de contar um lembrete que ninguém recebeu.

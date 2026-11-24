@@ -14,6 +14,10 @@ import { criarItensEstoque, manutencaoDe } from '../lib/estoque.js';
 import { SELECT_ITENS, avisarItens, anexar } from './pedidos.js';
 import { quemAprovaReembolso } from './financeiro.js';
 import { cancelarCompra, efeitosCancelarCompra } from '../lib/cascata.js';
+import fs from 'node:fs';
+import path from 'node:path';
+import { config } from '../config.js';
+import { lerNfe, conferirNfe } from '../lib/nfe.js';
 
 export const rotasCompras = Router();
 
@@ -113,14 +117,15 @@ rotasCompras.post('/compras', exigir('suprimentos'), mutacao(async ({ q, user, a
     numero_pedido_fornecedor: texto(req.body.numero_pedido_fornecedor, 'Nº do pedido no fornecedor', { max: 80 }),
     data_compra: dataISO(req.body.data_compra || hojeISO(), 'Data da compra'),
     previsao_entrega: dataISO(req.body.previsao_entrega, 'Previsão de entrega', { obrigatorio: false }),
+    vencimento: dataISO(req.body.vencimento, 'Vencimento do pagamento', { obrigatorio: false }),
     observacoes: textoLongo(req.body.observacoes, 'Observações', { max: 1000 }),
   };
   const co = (await q.query(
     `insert into compras (item_id, cotacao_id, fornecedor_id, fornecedor_nome, quem_paga, funcionario_id, quantidade, valor_total,
-       valor_aprovado, forma_pagamento, numero_pedido_fornecedor, data_compra, previsao_entrega, observacoes, criado_por)
-     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) returning *`,
+       valor_aprovado, forma_pagamento, numero_pedido_fornecedor, data_compra, previsao_entrega, observacoes, criado_por, vencimento)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16) returning *`,
     [it.id, cot.id, cot.fornecedor_id, cot.fornecedor_nome, quemPaga, funcionarioId, quantidade, d.valor_total, valorAprovado,
-      d.forma_pagamento, d.numero_pedido_fornecedor, d.data_compra, d.previsao_entrega, d.observacoes, user.id],
+      d.forma_pagamento, d.numero_pedido_fornecedor, d.data_compra, d.previsao_entrega, d.observacoes, user.id, d.vencimento],
   )).rows[0];
   await anexar(q, req.body.anexos, 'compra', co.id, user.id);
   const centro = await centroOu404(q, it.centro_id);
@@ -286,6 +291,7 @@ rotasCompras.post('/compras/:id/documentos', exigir('suprimentos', 'financeiro')
   const co = await buscarOu404(q, 'compras', id(req.params.id));
   await anexar(q, req.body.anexos, 'compra', co.id, user.id);
   await auditar('compra', co.id, 'Documento anexado à compra', null, { rotulo: `Compra ${co.id}`, anexos: (req.body.anexos || []).length });
+  for (const docId of req.body.anexos || []) await lerNotaAnexada({ q, auditar, notificar }, co, Number(docId));
   // Pedido do Financeiro atendido (todos os documentos pedidos já anexados): fecha e avisa quem pediu.
   const tem = (await q.query(`select distinct tipo from documentos where entidade = 'compra' and entidade_id = $1 and ativo`, [co.id])).rows.map((d) => d.tipo);
   const abertos = (await q.query('select * from solicitacoes_documento where compra_id = $1 and atendido_em is null', [co.id])).rows;
@@ -300,6 +306,55 @@ rotasCompras.post('/compras/:id/documentos', exigir('suprimentos', 'financeiro')
   }
   avisar('compra', co.id);
   return { corpo: { ok: true } };
+}));
+
+// Nota fiscal em XML anexada à compra: lê chave, emitente, valor e vencimentos; confere com a compra
+// (CNPJ do fornecedor e valor) e preenche o vencimento, se ainda não houver. O que não bate avisa o Financeiro.
+async function lerNotaAnexada({ q, auditar, notificar }, co, docId) {
+  const doc = (await q.query('select * from documentos where id = $1', [docId])).rows[0];
+  if (!doc || doc.mime !== 'application/xml') return;
+  let nota;
+  try {
+    nota = lerNfe(fs.readFileSync(path.resolve(config.pastaAnexos, doc.caminho), 'utf8'));
+  } catch {
+    return; // arquivo ilegível: fica só como anexo
+  }
+  if (!nota) return;
+  const compra = (await q.query(
+    `select co.*, f.documento as fornecedor_documento,
+            (select coalesce(sum(valor), 0) from devolucoes_fornecedor d where d.compra_id = co.id) as devolvido
+       from compras co left join fornecedores f on f.id = co.fornecedor_id where co.id = $1`, [co.id],
+  )).rows[0];
+  const divergencias = conferirNfe(nota, compra);
+  await q.query(
+    `insert into notas_fiscais (compra_id, documento_id, chave, numero, serie, emissao, cnpj_emitente, nome_emitente, valor, vencimentos, divergencias)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+    [co.id, doc.id, nota.chave, nota.numero, nota.serie, nota.emissao, nota.cnpj_emitente, nota.nome_emitente, nota.valor,
+      JSON.stringify(nota.vencimentos), JSON.stringify(divergencias)],
+  );
+  if (nota.vencimentos.length && !compra.vencimento) {
+    await q.query('update compras set vencimento = $2, atualizado_em = now(), versao = versao + 1 where id = $1', [co.id, nota.vencimentos[0].data]);
+  }
+  await auditar('compra', co.id, 'Nota fiscal lida do XML', null,
+    { rotulo: `NF ${nota.numero}`, chave: nota.chave, emitente: nota.nome_emitente, valor: nota.valor, divergencias: divergencias.join('; ') || 'nenhuma' });
+  if (divergencias.length) {
+    const info = (await q.query('select i.nome, p.codigo from pedido_itens i join pedidos p on p.id = i.pedido_id where i.id = $1', [co.item_id])).rows[0];
+    await notificar([...await idsComArea(q, 'financeiro'), ...await idsComArea(q, 'suprimentos')], {
+      titulo: `${info.codigo}: a nota fiscal não bate com a compra`,
+      texto: `${info.nome}, NF ${nota.numero}: ${divergencias.join('; ')}.`,
+      link: 'pagamentos',
+    });
+  }
+}
+
+// Vencimento do pagamento: Financeiro ou Suprimentos informam ou corrigem.
+rotasCompras.put('/compras/:id/vencimento', exigir('financeiro', 'suprimentos'), mutacao(async ({ q, auditar, avisar }, req) => {
+  const co = await buscarOu404(q, 'compras', id(req.params.id));
+  const vencimento = dataISO(req.body.vencimento, 'Vencimento', { obrigatorio: false });
+  await q.query('update compras set vencimento = $2, atualizado_em = now(), versao = versao + 1 where id = $1', [co.id, vencimento]);
+  await auditar('compra', co.id, 'Vencimento do pagamento informado', { vencimento: co.vencimento, rotulo: `Compra ${co.id}` }, { vencimento }, '');
+  avisar('compra', co.id);
+  return { corpo: { vencimento } };
 }));
 
 // ---------------- Recebimento ----------------
@@ -342,11 +397,18 @@ rotasCompras.post('/compras/:id/recebimentos', exigir('suprimentos', 'estoque'),
   )).rows[0];
   // Recebimento não passa do saldo comprado.
   if (quantidade > Number(r.saldo) + 0.0005) throw erro(400, `Recebimento acima do saldo da compra. Falta receber ${Number(r.saldo)} ${it.unidade}.`);
-  const inspetorId = idOpcional(req.body.inspetor_id, 'Inspetor') || user.id;
+  // Precisa de inspeção? Quem registra a chegada decide; sem resposta, vale a regra das categorias
+  // (Configurações › Categorias sem inspeção). Com inspeção, a pessoa escolhida é avisada.
+  const dispensa = (await q.query(`select valor from configuracoes where chave = 'inspecao_dispensa_categorias'`)).rows[0]?.valor || [];
+  const precisa = req.body.precisa_inspecao == null || req.body.precisa_inspecao === '' ? !dispensa.includes(it.categoria) : bool(req.body.precisa_inspecao);
+  const dispensada = !precisa;
+  if (precisa && req.body.precisa_inspecao != null && req.body.precisa_inspecao !== '' && !req.body.inspetor_id) {
+    throw erro(400, 'Escolha quem vai inspecionar.');
+  }
+  // Sem inspeção, quem registrou a chegada dá a entrada no estoque.
+  const inspetorId = (precisa && idOpcional(req.body.inspetor_id, 'Inspetor')) || user.id;
   const insp = (await q.query('select nome, ativo from usuarios where id = $1', [inspetorId])).rows[0];
   if (!insp?.ativo) throw erro(400, 'Inspetor não encontrado ou desativado.');
-  const dispensa = (await q.query(`select valor from configuracoes where chave = 'inspecao_dispensa_categorias'`)).rows[0]?.valor || [];
-  const dispensada = dispensa.includes(it.categoria);
   const rec = (await q.query(
     'insert into recebimentos (compra_id, quantidade, data, observacoes, registrado_por) values ($1, $2, $3, $4, $5) returning *',
     [co.id, quantidade, dataISO(req.body.data || hojeISO(), 'Data da chegada'), textoLongo(req.body.observacoes, 'Observações', { max: 1000 }), user.id],

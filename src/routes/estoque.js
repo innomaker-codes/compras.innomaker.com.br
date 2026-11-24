@@ -8,6 +8,7 @@ import {
   texto, textoLongo, id, idOpcional, bool, motivo, versao, opcao, decimal, dataISO, erro, hojeISO,
 } from '../lib/http.js';
 import { centroOu404, conferirQuantidade, conferirCategoria } from '../lib/regras.js';
+import { idsComArea } from '../lib/avisos.js';
 import { criarItensEstoque, manutencaoDe, saldoItem, SALDO_SQL, SALDO_TOTAL_SQL, CLASSIFICACOES } from '../lib/estoque.js';
 
 export const rotasEstoque = Router();
@@ -71,6 +72,11 @@ rotasEstoque.get('/estoque/:id', async (req, res) => {
        left join usuarios u on u.id = ins.concluida_por
       where ins.id = $1`, [e.inspecao_id],
   )).rows[0] : null;
+  e.transferencias = (await db.query(
+    `select t.*, de.nome as de_local, pa.nome as para_local, u.nome as usuario_nome
+       from estoque_transferencias t left join locais de on de.id = t.de_local_id join locais pa on pa.id = t.para_local_id
+       left join usuarios u on u.id = t.usuario_id where t.item_id = $1 order by t.id desc`, [e.id],
+  )).rows;
   res.json(e);
 });
 
@@ -155,6 +161,8 @@ rotasEstoque.put('/estoque/:id', exigir('estoque', 'suprimentos'), mutacao(async
     responsavel: texto(req.body.responsavel ?? e.responsavel, 'Responsável', { max: 160 }),
     manual: texto(req.body.manual ?? e.manual, 'Manual', { max: 1000 }),
     emprestavel_lava: req.body.emprestavel_lava == null ? e.emprestavel_lava : bool(req.body.emprestavel_lava),
+    estoque_minimo: req.body.estoque_minimo === undefined ? e.estoque_minimo
+      : req.body.estoque_minimo === '' || req.body.estoque_minimo == null ? null : decimal(req.body.estoque_minimo, 'Estoque mínimo', { casas: 3 }),
   };
   if (dados.emprestavel_lava && e.prefixo === 'CON') throw erro(400, 'Consumíveis não podem ser disponibilizados para empréstimo.');
   if (e.manutencao) {
@@ -181,7 +189,26 @@ rotasEstoque.put('/estoque/:id/imagem', exigir('estoque', 'suprimentos'), mutaca
 }));
 
 // Baixa: quantidade até o saldo, destino e data. Linha de uma unidade só tem baixa da unidade inteira.
-rotasEstoque.post('/estoque/:id/baixas', exigir('estoque'), mutacao(async ({ q, user, auditar, avisar }, req) => {
+// Transferência entre locais: muda o local e fica no histórico de transferências do item.
+rotasEstoque.post('/estoque/:id/transferir', exigir('estoque', 'suprimentos'), mutacao(async ({ q, user, auditar, avisar }, req) => {
+  const e = await buscarOu404(q, 'estoque_itens', id(req.params.id));
+  const para = id(req.body.local_id, 'Novo local');
+  if (para === e.local_id) throw erro(400, 'O item já está neste local.');
+  const local = (await q.query('select nome, ativo from locais where id = $1', [para])).rows[0];
+  if (!local?.ativo) throw erro(400, 'Local inválido ou desativado.');
+  const m = motivo(req.body.motivo);
+  const de = e.local_id ? (await q.query('select nome from locais where id = $1', [e.local_id])).rows[0]?.nome : '';
+  await atualizarComVersao(q, 'estoque_itens', e.id, versao(req.body.versao), { local_id: para });
+  const t = (await q.query(
+    'insert into estoque_transferencias (item_id, de_local_id, para_local_id, motivo, usuario_id) values ($1, $2, $3, $4, $5) returning *',
+    [e.id, e.local_id, para, m, user.id],
+  )).rows[0];
+  await auditar('estoque', e.id, 'Transferido de local', { rotulo: `${e.codigo} ${e.nome}`, local: de || '—' }, { local: local.nome }, m);
+  avisar('estoque', e.id);
+  return { status: 201, corpo: t };
+}));
+
+rotasEstoque.post('/estoque/:id/baixas', exigir('estoque'), mutacao(async ({ q, user, auditar, avisar, notificar }, req) => {
   const e = (await q.query('select * from estoque_itens where id = $1 for update', [id(req.params.id)])).rows[0];
   if (!e) throw erro(404, 'Item de estoque não encontrado.');
   if (e.versao !== versao(req.body.versao)) throw erro(409, 'Outra pessoa alterou este item. A tela foi atualizada.');
@@ -209,6 +236,15 @@ rotasEstoque.post('/estoque/:id/baixas', exigir('estoque'), mutacao(async ({ q, 
   await q.query('update estoque_itens set atualizado_em = now(), versao = versao + 1 where id = $1', [e.id]);
   await auditar('estoque', e.id, 'Baixa de estoque', { rotulo: `${e.codigo} ${e.nome}`, saldo },
     { saldo: Math.round((saldo - quantidade) * 1000) / 1000, destino: centro.nome, quantidade }, observacao);
+  // Chegou no estoque mínimo com esta baixa: avisa Estoque e Suprimentos para repor.
+  const depois = Math.round((saldo - quantidade) * 1000) / 1000;
+  if (e.estoque_minimo != null && depois <= Number(e.estoque_minimo) && saldo > Number(e.estoque_minimo)) {
+    await notificar([...await idsComArea(q, 'estoque'), ...await idsComArea(q, 'suprimentos')], {
+      titulo: `Repor ${e.nome}: chegou no estoque mínimo`,
+      texto: `${e.codigo}: saldo ${depois} ${e.unidade} (mínimo ${Number(e.estoque_minimo)}). Na ficha do item, use "Pedir reposição".`,
+      link: `estoque-item?id=${e.id}`,
+    });
+  }
   avisar('estoque', e.id);
   return { status: 201, corpo: mov };
 }));

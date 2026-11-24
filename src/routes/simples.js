@@ -163,6 +163,69 @@ rotasListas.put('/:id', exigir('adm'), mutacao(async ({ q, auditar, avisar }, re
   return { corpo: novo };
 }));
 
+// Onde cada tipo de lista é usado (tabela, coluna). Ao apagar, o valor é trocado por outro em todas.
+const USOS_LISTA = {
+  CATEGORIA: [['materiais', 'categoria', 'materiais da lista de projetos'], ['pedido_itens', 'categoria', 'itens de pedido'],
+    ['estoque_itens', 'categoria', 'itens do estoque'], ['reembolso_despesas', 'categoria', 'despesas de reembolso']],
+  UNIDADE: [['materiais', 'unidade', 'materiais da lista de projetos'], ['pedido_itens', 'unidade', 'itens de pedido'],
+    ['estoque_itens', 'unidade', 'itens do estoque']],
+};
+async function usoDaLista(q, item) {
+  const usos = [];
+  for (const [tabela, coluna, rotulo] of USOS_LISTA[item.tipo] || []) {
+    const n = Number((await q.query(`select count(*)::int as n from ${tabela} where lower(${coluna}) = lower($1)`, [item.valor])).rows[0].n);
+    if (n) usos.push({ tabela, coluna, rotulo, n });
+  }
+  return usos;
+}
+
+rotasListas.get('/:id/uso', exigir('adm'), async (req, res) => {
+  const db = await obterBanco();
+  const item = (await db.query('select * from listas where id = $1', [id(req.params.id)])).rows[0];
+  if (!item) throw erro(404, 'Item de lista não encontrado.');
+  res.json({ usos: await usoDaLista(db, item) });
+});
+
+// Apagar: se algo usa o valor, é obrigatório escolher outro da mesma lista para ficar no lugar.
+rotasListas.post('/:id/apagar', exigir('adm'), mutacao(async ({ q, auditar, avisar }, req) => {
+  const item = await buscarOu404(q, 'listas', id(req.params.id));
+  if (!TIPOS.includes(item.tipo)) throw erro(400, 'Só categorias e unidades são apagadas por aqui.');
+  const m = motivo(req.body.motivo);
+  const usos = await usoDaLista(q, item);
+  let sub = null;
+  if (usos.length) {
+    if (!req.body.substituto_id) {
+      throw erro(409, `"${item.valor}" está em uso (${usos.map((u) => `${u.n} ${u.rotulo}`).join(', ')}). Escolha outra para ficar no lugar.`);
+    }
+    sub = await buscarOu404(q, 'listas', id(req.body.substituto_id, 'Substituta'));
+    if (sub.tipo !== item.tipo || sub.id === item.id || !sub.ativo) throw erro(400, 'Escolha outra categoria ou unidade ativa, da mesma lista.');
+    // Unidade contável não aceita quantidade quebrada.
+    if (item.tipo === 'UNIDADE' && !sub.fracionavel) {
+      for (const t of ['materiais', 'pedido_itens']) {
+        const r = (await q.query(`select count(*)::int as n from ${t} where lower(unidade) = lower($1) and quantidade is not null and quantidade <> trunc(quantidade)`, [item.valor])).rows[0];
+        if (r.n) throw erro(400, `"${sub.valor}" é contável e há ${r.n} registros com quantidade quebrada em "${item.valor}". Escolha uma unidade fracionável.`);
+      }
+    }
+    for (const u of usos) {
+      const temVersao = ['materiais', 'pedido_itens', 'estoque_itens'].includes(u.tabela);
+      await q.query(`update ${u.tabela} set ${u.coluna} = $2${temVersao ? ', atualizado_em = now(), versao = versao + 1' : ''} where lower(${u.coluna}) = lower($1)`, [item.valor, sub.valor]);
+    }
+  }
+  // Categoria apagada sai também da regra "Categorias sem inspeção" (a substituta entra no lugar).
+  if (item.tipo === 'CATEGORIA') {
+    const cfg = (await q.query(`select valor from configuracoes where chave = 'inspecao_dispensa_categorias'`)).rows[0];
+    if (cfg && Array.isArray(cfg.valor) && cfg.valor.includes(item.valor)) {
+      const lista = [...new Set(cfg.valor.map((v) => (v === item.valor ? sub?.valor : v)).filter(Boolean))];
+      await q.query(`update configuracoes set valor = $1 where chave = 'inspecao_dispensa_categorias'`, [JSON.stringify(lista)]);
+    }
+  }
+  await q.query('delete from listas where id = $1', [item.id]);
+  await auditar('lista', item.id, `${item.tipo === 'CATEGORIA' ? 'Categoria' : 'Unidade'} apagada`, { rotulo: item.valor, valor: item.valor },
+    { substituida_por: sub?.valor || null, registros_trocados: usos.reduce((s, u) => s + u.n, 0) }, m);
+  avisar('lista', item.id);
+  return { corpo: { apagado: item.valor, substituto: sub?.valor || null, trocados: usos } };
+}));
+
 rotasListas.post('/:id/situacao', exigir('adm'), mutacao(async ({ q, auditar, avisar }, req) => {
   const itemId = id(req.params.id);
   const atual = await buscarOu404(q, 'listas', itemId);

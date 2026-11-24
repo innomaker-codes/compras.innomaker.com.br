@@ -352,3 +352,26 @@ test('Financeiro › Centros de custo: dashboards de projetos e áreas; pedido d
   ok(await chamar(P.adm, 'POST', `/api/vouchers/alteracoes/${ped.alteracao.id}/decisao`, { resultado: 'RECUSADO', motivo: 'Contrato ainda não assinado', versao: 1 }));
   assert.equal(ok(await chamar(P.fin, 'GET', '/api/vouchers')).find((x) => x.centro_id === v.centro_id).credito_atual, antes);
 });
+
+test('inventário: estoque mínimo avisa na baixa; transferência de local fica no histórico', async () => {
+  const EST = 'estoque.teste@innomaker.test';
+  const lista = ok(await chamar(EST, 'GET', '/api/estoque'));
+  const e = lista.find((x) => !x.manutencao && x.prefixo !== 'CON' && Number(x.saldo) >= 3);
+  assert.ok(e, 'item com saldo para o teste');
+  const minimo = Number(e.saldo) - 1;
+  const ed = ok(await chamar(EST, 'PUT', `/api/estoque/${e.id}`, { local_id: e.local_id, versao: e.versao, estoque_minimo: String(minimo), motivo: 'Definir mínimo' }));
+  assert.equal(Number(ed.estoque_minimo), minimo);
+  const nab = ok(await chamar(P.adm, 'GET', '/api/projetos')).find((p) => p.codigo === 'PRJ-102');
+  const v = ok(await chamar(EST, 'GET', `/api/estoque/${e.id}`)).versao;
+  ok(await chamar(EST, 'POST', `/api/estoque/${e.id}/baixas`, { quantidade: 1, centro_id: nab.id, versao: v, etiquetado: true }), 201);
+  assert.ok(ok(await chamar(P.sup, 'GET', '/api/notificacoes')).some((n) => /chegou no estoque mínimo/i.test(n.titulo)));
+  // Transferência.
+  const locais = ok(await chamar(EST, 'GET', '/api/locais'));
+  const item = ok(await chamar(EST, 'GET', `/api/estoque/${e.id}`));
+  const outro = locais.find((l) => l.id !== item.local_id && l.ativo);
+  ok(await chamar(EST, 'POST', `/api/estoque/${e.id}/transferir`, { local_id: outro.id, motivo: 'Mudou de prateleira', versao: item.versao }), 201);
+  const depois = ok(await chamar(EST, 'GET', `/api/estoque/${e.id}`));
+  assert.equal(depois.local_id, outro.id);
+  assert.equal(depois.transferencias[0].para_local, outro.nome);
+  assert.equal((await chamar(EST, 'POST', `/api/estoque/${e.id}/transferir`, { local_id: outro.id, motivo: 'De novo', versao: depois.versao })).status, 400);
+});

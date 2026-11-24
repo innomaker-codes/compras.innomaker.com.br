@@ -102,6 +102,32 @@ export function idAprovador(centro, papel) {
   return papel === 'diretor' ? centro.diretor_id : centro.gerente_id;
 }
 
+// ---------------- Substituto nas férias ----------------
+// Durante o período, o substituto também aprova no lugar do titular; os dois recebem os avisos.
+export async function podeAprovarPor(q, titularId, userId) {
+  if (!titularId || !userId) return false;
+  if (titularId === userId) return true;
+  return (await q.query('select pode_aprovar_por($1, $2) as ok', [titularId, userId])).rows[0].ok;
+}
+export async function substitutosDe(q, titularId) {
+  if (!titularId) return [];
+  return (await q.query(
+    'select substituto_id from delegacoes where ativo and usuario_id = $1 and current_date between inicio and fim', [titularId],
+  )).rows.map((r) => r.substituto_id);
+}
+// Os titulares e os substitutos de hoje (para os avisos).
+export async function comSubstitutos(q, ids) {
+  const todos = [];
+  for (const i of ids.filter(Boolean)) todos.push(i, ...await substitutosDe(q, i));
+  return [...new Set(todos)];
+}
+// Texto para o histórico quando quem decide é o substituto.
+export async function comoSubstituto(q, titularId, userId) {
+  if (!titularId || titularId === userId) return '';
+  const nome = (await q.query('select nome from usuarios where id = $1', [titularId])).rows[0]?.nome || 'titular';
+  return `Decidido como substituto de ${nome}. `;
+}
+
 // Custos realizados por centro de custo: compras, reembolsos pagos (sem compra vinculada,
 // para não contar duas vezes) e material retirado do estoque para o centro (quando não foi
 // comprado pelo próprio centro).

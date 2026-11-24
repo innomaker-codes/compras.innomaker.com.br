@@ -245,7 +245,8 @@ export function publico(u, aprova = false) {
 export async function ehAprovador(usuarioId) {
   const db = await obterBanco();
   return Boolean((await db.query(
-    'select 1 from centros_custo where ativo and (gerente_id = $1 or diretor_id = $1) limit 1', [usuarioId],
+    `select 1 from centros_custo where ativo and (gerente_id = $1 or diretor_id = $1)
+     union all select 1 from delegacoes where ativo and substituto_id = $1 and current_date between inicio and fim limit 1`, [usuarioId],
   )).rows[0]);
 }
 

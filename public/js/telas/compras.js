@@ -148,6 +148,13 @@ export const solicitar = {
     // ?centro=ID: vindo do botão "Solicitar compra" de um projeto (ex.: projeto com voucher).
     else if (params?.get('centro')) f.centro_id = params.get('centro');
     if (f.centro_id && !centros.some((c) => String(c.id) === String(f.centro_id))) f.centro_id = '';
+    // ?nome=…&quantidade=…: item já preenchido (ex.: "Pedir reposição" no inventário). Entra como mais um item.
+    if (!adicionando && params?.get('nome')) {
+      const novo = { ...itemVazio(), nome: params.get('nome'), categoria: params.get('categoria') || '', unidade: params.get('unidade') || '',
+        quantidade: params.get('quantidade') || '1', descricao: params.get('descricao') || '' };
+      const vazio = f.itens.length === 1 && !f.itens[0].nome;
+      f.itens = vazio ? [novo] : [...f.itens, novo];
+    }
     let opId = crypto.randomUUID();
 
     const projetos = centros.filter((c) => c.tipo === 'PROJETO');
@@ -469,7 +476,25 @@ async function trocarCentroDe(itens, outrosDoPedido, aoConcluir) {
 
 // =====================================================================
 // Decisão de um lote de itens: aprovar, recusar ou pedir alteração.
-function decidirItens(itens, resultado, aoConcluir) {
+// Situação do centro de custo para quem aprova: gasto até agora, teto e saldo do voucher.
+// valor: o que esta decisão vai somar (para avisar se passa do teto ou do saldo).
+function situacaoCentro(saldo, valor = 0) {
+  if (!saldo) return '';
+  const partes = [];
+  let alerta = '';
+  if (saldo.voucher) {
+    partes.push(`voucher: saldo ${moeda(saldo.voucher.saldo)}`);
+    if (valor > 0 && valor > Number(saldo.voucher.saldo) + 0.009) alerta = `passa do saldo do voucher em ${moeda(valor - Number(saldo.voucher.saldo))}`;
+  }
+  if (saldo.teto != null) {
+    partes.push(`teto: ${moeda(saldo.realizado)} de ${moeda(saldo.teto)}`);
+    if (!alerta && saldo.realizado + valor > saldo.teto + 0.009) alerta = `passa do teto de gastos em ${moeda(saldo.realizado + valor - saldo.teto)}`;
+  }
+  if (!partes.length) partes.push(`gasto até agora: ${moeda(saldo.realizado)}`);
+  return h`<span class="sub">${partes.join(' · ')}</span>${alerta ? h`<span class="sub texto-perigo">Esta compra ${alerta}.</span>` : ''}`;
+}
+
+function decidirItens(itens, resultado, aoConcluir, saldos = {}) {
   const temComercial = itens.some((i) => COMERCIAL.includes(i.estado));
   const titulos = { APROVADO: 'Aprovar', RECUSADO: 'Recusar', ALTERACAO: 'Pedir alteração' };
   // Valor de cada item: na aprovação comercial, a proposta escolhida; na de necessidade, o estimado
@@ -479,6 +504,10 @@ function decidirItens(itens, resultado, aoConcluir) {
     : Number(i.preco_estimado || 0) * Number(i.quantidade || 0) + Number(i.frete || 0));
   const total = itens.reduce((s, i) => s + valorItem(i), 0);
   const semValor = itens.filter((i) => !(valorItem(i) > 0)).length;
+  // Por centro: o que esta decisão soma a cada um (para comparar com o teto e o voucher).
+  const porCentro = new Map();
+  itens.forEach((i) => porCentro.set(i.centro_id, { nome: i.centro_nome, valor: (porCentro.get(i.centro_id)?.valor || 0) + valorItem(i) }));
+  const blocoSaldos = [...porCentro].filter(([cid]) => saldos[cid]).map(([cid, x]) => h`<li><strong>${x.nome}</strong>: ${situacaoCentro(saldos[cid], resultado === 'APROVADO' ? x.valor : 0)}</li>`);
   const campos = [
     { tipo: 'html', largo: true, html: h`<div class="tabela-caixa"><table class="itens-decisao"><thead><tr><th>Item</th><th class="num">Qtd.</th><th class="num">Valor</th></tr></thead><tbody>
       ${itens.map((i) => h`<tr>
@@ -490,6 +519,7 @@ function decidirItens(itens, resultado, aoConcluir) {
       </tr>`)}</tbody></table></div>` },
     { tipo: 'html', largo: true, html: h`<div class="total-decisao"><span>Valor total${itens.length > 1 ? ` dos ${itens.length} itens` : ''}</span><strong>${moeda(total)}</strong>
       ${semValor ? h`<small>${semValor} ${semValor === 1 ? 'item está' : 'itens estão'} sem valor informado e não ${semValor === 1 ? 'entra' : 'entram'} no total.</small>` : ''}</div>` },
+    ...(blocoSaldos.length ? [{ tipo: 'html', largo: true, html: h`<div class="nota"><strong>Situação do centro de custo</strong><ul class="lista-simples">${blocoSaldos}</ul></div>` }] : []),
   ];
   if (resultado === 'ALTERACAO' && temComercial) {
     campos.push({ nome: 'destino', rotulo: 'Devolver itens da aprovação comercial para', tipo: 'select', vazio: false, largo: true,
@@ -540,6 +570,40 @@ const tabelaReembolsosDecididos = (linhas, filtrando) => tabela({
   ],
 });
 
+// Substituto nas férias: quem aprova por você num período (ou, para o ADM, por qualquer pessoa).
+async function abrirSubstitutos() {
+  const [lista, pessoas] = await Promise.all([api('/api/substitutos'), opcoesPessoas()]);
+  const adm = estado.usuario?.adm;
+  const dlg = painel({
+    titulo: 'Substituto nas férias',
+    descricao: 'Durante o período, o substituto também aprova compras, listas previstas e reembolsos que esperam você. Os dois recebem os avisos, e a decisão fica registrada como "substituto de".',
+    corpo: h`<div class="acoes"><button type="button" class="btn btn-principal btn-pequeno" data-novo>Cadastrar substituto</button></div>
+      ${tabela({ linhas: lista, vazio: 'Nenhum substituto cadastrado.', classeLinha: (d) => (d.ativo ? '' : 'inativo'), colunas: [
+        { titulo: 'Quem sai', valor: (d) => d.titular_nome },
+        { titulo: 'Quem aprova no lugar', valor: (d) => d.substituto_nome },
+        { titulo: 'Período', valor: (d) => h`${dataBR(d.inicio)} a ${dataBR(d.fim)}${d.vigente ? h` <span class="selo">Valendo hoje</span>` : !d.ativo ? h` <span class="selo off">Encerrado</span>` : ''}${d.motivo ? h`<span class="sub">${d.motivo}</span>` : ''}` },
+        { titulo: '', valor: (d) => (d.ativo && (adm || d.usuario_id === estado.usuario?.id) ? h`<button type="button" class="btn btn-pequeno btn-perigo" data-encerrar="${d.id}">Encerrar</button>` : '') },
+      ] })}`,
+  });
+  const reabrir = () => { dlg.close(); return abrirSubstitutos(); };
+  dlg.querySelector('[data-novo]').addEventListener('click', () => formulario({
+    titulo: 'Cadastrar substituto',
+    campos: [
+      ...(adm ? [{ nome: 'usuario_id', rotulo: 'Quem sai (titular)', tipo: 'select', opcoes: pessoas, vazio: 'Eu mesmo', largo: true }] : []),
+      { nome: 'substituto_id', rotulo: 'Quem aprova no lugar', tipo: 'select', opcoes: pessoas.filter((x) => String(x.valor) !== String(estado.usuario?.id)), obrigatorio: true, largo: true },
+      { nome: 'inicio', rotulo: 'De', tipo: 'data', obrigatorio: true }, { nome: 'fim', rotulo: 'Até', tipo: 'data', obrigatorio: true },
+      { nome: 'motivo', rotulo: 'Motivo (opcional)', max: 300, largo: true, placeholder: 'Ex.: férias' },
+    ],
+    valores: { inicio: hojeISO() },
+    botao: 'Cadastrar',
+    aoEnviar: async (d, opId) => { const r = await api('/api/substitutos', { metodo: 'POST', opId, dados: d }); avisar('Substituto cadastrado. Ele foi avisado.'); reabrir(); return r; },
+  }));
+  dlg.querySelectorAll('[data-encerrar]').forEach((b) => b.addEventListener('click', () => confirmar({
+    titulo: 'Encerrar substituição', descricao: 'A partir de agora, só o titular aprova.', botao: 'Encerrar', perigo: true,
+    aoEnviar: async (_m, opId) => { const r = await api(`/api/substitutos/${b.dataset.encerrar}/encerrar`, { metodo: 'POST', opId, dados: {} }); avisar('Substituição encerrada.'); reabrir(); return r; },
+  })));
+}
+
 export const aprovacoes = {
   titulo: 'Aprovações',
   entidades: ['pedido', 'fechamento', 'reembolso'],
@@ -568,7 +632,8 @@ export const aprovacoes = {
       situacao: () => 'LISTA', origem: () => 'PLANILHA',
     };
     const lerReeDecidido = { ...leituraReembolso, data: (r) => r.data };
-    el.innerHTML = h`${cabecalho('Aprovações', 'O que depende da sua decisão como Gerente ou Diretor: compras (item a item, ou marque vários e decida de uma vez) e reembolsos dos seus centros de custo.')}
+    el.innerHTML = h`${cabecalho('Aprovações', 'O que depende da sua decisão como Gerente ou Diretor: compras (item a item, ou marque vários e decida de uma vez) e reembolsos dos seus centros de custo. Também o que você aprova como substituto de alguém.',
+      h`<button class="btn" data-acao="substitutos">Substituto nas férias</button>`)}
       <div data-abas></div><div class="segmentos" data-modo></div><div data-filtros></div><div data-corpo></div>`.toString();
     // Cada aba monta o seu filtro numa caixa nova: na mesma caixa, os campos de uma aba (Situação,
     // Origem) continuavam ligados ao filtro da outra e escondiam itens sem mostrar o motivo.
@@ -633,7 +698,7 @@ export const aprovacoes = {
           selecionar: {},
           colunas: [
             { titulo: 'Item', valor: (i) => h`${nomeItem(i)}<span class="sub">${num(i.quantidade)} ${i.unidade} · ${i.categoria}</span>${i.motivo_acima ? h`<span class="sub texto-alerta">${i.motivo_acima}</span>` : ''}${avisoReaprovacao(i)}` },
-            { titulo: 'Pedido', ordem: (i) => i.pedido_codigo, valor: (i) => h`<span class="forte">${i.solicitante_nome}</span><span class="sub">${i.centro_nome}</span>${codigoPequeno(i.pedido_codigo, `#/pedido?id=${i.pedido_id}`)}` },
+            { titulo: 'Pedido', ordem: (i) => i.pedido_codigo, valor: (i) => h`<span class="forte">${i.solicitante_nome}</span><span class="sub">${i.centro_nome}</span>${situacaoCentro(dados.saldos?.[i.centro_id], COMERCIAL.includes(i.estado) ? Number(i.cotacao_total || 0) : 0)}${codigoPequeno(i.pedido_codigo, `#/pedido?id=${i.pedido_id}`)}` },
             { titulo: 'Etapa', ordem: (i) => i.estado, valor: (i) => h`<strong>${ETAPA[i.estado]}</strong> ${tipoSelo(i.tipo)}<span class="sub">${desde(i.aguardando_desde)}</span>` },
             { titulo: 'Valor', classe: 'num', ordem: (i) => Number(COMERCIAL.includes(i.estado) ? i.cotacao_total : i.preco_estimado * i.quantidade), valor: (i) => (COMERCIAL.includes(i.estado)
               ? h`<strong>${moeda(i.cotacao_total)}</strong><span class="sub">${i.cotacao_fornecedor || ''}${i.cotacao_prazo != null ? ` · ${i.cotacao_prazo} dias` : ''}</span>`
@@ -675,6 +740,7 @@ export const aprovacoes = {
     aoClicar(el, {
       aba: (a) => { tipo = a; montarFiltros(); desenhar(); },
       modo: (m) => { modo = m; desenhar(); },
+      substitutos: () => abrirSubstitutos(),
       reeVer: (id) => abrirReembolso(id, carregar),
       reeDecidir: (v) => {
         const [id, resultado] = v.split(':');
@@ -682,12 +748,12 @@ export const aprovacoes = {
       },
       um: (v) => {
         const [id, resultado] = v.split(':');
-        return decidirItens([dados.itens.find((i) => String(i.id) === id)], resultado, carregar);
+        return decidirItens([dados.itens.find((i) => String(i.id) === id)], resultado, carregar, dados.saldos);
       },
       lote: (resultado) => {
         const ids = selecionados(el);
         if (!ids.length) return avisar('Marque os itens primeiro.', 'erro');
-        return decidirItens(dados.itens.filter((i) => ids.includes(String(i.id))), resultado, carregar);
+        return decidirItens(dados.itens.filter((i) => ids.includes(String(i.id))), resultado, carregar, dados.saldos);
       },
       detalhe: (id) => detalheItem(id),
       centro: (id) => {
@@ -1304,6 +1370,7 @@ export const comprar = {
             { nome: 'quem_paga', rotulo: 'Quem paga', tipo: 'select', vazio: false, opcoes: [{ valor: 'EMPRESA', rotulo: 'Empresa (o Financeiro paga)' }, { valor: 'FUNCIONARIO', rotulo: 'Funcionário (gera reembolso)' }] },
             { nome: 'funcionario_id', rotulo: 'Funcionário que pagou', tipo: 'select', opcoes: pessoas, ajuda: 'Quem pagou do próprio bolso e vai receber o reembolso.' },
             { nome: 'data_compra', rotulo: 'Data da compra', tipo: 'data', obrigatorio: true },
+            { nome: 'vencimento', rotulo: 'Vencimento do pagamento', tipo: 'data', ajuda: 'Boleto ou prazo combinado. Com o XML da nota, é preenchido sozinho.' },
             { nome: 'previsao_entrega', rotulo: 'Previsão de entrega', tipo: 'data' },
             { nome: 'numero_pedido_fornecedor', rotulo: 'Nº do pedido no fornecedor', max: 80 },
             { nome: 'nfe', rotulo: 'Nota fiscal (opcional agora)', tipo: 'arquivo', docTipo: 'NFE' },
@@ -1432,16 +1499,30 @@ export const acompanhamento = {
         const saldo = Number(c.quantidade) - Number(c.quantidade_cancelada) - (Number(c.recebido) - Number(c.reprovado));
         return formulario({
           titulo: `Registrar chegada: ${c.nome}`,
-          descricao: `Falta receber ${num(saldo)} ${c.unidade}. O item vai para a inspeção e só entra no estoque com a parte aprovada.`,
+          descricao: `Falta receber ${num(saldo)} ${c.unidade}. Decida se o material precisa de inspeção: com inspeção, a pessoa escolhida aprova ou reprova as unidades; sem inspeção, você mesmo dá a entrada no estoque.`,
           campos: [
             { nome: 'quantidade', rotulo: `Quantidade que chegou (${c.unidade})`, tipo: 'decimal', obrigatorio: true },
             { nome: 'data', rotulo: 'Data da chegada', tipo: 'data', obrigatorio: true },
-            { nome: 'inspetor_id', rotulo: 'Quem inspeciona', tipo: 'select', opcoes: await opcoesPessoas(), vazio: 'Eu mesmo', ajuda: 'Se for outra pessoa, ela recebe um aviso.' },
+            { nome: 'precisa_inspecao', rotulo: 'Precisa de inspeção?', tipo: 'select', vazio: false, largo: true,
+              opcoes: [{ valor: 'true', rotulo: 'Sim: encaminhar para alguém inspecionar' }, { valor: 'false', rotulo: 'Não: dar entrada direto no estoque' }] },
+            { nome: 'inspetor_id', rotulo: 'Quem inspeciona', tipo: 'select', opcoes: await opcoesPessoas(), largo: true, ajuda: 'A pessoa recebe o aviso e a inspeção aparece em Minhas › Inspeções.' },
             { nome: 'observacoes', rotulo: 'Observações', tipo: 'textarea', max: 1000 },
           ],
-          valores: { quantidade: saldo, data: hojeISO() },
+          valores: { quantidade: saldo, data: hojeISO(), precisa_inspecao: 'true' },
           botao: 'Registrar chegada',
-          aoEnviar: async (d, opId) => { const r = await api(`/api/compras/${c.id}/recebimentos`, { metodo: 'POST', opId, dados: d }); avisar('Chegada registrada. A inspeção está pendente.'); await carregar(); return r; },
+          aoMontar: (_dlg, form) => {
+            const campo = form.querySelector('label[for="c-inspetor_id"]');
+            const ver = () => { campo.hidden = form.elements.precisa_inspecao.value !== 'true'; };
+            form.elements.precisa_inspecao.addEventListener('change', ver);
+            ver();
+          },
+          aoEnviar: async (d, opId) => {
+            const precisa = d.precisa_inspecao === 'true';
+            if (precisa && !d.inspetor_id) throw new Error('Escolha quem vai inspecionar.');
+            const r = await api(`/api/compras/${c.id}/recebimentos`, { metodo: 'POST', opId, dados: { ...d, precisa_inspecao: precisa, inspetor_id: precisa ? d.inspetor_id : '' } });
+            avisar(precisa ? 'Chegada registrada e encaminhada para inspeção.' : 'Chegada registrada sem inspeção. Dê a entrada no estoque em Inspeções.');
+            await carregar(); return r;
+          },
         });
       },
       documento: (id) => {

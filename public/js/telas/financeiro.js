@@ -54,31 +54,73 @@ export const pagamentos = {
     const tem = (r, t) => (r.documentos || []).some((d) => d.tipo === t);
     const faltam = (r) => [!tem(r, 'NFE') && 'NFE', r.forma_pagamento === 'BOLETO' && !tem(r, 'BOLETO') && 'BOLETO'].filter(Boolean);
     const NOME_DOC = { NFE: 'nota fiscal', BOLETO: 'boleto' };
+    // Vencimento: quantos dias faltam (negativo = vencida).
+    const dias = (r) => (r.vencimento ? Math.round((new Date(`${String(r.vencimento).slice(0, 10)}T12:00:00`) - new Date(`${hojeISO()}T12:00:00`)) / 86400000) : null);
+    const seloVencimento = (r) => {
+      const d = dias(r);
+      if (d == null) return h`<span class="sub">sem vencimento</span>`;
+      const quando = d < 0 ? `vencida há ${-d} ${d === -1 ? 'dia' : 'dias'}` : d === 0 ? 'vence hoje' : `em ${d} ${d === 1 ? 'dia' : 'dias'}`;
+      return h`${dataBR(r.vencimento)}<span class="sub ${d <= 0 ? 'texto-perigo' : d <= 3 ? 'texto-alerta' : ''}">${quando}</span>`;
+    };
+    // Conferência: pedido × recebimento × nota fiscal (lida do XML).
+    const conferencia = (r) => {
+      const nf = (r.notas || [])[0];
+      const esperado = Number(r.qtd_esperada || 0);
+      const recebido = Number(r.qtd_recebida || 0);
+      const partes = [];
+      partes.push(nf ? (nf.divergencias.length ? h`<span class="selo perigo">NF ${nf.numero}: não bate</span><span class="sub texto-perigo">${nf.divergencias.join('; ')}</span>`
+        : h`<span class="selo">NF ${nf.numero} confere</span>`) : h`<span class="sub">sem XML da nota</span>`);
+      partes.push(esperado > 0 ? (recebido >= esperado - 0.0005 ? h`<span class="sub">recebido ${recebido} de ${esperado}</span>` : h`<span class="sub texto-alerta">recebido ${recebido} de ${esperado}</span>`) : '');
+      return h`${partes}`;
+    };
+    // Previsão: o que vence, agrupado por semana.
+    const desenharPrevisao = (linhas) => {
+      const grupos = [['Vencidas', (d) => d != null && d < 0], ['Esta semana (até 7 dias)', (d) => d != null && d >= 0 && d <= 7], ['Próxima semana', (d) => d != null && d > 7 && d <= 14],
+        ['Daqui a 15 a 30 dias', (d) => d != null && d > 14 && d <= 30], ['Depois de 30 dias', (d) => d != null && d > 30], ['Sem vencimento informado', (d) => d == null]];
+      return h`${grupos.map(([nome, teste]) => {
+        const ls = linhas.filter((r) => teste(dias(r)));
+        if (!ls.length) return '';
+        return h`<section class="bloco"><h2>${nome} <span class="sub">${ls.length} ${ls.length === 1 ? 'compra' : 'compras'} · ${moeda(ls.reduce((s, r) => s + saldo(r), 0))}</span></h2>
+          ${tabela({ linhas: ls, colunas: [
+            { titulo: 'Vencimento', valor: seloVencimento }, { titulo: 'Compra', valor: (r) => h`<strong>${r.nome}</strong><span class="sub">${r.fornecedor} · ${r.centro_nome}</span>` },
+            { titulo: 'Forma', valor: (r) => r.forma_pagamento || '—' }, { titulo: 'A pagar', classe: 'num', valor: (r) => moeda(saldo(r)) },
+          ] })}</section>`;
+      })}`;
+    };
     const desenhar = () => {
-      el.querySelector('[data-abas]').innerHTML = abas([['a_pagar', 'A pagar'], ['pagas', 'Pagas']], aba).toString();
+      el.querySelector('[data-abas]').innerHTML = abas([['a_pagar', 'A pagar'], ['previsao', 'Previsão por vencimento'], ['pagas', 'Pagas']], aba).toString();
       const linhas = dados.filter((r) => filtros.passa(r, {
         texto: (x) => `${x.nome} ${x.fornecedor} ${x.pedido_codigo} ${x.centro_codigo} ${x.centro_nome}`, centro: (x) => x.centro_id, data: (x) => x.data_compra,
       }));
       el.querySelector('[data-kpis]').innerHTML = numeros([['Compras', String(linhas.length)], ['Valor total', moeda(linhas.reduce((s, r) => s + Number(r.valor_total), 0))], ['Pendente', moeda(linhas.reduce((s, r) => s + saldo(r), 0))],
+        aba !== 'pagas' && ['Vencidas ou em até 3 dias', String(linhas.filter((r) => dias(r) != null && dias(r) <= 3).length), moeda(linhas.filter((r) => dias(r) != null && dias(r) <= 3).reduce((s, r) => s + saldo(r), 0))],
         aba === 'a_pagar' && ['Sem nota fiscal', String(linhas.filter((r) => !tem(r, 'NFE')).length), `${linhas.filter((r) => r.docs_pedidos).length} já pedidas a Suprimentos`]]).toString();
+      if (aba === 'previsao') {
+        el.querySelector('[data-acoes-lote]').innerHTML = '';
+        el.querySelector('[data-lista]').innerHTML = desenharPrevisao(linhas).toString() || h`<p class="vazio">Nada a pagar.</p>`.toString();
+        return;
+      }
       el.querySelector('[data-acoes-lote]').innerHTML = aba === 'a_pagar' && linhas.length ? h`<div class="filtros"><span class="espaco"></span>
         <button class="btn" data-acao="pedirLote">Pedir NF ou boleto das marcadas</button></div>`.toString() : '';
       el.querySelector('[data-lista]').innerHTML = tabela({ linhas, vazio: 'Nenhuma compra nesta aba.', selecionar: aba === 'a_pagar' ? {} : null, colunas: [
         { titulo: 'Compra', valor: (r) => h`<strong>${r.nome}</strong><span class="sub">${r.centro_nome}</span>${codigoPequeno(r.pedido_codigo, `#/pedido?id=${r.pedido_id}`)}` },
         { titulo: 'Fornecedor', valor: (r) => r.fornecedor }, { titulo: 'Total', classe: 'num', valor: (r) => moeda(r.valor_total) },
+        aba === 'a_pagar' && { titulo: 'Vencimento', ordem: (r) => r.vencimento || '9999', valor: seloVencimento },
         { titulo: 'Pago / Pendente', classe: 'num', valor: (r) => h`${moeda(r.pago)}<span class="sub">${moeda(saldo(r))} pendente</span>` },
         { titulo: 'Documentos', valor: (r) => h`${(r.documentos || []).map((d) => h`${linkAnexo(d)} `)}
           ${!r.pago_em && !r.pago_legado ? faltam(r).map((t) => h`<span class="selo alerta">Sem ${NOME_DOC[t]}</span> `) : ''}
           ${r.docs_pedidos ? h`<span class="sub">Pedido a Suprimentos em ${dataBR(r.docs_pedidos.em)}${r.docs_pedidos.por ? ` por ${r.docs_pedidos.por}` : ''}</span>` : ''}` },
+        aba === 'a_pagar' && { titulo: 'Conferência', valor: conferencia },
         { titulo: '', valor: (r) => {
           const aberta = !r.pago_em && !r.pago_legado;
           return acoes([aberta && { acao: 'pagar', id: r.id, rotulo: 'Registrar pagamento', principal: true }],
-            [aberta && { acao: 'pedirDocs', id: r.id, rotulo: r.docs_pedidos ? 'Pedir NF ou boleto de novo' : 'Pedir NF ou boleto a Suprimentos' },
+            [aberta && { acao: 'vencimento', id: r.id, rotulo: r.vencimento ? 'Alterar vencimento' : 'Informar vencimento' },
+              aberta && { acao: 'pedirDocs', id: r.id, rotulo: r.docs_pedidos ? 'Pedir NF ou boleto de novo' : 'Pedir NF ou boleto a Suprimentos' },
               { acao: 'anexar', id: r.id, rotulo: 'Anexar documento' }, { acao: 'historico', id: r.id, rotulo: 'Pagamentos' }]);
         } },
-      ] }).toString();
+      ].filter(Boolean) }).toString();
     };
-    const carregar = async () => { dados = await api(`/api/financeiro/compras?aba=${aba}`); desenhar(); };
+    const carregar = async () => { dados = await api(`/api/financeiro/compras?aba=${aba === 'previsao' ? 'a_pagar' : aba}`); desenhar(); };
     el.addEventListener('click', async (ev) => { const b = ev.target.closest('[data-acao="aba"]'); if (b) { aba = b.dataset.id; await carregar().catch((e) => avisar(e.message, 'erro')); } });
     filtros.montar(el.querySelector('[data-filtros]'), desenhar);
     // Pede a Suprimentos a nota fiscal e/ou o boleto de uma ou várias compras.
@@ -116,6 +158,16 @@ export const pagamentos = {
       },
     });
     aoClicar(el, {
+      vencimento: (id) => {
+        const r = dados.find((x) => String(x.id) === id);
+        return formulario({
+          titulo: `Vencimento: ${r.nome}`,
+          descricao: 'Data em que o pagamento vence (boleto, prazo combinado). Com o XML da nota anexado, o vencimento das duplicatas é preenchido sozinho.',
+          campos: [{ nome: 'vencimento', rotulo: 'Vence em', tipo: 'data' }],
+          valores: { vencimento: r.vencimento ? String(r.vencimento).slice(0, 10) : '' },
+          aoEnviar: async (d, opId) => { const res = await api(`/api/compras/${r.id}/vencimento`, { metodo: 'PUT', opId, dados: d }); avisar('Vencimento salvo.'); await carregar(); return res; },
+        });
+      },
       pedirDocs: (id) => pedirDocs([dados.find((r) => String(r.id) === id)]),
       pedirLote: () => {
         const ids = selecionados(el);
@@ -320,14 +372,26 @@ export const formVoucher = (r, aoConcluir) => formulario({
   titulo: r.inicio ? `Alterar voucher: ${r.nome}` : `Configurar voucher: ${r.nome}`,
   descricao: estado.usuario?.adm ? (r.inicio ? '' : 'Com voucher, o projeto deixa de ter lista de materiais: as compras são feitas direto por solicitação. O Gerente e o Diretor serão avisados.')
     : 'Vai como pedido para o ADM aprovar. A alteração só vale depois da aprovação.',
-  valores: { ...r, inicio: r.inicio ? String(r.inicio).slice(0, 10) : `${hojeISO().slice(0, 7)}-01`, saldo_inicial: r.saldo_inicial || '0', credito_mensal: '0' },
+  valores: { ...r, inicio: r.inicio ? String(r.inicio).slice(0, 10) : `${hojeISO().slice(0, 7)}-01`, saldo_inicial: r.saldo_inicial || '0', credito_mensal: '0',
+    acumulado: r.inicio ? String(Math.round((Number(r.saldo_inicial) + Number(r.creditos)) * 100) / 100) : '' },
   pedirMotivo: true,
   botao: estado.usuario?.adm ? 'Salvar' : 'Pedir ao ADM',
   campos: [
     { nome: 'saldo_inicial', rotulo: 'Saldo inicial', tipo: 'moeda', obrigatorio: true }, { nome: 'inicio', rotulo: 'Mês inicial (dia 1)', tipo: 'data', obrigatorio: true },
     ...(!r.inicio ? [{ nome: 'credito_mensal', rotulo: 'Crédito mensal', tipo: 'moeda', obrigatorio: true }] : []),
+    { nome: 'acumulado', rotulo: 'Acumulado até hoje (saldo inicial + créditos)', tipo: 'moeda', largo: true,
+      ajuda: 'Mude aqui para corrigir o total disponível: o saldo inicial é recalculado sozinho. Se mudar o saldo inicial, deixe este como está.' },
   ],
-  aoEnviar: async (d, opId) => { const ret = await api(`/api/vouchers/${r.centro_id}`, { metodo: 'PUT', opId, dados: { ...d, versao: r.versao } }); avisoVoucher(ret, 'Voucher salvo.'); await aoConcluir(); return ret; },
+  aoEnviar: async (d, opId) => {
+    // Acumulado alterado: vai ele (o servidor recalcula o saldo inicial). Senão, vai o saldo inicial.
+    const original = r.inicio ? Math.round((Number(r.saldo_inicial) + Number(r.creditos)) * 100) / 100 : null;
+    const num = (v) => Number(String(v || '').replace(/\./g, '').replace(',', '.'));
+    const mudouAcumulado = String(d.acumulado || '').trim() !== '' && (original == null || Math.abs(num(d.acumulado) - original) > 0.009);
+    const dados = { ...d, versao: r.versao };
+    if (mudouAcumulado) delete dados.saldo_inicial; else delete dados.acumulado;
+    const ret = await api(`/api/vouchers/${r.centro_id}`, { metodo: 'PUT', opId, dados });
+    avisoVoucher(ret, 'Voucher salvo.'); await aoConcluir(); return ret;
+  },
 });
 export const formVigencia = (r, aoConcluir) => formulario({
   titulo: `Novo crédito mensal: ${r.nome}`,

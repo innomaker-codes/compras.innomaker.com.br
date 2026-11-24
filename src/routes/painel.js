@@ -19,14 +19,15 @@ rotasPainel.get('/painel', async (req, res) => {
   const n = async (sql, params = []) => Number((await db.query(sql, params)).rows[0].n);
   const p = {
     aprovacoes: await n(`select count(*)::int as n from pedido_itens i join centros_custo c on c.id = i.centro_id
-        where (i.estado in ('AGUARDANDO_NECESSIDADE', 'AGUARDANDO_GESTOR') and c.gerente_id = $1)
-           or (i.estado in ('AGUARDANDO_DIRETOR_NECESSIDADE', 'AGUARDANDO_DIRETOR') and c.diretor_id = $1)`, [u.id])
+        where (i.estado in ('AGUARDANDO_NECESSIDADE', 'AGUARDANDO_GESTOR') and pode_aprovar_por(c.gerente_id, $1))
+           or (i.estado in ('AGUARDANDO_DIRETOR_NECESSIDADE', 'AGUARDANDO_DIRETOR') and pode_aprovar_por(c.diretor_id, $1))`, [u.id])
       + await n(`select count(*)::int as n from fechamentos f join centros_custo c on c.id = f.centro_id
-        where (f.estado = 'AGUARDANDO_GERENTE' and c.gerente_id = $1) or (f.estado = 'AGUARDANDO_DIRETOR' and c.diretor_id = $1)`, [u.id]),
+        where (f.estado = 'AGUARDANDO_GERENTE' and pode_aprovar_por(c.gerente_id, $1)) or (f.estado = 'AGUARDANDO_DIRETOR' and pode_aprovar_por(c.diretor_id, $1))`, [u.id]),
     // Reembolsos que esperam a decisão desta pessoa (Gerente do centro, Diretor ou, sem eles, o Financeiro).
     aprovacoes_reembolsos: await n(`select count(*)::int as n from reembolsos r join centros_custo c on c.id = r.centro_id
         where r.estado = 'AGUARDANDO_APROVACAO'
-          and (${APROVADOR_REEMBOLSO_SQL} = $1 or (${APROVADOR_REEMBOLSO_SQL} is null and $2 and $1 not in (r.solicitante_id, r.favorecido_id)))`,
+          and $1 not in (r.solicitante_id, r.favorecido_id)
+          and (pode_aprovar_por(${APROVADOR_REEMBOLSO_SQL}, $1) or (${APROVADOR_REEMBOLSO_SQL} is null and $2))`,
     [u.id, pode(u, 'financeiro')]),
     correcoes: await n(`select count(*)::int as n from pedido_itens i join pedidos p on p.id = i.pedido_id
         where p.solicitante_id = $1 and i.estado = 'CORRECAO_SOLICITACAO'`, [u.id]),
@@ -47,12 +48,20 @@ rotasPainel.get('/painel', async (req, res) => {
     p.atrasadas = await n(`select count(*)::int as n from compras where situacao in ('COMPRADO', 'EM_TRANSPORTE', 'PARCIAL')
         and previsao_entrega < current_date`);
     p.inspecoes_todas = await n(`select count(*)::int as n from inspecoes where estado = 'PENDENTE'`);
+    p.estoque_baixo = await n(`select count(*)::int as n from estoque_itens e where e.estoque_minimo is not null and ${SALDO_SQL} <= e.estoque_minimo`);
     p.documentos_pedidos = await n(`select count(distinct sd.compra_id)::int as n from solicitacoes_documento sd join compras co on co.id = sd.compra_id
         where sd.atendido_em is null and co.situacao <> 'CANCELADO'`);
     p.listas_cotar = await n(`select count(*)::int as n from cotacoes_lista where estado = 'ABERTA'`);
   }
+  // Estoque também vê os itens no estoque mínimo.
+  if (pode(u, 'estoque') && p.estoque_baixo == null) {
+    p.estoque_baixo = await n(`select count(*)::int as n from estoque_itens e where e.estoque_minimo is not null and ${SALDO_SQL} <= e.estoque_minimo`);
+  }
   if (pode(u, 'financeiro')) {
     p.a_pagar = await n(`select count(*)::int as n from compras where quem_paga = 'EMPRESA' and situacao <> 'CANCELADO' and pago_em is null and not pago_legado`);
+    // Vencidas ou vencendo nos próximos 3 dias.
+    p.vencendo = await n(`select count(*)::int as n from compras where quem_paga = 'EMPRESA' and situacao <> 'CANCELADO' and pago_em is null and not pago_legado
+        and vencimento <= current_date + 3`);
     p.reembolsos_aprovar = await n(`select count(*)::int as n from reembolsos where estado = 'AGUARDANDO_APROVACAO'`);
     p.reembolsos_pagar = await n(`select count(*)::int as n from reembolsos where estado = 'APROVADO'`);
     p.estornos = await n(`select count(*)::int as n from reembolsos where estorno_pendente`);
@@ -63,7 +72,7 @@ rotasPainel.get('/painel', async (req, res) => {
   }
   // Papéis que dependem de cadastro (não de área): aprovador e quem pode pedir reembolso.
   const papeis = (await db.query(
-    `select bool_or(gerente_id = $1 or diretor_id = $1) as aprova,
+    `select bool_or(pode_aprovar_por(gerente_id, $1) or pode_aprovar_por(diretor_id, $1)) as aprova,
             bool_or(tipo = 'PROJETO' and (gerente_id = $1 or diretor_id = $1)) as edita_lista,
             bool_or(tipo = 'PROJETO' and (gerente_id = $1 or diretor_id = $1)) as pede_reembolso
        from centros_custo where ativo`, [u.id],

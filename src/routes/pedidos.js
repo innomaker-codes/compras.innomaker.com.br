@@ -10,11 +10,13 @@ import {
 import { codigoPedido, pad } from '../lib/codigos.js';
 import { idsComArea } from '../lib/avisos.js';
 import {
-  ETAPAS_ITEM, ESTADOS_ITEM, ESTADOS_FINAIS, centroOu404, editaLista, registrarDecisao, idAprovador,
+  ETAPAS_ITEM, ESTADOS_ITEM, ESTADOS_FINAIS, centroOu404, editaLista, registrarDecisao, idAprovador, podeAprovarPor, comSubstitutos, comoSubstituto,
   conferirQuantidade, conferirCategoria, podePedirNoCentro, podeUsarListaPrevista, veProjeto, APROVADOR_REEMBOLSO_SQL,
 } from '../lib/regras.js';
 import { SELECT_REEMBOLSOS } from './financeiro.js';
 import { cancelarCompra, conferirCancelavel, efeitosCancelarCompra } from '../lib/cascata.js';
+import { CUSTOS_SQL } from '../lib/regras.js';
+import { vouchersDosProjetos, voucherCurto } from '../lib/voucher.js';
 
 export const rotasPedidos = Router();
 
@@ -192,7 +194,7 @@ export async function avisarItens(ctx, itens) {
       const aprovadorId = idAprovador(centro, etapa.papel);
       const ativo = aprovadorId && (await q.query('select ativo from usuarios where id = $1', [aprovadorId])).rows[0]?.ativo;
       if (ativo) {
-        alvos = [aprovadorId];
+        alvos = await comSubstitutos(q, [aprovadorId]);
         titulo = `${pedido.codigo}: itens aguardam sua aprovação ${etapa.comercial ? 'comercial' : 'de necessidade'}`;
       } else {
         // Sem Gerente/Diretor no centro, ou a pessoa está desativada: ninguém receberia o aviso e o
@@ -531,7 +533,7 @@ async function avisarCancelamento(ctx, pedido, itensAntes, m) {
   const juntar = (uid, nome) => { if (uid && uid !== user.id) quem.set(uid, [...(quem.get(uid) || []), nome]); };
   for (const it of itensAntes) {
     const etapa = ETAPAS_ITEM[it.estado];
-    if (etapa) juntar(idAprovador(await centroOu404(q, it.centro_id), etapa.papel), it.nome);
+    if (etapa) for (const uid of await comSubstitutos(q, [idAprovador(await centroOu404(q, it.centro_id), etapa.papel)])) juntar(uid, it.nome);
     else if (['NAO_ENVIADO', 'NOVA_COTACAO', 'APROVADO'].includes(it.estado)) for (const s of await idsComArea(q, 'suprimentos')) juntar(s, it.nome);
   }
   const lista = (nomes) => nomes.slice(0, 10).join(', ') + (nomes.length > 10 ? '…' : '');
@@ -673,20 +675,74 @@ rotasPedidos.post('/itens/:id/cancelar', mutacao(async (ctx, req) => {
   return { corpo: novo };
 }));
 
+// ---------------- Substituto nas férias ----------------
+// A própria pessoa (Gerente, Gestor ou Diretor) ou o ADM cadastra quem aprova por ela num período.
+rotasPedidos.get('/substitutos', async (req, res) => {
+  const db = await obterBanco();
+  const r = await db.query(`
+    select d.*, t.nome as titular_nome, s.nome as substituto_nome, cp.nome as criado_por_nome,
+           (d.ativo and current_date between d.inicio and d.fim) as vigente
+      from delegacoes d join usuarios t on t.id = d.usuario_id join usuarios s on s.id = d.substituto_id
+      left join usuarios cp on cp.id = d.criado_por
+     where $2 or d.usuario_id = $1 or d.substituto_id = $1
+     order by d.ativo desc, d.fim desc, d.id desc limit 300`, [req.user.id, Boolean(req.user.adm)]);
+  res.json(r.rows);
+});
+
+rotasPedidos.post('/substitutos', mutacao(async ({ q, user, auditar, notificar }, req) => {
+  const titular = req.body.usuario_id ? id(req.body.usuario_id, 'Titular') : user.id;
+  if (titular !== user.id && !user.adm) throw erro(403, 'Só o ADM cadastra substituto para outra pessoa.');
+  const aprova = (await q.query('select 1 from centros_custo where ativo and (gerente_id = $1 or diretor_id = $1) limit 1', [titular])).rows[0];
+  if (!aprova) throw erro(400, 'Só Gerente, Gestor ou Diretor de algum centro de custo precisa de substituto.');
+  const substituto = id(req.body.substituto_id, 'Substituto');
+  if (substituto === titular) throw erro(400, 'O substituto precisa ser outra pessoa.');
+  const s = (await q.query('select nome, ativo from usuarios where id = $1', [substituto])).rows[0];
+  if (!s?.ativo) throw erro(400, 'Substituto não encontrado ou desativado.');
+  const inicio = dataISO(req.body.inicio, 'Início');
+  const fim = dataISO(req.body.fim, 'Fim');
+  if (fim < inicio) throw erro(400, 'O fim precisa ser depois do início.');
+  if (fim < hojeISO()) throw erro(400, 'O período já terminou.');
+  const m = texto(req.body.motivo, 'Motivo', { max: 300 });
+  const d = (await q.query(
+    'insert into delegacoes (usuario_id, substituto_id, inicio, fim, motivo, criado_por) values ($1, $2, $3, $4, $5, $6) returning *',
+    [titular, substituto, inicio, fim, m, user.id],
+  )).rows[0];
+  const nomeTitular = (await q.query('select nome from usuarios where id = $1', [titular])).rows[0].nome;
+  await auditar('usuario', titular, 'Substituto cadastrado', null, { rotulo: nomeTitular, substituto: s.nome, inicio, fim }, m);
+  const periodo = `de ${inicio.split('-').reverse().join('/')} a ${fim.split('-').reverse().join('/')}`;
+  await notificar([substituto], {
+    titulo: `Você aprova por ${nomeTitular} ${periodo}`,
+    texto: `Compras, listas previstas e reembolsos que esperam ${nomeTitular} aparecem também em Minhas › Aprovações.${m ? ` Motivo: ${m}` : ''}`,
+    link: 'aprovacoes',
+  });
+  if (titular !== user.id) await notificar([titular], { titulo: `Substituto cadastrado: ${s.nome} aprova por você ${periodo}`, link: 'aprovacoes' });
+  return { status: 201, corpo: d };
+}));
+
+rotasPedidos.post('/substitutos/:id/encerrar', mutacao(async ({ q, user, auditar }, req) => {
+  const d = (await q.query('select * from delegacoes where id = $1', [id(req.params.id)])).rows[0];
+  if (!d) throw erro(404, 'Substituição não encontrada.');
+  if (d.usuario_id !== user.id && !user.adm) throw erro(403, 'Só o titular ou o ADM encerra a substituição.');
+  if (!d.ativo) throw erro(409, 'Esta substituição já foi encerrada.');
+  const novo = (await q.query('update delegacoes set ativo = false where id = $1 returning *', [d.id])).rows[0];
+  await auditar('usuario', d.usuario_id, 'Substituição encerrada', { ativo: true }, { ativo: false }, '');
+  return { corpo: novo };
+}));
+
 // ---------------- Aprovações ----------------
 rotasPedidos.get('/aprovacoes', async (req, res) => {
   const db = await obterBanco();
   const u = req.user.id;
   const [itens, fechamentos, decididos, reembolsos, reembolsosDecididos] = await Promise.all([
     db.query(`${SELECT_ITENS}
-      where ((i.estado in ('AGUARDANDO_NECESSIDADE', 'AGUARDANDO_GESTOR') and c.gerente_id = $1)
-         or (i.estado in ('AGUARDANDO_DIRETOR_NECESSIDADE', 'AGUARDANDO_DIRETOR') and c.diretor_id = $1))
+      where ((i.estado in ('AGUARDANDO_NECESSIDADE', 'AGUARDANDO_GESTOR') and pode_aprovar_por(c.gerente_id, $1))
+         or (i.estado in ('AGUARDANDO_DIRETOR_NECESSIDADE', 'AGUARDANDO_DIRETOR') and pode_aprovar_por(c.diretor_id, $1)))
         and not p.cancelado
       order by i.aguardando_desde, i.pedido_id, i.seq`, [u]),
     db.query(`select f.*, c.codigo, c.nome as projeto_nome, us.nome as enviado_por_nome,
                 (select count(*)::int from fechamento_itens fi where fi.fechamento_id = f.id) as itens
                 from fechamentos f join centros_custo c on c.id = f.centro_id left join usuarios us on us.id = f.enviado_por
-               where (f.estado = 'AGUARDANDO_GERENTE' and c.gerente_id = $1) or (f.estado = 'AGUARDANDO_DIRETOR' and c.diretor_id = $1)
+               where (f.estado = 'AGUARDANDO_GERENTE' and pode_aprovar_por(c.gerente_id, $1)) or (f.estado = 'AGUARDANDO_DIRETOR' and pode_aprovar_por(c.diretor_id, $1))
                order by f.aguardando_desde`, [u]),
     db.query(`select d.*, i.nome, i.quantidade, i.unidade, i.estado, i.pedido_id, i.centro_id, i.tipo, i.item_origem_id, i.legado_id,
                      i.categoria, p.codigo as pedido_codigo, s.nome as solicitante_nome, c.codigo as centro_codigo, c.nome as centro_nome
@@ -696,7 +752,8 @@ rotasPedidos.get('/aprovacoes', async (req, res) => {
                order by d.id desc limit 1000`, [u]),
     // Reembolsos: aprova o Gerente do centro (ou o Diretor, ou o Financeiro sem ninguém livre de conflito).
     db.query(`${SELECT_REEMBOLSOS} where r.estado = 'AGUARDANDO_APROVACAO'
-                and (${APROVADOR_REEMBOLSO_SQL} = $1 or (${APROVADOR_REEMBOLSO_SQL} is null and $2 and $1 not in (r.solicitante_id, r.favorecido_id)))
+                and $1 not in (r.solicitante_id, r.favorecido_id)
+                and (pode_aprovar_por(${APROVADOR_REEMBOLSO_SQL}, $1) or (${APROVADOR_REEMBOLSO_SQL} is null and $2))
               order by r.id`, [u, pode(req.user, 'financeiro')]),
     db.query(`select d.id as decisao_id, d.data, d.resultado as decisao, d.motivo, d.etapa, x.*
                 from decisoes d join lateral (${SELECT_REEMBOLSOS} where r.id = d.entidade_id) x on true
@@ -707,8 +764,29 @@ rotasPedidos.get('/aprovacoes', async (req, res) => {
   res.json({
     itens: itens.rows, fechamentos: fechamentos.rows, decididos: decididos.rows,
     reembolsos: reembolsos.rows, reembolsos_decididos: reembolsosDecididos.rows,
+    saldos: await saldosDosCentros(db, [...itens.rows, ...reembolsos.rows].map((x) => x.centro_id)),
   });
 });
+
+// Situação de cada centro na hora de aprovar: gasto até agora, teto (se houver) e saldo do voucher (se houver).
+async function saldosDosCentros(db, ids) {
+  const unicos = [...new Set(ids.filter(Boolean))];
+  if (!unicos.length) return {};
+  const r = (await db.query(`
+    with custos as (${CUSTOS_SQL})
+    select c.id, c.tipo, c.nome, (select coalesce(sum(valor), 0) from custos where custos.centro_id = c.id) as realizado,
+           (select valor from tetos_gastos t where t.centro_id = c.id) as teto
+      from centros_custo c where c.id = any($1::int[])`, [unicos])).rows;
+  const vouchers = new Map((await vouchersDosProjetos(db, unicos)).map((v) => [v.centro_id, voucherCurto(v)]));
+  return Object.fromEntries(r.map((c) => [c.id, {
+    tipo: c.tipo, realizado: Number(c.realizado), teto: c.teto == null ? null : Number(c.teto), voucher: vouchers.get(c.id) || null,
+  }]));
+}
+
+// Alçada do Diretor na cotação: até este valor, o Gerente (ou Gestor) aprova sozinho. 0 = o Diretor aprova tudo.
+async function alcadaDiretor(q) {
+  return Number((await q.query(`select valor from configuracoes where chave = 'alcada_diretor_valor'`)).rows[0]?.valor || 0);
+}
 
 // Decide vários itens de uma vez (cada um com sua versão; um conflito recusa o lote inteiro).
 rotasPedidos.post('/itens/decisoes', mutacao(async (ctx, req) => {
@@ -723,17 +801,32 @@ rotasPedidos.post('/itens/decisoes', mutacao(async (ctx, req) => {
     const etapa = ETAPAS_ITEM[it.estado];
     if (!etapa) throw erro(409, `O item "${it.nome}" não está mais aguardando aprovação. A tela foi atualizada.`);
     const centro = await centroOu404(q, it.centro_id);
-    if (idAprovador(centro, etapa.papel) !== user.id) {
-      throw erro(403, `Você não é o ${etapa.papel === 'gerente' ? 'Gerente' : 'Diretor'} de ${centro.nome} para o item "${it.nome}".`);
+    const titular = idAprovador(centro, etapa.papel);
+    if (!(await podeAprovarPor(q, titular, user.id))) {
+      throw erro(403, `Você não é o ${etapa.papel === 'gerente' ? 'Gerente' : 'Diretor'} de ${centro.nome} (nem o substituto dele) para o item "${it.nome}".`);
     }
+    const substituto = await comoSubstituto(q, titular, user.id);
     const resultado = opcao(d.resultado, ['APROVADO', 'RECUSADO', 'ALTERACAO'], 'Decisão');
     const m = resultado === 'APROVADO' ? texto(d.motivo, 'Comentário', { max: 500 }) : motivo(d.motivo);
     let estado;
     let destino = '';
+    let dispensaDiretor = '';
     if (resultado === 'APROVADO') {
       // Necessidade aprovada pelo Gerente: vai para a cotação (o Diretor só aprova depois, na cotação).
       if (etapa.etapa === 'NECESSIDADE_GERENTE') estado = 'NAO_ENVIADO';
       else estado = etapa.proximo;
+      // Cotação até a alçada: o Gerente aprova sozinho e o item já fica aprovado para compra.
+      if (etapa.etapa === 'COMERCIAL_GERENTE') {
+        const alcada = await alcadaDiretor(q);
+        const total = Number((await q.query(
+          'select coalesce(sum(ct.unitario * i.quantidade + ct.frete - ct.desconto), 0) as t from cotacoes ct join pedido_itens i on i.id = ct.item_id where ct.item_id = $1 and ct.escolhida and ct.ativo',
+          [it.id],
+        )).rows[0].t);
+        if (alcada > 0 && total <= alcada) {
+          estado = 'APROVADO';
+          dispensaDiretor = `Até ${fmt(alcada)} (alçada), o Gerente aprova sozinho: cotação de ${fmt(total)}.`;
+        }
+      }
     } else if (resultado === 'RECUSADO') {
       estado = 'RECUSADO';
     } else if (etapa.comercial) {
@@ -748,7 +841,8 @@ rotasPedidos.post('/itens/decisoes', mutacao(async (ctx, req) => {
       await q.query('update cotacoes set escolhida = false, atualizado_em = now() where item_id = $1 and escolhida', [it.id]);
     }
     let novo = await atualizarComVersao(q, 'pedido_itens', it.id, versao(d.versao), { estado, aguardando_desde: new Date(), lembretes: 0 });
-    await registrarDecisao(q, { entidade: 'item', entidadeId: it.id, etapa: etapa.etapa, resultado, motivo: m, destino, usuarioId: user.id });
+    await registrarDecisao(q, { entidade: 'item', entidadeId: it.id, etapa: etapa.etapa, resultado, motivo: `${substituto}${m}`.trim(), destino, usuarioId: user.id });
+    if (dispensaDiretor) await registrarDecisao(q, { entidade: 'item', entidadeId: it.id, etapa: 'COMERCIAL_DIRETOR', resultado: 'DISPENSADA', motivo: dispensaDiretor, usuarioId: user.id });
     await auditar('item', it.id, `Decisão: ${{ APROVADO: 'aprovado', RECUSADO: 'recusado', ALTERACAO: 'alteração pedida' }[resultado]}`,
       { estado: it.estado, rotulo: it.nome }, { estado }, m);
     mudados.push(novo);
