@@ -20,3 +20,8 @@ test('cabeçalho padrão é achado; fora do padrão, não', () => {
   assert.equal(g.nome, undefined);
   assert.equal(g.quantidade, undefined);
 });
+
+test('coluna de valor total é reconhecida e não se confunde com o preço unitário', () => {
+  assert.deepEqual(adivinharColunas(['Nome', 'Quantidade', 'Preço unitário', 'Valor total']), { nome: 0, quantidade: 1, preco: 2, total: 3 });
+  assert.deepEqual(adivinharColunas(['Material', 'Qtde', 'Total']), { nome: 0, quantidade: 1, total: 2 });
+});

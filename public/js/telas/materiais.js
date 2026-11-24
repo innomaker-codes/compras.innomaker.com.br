@@ -791,6 +791,7 @@ const COLUNAS_PLANILHA = {
   origem: ['origem'], importacao: ['importacao'], categoria: ['categoria'], nome: ['nome', 'produto', 'material'],
   descricao: ['descricao'], observacoes: ['observacoes', 'observacao'], link: ['link'], quantidade: ['quantidade', 'qtd', 'qtde'],
   unidade: ['un', 'unidade', 'und'], preco: ['preco previsto', 'preco unitario', 'preco'], frete: ['frete previsto', 'frete'],
+  total: ['valor total', 'total previsto', 'preco total', 'total'],
   prioridade: ['prioridade'], subproduto: ['subproduto'],
 };
 const chaveTexto = (s) => normal(String(s ?? '').trim()).replace(/[^a-z0-9]+/g, ' ').trim();
@@ -832,7 +833,7 @@ function escolherPlanilha(ctx) {
 // Campos que a importação lê, na ordem em que aparecem na janela "Qual coluna é o quê".
 const CAMPOS_PLANILHA = [
   ['nome', 'Nome do material', true], ['quantidade', 'Quantidade', true], ['unidade', 'Unidade'], ['categoria', 'Categoria'],
-  ['preco', 'Preço unitário'], ['frete', 'Frete'], ['descricao', 'Descrição'], ['observacoes', 'Observações'], ['link', 'Link'],
+  ['preco', 'Preço unitário'], ['total', 'Valor total (quantidade × preço + frete)'], ['frete', 'Frete'], ['descricao', 'Descrição'], ['observacoes', 'Observações'], ['link', 'Link'],
   ['prioridade', 'Prioridade'], ['subproduto', 'Subproduto'], ['origem', 'Origem (prevista ou não prevista)'], ['importacao', 'Importação (nacional ou importado)'],
 ];
 const ROTULO_CAMPO = Object.fromEntries(CAMPOS_PLANILHA.map(([c, r]) => [c, r]));
@@ -943,14 +944,27 @@ async function previaImportacao(ctx, nomeArquivo, linhas, mapa = null) {
     const quantidade = numeroPlanilha(valor(l, 'quantidade'));
     if (!(quantidade > 0)) problemas.push('quantidade vazia ou zero');
     else if (un && !un.fracionavel && !Number.isInteger(quantidade)) problemas.push(`a unidade "${un.valor}" pede quantidade inteira`);
-    const preco = numeroPlanilha(valor(l, 'preco')) ?? 0;
     const frete = numeroPlanilha(valor(l, 'frete')) ?? 0;
-    if (Number.isNaN(preco) || preco < 0) problemas.push('preço inválido');
     if (Number.isNaN(frete) || frete < 0) problemas.push('frete inválido');
+    // Preço unitário: da coluna de preço; sem ele, sai do valor total ((total − frete) ÷ quantidade).
+    let preco = numeroPlanilha(valor(l, 'preco'));
+    const totalPlanilha = numeroPlanilha(valor(l, 'total'));
+    let notaTotal = '';
+    if (preco == null && totalPlanilha != null) {
+      if (Number.isNaN(totalPlanilha) || totalPlanilha < 0) problemas.push('valor total inválido');
+      else if (quantidade > 0 && !Number.isNaN(frete)) {
+        if (totalPlanilha < frete) problemas.push('valor total menor que o frete');
+        preco = Math.round(((totalPlanilha - frete) / quantidade) * 100) / 100;
+        // O preço é guardado em centavos: se o total não fechar exato, o valor da planilha fica anotado.
+        if (Math.abs(preco * quantidade + frete - totalPlanilha) > 0.009) notaTotal = `Valor total na planilha: ${moeda(totalPlanilha)} (preço unitário arredondado para centavos).`;
+      }
+    }
+    preco ??= 0;
+    if (Number.isNaN(preco) || preco < 0) problemas.push('preço inválido');
     const nome = valor(l, 'nome');
     if (nome.length > 160) problemas.push('nome com mais de 160 caracteres');
     let link = valor(l, 'link');
-    let observacoes = valor(l, 'observacoes');
+    let observacoes = [valor(l, 'observacoes'), notaTotal].filter(Boolean).join('\n');
     if (link && !/^https?:\/\/\S+$/i.test(link)) { observacoes = [observacoes, `Link: ${link}`].filter(Boolean).join('\n'); link = ''; }
     const prio = chaveTexto(valor(l, 'prioridade'));
     itens.push({
@@ -988,7 +1002,7 @@ async function previaImportacao(ctx, nomeArquivo, linhas, mapa = null) {
         { titulo: 'Lista', valor: (i) => (i.lista === 'PREVISTA' ? 'Prevista' : 'Não prevista') },
         { titulo: 'Material', valor: (i) => h`<strong>${i.dados.nome}</strong><span class="sub">${[i.dados.categoria, i.dados.descricao].filter(Boolean).join(' · ')}</span>` },
         { titulo: 'Qtd.', classe: 'num', valor: (i) => `${Number.isFinite(i.dados.quantidade) ? num(i.dados.quantidade) : '—'} ${i.dados.unidade}` },
-        p.ve_numeros && { titulo: 'Preço', classe: 'num', valor: (i) => h`${moeda(i.dados.preco)}${i.dados.frete ? h`<span class="sub">+ frete ${moeda(i.dados.frete)}</span>` : ''}` },
+        p.ve_numeros && { titulo: 'Preço', classe: 'num', valor: (i) => h`${moeda(i.dados.preco)}${i.dados.frete ? h`<span class="sub">+ frete ${moeda(i.dados.frete)}</span>` : ''}${Number.isFinite(i.dados.quantidade) ? h`<span class="sub">total ${moeda(i.dados.preco * i.dados.quantidade + i.dados.frete)}</span>` : ''}` },
         { titulo: 'Situação', valor: (i) => (i.problemas.length ? h`<span class="texto-perigo">${i.problemas.join('; ')}</span>` : h`<span class="selo">Pronto</span>`) },
       ],
     })}`,
