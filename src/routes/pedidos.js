@@ -25,7 +25,7 @@ const TOTAL_COT = '(ct.unitario * i.quantidade + ct.frete - ct.desconto)';
 export const SELECT_ITENS = `
   select i.*, p.codigo as pedido_codigo, p.solicitante_id, coalesce(i.data_desejada, p.data_desejada) as data_desejada, p.origem, p.criado_em as pedido_criado_em,
          s.nome as solicitante_nome, c.codigo as centro_codigo, c.nome as centro_nome, c.tipo as centro_tipo,
-         c.gerente_id, c.diretor_id, m.codigo as material_codigo,
+         c.gerente_id, c.diretor_id, m.codigo as material_codigo, exists (select 1 from vouchers vv where vv.centro_id = i.centro_id) as centro_voucher,
          ct.id as cotacao_id, coalesce(fc.nome, ct.fornecedor_nome) as cotacao_fornecedor,
          (select cc.canal || case when cc.vendedor <> '' then ' · ' || cc.vendedor else '' end from fornecedor_canais cc where cc.id = ct.canal_id) as cotacao_canal,
          ${TOTAL_COT} as cotacao_total, ct.prazo_dias as cotacao_prazo,

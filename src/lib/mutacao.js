@@ -10,6 +10,7 @@ import { erro } from './http.js';
 import { emitir, emitirPara } from './realtime.js';
 import { notificar } from './avisos.js';
 import { acordarFilaEmails } from './email.js';
+import { conferirTetos } from './teto.js';
 
 const IGNORAR_NA_AUDITORIA = new Set(['atualizado_em', 'versao', 'criado_em']);
 
@@ -41,6 +42,8 @@ export function mutacao(handler) {
         notificar: async (ids, msg) => { avisados.push(...await notificar(q, ids, { excetoId: req.user.id, ...msg })); },
       };
       const r = (await handler(ctx, req)) || {};
+      // Teto de gastos: se esta gravação fez algum projeto passar do teto, avisa (não bloqueia).
+      avisados.push(...await conferirTetos(q));
       const status = r.status || 200;
       const corpo = r.corpo ?? { ok: true };
       await q.query(

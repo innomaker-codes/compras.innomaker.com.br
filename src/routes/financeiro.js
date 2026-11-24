@@ -595,7 +595,7 @@ rotasFinanceiro.get('/vouchers', exigir('financeiro'), async (_req, res) => {
 
 const primeiroDoMes = (s) => `${s.slice(0, 7)}-01`;
 
-rotasFinanceiro.put('/vouchers/:centroId', exigir('financeiro'), mutacao(async ({ q, user, auditar, avisar }, req) => {
+rotasFinanceiro.put('/vouchers/:centroId', exigir('financeiro'), mutacao(async ({ q, user, auditar, avisar, notificar }, req) => {
   const centro = await centroOu404(q, id(req.params.centroId));
   if (centro.tipo !== 'PROJETO') throw erro(400, 'Voucher existe só para projetos.');
   const saldoInicial = decimal(req.body.saldo_inicial, 'Saldo inicial', { min: -999999999 });
@@ -619,6 +619,15 @@ rotasFinanceiro.put('/vouchers/:centroId', exigir('financeiro'), mutacao(async (
     atual ? { saldo_inicial: Number(atual.saldo_inicial), inicio: atual.inicio, rotulo: centro.codigo } : null,
     { saldo_inicial: saldoInicial, inicio, rotulo: centro.codigo }, m);
   avisar('voucher', centro.id);
+  avisar('centro_custo', centro.id);
+  // Projeto passou a ter voucher: deixa de usar a lista prevista. Gerente e Diretor ficam sabendo.
+  if (!atual) {
+    await notificar([centro.gerente_id, centro.diretor_id].filter(Boolean), {
+      titulo: `${centro.nome}: projeto agora tem voucher`,
+      texto: `Saldo inicial ${fmt(saldoInicial)}, a partir de ${inicio.split('-').reverse().join('/')}. Projeto com voucher não usa lista prevista: os materiais entram direto na lista do voucher, sem fechamento nem aprovação da lista. Acompanhe o saldo no Dashboard de Serviços.`,
+      link: `dashboard?id=${centro.id}`,
+    });
+  }
   return { corpo: novo };
 }));
 

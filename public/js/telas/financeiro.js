@@ -274,7 +274,9 @@ export const vouchers = {
     aoClicar(el, {
       editar: (id) => {
         const r = dados.find((x) => String(x.centro_id) === id);
-        return formulario({ titulo: `Voucher: ${r.nome}`, valores: { ...r, inicio: r.inicio ? String(r.inicio).slice(0, 10) : `${hojeISO().slice(0, 7)}-01`, saldo_inicial: r.saldo_inicial || '0', credito_mensal: '0' }, pedirMotivo: true, campos: [
+        return formulario({ titulo: `Voucher: ${r.nome}`,
+          descricao: r.inicio ? '' : 'Atenção: com voucher, o projeto deixa de usar a lista prevista. Os materiais passam a entrar direto na lista do voucher, sem fechamento nem aprovação da lista, e o saldo do voucher aparece no Dashboard de Serviços. O Gerente e o Diretor do projeto serão avisados.',
+          valores: { ...r, inicio: r.inicio ? String(r.inicio).slice(0, 10) : `${hojeISO().slice(0, 7)}-01`, saldo_inicial: r.saldo_inicial || '0', credito_mensal: '0' }, pedirMotivo: true, campos: [
           { nome: 'saldo_inicial', rotulo: 'Saldo inicial', tipo: 'moeda', obrigatorio: true }, { nome: 'inicio', rotulo: 'Mês inicial (dia 1)', tipo: 'data', obrigatorio: true },
           ...(!r.inicio ? [{ nome: 'credito_mensal', rotulo: 'Crédito mensal', tipo: 'moeda', obrigatorio: true }] : []),
         ], aoEnviar: async (d, opId) => { const ret = await api(`/api/vouchers/${id}`, { metodo: 'PUT', opId, dados: { ...d, versao: r.versao } }); avisar('Voucher salvo.'); await carregar(); return ret; } });

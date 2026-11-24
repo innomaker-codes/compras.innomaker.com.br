@@ -13,9 +13,10 @@ export const PERIODOS = [['', 'Todo o histórico'], ['3', 'Últimos 3 meses'], [
 
 // Origem de um item de pedido: previsto (lista prevista aprovada) ou imprevisto (lista não prevista
 // e previsto comprado acima do aprovado, como nos Indicadores). Pedido de área não é de projeto.
-export const ORIGENS_ITEM = [['PREVISTO', 'Previsto'], ['IMPREVISTO', 'Imprevisto'], ['AREA', 'Área']];
+export const ORIGENS_ITEM = [['PREVISTO', 'Previsto'], ['IMPREVISTO', 'Imprevisto'], ['VOUCHER', 'Voucher'], ['AREA', 'Área']];
 export const ROTULO_ORIGEM_ITEM = Object.fromEntries(ORIGENS_ITEM);
-export const origemItem = (i) => (i.tipo === 'PREVISTO' ? 'PREVISTO' : i.tipo === 'AREA' ? 'AREA' : 'IMPREVISTO');
+// Projeto com voucher não tem lista prevista: os itens dele são do voucher.
+export const origemItem = (i) => (i.tipo === 'AREA' ? 'AREA' : i.centro_voucher ? 'VOUCHER' : i.tipo === 'PREVISTO' ? 'PREVISTO' : 'IMPREVISTO');
 
 // Origem de um reembolso.
 export const ORIGENS_REEMBOLSO = [

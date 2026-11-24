@@ -13,7 +13,7 @@ import {
   projetoOu404, editaLista, situacaoLista, registrarDecisao, CUSTOS_SQL, conferirQuantidade, conferirCategoria,
   veProjeto, exigirVerProjeto, acessaProjeto, exigirAcessoProjeto,
 } from '../lib/regras.js';
-import { vouchersDosProjetos, voucherCurto, voucherDoProjeto } from '../lib/voucher.js';
+import { vouchersDosProjetos, voucherCurto, voucherDoProjeto, temVoucher, TEM_VOUCHER_SQL } from '../lib/voucher.js';
 
 export const rotasMateriais = Router();
 
@@ -24,12 +24,13 @@ async function projetosComNumeros(db) {
   return (await db.query(`
     with custos as (${CUSTOS_SQL})
     select c.id, c.tipo, c.codigo, c.nome, c.ativo, c.gerente_id, c.diretor_id, c.grupo_acesso,
-           g.nome as gerente_nome, d.nome as diretor_nome,
+           g.nome as gerente_nome, d.nome as diretor_nome, ${TEM_VOUCHER_SQL('c.id')} as tem_voucher,
            f.estado as fechamento_estado, f.revisao, f.total as orcado,
            (select count(*)::int from materiais m where m.centro_id = c.id and m.ativo) as materiais,
            (select coalesce(sum(${TOTAL}), 0) from materiais m where m.centro_id = c.id and m.ativo and m.lista = 'PREVISTA') as previsto,
            (select coalesce(sum(${TOTAL}), 0) from materiais m where m.centro_id = c.id and m.ativo and m.lista = 'NAO_PREVISTA') as nao_previsto,
-           (select coalesce(sum(valor), 0) from custos where custos.centro_id = c.id) as realizado
+           (select coalesce(sum(valor), 0) from custos where custos.centro_id = c.id) as realizado,
+           (select tg.valor from tetos_gastos tg where tg.centro_id = c.id) as teto
       from centros_custo c
       left join usuarios g on g.id = c.gerente_id
       left join usuarios d on d.id = c.diretor_id
@@ -44,7 +45,7 @@ rotasMateriais.get('/projetos', async (req, res) => {
   // Só os projetos da pessoa (grupo do projeto, Gerente, Diretor; o ADM vê todos).
   // Os valores só vão para quem pode ver os números de cada projeto.
   res.json(r.rows.filter((p) => acessaProjeto(req.user, p)).map((p) => (veProjeto(req.user, p) ? p
-    : { ...p, orcado: null, previsto: null, nao_previsto: null, realizado: null })));
+    : { ...p, orcado: null, previsto: null, nao_previsto: null, realizado: null, teto: null })));
 });
 
 rotasMateriais.get('/projetos/:id', async (req, res) => {
@@ -70,6 +71,9 @@ rotasMateriais.get('/projetos/:id', async (req, res) => {
     fechamento_vigente: semValor(sit.vigente),
     fechamentos: fechamentos.map(semValor),
     pode_editar: editaLista(req.user, c) && c.ativo,
+    tem_voucher: await temVoucher(db, c.id),
+    teto: ve ? (await db.query('select valor from tetos_gastos where centro_id = $1', [c.id])).rows[0]?.valor ?? null : null,
+    pode_teto: podeTeto(req.user, c),
     ve_numeros: ve,
   });
 });
@@ -127,6 +131,11 @@ function lerMaterial(body) {
 // Confere se a lista aceita edição agora.
 async function conferirListaEditavel(q, centro, lista) {
   const { estado } = await situacaoLista(q, centro.id);
+  // Projeto com voucher: sem lista prevista; a lista do voucher (não prevista) fica sempre liberada.
+  if (await temVoucher(q, centro.id)) {
+    if (lista === 'PREVISTA') throw erro(400, 'Este projeto tem voucher e não usa lista prevista. Inclua os materiais na lista do voucher.');
+    return;
+  }
   if (lista === 'PREVISTA') {
     if (estado === 'EM_APROVACAO') throw erro(400, 'A lista prevista está em aprovação: os itens ficam bloqueados até a decisão.');
     if (estado === 'APROVADA') throw erro(400, 'A lista prevista já foi aprovada e está protegida. Inclua novos itens na lista não prevista.');
@@ -190,8 +199,14 @@ rotasMateriais.post('/projetos/:id/materiais/importar', mutacao(async (ctx, req)
   const linhas = Array.isArray(req.body.itens) ? req.body.itens : [];
   if (!linhas.length) throw erro(400, 'Nenhum material para importar.');
   if (linhas.length > 2000) throw erro(400, 'Materiais demais de uma vez (máximo 2000).');
+  // Projeto com voucher não tem lista prevista: toda linha vai para a lista do voucher.
+  const voucher = await temVoucher(ctx.q, centro.id);
   const listas = new Set();
-  for (const b of linhas) listas.add(opcao(b?.lista, ['PREVISTA', 'NAO_PREVISTA'], 'Lista'));
+  for (const b of linhas) {
+    listas.add(opcao(b?.lista, ['PREVISTA', 'NAO_PREVISTA'], 'Lista'));
+    if (voucher) b.lista = 'NAO_PREVISTA';
+  }
+  if (voucher) listas.clear(), listas.add('NAO_PREVISTA');
   for (const l of listas) await conferirListaEditavel(ctx.q, centro, l);
   const criados = { PREVISTA: 0, NAO_PREVISTA: 0 };
   for (const [n, b] of linhas.entries()) {
@@ -268,6 +283,7 @@ rotasMateriais.post('/projetos/:id/fechamentos', mutacao(async ({ q, user, audit
   const centro = await projetoOu404(q, id(req.params.id));
   if (!centro.ativo) throw erro(400, 'Projeto desativado.');
   if (!veProjeto(user, centro)) throw erro(403, 'Só o Gerente e o Diretor do projeto fecham a lista prevista.');
+  if (await temVoucher(q, centro.id)) throw erro(400, 'Este projeto tem voucher e não usa lista prevista: não há lista para fechar.');
   // Sem Gerente ou Diretor, a revisão ficaria parada sem ninguém para aprovar (e a lista travada).
   if (!centro.gerente_id || !centro.diretor_id) {
     throw erro(400, `O projeto ${centro.nome} está sem ${!centro.gerente_id ? 'Gerente' : 'Diretor'}. Peça ao ADM para cadastrar em Centros de custo antes de enviar a lista.`);
@@ -351,6 +367,32 @@ rotasMateriais.post('/fechamentos/:id/cancelar', mutacao(async ({ q, user, audit
   return { corpo: novo };
 }));
 
+// ---------------- Teto de gastos ----------------
+// ADM ou Diretor do projeto definem (ou tiram) o teto. Não bloqueia: passar do teto só gera alerta
+// para Gerente, Diretor e ADM (conferido ao fim de toda gravação, em mutacao.js).
+const podeTeto = (user, c) => Boolean(user.adm || (c.diretor_id && c.diretor_id === user.id));
+
+rotasMateriais.put('/projetos/:id/teto', mutacao(async ({ q, user, auditar, avisar }, req) => {
+  const centro = await projetoOu404(q, id(req.params.id));
+  if (!podeTeto(user, centro)) throw erro(403, 'Só o ADM e o Diretor do projeto definem o teto de gastos.');
+  const valor = req.body.valor == null || req.body.valor === '' ? null : decimal(req.body.valor, 'Teto de gastos', { min: 0.01 });
+  const m = motivo(req.body.motivo);
+  const antes = (await q.query('select valor from tetos_gastos where centro_id = $1', [centro.id])).rows[0]?.valor ?? null;
+  if (valor == null) await q.query('delete from tetos_gastos where centro_id = $1', [centro.id]);
+  else {
+    // Teto novo ou alterado: o alerta pode disparar de novo (já nesta gravação, se o realizado passar).
+    await q.query(
+      `insert into tetos_gastos (centro_id, valor, definido_por) values ($1, $2, $3)
+       on conflict (centro_id) do update set valor = excluded.valor, definido_por = excluded.definido_por, avisado = false,
+         atualizado_em = now(), versao = tetos_gastos.versao + 1`, [centro.id, valor, user.id],
+    );
+  }
+  await auditar('centro_custo', centro.id, valor == null ? 'Teto de gastos retirado' : 'Teto de gastos definido',
+    { teto: antes == null ? null : Number(antes), rotulo: `${centro.codigo} ${centro.nome}` }, { teto: valor, rotulo: `${centro.codigo} ${centro.nome}` }, m);
+  avisar('centro_custo', centro.id);
+  return { corpo: { teto: valor } };
+}));
+
 // ---------------- Resumo do projeto ----------------
 rotasMateriais.get('/projetos/:id/resumo', async (req, res) => {
   const db = await obterBanco();
@@ -392,6 +434,7 @@ async function resumoDoProjeto(db, centro) {
     por_categoria: porCategoria.rows,
     orcado_por_categoria: orcadoCat.rows,
     por_origem: porOrigem.rows,
+    voucher: await voucherDoProjeto(db, centro.id),
   };
 }
 
@@ -413,11 +456,15 @@ rotasMateriais.get('/dashboard/projetos/:id', async (req, res) => {
   if (!veDashboard(req.user, c)) throw erro(403, 'O dashboard do projeto é do Gerente, do Diretor, do Financeiro e do ADM.');
   const sit = await situacaoLista(db, c.id);
   const gerente = c.gerente_id ? (await db.query('select nome from usuarios where id = $1', [c.gerente_id])).rows[0]?.nome : '';
-  const [materiais, resumo, voucher] = await Promise.all([materiaisComCompra(db, c.id), resumoDoProjeto(db, c), voucherDoProjeto(db, c.id)]);
+  const [materiais, resumo] = await Promise.all([materiaisComCompra(db, c.id), resumoDoProjeto(db, c)]);
   res.json({
-    projeto: { id: c.id, nome: c.nome, codigo: c.codigo, gerente_nome: gerente || '', fechamento_vigente: sit.vigente, abre_projeto: acessaProjeto(req.user, c) },
+    projeto: {
+      id: c.id, nome: c.nome, codigo: c.codigo, gerente_nome: gerente || '', fechamento_vigente: sit.vigente, abre_projeto: acessaProjeto(req.user, c),
+      tem_voucher: Boolean(resumo.voucher), teto: (await db.query('select valor from tetos_gastos where centro_id = $1', [c.id])).rows[0]?.valor ?? null,
+      pode_teto: podeTeto(req.user, c),
+    },
     materiais,
     resumo,
-    voucher,
+    voucher: resumo.voucher,
   });
 });
