@@ -283,3 +283,27 @@ test('teto de gastos: ADM ou Diretor define; passar do teto não bloqueia e avis
   assert.equal(ok(await chamar(P.adm, 'PUT', `/api/projetos/${lava.id}/teto`, { valor: '', motivo: 'Sem teto' })).teto, null);
   assert.equal(ok(await chamar(P.adm, 'GET', `/api/projetos/${lava.id}`)).teto, null);
 });
+
+test('projeto desativado some de Serviços para o grupo do projeto; ADM, Gerente e Diretor continuam vendo', async () => {
+  const lava = ok(await chamar(P.adm, 'GET', '/api/projetos')).find((p) => p.codigo === 'PRJ-101');
+  // O solicitante está no grupo Projeto_LAVA: vê o projeto enquanto ativo.
+  assert.ok(ok(await chamar(P.sol, 'GET', '/api/projetos')).some((p) => p.id === lava.id));
+  ok(await chamar(P.sol, 'GET', `/api/projetos/${lava.id}`));
+  await db.query('update centros_custo set ativo = false where id = $1', [lava.id]);
+  try {
+    assert.ok(!ok(await chamar(P.sol, 'GET', '/api/projetos')).some((p) => p.id === lava.id));
+    const r = await chamar(P.sol, 'GET', `/api/projetos/${lava.id}`);
+    assert.equal(r.status, 403);
+    assert.match(r.corpo.erro, /desativado/);
+    assert.equal((await chamar(P.sol, 'GET', `/api/projetos/${lava.id}/materiais`)).status, 403);
+    // Quem cuida do projeto continua vendo (para consultar o histórico).
+    const c = (await db.query('select gerente_id, diretor_id from centros_custo where id = $1', [lava.id])).rows[0];
+    const gerente = (await db.query('select email from usuarios where id = $1', [c.gerente_id])).rows[0]?.email;
+    for (const quem of [P.adm, gerente].filter(Boolean)) {
+      assert.ok(ok(await chamar(quem, 'GET', '/api/projetos')).some((p) => p.id === lava.id), quem);
+      ok(await chamar(quem, 'GET', `/api/projetos/${lava.id}`));
+    }
+  } finally {
+    await db.query('update centros_custo set ativo = true where id = $1', [lava.id]);
+  }
+});

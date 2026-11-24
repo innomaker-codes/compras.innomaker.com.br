@@ -168,6 +168,38 @@ test('compra: empresa paga com comprovante e NFe; funcionário gera reembolso um
   const [i1, i2] = ctx.pedido.itens;
   const comprar = ok(await chamar(P.sup, 'GET', '/api/comprar'));
   assert.equal(comprar.filter((x) => [i1.id, i2.id].includes(x.id)).length, 2);
+  // Antes de comprar, Suprimentos troca o fornecedor (mesmo valor): o item volta para a aprovação
+  // comercial, e o aprovador vê que a compra já estava aprovada e que só o fornecedor mudou.
+  const fornecedores = ok(await chamar(P.sup, 'GET', '/api/fornecedores'));
+  const outro = fornecedores.find((f) => f.id !== ctx.forn.id && f.ativo);
+  const ap1 = ok(await chamar(P.sup, 'GET', `/api/itens/${i1.id}`));
+  const esc = ap1.cotacoes.find((c) => c.escolhida);
+  assert.equal((await chamar(P.sup, 'POST', `/api/itens/${i1.id}/reaprovar`, { fornecedor_id: esc.fornecedor_id, unitario: esc.unitario, frete: esc.frete, motivo: 'nada', versao: ap1.versao })).status, 400);
+  ok(await chamar(P.sup, 'POST', `/api/itens/${i1.id}/reaprovar`, { fornecedor_id: outro.id, unitario: esc.unitario, frete: esc.frete, motivo: 'Fornecedor aprovado sem estoque', versao: ap1.versao }));
+  const naFila = ok(await chamar(P.gerente, 'GET', '/api/aprovacoes')).itens.find((x) => x.id === i1.id);
+  assert.equal(naFila.estado, 'AGUARDANDO_GESTOR');
+  assert.equal(naFila.reaprovacao.tipo, 'FORNECEDOR');
+  assert.equal(naFila.reaprovacao.antes.fornecedor, ctx.forn.nome);
+  assert.equal(naFila.reaprovacao.depois.fornecedor, outro.nome);
+  assert.equal(naFila.cotacao_fornecedor, outro.nome);
+  const decisao = ok(await chamar(P.sup, 'GET', `/api/itens/${i1.id}`)).decisoes.find((d) => d.etapa === 'REAPROVACAO');
+  assert.match(decisao.motivo, /já tinha sido aprovada.*Só o fornecedor foi alterado/);
+  for (const quem of [P.gerente, P.diretora]) {
+    const x = ok(await chamar(quem, 'GET', '/api/aprovacoes')).itens.find((y) => y.id === i1.id);
+    ok(await chamar(quem, 'POST', '/api/itens/decisoes', { decisoes: [{ item_id: x.id, versao: x.versao, resultado: 'APROVADO' }] }));
+  }
+  assert.equal(ok(await chamar(P.sup, 'GET', `/api/itens/${i1.id}`)).estado, 'APROVADO');
+  // Reajuste (mesmo fornecedor, outro valor) no outro item: sai como pedido de reajuste.
+  const ap2 = ok(await chamar(P.sup, 'GET', `/api/itens/${i2.id}`));
+  const esc2 = ap2.cotacoes.find((c) => c.escolhida);
+  ok(await chamar(P.sup, 'POST', `/api/itens/${i2.id}/reaprovar`, { fornecedor_id: esc2.fornecedor_id, unitario: Number(esc2.unitario) + 2, frete: esc2.frete, motivo: 'Fornecedor reajustou a tabela', versao: ap2.versao }));
+  const r2 = ok(await chamar(P.sup, 'GET', `/api/itens/${i2.id}`));
+  assert.equal(r2.reaprovacao.tipo, 'REAJUSTE');
+  assert.ok(r2.reaprovacao.depois.total > r2.reaprovacao.antes.total);
+  for (const quem of [P.gerente, P.diretora]) {
+    const x = ok(await chamar(quem, 'GET', '/api/aprovacoes')).itens.find((y) => y.id === i2.id);
+    ok(await chamar(quem, 'POST', '/api/itens/decisoes', { decisoes: [{ item_id: x.id, versao: x.versao, resultado: 'APROVADO' }] }));
+  }
   const c1 = ok(await chamar(P.sup, 'POST', '/api/compras', {
     item_id: i1.id, quem_paga: 'EMPRESA', valor_total: 600, forma_pagamento: 'PIX', previsao_entrega: '2030-01-20',
   }), 201);
@@ -180,8 +212,22 @@ test('compra: empresa paga com comprovante e NFe; funcionário gera reembolso um
   // Pagamento só com comprovante e com a NFe anexada (configuração ligada).
   const comp = await anexo(P.fin, 'COMPROVANTE');
   assert.equal((await chamar(P.fin, 'POST', `/api/compras/${c1.id}/pagamentos`, { valor: 600, comprovante_id: comp.id })).status, 400);
+  // A compra registrada encerra o aviso de reaprovação.
+  assert.equal(ok(await chamar(P.sup, 'GET', `/api/itens/${i1.id}`)).reaprovacao, null);
+  // Sem a nota, o Financeiro pede a Suprimentos; o pedido fica aberto até a nota ser anexada.
+  assert.equal((await chamar(P.sup, 'POST', '/api/compras/solicitar-documentos', { compra_ids: [c1.id], tipos: ['NFE'] })).status, 403);
+  ok(await chamar(P.fin, 'POST', '/api/compras/solicitar-documentos', { compra_ids: [c1.id], tipos: ['NFE'], observacao: 'Fornecedor não mandou' }));
+  const aPagar = ok(await chamar(P.fin, 'GET', '/api/financeiro/compras'));
+  assert.deepEqual(aPagar.find((x) => x.id === c1.id).docs_pedidos.tipos, ['NFE']);
+  assert.ok(ok(await chamar(P.sup, 'GET', '/api/compras')).find((x) => x.id === c1.id).docs_pedidos);
+  assert.ok(ok(await chamar(P.sup, 'GET', '/api/notificacoes')).some((n) => /financeiro pediu nota fiscal/i.test(n.titulo)));
   const nfe = await anexo(P.sup, 'NFE');
   ok(await chamar(P.sup, 'POST', `/api/compras/${c1.id}/documentos`, { anexos: [nfe.id] }));
+  // Nota anexada: o pedido fecha e o Financeiro é avisado.
+  assert.equal(ok(await chamar(P.fin, 'GET', '/api/financeiro/compras')).find((x) => x.id === c1.id).docs_pedidos, null);
+  assert.ok(ok(await chamar(P.fin, 'GET', '/api/notificacoes')).some((n) => /documentos anexados/i.test(n.titulo)));
+  // Pedir de novo o que já está anexado não cria pedido.
+  assert.equal((await chamar(P.fin, 'POST', '/api/compras/solicitar-documentos', { compra_ids: [c1.id], tipos: ['NFE'] })).status, 400);
   ok(await chamar(P.fin, 'POST', `/api/compras/${c1.id}/pagamentos`, { valor: 600, comprovante_id: comp.id }), 201);
   const pagas = ok(await chamar(P.fin, 'GET', '/api/financeiro/compras?aba=pagas'));
   assert.ok(pagas.some((x) => x.id === c1.id));

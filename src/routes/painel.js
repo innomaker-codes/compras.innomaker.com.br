@@ -47,6 +47,8 @@ rotasPainel.get('/painel', async (req, res) => {
     p.atrasadas = await n(`select count(*)::int as n from compras where situacao in ('COMPRADO', 'EM_TRANSPORTE', 'PARCIAL')
         and previsao_entrega < current_date`);
     p.inspecoes_todas = await n(`select count(*)::int as n from inspecoes where estado = 'PENDENTE'`);
+    p.documentos_pedidos = await n(`select count(distinct sd.compra_id)::int as n from solicitacoes_documento sd join compras co on co.id = sd.compra_id
+        where sd.atendido_em is null and co.situacao <> 'CANCELADO'`);
     p.listas_cotar = await n(`select count(*)::int as n from cotacoes_lista where estado = 'ABERTA'`);
   }
   if (pode(u, 'financeiro')) {

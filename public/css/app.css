@@ -994,3 +994,50 @@ td.cs-col-fornecedor { max-width: 130px; }
 .total-decisao span { color: var(--tinta-2); font-size: 14px; }
 .total-decisao strong { font-size: 22px; font-variant-numeric: tabular-nums; color: var(--tinta); }
 .total-decisao small { flex-basis: 100%; color: var(--tinta-2); font-size: 12.5px; }
+
+/* Importação de planilha: prévia editável (completar à mão o que faltou na planilha). */
+.import-edit input, .import-edit select { width: 100%; min-width: 70px; min-height: 34px; padding: 5px 8px; border: 1px solid var(--linha-forte); border-radius: var(--raio-controle); background: var(--superficie); color: var(--tinta); font: inherit; font-size: 13px; }
+.import-edit td { vertical-align: top; }
+.import-edit input[data-campo="nome"] { min-width: 200px; }
+.import-status { display: block; margin-top: 4px; font-size: 12.5px; }
+.import-edit select[data-campo="categoria"] { min-width: 130px; }
+.import-qtd { display: flex; gap: 6px; }
+.import-qtd input { width: 72px; min-width: 56px; }
+.import-qtd select { min-width: 70px; }
+tr.linha-problema td { background: var(--ambar-fundo); }
+.import-massa { align-items: flex-end; }
+.import-massa label.check { flex-direction: row; align-items: center; gap: 6px; }
+
+/* Aprovação: item que já tinha sido aprovado e voltou (fornecedor trocado ou reajuste). */
+.aviso-reaprovacao { display: block; margin-top: 6px; padding: 6px 10px; border-left: 3px solid var(--sinal); background: var(--ambar-fundo); color: var(--tinta); font-size: 12.5px; line-height: 1.4; border-radius: 0 6px 6px 0; }
+
+/* Fluxograma de compra (Minhas › Solicitações › Fluxo de compra). As cores dizem quem faz a etapa;
+   misturadas com a superfície, funcionam no tema claro e no escuro. */
+.fx-rolagem { overflow-x: auto; margin: 8px 0 18px; }
+.fx { display: block; width: 100%; min-width: 760px; height: auto; }
+.fx text { dominant-baseline: middle; text-anchor: middle; fill: var(--tinta); font-family: var(--fonte); }
+.fx .fx-t1 { font-size: 14px; font-weight: 600; }
+.fx .fx-t2 { font-size: 12.5px; fill: var(--tinta-2); }
+.fx .fx-rot { font-size: 12.5px; font-weight: 600; fill: var(--tinta-2); paint-order: stroke; stroke: var(--superficie); stroke-width: 4px; }
+.fx .fx-nota { font-size: 12px; font-style: italic; fill: var(--tinta-2); }
+.fx-seta { fill: none; stroke: var(--linha-forte); stroke-width: 1.6px; }
+.fx-ponta { fill: var(--linha-forte); }
+.fx-no rect, .fx-no polygon { stroke-width: 1.5px; }
+.fx-sol rect, .fx-sol polygon, i.fx-sol { fill: var(--superficie); background: var(--superficie); stroke: var(--linha-forte); border-color: var(--linha-forte); }
+.fx-dec rect, .fx-dec polygon { fill: var(--papel); stroke: var(--linha-forte); }
+.fx-apr rect, .fx-apr polygon, i.fx-apr { fill: var(--ambar-fundo); background: var(--ambar-fundo); stroke: var(--ambar); border-color: var(--ambar); }
+.fx-sup rect, .fx-sup polygon, i.fx-sup { fill: var(--verde-claro); background: var(--verde-claro); stroke: var(--verde-forte); border-color: var(--verde-forte); }
+.fx-fin rect, .fx-fin polygon, i.fx-fin { fill: color-mix(in srgb, #2f6fb5 14%, var(--superficie)); background: color-mix(in srgb, #2f6fb5 14%, var(--superficie)); stroke: #2f6fb5; border-color: #2f6fb5; }
+.fx-est rect, .fx-est polygon, i.fx-est { fill: color-mix(in srgb, #7a4fb5 14%, var(--superficie)); background: color-mix(in srgb, #7a4fb5 14%, var(--superficie)); stroke: #7a4fb5; border-color: #7a4fb5; }
+.fx-fim rect { fill: var(--mata); stroke: var(--mata); }
+.fx-fim text { fill: #ffffff; }
+.fx-fim .fx-t2 { fill: var(--mata-texto); }
+.fx-legenda { display: flex; flex-wrap: wrap; gap: 8px 18px; font-size: 13px; color: var(--tinta-2); margin-bottom: 6px; }
+.fx-legenda span { display: inline-flex; align-items: center; gap: 6px; }
+.fx-cor { display: inline-block; width: 16px; height: 12px; border: 1.5px solid; border-radius: 3px; }
+.fx-forma { display: inline-block; width: 18px; height: 12px; background: var(--papel); border: 1.5px solid var(--linha-forte); }
+.fx-forma-oval { border-radius: 999px; background: var(--mata); border-color: var(--mata); }
+.fx-forma-losango { width: 12px; height: 12px; transform: rotate(45deg); }
+.fx-titulo { margin: 18px 0 2px; }
+.fx-regras li { margin-bottom: 6px; }
+.fx-texto li { margin-bottom: 6px; }

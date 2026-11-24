@@ -954,6 +954,59 @@ rotasPedidos.post('/cotacoes/:id/situacao', exigir('suprimentos'), mutacao(async
   return { corpo: novo };
 }));
 
+// ---------------- Reaprovação: fornecedor e/ou valor alterado depois de aprovado ----------------
+// Antes de comprar, Suprimentos pode trocar o fornecedor ou pedir reajuste do valor. O item volta para a
+// aprovação comercial (Gerente e depois Diretor), e o aprovador vê o que já estava aprovado e o que mudou.
+export function textoReaprovacao(r) {
+  if (!r) return '';
+  const base = `A compra já tinha sido aprovada com ${r.antes.fornecedor} por ${fmt(r.antes.total)}.`;
+  const dif = r.depois.total - r.antes.total;
+  const varia = `${dif >= 0 ? '+' : '−'}${fmt(Math.abs(dif))}${r.antes.total > 0 ? `, ${dif >= 0 ? '+' : '−'}${Math.abs((dif / r.antes.total) * 100).toLocaleString('pt-BR', { maximumFractionDigits: 1 })}%` : ''}`;
+  if (r.tipo === 'FORNECEDOR') return `${base} Só o fornecedor foi alterado: agora ${r.depois.fornecedor}, pelo mesmo valor.`;
+  if (r.tipo === 'REAJUSTE') return `Pedido de reajuste. ${base} Mesmo fornecedor, novo valor ${fmt(r.depois.total)} (${varia}).`;
+  return `${base} Fornecedor e valor alterados: agora ${r.depois.fornecedor} por ${fmt(r.depois.total)} (${varia}).`;
+}
+
+rotasPedidos.post('/itens/:id/reaprovar', exigir('suprimentos'), mutacao(async (ctx, req) => {
+  const { q, user, auditar, avisar } = ctx;
+  const it = await buscarOu404(q, 'pedido_itens', id(req.params.id));
+  if (it.estado !== 'APROVADO') throw erro(400, 'Só um item aprovado para compra pode ter o fornecedor ou o valor alterado.');
+  if ((await q.query(`select 1 from compras where item_id = $1 and situacao <> 'CANCELADO'`, [it.id])).rows[0]) {
+    throw erro(400, 'O item já foi comprado. Para trocar de fornecedor, use "Comprar em outro fornecedor" em Acompanhamento.');
+  }
+  const atual = (await q.query('select * from cotacoes where item_id = $1 and escolhida and ativo', [it.id])).rows[0];
+  if (!atual) throw erro(400, 'O item não tem proposta aprovada.');
+  const d = await lerCotacao(q, req.body);
+  const m = motivo(req.body.motivo);
+  const qtd = Number(it.quantidade || 0);
+  const total = (c) => Math.round((Number(c.unitario) * qtd + Number(c.frete) - Number(c.desconto)) * 100) / 100;
+  const antes = { fornecedor: atual.fornecedor_nome, unitario: Number(atual.unitario), total: total(atual) };
+  const depois = { fornecedor: d.fornecedor_nome, unitario: Number(d.unitario), total: total(d) };
+  const chave = (s) => String(s || '').trim().toLowerCase();
+  const trocouFornecedor = atual.fornecedor_id && d.fornecedor_id ? atual.fornecedor_id !== d.fornecedor_id : chave(atual.fornecedor_nome) !== chave(d.fornecedor_nome);
+  const mudouValor = Math.abs(depois.total - antes.total) > 0.009;
+  if (!trocouFornecedor && !mudouValor) throw erro(400, 'Nada mudou: informe outro fornecedor ou outro valor.');
+  const tipo = trocouFornecedor && mudouValor ? 'FORNECEDOR_E_VALOR' : trocouFornecedor ? 'FORNECEDOR' : 'REAJUSTE';
+  await q.query('update cotacoes set escolhida = false, atualizado_em = now(), versao = versao + 1 where id = $1', [atual.id]);
+  const nova = (await q.query(
+    `insert into cotacoes (item_id, fornecedor_id, canal_id, fornecedor_nome, unitario, frete, desconto, prazo_dias, pagamento, validade, link, observacoes,
+       criado_por, escolhida, justificativa)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, true, $14) returning *`,
+    [it.id, d.fornecedor_id, d.canal_id, d.fornecedor_nome, d.unitario, d.frete, d.desconto, d.prazo_dias, d.pagamento, d.validade, d.link, d.observacoes, user.id, m],
+  )).rows[0];
+  await anexar(q, req.body.anexos, 'cotacao', nova.id, user.id);
+  const reaprovacao = { tipo, antes, depois, motivo: m, por: user.nome, em: new Date().toISOString() };
+  const novo = await atualizarComVersao(q, 'pedido_itens', it.id, versao(req.body.versao), {
+    estado: 'AGUARDANDO_GESTOR', aguardando_desde: new Date(), lembretes: 0, reaprovacao: JSON.stringify(reaprovacao),
+  });
+  await registrarDecisao(q, { entidade: 'item', entidadeId: it.id, etapa: 'REAPROVACAO', resultado: 'ENVIADO', motivo: `${textoReaprovacao(reaprovacao)} Motivo: ${m}`, usuarioId: user.id });
+  await auditar('item', it.id, tipo === 'REAJUSTE' ? 'Reajuste pedido (volta para aprovação)' : 'Fornecedor alterado depois de aprovado (volta para aprovação)',
+    { estado: it.estado, rotulo: it.nome, fornecedor: antes.fornecedor, total: antes.total }, { estado: novo.estado, fornecedor: depois.fornecedor, total: depois.total }, m);
+  await avisarItens(ctx, [novo]);
+  avisar('pedido', it.pedido_id);
+  return { corpo: novo };
+}));
+
 // Escolhe a proposta (com justificativa) e envia o item para a aprovação comercial.
 rotasPedidos.post('/itens/:id/enviar-aprovacao', exigir('suprimentos'), mutacao(async (ctx, req) => {
   const { q, user, auditar, avisar } = ctx;
@@ -967,7 +1020,7 @@ rotasPedidos.post('/itens/:id/enviar-aprovacao', exigir('suprimentos'), mutacao(
   await q.query('update cotacoes set escolhida = false, atualizado_em = now() where item_id = $1 and escolhida', [it.id]);
   await q.query('update cotacoes set escolhida = true, justificativa = $2, atualizado_em = now(), versao = versao + 1 where id = $1', [cot.id, justificativa]);
   const novo = await atualizarComVersao(q, 'pedido_itens', it.id, versao(req.body.versao), {
-    estado: 'AGUARDANDO_GESTOR', aguardando_desde: new Date(), lembretes: 0,
+    estado: 'AGUARDANDO_GESTOR', aguardando_desde: new Date(), lembretes: 0, reaprovacao: null,
   });
   await registrarDecisao(q, { entidade: 'item', entidadeId: it.id, etapa: 'COTACAO', resultado: 'ENVIADO', motivo: justificativa, usuarioId: user.id });
   await auditar('item', it.id, 'Cotação enviada para aprovação', { estado: it.estado, rotulo: it.nome },

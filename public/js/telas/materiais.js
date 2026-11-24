@@ -921,58 +921,46 @@ async function previaImportacao(ctx, nomeArquivo, linhas, mapa = null) {
   const UN = ['un', 'und', 'unid', 'unidade', 'unidades', 'pc', 'pca', 'peca', 'pecas', 'pcs'];
   const valor = (l, campo) => (col[campo] == null ? '' : String(l[col[campo]] ?? '').trim());
 
+  // Cada linha vira um item com os dados lidos da planilha; o que faltar a pessoa completa na prévia.
   const itens = [];
   linhas.slice(iCab + 1).forEach((l, k) => {
     if (!l || !valor(l, 'nome')) return; // linha vazia
     const linha = iCab + 2 + k;
-    const problemas = [];
     const origem = chaveTexto(valor(l, 'origem'));
-    let lista = 'PREVISTA';
-    if (origem.includes('nao prev')) lista = 'NAO_PREVISTA';
-    else if (origem && !origem.includes('prev')) problemas.push(`origem "${valor(l, 'origem')}" não é lista prevista nem não prevista`);
-    if (!problemas.length && !podeLista(lista)) {
-      problemas.push(lista === 'PREVISTA' ? 'a lista prevista não está em edição' : 'a lista não prevista ainda não está liberada');
-    }
+    let lista = origem.includes('nao prev') ? 'NAO_PREVISTA' : 'PREVISTA';
+    // Só uma das listas aceita material agora: a linha vai para ela (a pessoa vê e pode trocar).
+    if (!podeLista(lista) && podeLista(lista === 'PREVISTA' ? 'NAO_PREVISTA' : 'PREVISTA')) lista = lista === 'PREVISTA' ? 'NAO_PREVISTA' : 'PREVISTA';
     const catTxt = valor(l, 'categoria');
-    const categoria = porCat.get(chaveCat(catTxt));
-    if (!categoria) problemas.push(catTxt ? `categoria "${catTxt}" não está no cadastro` : 'sem categoria');
     const unTxt = valor(l, 'unidade');
     let unChave = chaveTexto(unTxt.replace(/^[0-9]+([.,][0-9]+)?\s*/, ''));
     if (!unChave || UN.includes(unChave)) unChave = 'un';
-    const un = porUn.get(unChave);
-    if (!un) problemas.push(`unidade "${unTxt}" não está no cadastro`);
     const quantidade = numeroPlanilha(valor(l, 'quantidade'));
-    if (!(quantidade > 0)) problemas.push('quantidade vazia ou zero');
-    else if (un && !un.fracionavel && !Number.isInteger(quantidade)) problemas.push(`a unidade "${un.valor}" pede quantidade inteira`);
     const frete = numeroPlanilha(valor(l, 'frete')) ?? 0;
-    if (Number.isNaN(frete) || frete < 0) problemas.push('frete inválido');
     // Preço unitário: da coluna de preço; sem ele, sai do valor total ((total − frete) ÷ quantidade).
     let preco = numeroPlanilha(valor(l, 'preco'));
     const totalPlanilha = numeroPlanilha(valor(l, 'total'));
     let notaTotal = '';
     if (preco == null && totalPlanilha != null) {
-      if (Number.isNaN(totalPlanilha) || totalPlanilha < 0) problemas.push('valor total inválido');
+      if (Number.isNaN(totalPlanilha) || totalPlanilha < frete) preco = NaN;
       else if (quantidade > 0 && !Number.isNaN(frete)) {
-        if (totalPlanilha < frete) problemas.push('valor total menor que o frete');
         preco = Math.round(((totalPlanilha - frete) / quantidade) * 100) / 100;
         // O preço é guardado em centavos: se o total não fechar exato, o valor da planilha fica anotado.
         if (Math.abs(preco * quantidade + frete - totalPlanilha) > 0.009) notaTotal = `Valor total na planilha: ${moeda(totalPlanilha)} (preço unitário arredondado para centavos).`;
       }
     }
-    preco ??= 0;
-    if (Number.isNaN(preco) || preco < 0) problemas.push('preço inválido');
-    const nome = valor(l, 'nome');
-    if (nome.length > 160) problemas.push('nome com mais de 160 caracteres');
     let link = valor(l, 'link');
     let observacoes = [valor(l, 'observacoes'), notaTotal].filter(Boolean).join('\n');
     if (link && !/^https?:\/\/\S+$/i.test(link)) { observacoes = [observacoes, `Link: ${link}`].filter(Boolean).join('\n'); link = ''; }
     const prio = chaveTexto(valor(l, 'prioridade'));
     itens.push({
-      linha, lista, problemas,
+      linha,
+      planilha: { categoria: catTxt, unidade: unTxt },
       dados: {
-        linha, lista, nome, categoria: categoria || catTxt, descricao: valor(l, 'descricao').slice(0, 2000), observacoes: observacoes.slice(0, 2000),
-        link: link.slice(0, 1000), subproduto: valor(l, 'subproduto').slice(0, 100), quantidade, unidade: un?.valor || unTxt,
-        preco: Number.isNaN(preco) ? 0 : Math.round(preco * 100) / 100, frete: Number.isNaN(frete) ? 0 : Math.round(frete * 100) / 100,
+        linha, lista, nome: valor(l, 'nome'), categoria: porCat.get(chaveCat(catTxt)) || '',
+        descricao: valor(l, 'descricao').slice(0, 2000), observacoes: observacoes.slice(0, 2000),
+        link: link.slice(0, 1000), subproduto: valor(l, 'subproduto').slice(0, 100),
+        quantidade, unidade: porUn.get(unChave)?.valor || '',
+        preco: preco ?? 0, frete,
         importacao: chaveTexto(valor(l, 'importacao')).startsWith('imp') ? 'IMP' : 'NAC',
         prioridade: prio.startsWith('alt') ? 'ALTA' : prio.startsWith('bai') ? 'BAIXA' : 'MEDIA',
       },
@@ -982,34 +970,123 @@ async function previaImportacao(ctx, nomeArquivo, linhas, mapa = null) {
     const m = await mapearColunas(linhas, { iCab, col }, 'Nenhum material abaixo do cabeçalho com essas colunas.');
     return m ? previaImportacao(ctx, nomeArquivo, linhas, m) : null;
   }
-  const ok = itens.filter((i) => !i.problemas.length);
-  const nPrev = ok.filter((i) => i.lista === 'PREVISTA').length;
-  const nNao = ok.length - nPrev;
+
+  // Conferência de cada linha (refeita a cada alteração na prévia).
+  const unDe = (v) => unids.find((u) => u.valor === v);
+  const conferir = (i) => {
+    const d = i.dados;
+    const pr = [];
+    if (!d.nome.trim()) pr.push('sem nome');
+    else if (d.nome.length > 160) pr.push('nome com mais de 160 caracteres');
+    if (!podeLista(d.lista)) pr.push(d.lista === 'PREVISTA' ? 'a lista prevista não está em edição' : 'a lista não prevista ainda não está liberada');
+    if (!d.categoria) pr.push(i.planilha.categoria ? `categoria "${i.planilha.categoria}" não está no cadastro: escolha uma` : 'escolha a categoria');
+    const un = unDe(d.unidade);
+    if (!un) pr.push(i.planilha.unidade ? `unidade "${i.planilha.unidade}" não está no cadastro: escolha uma` : 'escolha a unidade');
+    if (!(d.quantidade > 0)) pr.push('preencha a quantidade');
+    else if (un && !un.fracionavel && !Number.isInteger(d.quantidade)) pr.push(`a unidade "${un.valor}" pede quantidade inteira`);
+    if (!(d.preco >= 0)) pr.push('preço inválido');
+    if (!(d.frete >= 0)) pr.push('frete inválido');
+    i.problemas = pr;
+    return i;
+  };
+  itens.forEach(conferir);
+
+  const listasLivres = ['PREVISTA', 'NAO_PREVISTA'].filter(podeLista);
+  const NOME_LISTA = { PREVISTA: 'Prevista', NAO_PREVISTA: 'Não prevista' };
+  const numCampo = (v) => (Number.isFinite(v) ? String(v).replace('.', ',') : '');
+  const opcoes = (lista, atual, vazio) => h`${vazio ? h`<option value="">${vazio}</option>` : ''}${lista.map((v) => h`<option value="${v}" ${v === atual ? seguro('selected') : ''}>${v}</option>`)}`;
+  let soProblemas = itens.some((i) => i.problemas.length);
+  const situacao = (i) => (i.problemas.length ? h`<span class="texto-perigo">${i.problemas.join('; ')}</span>` : h`<span class="selo">Pronto</span>`);
+  const desenharTabela = () => tabela({
+    linhas: soProblemas ? itens.filter((i) => i.problemas.length) : itens,
+    chave: 'linha',
+    vazio: 'Nenhuma linha com problema: tudo pronto para importar.',
+    classeLinha: (i) => (i.problemas.length ? 'linha-problema' : ''),
+    colunas: [
+      { titulo: 'Linha', classe: 'num', valor: (i) => String(i.linha) },
+      { titulo: 'Lista', valor: (i) => (listasLivres.length > 1
+        ? h`<select data-linha="${i.linha}" data-campo="lista" aria-label="Lista da linha ${i.linha}">${listasLivres.map((v) => h`<option value="${v}" ${v === i.dados.lista ? seguro('selected') : ''}>${NOME_LISTA[v]}</option>`)}</select>`
+        : NOME_LISTA[i.dados.lista]) },
+      // A situação fica embaixo do nome: o que falta na linha aparece sem rolar a tabela para o lado.
+      { titulo: 'Material e situação', valor: (i) => h`<input data-linha="${i.linha}" data-campo="nome" value="${i.dados.nome}" maxlength="160" aria-label="Nome da linha ${i.linha}">
+        ${i.dados.descricao ? h`<span class="sub">${i.dados.descricao.slice(0, 120)}</span>` : ''}<span class="import-status" data-status="${i.linha}">${situacao(i)}</span>` },
+      { titulo: 'Categoria', valor: (i) => h`<select data-linha="${i.linha}" data-campo="categoria" aria-label="Categoria da linha ${i.linha}">${opcoes(cats.map((c) => c.valor), i.dados.categoria, 'Escolha…')}</select>
+        ${i.planilha.categoria && i.planilha.categoria !== i.dados.categoria ? h`<span class="sub">na planilha: ${i.planilha.categoria}</span>` : ''}` },
+      { titulo: 'Qtd. e unidade', valor: (i) => h`<span class="import-qtd"><input data-linha="${i.linha}" data-campo="quantidade" value="${numCampo(i.dados.quantidade)}" inputmode="decimal" aria-label="Quantidade da linha ${i.linha}">
+        <select data-linha="${i.linha}" data-campo="unidade" aria-label="Unidade da linha ${i.linha}">${opcoes(unids.map((u) => u.valor), i.dados.unidade, '—')}</select></span>
+        ${i.planilha.unidade && i.planilha.unidade !== i.dados.unidade ? h`<span class="sub">na planilha: ${i.planilha.unidade}</span>` : ''}` },
+      p.ve_numeros && { titulo: 'Preço un. e frete', valor: (i) => h`<span class="import-qtd"><input data-linha="${i.linha}" data-campo="preco" value="${numCampo(i.dados.preco)}" inputmode="decimal" aria-label="Preço da linha ${i.linha}">
+        <input data-linha="${i.linha}" data-campo="frete" value="${numCampo(i.dados.frete)}" inputmode="decimal" aria-label="Frete da linha ${i.linha}" placeholder="frete"></span>
+        <span class="sub" data-total="${i.linha}">${Number(i.dados.quantidade) > 0 && i.dados.preco >= 0 ? `total ${moeda(i.dados.preco * i.dados.quantidade + (i.dados.frete || 0))}` : ''}</span>` },
+    ],
+  });
+  const prontos = () => itens.filter((i) => !i.problemas.length);
+  const textoContagem = () => {
+    const ok = prontos();
+    const nPrev = ok.filter((i) => i.dados.lista === 'PREVISTA').length;
+    const falta = itens.length - ok.length;
+    return `${ok.length} de ${itens.length} ${itens.length === 1 ? 'linha pronta' : 'linhas prontas'} (${nPrev} previstas, ${ok.length - nPrev} não previstas)${falta ? `. Faltam dados em ${falta}: complete abaixo (as que ficarem com problema não são importadas)` : ''}.`;
+  };
+  const textoBotao = () => { const n = prontos().length; return n ? `Importar ${n} ${n === 1 ? 'material' : 'materiais'}` : 'Nada para importar'; };
+
   let ajustar = false;
   const usadas = CAMPOS_PLANILHA.filter(([c]) => col[c] != null).map(([c]) => `${ROTULO_CAMPO[c]} = ${letraColuna(col[c])}`).join(' · ');
   const r = await dialogoEnvio({
     titulo: `Importar planilha · ${nomeArquivo}`,
-    descricao: `${ok.length} ${ok.length === 1 ? 'material pronto' : 'materiais prontos'} para importar (${nPrev} previstos, ${nNao} não previstos)${itens.length > ok.length ? `; ${itens.length - ok.length} com problema não ${itens.length - ok.length === 1 ? 'será importado' : 'serão importados'}` : ''}. Cada linha vira um material novo, com ID gerado pelo sistema.`,
+    descricao: 'Confira as linhas e complete o que faltou na planilha. Cada linha vira um material novo, com ID gerado pelo sistema.',
     largo: true,
-    botao: ok.length ? `Importar ${ok.length} ${ok.length === 1 ? 'material' : 'materiais'}` : 'Nada para importar',
+    botao: textoBotao(),
     corpo: h`<div class="filtros"><p class="sub">Colunas lidas: ${usadas}.</p><span class="espaco"></span>
-      <button type="button" class="btn" data-ajustar>Ajustar colunas</button></div>${tabela({
-      linhas: itens,
-      chave: 'linha',
-      classeLinha: (i) => (i.problemas.length ? 'inativo' : ''),
-      colunas: [
-        { titulo: 'Linha', classe: 'num', valor: (i) => String(i.linha) },
-        { titulo: 'Lista', valor: (i) => (i.lista === 'PREVISTA' ? 'Prevista' : 'Não prevista') },
-        { titulo: 'Material', valor: (i) => h`<strong>${i.dados.nome}</strong><span class="sub">${[i.dados.categoria, i.dados.descricao].filter(Boolean).join(' · ')}</span>` },
-        { titulo: 'Qtd.', classe: 'num', valor: (i) => `${Number.isFinite(i.dados.quantidade) ? num(i.dados.quantidade) : '—'} ${i.dados.unidade}` },
-        p.ve_numeros && { titulo: 'Preço', classe: 'num', valor: (i) => h`${moeda(i.dados.preco)}${i.dados.frete ? h`<span class="sub">+ frete ${moeda(i.dados.frete)}</span>` : ''}${Number.isFinite(i.dados.quantidade) ? h`<span class="sub">total ${moeda(i.dados.preco * i.dados.quantidade + i.dados.frete)}</span>` : ''}` },
-        { titulo: 'Situação', valor: (i) => (i.problemas.length ? h`<span class="texto-perigo">${i.problemas.join('; ')}</span>` : h`<span class="selo">Pronto</span>`) },
-      ],
-    })}`,
-    validar: () => (ok.length ? null : 'Nenhuma linha está pronta para importar. Corrija a planilha ou use "Ajustar colunas".'),
-    aoMontar: (dlg) => dlg.querySelector('[data-ajustar]').addEventListener('click', () => { ajustar = true; dlg.close(); }),
+        <button type="button" class="btn" data-ajustar>Ajustar colunas</button></div>
+      <p class="nota" data-contagem>${textoContagem()}</p>
+      <div class="filtros import-massa">
+        <label>Categoria para as linhas sem categoria<select data-massa="categoria">${opcoes(cats.map((c) => c.valor), '', 'Escolha…')}</select></label>
+        <button type="button" class="btn" data-aplicar="categoria">Aplicar</button>
+        <label>Unidade para as linhas sem unidade<select data-massa="unidade">${opcoes(unids.map((u) => u.valor), '', 'Escolha…')}</select></label>
+        <button type="button" class="btn" data-aplicar="unidade">Aplicar</button>
+        <label class="check"><input type="checkbox" data-so-problemas ${soProblemas ? seguro('checked') : ''}> Só linhas com problema</label>
+      </div>
+      <div class="import-edit" data-tabela>${desenharTabela()}</div>`,
+    validar: () => (prontos().length ? null : 'Nenhuma linha está pronta para importar. Complete os dados que faltam nas linhas ou use "Ajustar colunas".'),
+    aoMontar: (dlg) => {
+      const enviar = dlg.querySelector('button[type="submit"]');
+      const atualizarTopo = () => {
+        dlg.querySelector('[data-contagem]').textContent = textoContagem();
+        if (!enviar.disabled) enviar.textContent = textoBotao();
+      };
+      const redesenhar = () => { dlg.querySelector('[data-tabela]').innerHTML = desenharTabela().toString(); atualizarTopo(); };
+      dlg.querySelector('[data-ajustar]').addEventListener('click', () => { ajustar = true; dlg.close(); });
+      dlg.querySelector('[data-so-problemas]').addEventListener('change', (ev) => { soProblemas = ev.target.checked; redesenhar(); });
+      dlg.querySelectorAll('[data-aplicar]').forEach((b) => b.addEventListener('click', () => {
+        const campo = b.dataset.aplicar;
+        const v = dlg.querySelector(`[data-massa="${campo}"]`).value;
+        if (!v) return;
+        const ok = campo === 'categoria' ? (x) => Boolean(x) : (x) => Boolean(unDe(x));
+        itens.filter((i) => !ok(i.dados[campo])).forEach((i) => { i.dados[campo] = v; conferir(i); });
+        redesenhar();
+      }));
+      // Edição de uma célula: atualiza o item, confere a linha e o topo, sem redesenhar a tabela (não perde o foco).
+      const editar = (ev) => {
+        const { linha, campo } = ev.target.dataset;
+        if (!linha || !campo) return;
+        const i = itens.find((x) => String(x.linha) === linha);
+        const v = ev.target.value;
+        i.dados[campo] = ['quantidade', 'preco', 'frete'].includes(campo) ? (numeroPlanilha(v) ?? (campo === 'quantidade' ? null : 0)) : v;
+        conferir(i);
+        const tr = ev.target.closest('tr');
+        tr?.classList.toggle('linha-problema', i.problemas.length > 0);
+        const st = dlg.querySelector(`[data-status="${linha}"]`);
+        if (st) st.innerHTML = situacao(i).toString();
+        const tot = dlg.querySelector(`[data-total="${linha}"]`);
+        if (tot) tot.textContent = Number(i.dados.quantidade) > 0 && i.dados.preco >= 0 ? `total ${moeda(i.dados.preco * i.dados.quantidade + (i.dados.frete || 0))}` : '';
+        atualizarTopo();
+      };
+      dlg.querySelector('[data-tabela]').addEventListener('input', editar);
+      dlg.querySelector('[data-tabela]').addEventListener('change', editar);
+    },
     aoEnviar: async (_form, opId) => {
-      const res = await api(`/api/projetos/${p.id}/materiais/importar`, { metodo: 'POST', opId, dados: { itens: ok.map((i) => i.dados) } });
+      const dados = prontos().map((i) => ({ ...i.dados, nome: i.dados.nome.trim(), preco: Math.round(i.dados.preco * 100) / 100, frete: Math.round((i.dados.frete || 0) * 100) / 100 }));
+      const res = await api(`/api/projetos/${p.id}/materiais/importar`, { metodo: 'POST', opId, dados: { itens: dados } });
       avisar(`Importados: ${res.previstos} previstos e ${res.nao_previstos} não previstos.`);
       await aoConcluir();
       return res;

@@ -1,4 +1,4 @@
-﻿import { estado, api, h, normal, aoDigitar, avisar, formulario, dialogoEnvio, painel, tabela, aoClicar, cabecalho, abas, numeros, moeda, dataBR, dataHora, pode, hojeISO, confirmar, linkAnexo, codigoPequeno, opcoesLista, dataCurta, enviarArquivo, ICONE_LIXEIRA } from '../ui.js';
+﻿import { estado, api, h, normal, aoDigitar, selecionados, acoes, avisar, formulario, dialogoEnvio, painel, tabela, aoClicar, cabecalho, abas, numeros, moeda, dataBR, dataHora, pode, hojeISO, confirmar, linkAnexo, codigoPequeno, opcoesLista, dataCurta, enviarArquivo, ICONE_LIXEIRA } from '../ui.js';
 import { criarFiltros, ORIGENS_REEMBOLSO, origemReembolso } from '../filtros.js';
 
 const FORMAS = [['PIX', 'Pix'], ['BOLETO', 'Boleto'], ['CARTAO', 'Cartão'], ['TRANSFERENCIA', 'Transferência'], ['DINHEIRO', 'Dinheiro']].map(([valor, rotulo]) => ({ valor, rotulo }));
@@ -48,26 +48,82 @@ export const pagamentos = {
   async montar(el) {
     let aba = 'a_pagar'; let dados = [];
     const filtros = await criarFiltros({ busca: 'Produto, fornecedor, pedido ou centro de custo' });
-    el.innerHTML = h`${cabecalho('Contas a pagar', 'Compras pagas pela empresa. Registre pagamentos totais ou parciais com comprovante; notas fiscais e boletos ficam vinculados à compra.')}<div data-abas></div>
-      <div data-filtros></div><div data-kpis></div><div data-lista></div>`.toString();
+    el.innerHTML = h`${cabecalho('Contas a pagar', 'Compras pagas pela empresa. Registre pagamentos totais ou parciais com comprovante; notas fiscais e boletos ficam vinculados à compra. Faltou a nota ou o boleto? Peça a Suprimentos.')}<div data-abas></div>
+      <div data-filtros></div><div data-kpis></div><div data-acoes-lote></div><div data-lista></div>`.toString();
+    // Documentos da compra: o que falta para pagar (nota sempre; boleto quando a forma é boleto) e o pedido em aberto.
+    const tem = (r, t) => (r.documentos || []).some((d) => d.tipo === t);
+    const faltam = (r) => [!tem(r, 'NFE') && 'NFE', r.forma_pagamento === 'BOLETO' && !tem(r, 'BOLETO') && 'BOLETO'].filter(Boolean);
+    const NOME_DOC = { NFE: 'nota fiscal', BOLETO: 'boleto' };
     const desenhar = () => {
       el.querySelector('[data-abas]').innerHTML = abas([['a_pagar', 'A pagar'], ['pagas', 'Pagas']], aba).toString();
       const linhas = dados.filter((r) => filtros.passa(r, {
         texto: (x) => `${x.nome} ${x.fornecedor} ${x.pedido_codigo} ${x.centro_codigo} ${x.centro_nome}`, centro: (x) => x.centro_id, data: (x) => x.data_compra,
       }));
-      el.querySelector('[data-kpis]').innerHTML = numeros([['Compras', String(linhas.length)], ['Valor total', moeda(linhas.reduce((s, r) => s + Number(r.valor_total), 0))], ['Pendente', moeda(linhas.reduce((s, r) => s + saldo(r), 0))]]).toString();
-      el.querySelector('[data-lista]').innerHTML = tabela({ linhas, vazio: 'Nenhuma compra nesta aba.', colunas: [
+      el.querySelector('[data-kpis]').innerHTML = numeros([['Compras', String(linhas.length)], ['Valor total', moeda(linhas.reduce((s, r) => s + Number(r.valor_total), 0))], ['Pendente', moeda(linhas.reduce((s, r) => s + saldo(r), 0))],
+        aba === 'a_pagar' && ['Sem nota fiscal', String(linhas.filter((r) => !tem(r, 'NFE')).length), `${linhas.filter((r) => r.docs_pedidos).length} já pedidas a Suprimentos`]]).toString();
+      el.querySelector('[data-acoes-lote]').innerHTML = aba === 'a_pagar' && linhas.length ? h`<div class="filtros"><span class="espaco"></span>
+        <button class="btn" data-acao="pedirLote">Pedir NF ou boleto das marcadas</button></div>`.toString() : '';
+      el.querySelector('[data-lista]').innerHTML = tabela({ linhas, vazio: 'Nenhuma compra nesta aba.', selecionar: aba === 'a_pagar' ? {} : null, colunas: [
         { titulo: 'Compra', valor: (r) => h`<strong>${r.nome}</strong><span class="sub">${r.centro_nome}</span>${codigoPequeno(r.pedido_codigo, `#/pedido?id=${r.pedido_id}`)}` },
         { titulo: 'Fornecedor', valor: (r) => r.fornecedor }, { titulo: 'Total', classe: 'num', valor: (r) => moeda(r.valor_total) },
         { titulo: 'Pago / Pendente', classe: 'num', valor: (r) => h`${moeda(r.pago)}<span class="sub">${moeda(saldo(r))} pendente</span>` },
-        { titulo: 'Documentos', valor: (r) => h`${(r.documentos || []).map((d) => h`${linkAnexo(d)} `)}` },
-        { titulo: '', valor: (r) => h`<div class="acoes">${!r.pago_em && !r.pago_legado ? h`<button class="btn btn-principal btn-pequeno" data-acao="pagar" data-id="${r.id}">Registrar pagamento</button>` : ''}<button class="btn btn-pequeno" data-acao="historico" data-id="${r.id}">Pagamentos</button></div>` },
+        { titulo: 'Documentos', valor: (r) => h`${(r.documentos || []).map((d) => h`${linkAnexo(d)} `)}
+          ${!r.pago_em && !r.pago_legado ? faltam(r).map((t) => h`<span class="selo alerta">Sem ${NOME_DOC[t]}</span> `) : ''}
+          ${r.docs_pedidos ? h`<span class="sub">Pedido a Suprimentos em ${dataBR(r.docs_pedidos.em)}${r.docs_pedidos.por ? ` por ${r.docs_pedidos.por}` : ''}</span>` : ''}` },
+        { titulo: '', valor: (r) => {
+          const aberta = !r.pago_em && !r.pago_legado;
+          return acoes([aberta && { acao: 'pagar', id: r.id, rotulo: 'Registrar pagamento', principal: true }],
+            [aberta && { acao: 'pedirDocs', id: r.id, rotulo: r.docs_pedidos ? 'Pedir NF ou boleto de novo' : 'Pedir NF ou boleto a Suprimentos' },
+              { acao: 'anexar', id: r.id, rotulo: 'Anexar documento' }, { acao: 'historico', id: r.id, rotulo: 'Pagamentos' }]);
+        } },
       ] }).toString();
     };
     const carregar = async () => { dados = await api(`/api/financeiro/compras?aba=${aba}`); desenhar(); };
     el.addEventListener('click', async (ev) => { const b = ev.target.closest('[data-acao="aba"]'); if (b) { aba = b.dataset.id; await carregar().catch((e) => avisar(e.message, 'erro')); } });
     filtros.montar(el.querySelector('[data-filtros]'), desenhar);
-    aoClicar(el, { pagar: (id) => pagar(dados.find((r) => String(r.id) === id), false, carregar), historico: (id) => {
+    // Pede a Suprimentos a nota fiscal e/ou o boleto de uma ou várias compras.
+    const pedirDocs = (compras) => formulario({
+      titulo: compras.length === 1 ? `Pedir documentos: ${compras[0].nome}` : `Pedir documentos de ${compras.length} compras`,
+      descricao: 'Suprimentos recebe o pedido (no sino e por e-mail) e anexa os documentos à compra. Quando estiverem anexados, você é avisado.',
+      campos: [
+        { nome: 'tipos', rotulo: 'O que falta', tipo: 'checks', obrigatorio: true, opcoes: [{ valor: 'NFE', rotulo: 'Nota fiscal' }, { valor: 'BOLETO', rotulo: 'Boleto' }] },
+        { nome: 'observacao', rotulo: 'Observação para Suprimentos', tipo: 'textarea', max: 500 },
+      ],
+      valores: { tipos: [...new Set(compras.flatMap((r) => faltam(r)))].length ? [...new Set(compras.flatMap((r) => faltam(r)))] : ['NFE'] },
+      botao: 'Pedir a Suprimentos',
+      aoEnviar: async (d, opId) => {
+        if (!d.tipos.length) throw new Error('Marque o que falta: nota fiscal, boleto ou os dois.');
+        const r = await api('/api/compras/solicitar-documentos', { metodo: 'POST', opId, dados: { compra_ids: compras.map((c) => c.id), tipos: d.tipos, observacao: d.observacao } });
+        avisar(`Pedido enviado a Suprimentos (${r.pedidas} ${r.pedidas === 1 ? 'compra' : 'compras'}${r.ja_tinham ? `; ${r.ja_tinham} já ${r.ja_tinham === 1 ? 'tinha' : 'tinham'} os documentos` : ''}).`);
+        await carregar(); return r;
+      },
+    });
+    // O Financeiro também anexa, quando a nota ou o boleto chega direto para ele.
+    const anexarDoc = (r) => formulario({
+      titulo: `Anexar documento: ${r.nome}`,
+      campos: [
+        { nome: 'tipo', rotulo: 'Tipo', tipo: 'select', vazio: false, opcoes: [{ valor: 'NFE', rotulo: 'Nota fiscal (NFe)' }, { valor: 'BOLETO', rotulo: 'Boleto' }, { valor: 'OUTRO', rotulo: 'Outro' }] },
+        { nome: 'arquivo', rotulo: 'Arquivo (PDF, imagem ou XML)', tipo: 'html', html: h`<input type="file" name="arquivo" accept=".pdf,.png,.jpg,.jpeg,.webp,.xml" required>` },
+      ],
+      botao: 'Anexar',
+      aoEnviar: async (_d, opId) => {
+        const form = [...document.querySelectorAll('dialog[open] form')].pop(); // a janela de cima
+        const arq = form.elements.arquivo.files[0];
+        if (!arq) throw new Error('Escolha o arquivo.');
+        const doc = await enviarArquivo(arq, form.elements.tipo.value);
+        const res = await api(`/api/compras/${r.id}/documentos`, { metodo: 'POST', opId, dados: { anexos: [doc.id] } });
+        avisar('Documento anexado.'); await carregar(); return res;
+      },
+    });
+    aoClicar(el, {
+      pedirDocs: (id) => pedirDocs([dados.find((r) => String(r.id) === id)]),
+      pedirLote: () => {
+        const ids = selecionados(el);
+        if (!ids.length) { avisar('Marque na lista as compras para pedir os documentos.', 'erro'); return null; }
+        return pedirDocs(dados.filter((r) => ids.includes(String(r.id))));
+      },
+      anexar: (id) => anexarDoc(dados.find((r) => String(r.id) === id)),
+      pagar: (id) => pagar(dados.find((r) => String(r.id) === id), false, carregar), historico: (id) => {
       const r = dados.find((x) => String(x.id) === id); const pg = r.pagamentos || [];
       const dlg = painel({ titulo: `Pagamentos: ${r.nome}`, corpo: tabelaPagamentos(pg) }); ligarAnulacao(dlg, pg, carregar);
     } });

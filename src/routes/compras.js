@@ -30,7 +30,10 @@ const SELECT_COMPRAS = `
            where r.compra_id = co.id and ins.estado = 'CONCLUIDA') as reprovado,
          (select coalesce(sum(valor), 0) from pagamentos pg where pg.compra_id = co.id and not pg.anulado) as pago,
          (select coalesce(sum(valor), 0) from devolucoes_fornecedor d where d.compra_id = co.id) as devolvido,
-         (select array_agg(distinct d.tipo) from documentos d where d.entidade = 'compra' and d.entidade_id = co.id and d.ativo) as documentos
+         (select array_agg(distinct d.tipo) from documentos d where d.entidade = 'compra' and d.entidade_id = co.id and d.ativo) as documentos,
+         (select json_build_object('tipos', sd.tipos, 'em', sd.solicitado_em, 'observacao', sd.observacao, 'por', us.nome)
+              from solicitacoes_documento sd left join usuarios us on us.id = sd.solicitado_por
+             where sd.compra_id = co.id and sd.atendido_em is null order by sd.id desc limit 1) as docs_pedidos
     from compras co
     join pedido_itens i on i.id = co.item_id
     join pedidos p on p.id = i.pedido_id
@@ -123,6 +126,7 @@ rotasCompras.post('/compras', exigir('suprimentos'), mutacao(async ({ q, user, a
   const centro = await centroOu404(q, it.centro_id);
   const pedido = await buscarOu404(q, 'pedidos', it.pedido_id);
   await registrarDecisao(q, { entidade: 'item', entidadeId: it.id, etapa: 'COMPRA', resultado: 'COMPRADO', usuarioId: user.id });
+  await q.query('update pedido_itens set reaprovacao = null where id = $1 and reaprovacao is not null', [it.id]);
   await auditar('compra', co.id, 'Compra registrada', null, {
     rotulo: `${pedido.codigo} ${it.nome}`, fornecedor: cot.fornecedor_nome, valor: d.valor_total, quem_paga: quemPaga,
   });
@@ -278,10 +282,22 @@ rotasCompras.post('/compras/:id/devolucoes', exigir('suprimentos', 'financeiro')
   return { status: 201, corpo: dv };
 }));
 
-rotasCompras.post('/compras/:id/documentos', exigir('suprimentos', 'financeiro'), mutacao(async ({ q, user, auditar, avisar }, req) => {
+rotasCompras.post('/compras/:id/documentos', exigir('suprimentos', 'financeiro'), mutacao(async ({ q, user, auditar, avisar, notificar }, req) => {
   const co = await buscarOu404(q, 'compras', id(req.params.id));
   await anexar(q, req.body.anexos, 'compra', co.id, user.id);
   await auditar('compra', co.id, 'Documento anexado à compra', null, { rotulo: `Compra ${co.id}`, anexos: (req.body.anexos || []).length });
+  // Pedido do Financeiro atendido (todos os documentos pedidos já anexados): fecha e avisa quem pediu.
+  const tem = (await q.query(`select distinct tipo from documentos where entidade = 'compra' and entidade_id = $1 and ativo`, [co.id])).rows.map((d) => d.tipo);
+  const abertos = (await q.query('select * from solicitacoes_documento where compra_id = $1 and atendido_em is null', [co.id])).rows;
+  for (const s of abertos.filter((x) => x.tipos.every((t) => tem.includes(t)))) {
+    await q.query('update solicitacoes_documento set atendido_em = now(), atendido_por = $2 where id = $1', [s.id, user.id]);
+    const info = (await q.query('select i.nome, p.codigo from pedido_itens i join pedidos p on p.id = i.pedido_id where i.id = $1', [co.item_id])).rows[0];
+    await notificar([s.solicitado_por], {
+      titulo: `${info.codigo}: documentos anexados`,
+      texto: `${info.nome}: ${s.tipos.map((t) => ({ NFE: 'nota fiscal', BOLETO: 'boleto' }[t])).join(' e ')} ${s.tipos.length > 1 ? 'anexados' : 'anexado(a)'}. A compra já pode ser paga.`,
+      link: 'pagamentos',
+    });
+  }
   avisar('compra', co.id);
   return { corpo: { ok: true } };
 }));

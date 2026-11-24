@@ -7,6 +7,7 @@ import {
   linkAnexo, dataCurta, ESTADOS_ITEM, COMPRA, TIPOS_ITEM, campoHtml, codigoPequeno, tituloPedido, ICONE_COPIAR, ICONE_LIXEIRA,
 } from '../ui.js';
 import { resumoEstados } from './materiais.js';
+import { abrirFluxoCompra } from '../fluxo.js';
 import { criarFiltros, ORIGENS_ITEM, ROTULO_ORIGEM_ITEM, origemItem, ORIGENS_REEMBOLSO, origemReembolso } from '../filtros.js';
 import {
   filtrosReembolso, leituraReembolso, abrirReembolso, decidirReembolso, meusReembolsos, SIT_REEMBOLSO,
@@ -23,6 +24,7 @@ const FORMAS = [['PIX', 'Pix'], ['BOLETO', 'Boleto'], ['CARTAO', 'Cartão'], ['T
 const NOME_ETAPA = {
   ENVIO: 'Enviado', REENVIO: 'Reenviado', NECESSIDADE_GERENTE: 'Necessidade (Gerente)', NECESSIDADE_DIRETOR: 'Necessidade (Diretor)',
   COTACAO: 'Cotação enviada', COMERCIAL_GERENTE: 'Comercial (Gerente)', COMERCIAL_DIRETOR: 'Comercial (Diretor)', COMPRA: 'Compra',
+  REAPROVACAO: 'Fornecedor ou valor alterado (volta para aprovação)',
   CANCELAMENTO: 'Cancelamento', LEMBRETE: 'Pedido de aprovação reenviado', ADICAO: 'Item adicionado ao pedido', TROCA_CENTRO: 'Centro de custo trocado', INSPECAO: 'Inspeção',
 };
 const RESULTADO = { DISPENSADA: 'dispensada (quem pediu é o Gerente)', APROVADO: 'aprovado', RECUSADO: 'recusado', ALTERACAO: 'alteração pedida', ENVIADO: '', CANCELADO: 'cancelado', COMPRADO: 'comprado', CANCELADA: 'compra cancelada', RECOTACAO: 'nova cotação', ADICIONADO: '' };
@@ -63,6 +65,7 @@ export async function detalheItem(id) {
         <dt>Quantidade</dt><dd>${num(i.quantidade)} ${i.unidade} · ${i.categoria}</dd>
         ${i.descricao ? h`<dt>Descrição</dt><dd>${i.descricao}</dd>` : ''}
         ${i.motivo_acima ? h`<dt>Acima do aprovado</dt><dd>${i.motivo_acima}</dd>` : ''}
+        ${i.reaprovacao ? h`<dt>Reaprovação</dt><dd>${textoReaprovacao(i.reaprovacao)}<span class="sub">Motivo: ${i.reaprovacao.motivo}</span></dd>` : ''}
         ${i.data_desejada ? h`<dt>Data desejada</dt><dd>${dataBR(i.data_desejada)}</dd>` : ''}
       </dl>
       <h3>Propostas</h3>
@@ -422,6 +425,21 @@ export const solicitar = {
   },
 };
 
+// Reaprovação: Suprimentos trocou o fornecedor e/ou o valor depois de aprovado. Mesmo texto do servidor.
+const fmtR = (v) => moeda(v);
+export function textoReaprovacao(r) {
+  if (!r) return '';
+  const base = `A compra já tinha sido aprovada com ${r.antes.fornecedor} por ${fmtR(r.antes.total)}.`;
+  const dif = r.depois.total - r.antes.total;
+  const varia = `${dif >= 0 ? '+' : '−'}${fmtR(Math.abs(dif))}${r.antes.total > 0 ? `, ${dif >= 0 ? '+' : '−'}${Math.abs((dif / r.antes.total) * 100).toLocaleString('pt-BR', { maximumFractionDigits: 1 })}%` : ''}`;
+  if (r.tipo === 'FORNECEDOR') return `${base} Só o fornecedor foi alterado: agora ${r.depois.fornecedor}, pelo mesmo valor.`;
+  if (r.tipo === 'REAJUSTE') return `Pedido de reajuste. ${base} Mesmo fornecedor, novo valor ${fmtR(r.depois.total)} (${varia}).`;
+  return `${base} Fornecedor e valor alterados: agora ${r.depois.fornecedor} por ${fmtR(r.depois.total)} (${varia}).`;
+}
+const avisoReaprovacao = (i) => (i.reaprovacao && COMERCIAL.includes(i.estado)
+  ? h`<span class="aviso-reaprovacao"><strong>${i.reaprovacao.tipo === 'REAJUSTE' ? 'Reajuste' : 'Já aprovado antes'}:</strong> ${textoReaprovacao(i.reaprovacao)} Motivo: ${i.reaprovacao.motivo}</span>`
+  : '');
+
 // =====================================================================
 // Decisão de um lote de itens: aprovar, recusar ou pedir alteração.
 function decidirItens(itens, resultado, aoConcluir) {
@@ -437,7 +455,7 @@ function decidirItens(itens, resultado, aoConcluir) {
   const campos = [
     { tipo: 'html', largo: true, html: h`<div class="tabela-caixa"><table class="itens-decisao"><thead><tr><th>Item</th><th class="num">Qtd.</th><th class="num">Valor</th></tr></thead><tbody>
       ${itens.map((i) => h`<tr>
-        <td data-rotulo="Item"><strong>${i.nome}</strong><span class="sub">${[i.centro_nome, i.solicitante_nome].filter(Boolean).join(' · ')}</span>${i.pedido_codigo ? codigoPequeno(i.pedido_codigo) : ''}</td>
+        <td data-rotulo="Item"><strong>${i.nome}</strong><span class="sub">${[i.centro_nome, i.solicitante_nome].filter(Boolean).join(' · ')}</span>${i.pedido_codigo ? codigoPequeno(i.pedido_codigo) : ''}${avisoReaprovacao(i)}</td>
         <td data-rotulo="Qtd." class="num">${num(i.quantidade)} ${i.unidade}</td>
         <td data-rotulo="Valor" class="num">${valorItem(i) > 0
           ? h`<strong>${moeda(valorItem(i))}</strong><span class="sub">${cotado(i) ? `cotado${i.cotacao_fornecedor ? ` · ${i.cotacao_fornecedor}` : ''}` : 'estimado'}</span>`
@@ -586,7 +604,7 @@ export const aprovacoes = {
           linhas: itensVisiveis,
           selecionar: {},
           colunas: [
-            { titulo: 'Item', valor: (i) => h`${nomeItem(i)}<span class="sub">${num(i.quantidade)} ${i.unidade} · ${i.categoria}</span>${i.motivo_acima ? h`<span class="sub texto-alerta">${i.motivo_acima}</span>` : ''}` },
+            { titulo: 'Item', valor: (i) => h`${nomeItem(i)}<span class="sub">${num(i.quantidade)} ${i.unidade} · ${i.categoria}</span>${i.motivo_acima ? h`<span class="sub texto-alerta">${i.motivo_acima}</span>` : ''}${avisoReaprovacao(i)}` },
             { titulo: 'Pedido', ordem: (i) => i.pedido_codigo, valor: (i) => h`<span class="forte">${i.solicitante_nome}</span><span class="sub">${i.centro_nome}</span>${codigoPequeno(i.pedido_codigo, `#/pedido?id=${i.pedido_id}`)}` },
             { titulo: 'Etapa', ordem: (i) => i.estado, valor: (i) => h`<strong>${ETAPA[i.estado]}</strong> ${tipoSelo(i.tipo)}<span class="sub">${desde(i.aguardando_desde)}</span>` },
             { titulo: 'Valor', classe: 'num', ordem: (i) => Number(COMERCIAL.includes(i.estado) ? i.cotacao_total : i.preco_estimado * i.quantidade), valor: (i) => (COMERCIAL.includes(i.estado)
@@ -677,7 +695,7 @@ export const minhas = {
       { nome: 'situacao', rotulo: 'Situação', opcoes: Object.entries(GRUPOS_PEDIDO), todos: 'Todas' },
     ] });
     el.innerHTML = h`${cabecalho('Minhas solicitações', 'Seus pedidos de compra e seus reembolsos, com a situação de cada um.',
-      h`<a class="btn" href="#/reembolso">Solicitar reembolso</a><button class="btn btn-principal" data-acao="solicitar">Solicitar compra</button>`)}<div data-tipo></div><div data-compras><div class="segmentos" data-abas></div><div data-filtros></div><div data-corpo></div></div><div data-reembolsos hidden></div>`.toString();
+      h`<button class="btn" data-acao="fluxo">Fluxo de compra</button><a class="btn" href="#/reembolso">Solicitar reembolso</a><button class="btn btn-principal" data-acao="solicitar">Solicitar compra</button>`)}<div data-tipo></div><div data-compras><div class="segmentos" data-abas></div><div data-filtros></div><div data-corpo></div></div><div data-reembolsos hidden></div>`.toString();
     const concluido = (p) => p.cancelado || (p.itens && (p.entregues === p.itens || (p.estados || []).every((e) => ['RECUSADO', 'CANCELADO'].includes(e))));
     // Rascunho salvo: pedido que ainda tem itens não enviados.
     const rascunho = (p) => !p.cancelado && (p.estados || []).includes('RASCUNHO');
@@ -721,7 +739,7 @@ export const minhas = {
     };
     aoClicar(el.querySelector('[data-tipo]'), { aba: async (a) => { tipo = a; await abrirTipo(); } });
     aoClicar(el.querySelector('[data-compras]'), { filtro: (a) => { f = a; desenhar(); } });
-    aoClicar(el.querySelector('.cabecalho'), { solicitar: () => escolherSolicitacao() });
+    aoClicar(el.querySelector('.cabecalho'), { solicitar: () => escolherSolicitacao(), fluxo: () => abrirFluxoCompra() });
     filtros.montar(el.querySelector('[data-filtros]'), desenhar);
     await carregar();
     await abrirTipo();
@@ -1156,7 +1174,8 @@ export const comprar = {
           { titulo: 'Proposta aprovada', classe: 'num', ordem: (i) => Number(i.cotacao_total), valor: (i) => h`<strong>${moeda(i.cotacao_total)}</strong><span class="sub">${i.cotacao_fornecedor}${i.cotacao_canal ? ` · ${i.cotacao_canal}` : ''}${i.cotacao_prazo != null ? ` · ${i.cotacao_prazo} dias` : ''}</span>` },
           { titulo: 'Desejado para', ordem: (i) => i.data_desejada || '9999', valor: (i) => dataBR(i.data_desejada) || '—' },
           { titulo: '', valor: (i) => acoes([{ acao: 'comprar', id: i.id, rotulo: 'Registrar compra', principal: true }],
-            [{ acao: 'detalhe', id: i.id, rotulo: 'Detalhes' }, { acao: 'cancelarItem', id: i.id, rotulo: 'Cancelar item', perigo: true }]) },
+            [{ acao: 'reaprovar', id: i.id, rotulo: 'Trocar fornecedor ou pedir reajuste' }, { acao: 'detalhe', id: i.id, rotulo: 'Detalhes' },
+              { acao: 'cancelarItem', id: i.id, rotulo: 'Cancelar item', perigo: true }]) },
         ],
       }).toString();
     };
@@ -1178,6 +1197,66 @@ export const comprar = {
           },
         });
       },
+      // Antes de comprar: outro fornecedor e/ou outro valor (reajuste). Volta para a aprovação comercial,
+      // e o aprovador vê o que já estava aprovado e o que mudou.
+      reaprovar: async (id) => {
+        const i = dados.find((x) => String(x.id) === id);
+        const [det, fornecedores, lista] = await Promise.all([api(`/api/itens/${i.id}`), opcoesFornecedores(), api('/api/fornecedores')]);
+        const atual = det.cotacoes.find((c) => c.escolhida && c.ativo);
+        if (!atual) { avisar('Este item não tem proposta aprovada.', 'erro'); return null; }
+        const canaisPor = Object.fromEntries(lista.map((f) => [f.id, (f.canais || []).filter((c) => c.ativo)]));
+        return formulario({
+          titulo: `Trocar fornecedor ou pedir reajuste: ${i.nome}`,
+          descricao: `Aprovado: ${atual.fornecedor} por ${moeda(atual.total)} (${num(i.quantidade)} ${i.unidade}). Mude o fornecedor, o valor ou os dois: o item volta para a aprovação do Gerente e do Diretor, que verão que a compra já estava aprovada e o que mudou.`,
+          largo: true,
+          campos: [
+            { nome: 'fornecedor_id', rotulo: 'Fornecedor', tipo: 'select', opcoes: fornecedores, obrigatorio: true, largo: true, ajuda: 'Fornecedor novo? Cadastre antes em Fornecedores.' },
+            { nome: 'canal_id', rotulo: 'Canal de compra', tipo: 'select', opcoes: [], vazio: 'Sem canal definido', largo: true },
+            { nome: 'unitario', rotulo: 'Valor unitário (R$)', tipo: 'moeda', obrigatorio: true },
+            { nome: 'frete', rotulo: 'Frete (R$)', tipo: 'moeda', placeholder: '0' },
+            { nome: 'desconto', rotulo: 'Desconto (R$)', tipo: 'moeda', placeholder: '0' },
+            { nome: 'prazo_dias', rotulo: 'Prazo de entrega (dias)', tipo: 'numero', min: 0, maxNum: 365 },
+            { nome: 'pagamento', rotulo: 'Condição de pagamento', max: 120 },
+            { nome: 'link', rotulo: 'Link (opcional)', tipo: 'url', max: 1000, largo: true, placeholder: 'https://' },
+            { nome: 'anexo', rotulo: 'Proposta em arquivo (opcional)', tipo: 'arquivo', docTipo: 'PROPOSTA', largo: true },
+            { tipo: 'html', nome: 'resumo', largo: true, html: h`<p class="nota" data-resumo></p>` },
+          ],
+          valores: { ...atual, validade: '' },
+          pedirMotivo: 'Motivo da troca ou do reajuste',
+          botao: 'Enviar para aprovação',
+          aoMontar: (_dlg, form) => {
+            const qtd = Number(i.quantidade || 0);
+            const num2 = (v) => { const n = Number(String(v || '0').replace(/\./g, '').replace(',', '.')); return Number.isFinite(n) ? n : 0; };
+            // O que vai mudar, ao vivo: só o fornecedor, reajuste ou os dois.
+            const resumo = () => {
+              const total = num2(form.elements.unitario.value) * qtd + num2(form.elements.frete.value) - num2(form.elements.desconto.value);
+              const trocou = String(form.elements.fornecedor_id.value) !== String(atual.fornecedor_id ?? '');
+              const mudou = Math.abs(total - Number(atual.total)) > 0.009;
+              const nome = form.elements.fornecedor_id.selectedOptions[0]?.textContent || '';
+              form.querySelector('[data-resumo]').textContent = !trocou && !mudou ? 'Nada mudou ainda: escolha outro fornecedor ou informe outro valor.'
+                : trocou && !mudou ? `Só o fornecedor muda: ${atual.fornecedor} → ${nome}, pelo mesmo valor (${moeda(total)}).`
+                  : !trocou ? `Reajuste: ${moeda(atual.total)} → ${moeda(total)} (${total >= atual.total ? '+' : '−'}${moeda(Math.abs(total - atual.total))}), mesmo fornecedor.`
+                    : `Fornecedor e valor mudam: ${atual.fornecedor} por ${moeda(atual.total)} → ${nome} por ${moeda(total)}.`;
+            };
+            const canais = (manter) => {
+              const sel = form.elements.canal_id;
+              const ops = (canaisPor[Number(form.elements.fornecedor_id.value)] || []);
+              sel.innerHTML = h`<option value="">${ops.length ? 'Sem canal definido' : 'Este fornecedor não tem canais cadastrados'}</option>${ops.map((c) => h`<option value="${c.id}" ${String(c.id) === String(manter ?? '') ? seguro('selected') : ''}>${c.vendedor ? `${c.canal} · ${c.vendedor}` : c.canal}</option>`)}`.toString();
+            };
+            form.elements.fornecedor_id.addEventListener('change', () => { canais(''); resumo(); });
+            ['unitario', 'frete', 'desconto'].forEach((c) => form.elements[c].addEventListener('input', resumo));
+            canais(atual.canal_id);
+            resumo();
+          },
+          aoEnviar: async (d, opId) => {
+            const dados2 = { ...d, anexos: d.anexo ? [d.anexo] : [], versao: det.versao };
+            delete dados2.anexo; delete dados2.resumo;
+            const r = await api(`/api/itens/${i.id}/reaprovar`, { metodo: 'POST', opId, dados: dados2 });
+            avisar('Enviado para aprovação. O Gerente vai ver que a compra já estava aprovada e o que mudou.');
+            await carregar(); return r;
+          },
+        });
+      },
       comprar: async (id) => {
         const i = dados.find((x) => String(x.id) === id);
         const pessoas = await opcoesPessoas();
@@ -1191,7 +1270,7 @@ export const comprar = {
             { nome: 'valor_total', rotulo: 'Valor total pago (R$)', tipo: 'moeda', obrigatorio: true },
             { nome: 'forma_pagamento', rotulo: 'Forma de pagamento', tipo: 'select', opcoes: FORMAS, obrigatorio: true },
             { nome: 'quem_paga', rotulo: 'Quem paga', tipo: 'select', vazio: false, opcoes: [{ valor: 'EMPRESA', rotulo: 'Empresa (o Financeiro paga)' }, { valor: 'FUNCIONARIO', rotulo: 'Funcionário (gera reembolso)' }] },
-            { nome: 'funcionario_id', rotulo: 'Funcionário que pagou', tipo: 'select', opcoes: pessoas, ajuda: 'Só quando o funcionário paga.' },
+            { nome: 'funcionario_id', rotulo: 'Funcionário que pagou', tipo: 'select', opcoes: pessoas, ajuda: 'Quem pagou do próprio bolso e vai receber o reembolso.' },
             { nome: 'data_compra', rotulo: 'Data da compra', tipo: 'data', obrigatorio: true },
             { nome: 'previsao_entrega', rotulo: 'Previsão de entrega', tipo: 'data' },
             { nome: 'numero_pedido_fornecedor', rotulo: 'Nº do pedido no fornecedor', max: 80 },
@@ -1201,7 +1280,16 @@ export const comprar = {
           ],
           valores: { valor_total: i.cotacao_total, data_compra: hojeISO(), previsao_entrega: prazo, quem_paga: 'EMPRESA' },
           botao: 'Registrar compra',
+          // "Funcionário que pagou" só aparece quando quem paga é o funcionário.
+          aoMontar: (_dlg, form) => {
+            const quem = form.elements.quem_paga;
+            const campo = form.querySelector('label[for="c-funcionario_id"]');
+            const mostrar = () => { campo.hidden = quem.value !== 'FUNCIONARIO'; };
+            quem.addEventListener('change', mostrar);
+            mostrar();
+          },
           aoEnviar: async (d, opId) => {
+            if (d.quem_paga === 'FUNCIONARIO' && !d.funcionario_id) throw new Error('Escolha o funcionário que pagou.');
             const anexos = [d.nfe, d.boleto].filter(Boolean);
             delete d.nfe; delete d.boleto;
             if (d.quem_paga !== 'FUNCIONARIO') delete d.funcionario_id;
@@ -1230,11 +1318,14 @@ export const acompanhamento = {
     // Reembolso: compra paga por funcionário gera reembolso; paga pela empresa, não.
     const filtros = await criarFiltros({ busca: 'Pedido, item, fornecedor, rastreio ou centro de custo', extras: [
       { nome: 'reembolso', rotulo: 'Reembolso', todos: 'Todas', opcoes: [['SIM', 'Com reembolso (funcionário pagou)'], ['NAO', 'Sem reembolso (empresa pagou)']] },
+      { nome: 'docs', rotulo: 'Documentos', todos: 'Todas', opcoes: [['PEDIDOS', 'O Financeiro pediu NF ou boleto']] },
     ] });
     const ler = {
       texto: (c) => `${c.nome} ${c.pedido_codigo} ${c.fornecedor} ${c.rastreio || ''} ${c.funcionario_nome || ''} ${c.centro_codigo || ''} ${c.centro_nome}`,
       centro: (c) => c.centro_id, data: (c) => c.data_compra || c.criado_em, reembolso: (c) => (c.quem_paga === 'FUNCIONARIO' ? 'SIM' : 'NAO'),
+      docs: (c) => (c.docs_pedidos ? 'PEDIDOS' : ''),
     };
+    const NOME_DOC = { NFE: 'nota fiscal', BOLETO: 'boleto' };
     el.innerHTML = h`${cabecalho('Acompanhamento', 'Compras feitas: previsão, rastreio, chegada, pagamento e tratativas.')}
       <div data-abas></div><div data-filtros></div><div data-corpo></div>`.toString();
     const atrasada = (c) => c.previsao_entrega && c.previsao_entrega < hojeISO() && ['COMPRADO', 'EM_TRANSPORTE', 'PARCIAL'].includes(c.situacao);
@@ -1249,14 +1340,16 @@ export const acompanhamento = {
         classeLinha: (c) => (atrasada(c) ? 'atraso' : ''),
         colunas: [
           { titulo: 'Item', ordem: (c) => c.nome, valor: (c) => h`<a href="#" data-item="${c.item_id}" class="forte">${c.nome}</a><span class="sub">${c.centro_nome}</span>${codigoPequeno(c.pedido_codigo, `#/pedido?id=${c.pedido_id}`)}` },
-          { titulo: 'Fornecedor', ordem: (c) => c.fornecedor, valor: (c) => h`${c.fornecedor}<span class="sub">${c.numero_pedido_fornecedor || ''}</span>` },
+          { titulo: 'Fornecedor', ordem: (c) => c.fornecedor, valor: (c) => h`${c.fornecedor}<span class="sub">${c.numero_pedido_fornecedor || ''}</span>
+            ${c.docs_pedidos ? h`<span class="selo perigo">Financeiro pediu ${c.docs_pedidos.tipos.map((t) => NOME_DOC[t]).join(' e ')}</span><span class="sub">em ${dataBR(c.docs_pedidos.em)}${c.docs_pedidos.observacao ? ` · ${c.docs_pedidos.observacao}` : ''}</span>` : ''}` },
           { titulo: 'Valor', classe: 'num', ordem: (c) => Number(c.valor_total), valor: (c) => h`${moeda(c.valor_total)}<span class="sub">${c.quem_paga === 'FUNCIONARIO' ? `pago por ${c.funcionario_nome || 'funcionário não informado'}` : (c.pago_em ? `pago em ${dataBR(c.pago_em)}` : c.pago_legado ? 'pago no histórico · data não informada' : 'aguardando pagamento')}</span>` },
           { titulo: 'Situação', ordem: (c) => c.situacao, valor: (c) => h`${selo(COMPRA, c.situacao)}${semQuantidade(c)
             ? h`<span class="sub"><span class="selo alerta">Quantidade não informada</span></span>`
             : h`<span class="sub">${num(Number(c.recebido) - Number(c.reprovado))} de ${num(Number(c.quantidade) - Number(c.quantidade_cancelada))} ${c.unidade} aceitos</span>`}` },
           { titulo: 'Previsão', ordem: (c) => c.previsao_entrega || '9999', valor: (c) => h`${dataBR(c.previsao_entrega) || '—'}${atrasada(c) ? h`<span class="sub texto-perigo">atrasada</span>` : ''}${c.rastreio ? h`<span class="sub">${c.transportadora} ${c.rastreio}</span>` : ''}` },
           { titulo: '', valor: (c) => (edita && !['CANCELADO'].includes(c.situacao) ? acoes(
-            [semQuantidade(c) ? { acao: 'quantidade', id: c.id, rotulo: 'Informar quantidade', principal: true }
+            [c.docs_pedidos ? { acao: 'documento', id: c.id, rotulo: 'Anexar NFe ou boleto', principal: true }
+              : semQuantidade(c) ? { acao: 'quantidade', id: c.id, rotulo: 'Informar quantidade', principal: true }
               : c.situacao !== 'ENTREGUE' && { acao: 'chegada', id: c.id, rotulo: 'Registrar chegada', principal: true }],
             [c.situacao !== 'ENTREGUE' && { acao: 'atualizar', id: c.id, rotulo: 'Atualizar previsão e rastreio' },
               { acao: 'documento', id: c.id, rotulo: 'Anexar NFe ou boleto' },

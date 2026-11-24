@@ -44,6 +44,9 @@ rotasFinanceiro.get('/financeiro/compras', exigir('financeiro'), async (req, res
            (select coalesce(sum(valor), 0) from devolucoes_fornecedor d where d.compra_id = co.id) as devolvido,
            (select json_agg(json_build_object('id', d.id, 'nome', d.nome, 'tipo', d.tipo)) from documentos d
              where d.entidade = 'compra' and d.entidade_id = co.id and d.ativo) as documentos,
+           (select json_build_object('tipos', sd.tipos, 'em', sd.solicitado_em, 'observacao', sd.observacao, 'por', us.nome)
+              from solicitacoes_documento sd left join usuarios us on us.id = sd.solicitado_por
+             where sd.compra_id = co.id and sd.atendido_em is null order by sd.id desc limit 1) as docs_pedidos,
            (select json_agg(json_build_object('id', pg.id, 'valor', pg.valor, 'data', pg.data, 'forma', pg.forma, 'anulado', pg.anulado,
                     'comprovante_id', pg.comprovante_id, 'legado_id', pg.legado_id, 'versao', pg.versao) order by pg.id)
               from pagamentos pg where pg.compra_id = co.id) as pagamentos
@@ -88,6 +91,56 @@ rotasFinanceiro.post('/compras/:id/pagamentos', exigir('financeiro'), mutacao(as
   avisar('compra', co.id);
   avisar('pagamento', pg.id);
   return { status: 201, corpo: pg };
+}));
+
+// ---------------- Pedido de nota fiscal e boleto a Suprimentos ----------------
+// Sem a nota ou o boleto o Financeiro não paga. Ele pede a Suprimentos (de uma ou várias compras); o pedido
+// fica aberto até os documentos estarem anexados à compra, e então quem pediu é avisado.
+const NOME_DOC = { NFE: 'nota fiscal', BOLETO: 'boleto' };
+const nomesDocs = (tipos) => tipos.map((t) => NOME_DOC[t]).join(' e ');
+rotasFinanceiro.post('/compras/solicitar-documentos', exigir('financeiro'), mutacao(async ({ q, user, auditar, avisar, notificar }, req) => {
+  const ids = [...new Set((Array.isArray(req.body.compra_ids) ? req.body.compra_ids : []).map((x) => id(x, 'Compra')))];
+  if (!ids.length) throw erro(400, 'Marque ao menos uma compra.');
+  if (ids.length > 200) throw erro(400, 'Compras demais de uma vez (máximo 200).');
+  const tipos = [...new Set((Array.isArray(req.body.tipos) ? req.body.tipos : [req.body.tipos]).filter(Boolean)
+    .map((t) => opcao(t, ['NFE', 'BOLETO'], 'Documento')))];
+  if (!tipos.length) throw erro(400, 'Escolha o que pedir: nota fiscal, boleto ou os dois.');
+  const obs = textoLongo(req.body.observacao, 'Observação', { max: 500 });
+  const compras = (await q.query(
+    `select co.id, co.situacao, co.criado_por, i.nome, p.codigo as pedido_codigo
+       from compras co join pedido_itens i on i.id = co.item_id join pedidos p on p.id = i.pedido_id where co.id = any($1::int[])`, [ids],
+  )).rows;
+  if (compras.length !== ids.length) throw erro(404, 'Compra não encontrada. Atualize a página.');
+  const pedidas = [];
+  for (const co of compras) {
+    if (co.situacao === 'CANCELADO') throw erro(400, `${co.pedido_codigo} ${co.nome}: a compra foi cancelada.`);
+    const tem = (await q.query(`select distinct tipo from documentos where entidade = 'compra' and entidade_id = $1 and ativo`, [co.id])).rows.map((d) => d.tipo);
+    const falta = tipos.filter((t) => !tem.includes(t));
+    if (!falta.length) continue; // já tem o que foi pedido
+    // Um pedido aberto por compra: pedir de novo junta os documentos e renova a data.
+    const aberto = (await q.query('select id, tipos from solicitacoes_documento where compra_id = $1 and atendido_em is null order by id desc limit 1', [co.id])).rows[0];
+    if (aberto) {
+      await q.query('update solicitacoes_documento set tipos = $2, observacao = $3, solicitado_por = $4, solicitado_em = now() where id = $1',
+        [aberto.id, [...new Set([...aberto.tipos, ...falta])], obs, user.id]);
+    } else {
+      await q.query('insert into solicitacoes_documento (compra_id, tipos, observacao, solicitado_por) values ($1, $2, $3, $4)', [co.id, falta, obs, user.id]);
+    }
+    await auditar('compra', co.id, 'Documentos pedidos a Suprimentos', null, { rotulo: `${co.pedido_codigo} ${co.nome}`, documentos: nomesDocs(falta) }, obs);
+    pedidas.push({ co, falta });
+    avisar('compra', co.id);
+  }
+  if (!pedidas.length) throw erro(400, 'As compras marcadas já têm esses documentos anexados.');
+  await notificar([...await idsComArea(q, 'suprimentos'), ...pedidas.map((x) => x.co.criado_por)], {
+    titulo: pedidas.length === 1 ? `${pedidas[0].co.pedido_codigo}: o Financeiro pediu ${nomesDocs(pedidas[0].falta)}` : `O Financeiro pediu ${nomesDocs(tipos)} de ${pedidas.length} compras`,
+    texto: [
+      ...pedidas.slice(0, 10).map((x) => `${x.co.pedido_codigo} ${x.co.nome}: ${nomesDocs(x.falta)}`),
+      pedidas.length > 10 ? `… e mais ${pedidas.length - 10}.` : '',
+      obs ? `Observação: ${obs}` : '',
+      'Anexe em Acompanhamento › Anexar NFe ou boleto. Sem esses documentos o pagamento fica parado.',
+    ].filter(Boolean).join('\n'),
+    link: 'acompanhamento',
+  });
+  return { corpo: { pedidas: pedidas.length, ja_tinham: compras.length - pedidas.length } };
 }));
 
 rotasFinanceiro.post('/pagamentos/:id/anular', exigir('financeiro'), mutacao(async ({ q, auditar, avisar }, req) => {
