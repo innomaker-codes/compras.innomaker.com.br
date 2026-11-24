@@ -648,29 +648,29 @@ rotasFinanceiro.get('/vouchers', exigir('financeiro'), async (_req, res) => {
 
 const primeiroDoMes = (s) => `${s.slice(0, 7)}-01`;
 
-rotasFinanceiro.put('/vouchers/:centroId', exigir('financeiro'), mutacao(async ({ q, user, auditar, avisar, notificar }, req) => {
-  const centro = await centroOu404(q, id(req.params.centroId));
+// Aplica a alteração do voucher (criar ou alterar). Usada direto pelo ADM e na aprovação do pedido do Financeiro.
+async function aplicarVoucher({ q, user, auditar, avisar, notificar }, centroId, body, motivoTxt) {
+  const centro = await centroOu404(q, centroId);
   if (centro.tipo !== 'PROJETO') throw erro(400, 'Voucher existe só para projetos.');
-  const saldoInicial = decimal(req.body.saldo_inicial, 'Saldo inicial', { min: -999999999 });
-  const inicio = primeiroDoMes(dataISO(req.body.inicio, 'Início'));
-  const m = motivo(req.body.motivo);
+  const saldoInicial = decimal(body.saldo_inicial, 'Saldo inicial', { min: -999999999 });
+  const inicio = primeiroDoMes(dataISO(body.inicio, 'Início'));
   const atual = (await q.query('select * from vouchers where centro_id = $1', [centro.id])).rows[0];
   let novo;
   if (!atual) {
-    const credito = decimal(req.body.credito_mensal ?? 0, 'Crédito mensal');
+    const credito = decimal(body.credito_mensal ?? 0, 'Crédito mensal');
     novo = (await q.query('insert into vouchers (centro_id, saldo_inicial, inicio) values ($1, $2, $3) returning *', [centro.id, saldoInicial, inicio])).rows[0];
     await q.query('insert into voucher_vigencias (centro_id, inicio, credito_mensal, criado_por) values ($1, $2, $3, $4)', [centro.id, inicio, credito, user.id]);
   } else {
     const r = await q.query(
       `update vouchers set saldo_inicial = $2, inicio = $3, atualizado_em = now(), versao = versao + 1
-        where centro_id = $1 and versao = $4 returning *`, [centro.id, saldoInicial, inicio, versao(req.body.versao)],
+        where centro_id = $1 and versao = $4 returning *`, [centro.id, saldoInicial, inicio, versao(body.versao)],
     );
     if (!r.rows[0]) throw erro(409, 'Outra pessoa alterou este voucher. A tela foi atualizada.');
     novo = r.rows[0];
   }
   await auditar('voucher', centro.id, atual ? 'Voucher alterado' : 'Voucher criado',
     atual ? { saldo_inicial: Number(atual.saldo_inicial), inicio: atual.inicio, rotulo: centro.codigo } : null,
-    { saldo_inicial: saldoInicial, inicio, rotulo: centro.codigo }, m);
+    { saldo_inicial: saldoInicial, inicio, rotulo: centro.codigo }, motivoTxt);
   avisar('voucher', centro.id);
   avisar('centro_custo', centro.id);
   // Projeto passou a ter voucher: deixa de ter lista de materiais. Gerente e Diretor ficam sabendo.
@@ -681,24 +681,135 @@ rotasFinanceiro.put('/vouchers/:centroId', exigir('financeiro'), mutacao(async (
       link: `dashboard?id=${centro.id}`,
     });
   }
-  return { corpo: novo };
-}));
+  return novo;
+}
 
 // Nova vigência de crédito mensal: vale do mês informado em diante, nunca para meses passados.
-rotasFinanceiro.post('/vouchers/:centroId/vigencias', exigir('financeiro'), mutacao(async ({ q, user, auditar, avisar }, req) => {
-  const centro = await centroOu404(q, id(req.params.centroId));
+async function aplicarVigencia({ q, user, auditar, avisar }, centroId, body, motivoTxt) {
+  const centro = await centroOu404(q, centroId);
   const v = (await q.query('select * from vouchers where centro_id = $1', [centro.id])).rows[0];
   if (!v) throw erro(400, 'Cadastre o voucher do projeto antes.');
-  const inicio = primeiroDoMes(dataISO(req.body.inicio, 'A partir de'));
+  const inicio = primeiroDoMes(dataISO(body.inicio, 'A partir de'));
   if (inicio < primeiroDoMes(hojeISO())) throw erro(400, 'Uma nova vigência vale do mês atual em diante; o passado não é reescrito.');
-  const credito = decimal(req.body.credito_mensal, 'Crédito mensal');
-  const m = motivo(req.body.motivo);
+  const credito = decimal(body.credito_mensal, 'Crédito mensal');
   await q.query(
     `insert into voucher_vigencias (centro_id, inicio, credito_mensal, criado_por) values ($1, $2, $3, $4)
      on conflict (centro_id, inicio) do update set credito_mensal = excluded.credito_mensal, criado_por = excluded.criado_por, criado_em = now()`,
     [centro.id, inicio, credito, user.id],
   );
-  await auditar('voucher', centro.id, 'Nova vigência de crédito mensal', null, { rotulo: centro.codigo, inicio, credito_mensal: credito }, m);
+  await auditar('voucher', centro.id, 'Nova vigência de crédito mensal', null, { rotulo: centro.codigo, inicio, credito_mensal: credito }, motivoTxt);
   avisar('voucher', centro.id);
-  return { status: 201, corpo: { inicio, credito_mensal: credito } };
+  return { inicio, credito_mensal: credito };
+}
+
+// Confere o pedido com as mesmas regras, sem gravar nada (desfaz ao final).
+async function simular(ctx, fn) {
+  await ctx.q.query('savepoint simulacao_voucher');
+  try {
+    await fn({ ...ctx, auditar: async () => {}, avisar: () => {}, notificar: async () => {} });
+  } finally {
+    await ctx.q.query('rollback to savepoint simulacao_voucher');
+  }
+}
+
+const ROTULO_VOUCHER = { VOUCHER: 'alteração do voucher', VIGENCIA: 'novo crédito mensal' };
+// Resumo legível do pedido (para o ADM decidir e para o histórico).
+const descreverPedidoVoucher = (acao, d) => (acao === 'VIGENCIA'
+  ? `crédito mensal de ${fmt(d.credito_mensal)} a partir de ${String(d.inicio).slice(0, 7).split('-').reverse().join('/')}`
+  : `saldo inicial ${fmt(d.saldo_inicial)}, início em ${String(d.inicio).slice(0, 7).split('-').reverse().join('/')}${d.credito_mensal != null && d.credito_mensal !== '' ? `, crédito mensal ${fmt(d.credito_mensal)}` : ''}`);
+
+async function pedirAlteracaoVoucher(ctx, { acao, centroId, body, m }) {
+  const { q, user, auditar, avisar, notificar } = ctx;
+  const centro = await centroOu404(q, centroId);
+  if ((await q.query(`select 1 from vouchers_alteracoes where centro_id = $1 and estado = 'PENDENTE'`, [centroId])).rows[0]) {
+    throw erro(409, 'Já existe um pedido de alteração do voucher deste projeto aguardando o ADM.');
+  }
+  const campos = acao === 'VIGENCIA' ? ['inicio', 'credito_mensal'] : ['saldo_inicial', 'inicio', 'credito_mensal', 'versao'];
+  const dados = Object.fromEntries(campos.filter((k) => body[k] !== undefined && body[k] !== '').map((k) => [k, body[k]]));
+  const a = (await q.query(
+    `insert into vouchers_alteracoes (centro_id, acao, dados, motivo, versao_voucher, solicitante_id) values ($1, $2, $3, $4, $5, $6) returning *`,
+    [centroId, acao, JSON.stringify(dados), m, body.versao != null ? Number(body.versao) : null, user.id],
+  )).rows[0];
+  await auditar('voucher', centroId, `Pedido de ${ROTULO_VOUCHER[acao]} enviado ao ADM`, null, { rotulo: centro.codigo, pedido: descreverPedidoVoucher(acao, dados) }, m);
+  await notificar(await idsComArea(q, 'adm'), {
+    titulo: `${centro.nome}: ${ROTULO_VOUCHER[acao]} aguarda sua aprovação`,
+    texto: `Pedido de ${user.nome}: ${descreverPedidoVoucher(acao, dados)}. Motivo: ${m}`,
+    link: 'vouchers',
+  });
+  avisar('voucher', centroId);
+  return { status: 202, corpo: { pendente: true, alteracao: a } };
+}
+
+// ADM altera direto; o Financeiro faz o pedido, que o ADM aprova.
+rotasFinanceiro.put('/vouchers/:centroId', exigir('financeiro'), mutacao(async (ctx, req) => {
+  const centroId = id(req.params.centroId);
+  const m = motivo(req.body.motivo);
+  if (ctx.user.adm) return { corpo: await aplicarVoucher(ctx, centroId, req.body, m) };
+  await simular(ctx, (c) => aplicarVoucher(c, centroId, req.body, m));
+  return pedirAlteracaoVoucher(ctx, { acao: 'VOUCHER', centroId, body: req.body, m });
+}));
+
+rotasFinanceiro.post('/vouchers/:centroId/vigencias', exigir('financeiro'), mutacao(async (ctx, req) => {
+  const centroId = id(req.params.centroId);
+  const m = motivo(req.body.motivo);
+  if (ctx.user.adm) return { status: 201, corpo: await aplicarVigencia(ctx, centroId, req.body, m) };
+  await simular(ctx, (c) => aplicarVigencia(c, centroId, req.body, m));
+  return pedirAlteracaoVoucher(ctx, { acao: 'VIGENCIA', centroId, body: req.body, m });
+}));
+
+// Pedidos de alteração de voucher: os pendentes e os últimos decididos.
+rotasFinanceiro.get('/vouchers/alteracoes', exigir('financeiro'), async (_req, res) => {
+  const db = await obterBanco();
+  const r = await db.query(`
+    select a.*, c.nome as centro_nome, c.codigo as centro_codigo, s.nome as solicitante_nome, d.nome as decidido_por_nome
+      from vouchers_alteracoes a join centros_custo c on c.id = a.centro_id
+      left join usuarios s on s.id = a.solicitante_id left join usuarios d on d.id = a.decidido_por
+     where a.estado = 'PENDENTE' or a.criado_em > now() - interval '90 days'
+     order by (a.estado = 'PENDENTE') desc, a.id desc limit 200`);
+  res.json(r.rows.map((a) => ({ ...a, descricao: descreverPedidoVoucher(a.acao, a.dados) })));
+});
+
+rotasFinanceiro.post('/vouchers/alteracoes/:id/decisao', exigir('adm'), mutacao(async (ctx, req) => {
+  const { q, user, auditar, avisar, notificar } = ctx;
+  const a = (await q.query('select * from vouchers_alteracoes where id = $1', [id(req.params.id)])).rows[0];
+  if (!a) throw erro(404, 'Pedido não encontrado.');
+  if (a.estado !== 'PENDENTE') throw erro(409, 'Este pedido já foi decidido.');
+  if (a.versao !== versao(req.body.versao)) throw erro(409, 'Este pedido mudou enquanto você olhava. A tela foi atualizada.');
+  const resultado = opcao(req.body.resultado, ['APROVADO', 'RECUSADO'], 'Decisão');
+  const m = resultado === 'RECUSADO' ? motivo(req.body.motivo) : texto(req.body.motivo, 'Comentário', { max: 500 });
+  if (resultado === 'APROVADO') {
+    const motivoTxt = `${a.motivo} · aprovado por ${user.nome}`;
+    try {
+      if (a.acao === 'VOUCHER') await aplicarVoucher(ctx, a.centro_id, a.dados, motivoTxt);
+      else await aplicarVigencia(ctx, a.centro_id, a.dados, motivoTxt);
+    } catch (e) {
+      if (e.status === 409) throw erro(409, 'O voucher foi alterado depois deste pedido. Recuse o pedido e peça para o Financeiro refazer com os dados atuais.');
+      throw e;
+    }
+  }
+  const novo = (await q.query(
+    `update vouchers_alteracoes set estado = $2, decidido_por = $3, decidido_em = now(), motivo_decisao = $4, atualizado_em = now(), versao = versao + 1
+      where id = $1 returning *`, [a.id, resultado === 'APROVADO' ? 'APROVADA' : 'RECUSADA', user.id, m],
+  )).rows[0];
+  const centro = await centroOu404(q, a.centro_id);
+  await auditar('voucher', a.centro_id, resultado === 'APROVADO' ? 'Pedido de alteração do voucher aprovado pelo ADM' : 'Pedido de alteração do voucher recusado pelo ADM',
+    { estado: 'PENDENTE', rotulo: centro.codigo }, { estado: novo.estado, pedido: descreverPedidoVoucher(a.acao, a.dados) }, m);
+  await notificar([a.solicitante_id], {
+    titulo: `${centro.nome}: ${ROTULO_VOUCHER[a.acao]} ${resultado === 'APROVADO' ? 'aprovado' : 'recusado'} pelo ADM`,
+    texto: [descreverPedidoVoucher(a.acao, a.dados), m ? `Comentário: ${m}` : ''].filter(Boolean).join('. '),
+    link: 'centros-gastos',
+  });
+  avisar('voucher', a.centro_id);
+  return { corpo: novo };
+}));
+
+rotasFinanceiro.post('/vouchers/alteracoes/:id/cancelar', exigir('financeiro'), mutacao(async ({ q, user, auditar, avisar }, req) => {
+  const a = (await q.query('select * from vouchers_alteracoes where id = $1', [id(req.params.id)])).rows[0];
+  if (!a) throw erro(404, 'Pedido não encontrado.');
+  if (a.estado !== 'PENDENTE') throw erro(409, 'Este pedido já foi decidido.');
+  if (a.solicitante_id !== user.id && !user.adm) throw erro(403, 'Só quem pediu pode cancelar o pedido.');
+  const novo = (await q.query(`update vouchers_alteracoes set estado = 'CANCELADA', atualizado_em = now(), versao = versao + 1 where id = $1 returning *`, [a.id])).rows[0];
+  await auditar('voucher', a.centro_id, 'Pedido de alteração do voucher cancelado', { estado: 'PENDENTE' }, { estado: 'CANCELADA' }, '');
+  avisar('voucher', a.centro_id);
+  return { corpo: novo };
 }));

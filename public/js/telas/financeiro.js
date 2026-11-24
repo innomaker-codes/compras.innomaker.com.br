@@ -1,4 +1,4 @@
-﻿import { estado, api, h, normal, aoDigitar, selecionados, acoes, avisar, formulario, dialogoEnvio, painel, tabela, aoClicar, cabecalho, abas, numeros, moeda, dataBR, dataHora, pode, hojeISO, confirmar, linkAnexo, codigoPequeno, opcoesLista, dataCurta, enviarArquivo, ICONE_LIXEIRA } from '../ui.js';
+﻿import { estado, api, h, seguro, normal, aoDigitar, selecionados, acoes, avisar, formulario, dialogoEnvio, painel, tabela, aoClicar, cabecalho, abas, numeros, moeda, dataBR, dataHora, pode, hojeISO, confirmar, linkAnexo, codigoPequeno, opcoesLista, dataCurta, enviarArquivo, ICONE_LIXEIRA } from '../ui.js';
 import { criarFiltros, ORIGENS_REEMBOLSO, origemReembolso } from '../filtros.js';
 
 const FORMAS = [['PIX', 'Pix'], ['BOLETO', 'Boleto'], ['CARTAO', 'Cartão'], ['TRANSFERENCIA', 'Transferência'], ['DINHEIRO', 'Dinheiro']].map(([valor, rotulo]) => ({ valor, rotulo }));
@@ -313,34 +313,92 @@ async function corrigirReembolso(r, aoConcluir) {
   });
 }
 
+// Formulários do voucher, usados na tela de Vouchers (ADM) e em Financeiro › Centros de custo.
+// O ADM altera direto; o Financeiro envia um pedido que o ADM aprova (o servidor decide pelo perfil).
+const avisoVoucher = (r, salvo) => avisar(r?.pendente ? 'Pedido enviado ao ADM. A alteração vale depois que ele aprovar.' : salvo);
+export const formVoucher = (r, aoConcluir) => formulario({
+  titulo: r.inicio ? `Alterar voucher: ${r.nome}` : `Configurar voucher: ${r.nome}`,
+  descricao: estado.usuario?.adm ? (r.inicio ? '' : 'Com voucher, o projeto deixa de ter lista de materiais: as compras são feitas direto por solicitação. O Gerente e o Diretor serão avisados.')
+    : 'Vai como pedido para o ADM aprovar. A alteração só vale depois da aprovação.',
+  valores: { ...r, inicio: r.inicio ? String(r.inicio).slice(0, 10) : `${hojeISO().slice(0, 7)}-01`, saldo_inicial: r.saldo_inicial || '0', credito_mensal: '0' },
+  pedirMotivo: true,
+  botao: estado.usuario?.adm ? 'Salvar' : 'Pedir ao ADM',
+  campos: [
+    { nome: 'saldo_inicial', rotulo: 'Saldo inicial', tipo: 'moeda', obrigatorio: true }, { nome: 'inicio', rotulo: 'Mês inicial (dia 1)', tipo: 'data', obrigatorio: true },
+    ...(!r.inicio ? [{ nome: 'credito_mensal', rotulo: 'Crédito mensal', tipo: 'moeda', obrigatorio: true }] : []),
+  ],
+  aoEnviar: async (d, opId) => { const ret = await api(`/api/vouchers/${r.centro_id}`, { metodo: 'PUT', opId, dados: { ...d, versao: r.versao } }); avisoVoucher(ret, 'Voucher salvo.'); await aoConcluir(); return ret; },
+});
+export const formVigencia = (r, aoConcluir) => formulario({
+  titulo: `Novo crédito mensal: ${r.nome}`,
+  descricao: `Válido a partir do mês informado, sem alterar meses anteriores.${estado.usuario?.adm ? '' : ' Vai como pedido para o ADM aprovar.'}`,
+  pedirMotivo: true, valores: { inicio: `${hojeISO().slice(0, 7)}-01` },
+  botao: estado.usuario?.adm ? 'Salvar' : 'Pedir ao ADM',
+  campos: [{ nome: 'inicio', rotulo: 'A partir de (dia 1 do mês)', tipo: 'data', obrigatorio: true }, { nome: 'credito_mensal', rotulo: 'Crédito mensal', tipo: 'moeda', obrigatorio: true }],
+  aoEnviar: async (d, opId) => { const ret = await api(`/api/vouchers/${r.centro_id}/vigencias`, { metodo: 'POST', opId, dados: d }); avisoVoucher(ret, 'Vigência salva.'); await aoConcluir(); return ret; },
+});
+const SIT_PEDIDO_VOUCHER = { PENDENTE: ['Aguardando o ADM', 'alerta'], APROVADA: ['Aprovado', ''], RECUSADA: ['Recusado', 'perigo'], CANCELADA: ['Cancelado', 'off'] };
+const ACAO_PEDIDO_VOUCHER = { VOUCHER: 'Alteração do voucher', VIGENCIA: 'Novo crédito mensal' };
+// Lista de pedidos de alteração de voucher (pendentes primeiro).
+const tabelaPedidosVoucher = (pedidos, { adm }) => tabela({
+  linhas: pedidos,
+  vazio: 'Nenhum pedido de alteração de voucher nos últimos 90 dias.',
+  colunas: [
+    { titulo: 'Projeto', valor: (a) => h`<strong>${a.centro_nome}</strong>${codigoPequeno(a.centro_codigo)}` },
+    { titulo: 'Pedido', valor: (a) => h`${ACAO_PEDIDO_VOUCHER[a.acao]}<span class="sub">${a.descricao}</span><span class="sub">Motivo: ${a.motivo}</span>` },
+    { titulo: 'Quem pediu', valor: (a) => h`${a.solicitante_nome || '—'}<span class="sub">${dataHora(a.criado_em)}</span>` },
+    { titulo: 'Situação', valor: (a) => h`<span class="selo ${SIT_PEDIDO_VOUCHER[a.estado][1]}">${SIT_PEDIDO_VOUCHER[a.estado][0]}</span>${a.decidido_por_nome ? h`<span class="sub">${a.decidido_por_nome}${a.motivo_decisao ? ` · ${a.motivo_decisao}` : ''}</span>` : ''}` },
+    { titulo: '', valor: (a) => (a.estado !== 'PENDENTE' ? '' : adm
+      ? acoes([{ acao: 'decidirVoucher', id: `${a.id}:APROVADO`, rotulo: 'Aprovar', principal: true }], [{ acao: 'decidirVoucher', id: `${a.id}:RECUSADO`, rotulo: 'Recusar', perigo: true }])
+      : a.solicitante_id === estado.usuario?.id ? acoes([], [{ acao: 'cancelarPedidoVoucher', id: a.id, rotulo: 'Cancelar pedido', perigo: true }]) : '') },
+  ],
+});
+const acoesPedidosVoucher = (pedidos, aoConcluir) => ({
+  decidirVoucher: (v) => {
+    const [aid, resultado] = v.split(':');
+    const a = pedidos().find((x) => String(x.id) === aid);
+    return formulario({
+      titulo: `${resultado === 'APROVADO' ? 'Aprovar' : 'Recusar'}: ${ACAO_PEDIDO_VOUCHER[a.acao].toLowerCase()} de ${a.centro_nome}`,
+      descricao: `${a.descricao}. Pedido de ${a.solicitante_nome}. Motivo: ${a.motivo}`,
+      campos: [{ nome: 'motivo', rotulo: resultado === 'APROVADO' ? 'Comentário (opcional)' : 'Motivo da recusa', tipo: 'textarea', obrigatorio: resultado !== 'APROVADO', max: 500 }],
+      botao: resultado === 'APROVADO' ? 'Aprovar e aplicar' : 'Recusar', perigo: resultado !== 'APROVADO',
+      aoEnviar: async (d, opId) => {
+        const r = await api(`/api/vouchers/alteracoes/${a.id}/decisao`, { metodo: 'POST', opId, dados: { resultado, motivo: d.motivo, versao: a.versao } });
+        avisar(resultado === 'APROVADO' ? 'Pedido aprovado: o voucher foi alterado.' : 'Pedido recusado. O Financeiro foi avisado.');
+        await aoConcluir(); return r;
+      },
+    });
+  },
+  cancelarPedidoVoucher: (aid) => confirmar({
+    titulo: 'Cancelar pedido de alteração do voucher', botao: 'Cancelar pedido', perigo: true,
+    aoEnviar: async (_m, opId) => { const r = await api(`/api/vouchers/alteracoes/${aid}/cancelar`, { metodo: 'POST', opId, dados: {} }); avisar('Pedido cancelado.'); await aoConcluir(); return r; },
+  }),
+});
+
 export const vouchers = {
   titulo: 'Vouchers', ver: () => pode('financeiro'), entidades: ['voucher', 'compra', 'reembolso', 'estoque'],
   async montar(el) {
     let dados = [];
+    let pedidos = [];
     const carregar = async () => {
-      dados = await api('/api/vouchers');
-      el.innerHTML = h`${cabecalho('Vouchers por projeto', 'Saldo inicial + créditos mensais acumulados − custos do projeto. As vigências preservam o histórico.')}
+      [dados, pedidos] = await Promise.all([api('/api/vouchers'), api('/api/vouchers/alteracoes')]);
+      const pendentes = pedidos.filter((a) => a.estado === 'PENDENTE');
+      el.innerHTML = h`${cabecalho('Vouchers por projeto', 'Saldo inicial + créditos mensais acumulados − custos do projeto. As vigências preservam o histórico. O Financeiro pede as alterações; o ADM aprova.')}
+        <section class="bloco"><h2>Pedidos do Financeiro${pendentes.length ? h` <span class="selo alerta">${pendentes.length} aguardando</span>` : ''}</h2>
+          ${tabelaPedidosVoucher(pedidos, { adm: estado.usuario?.adm })}</section>
         ${tabela({ linhas: dados, vazio: 'Cadastre um projeto para configurar seu voucher.', colunas: [
           { titulo: 'Projeto', valor: (r) => h`<a href="#/projeto?id=${r.centro_id}">${r.nome}</a><span class="sub">${r.codigo}</span>` }, { titulo: 'Crédito mensal', classe: 'num', valor: (r) => moeda(r.credito_atual) },
-          { titulo: 'Acumulado', classe: 'num', valor: (r) => r.inicio ? moeda(Number(r.saldo_inicial) + Number(r.creditos)) : '—' }, { titulo: 'Gasto', classe: 'num', valor: (r) => moeda(r.gasto) },
+          { titulo: 'Acumulado', classe: 'num', valor: (r) => (r.inicio ? moeda(Number(r.saldo_inicial) + Number(r.creditos)) : '—') }, { titulo: 'Gasto', classe: 'num', valor: (r) => moeda(r.gasto) },
           { titulo: 'Saldo', classe: 'num', valor: (r) => h`<strong class="${Number(r.saldo) < 0 ? 'texto-perigo' : ''}">${moeda(r.saldo)}</strong>` },
           { titulo: '', valor: (r) => h`<div class="acoes"><button class="btn btn-pequeno" data-acao="editar" data-id="${r.centro_id}">${r.inicio ? 'Editar' : 'Configurar'}</button>${r.inicio ? h`<button class="btn btn-pequeno" data-acao="vigencia" data-id="${r.centro_id}">Nova vigência</button><button class="btn btn-pequeno" data-acao="historico" data-id="${r.centro_id}">Vigências</button>` : ''}</div>` },
         ] })}`.toString();
     };
+    const linha = (cid) => dados.find((x) => String(x.centro_id) === cid);
     aoClicar(el, {
-      editar: (id) => {
-        const r = dados.find((x) => String(x.centro_id) === id);
-        return formulario({ titulo: `Voucher: ${r.nome}`,
-          descricao: r.inicio ? '' : 'Atenção: com voucher, o projeto deixa de ter lista de materiais (prevista e não prevista). As compras passam a ser feitas direto por solicitação, e o gasto sai do saldo do voucher, que aparece no Dashboard de Serviços. O Gerente e o Diretor do projeto serão avisados.',
-          valores: { ...r, inicio: r.inicio ? String(r.inicio).slice(0, 10) : `${hojeISO().slice(0, 7)}-01`, saldo_inicial: r.saldo_inicial || '0', credito_mensal: '0' }, pedirMotivo: true, campos: [
-          { nome: 'saldo_inicial', rotulo: 'Saldo inicial', tipo: 'moeda', obrigatorio: true }, { nome: 'inicio', rotulo: 'Mês inicial (dia 1)', tipo: 'data', obrigatorio: true },
-          ...(!r.inicio ? [{ nome: 'credito_mensal', rotulo: 'Crédito mensal', tipo: 'moeda', obrigatorio: true }] : []),
-        ], aoEnviar: async (d, opId) => { const ret = await api(`/api/vouchers/${id}`, { metodo: 'PUT', opId, dados: { ...d, versao: r.versao } }); avisar('Voucher salvo.'); await carregar(); return ret; } });
-      },
-      vigencia: (id) => formulario({ titulo: 'Nova vigência de crédito mensal', descricao: 'Válida a partir do mês informado, sem alterar meses anteriores.', pedirMotivo: true, valores: { inicio: `${hojeISO().slice(0, 7)}-01` }, campos: [
-        { nome: 'inicio', rotulo: 'A partir de (dia 1 do mês)', tipo: 'data', obrigatorio: true }, { nome: 'credito_mensal', rotulo: 'Crédito mensal', tipo: 'moeda', obrigatorio: true },
-      ], aoEnviar: async (d, opId) => { const ret = await api(`/api/vouchers/${id}/vigencias`, { metodo: 'POST', opId, dados: d }); avisar('Vigência salva.'); await carregar(); return ret; } }),
-      historico: (id) => { const r = dados.find((x) => String(x.centro_id) === id); painel({ titulo: `Vigências: ${r.nome}`, corpo: tabela({ linhas: r.vigencias || [], colunas: [{ titulo: 'Início', valor: (v) => dataBR(v.inicio) }, { titulo: 'Crédito mensal', valor: (v) => moeda(v.credito_mensal) }] }) }); },
+      editar: (cid) => formVoucher(linha(cid), carregar),
+      vigencia: (cid) => formVigencia(linha(cid), carregar),
+      historico: (cid) => { const r = linha(cid); painel({ titulo: `Vigências: ${r.nome}`, corpo: tabela({ linhas: r.vigencias || [], colunas: [{ titulo: 'Início', valor: (v) => dataBR(v.inicio) }, { titulo: 'Crédito mensal', valor: (v) => moeda(v.credito_mensal) }] }) }); },
+      ...acoesPedidosVoucher(() => pedidos, carregar),
     }); await carregar(); return { recarregar: carregar };
   },
 };
@@ -354,8 +412,8 @@ export const abasCentros = (atual) => h`<nav class="abas" aria-label="Centros de
   <a href="#/centros" aria-current="${atual === 'cadastro' ? 'page' : 'false'}">Cadastro</a></nav>`;
 
 const FILTROS_GASTOS = [
-  ['', 'Todos os projetos'], ['voucher', 'Com voucher'], ['teto', 'Com teto de gastos'],
-  ['nenhum', 'Sem voucher nem teto'], ['atencao', 'Precisam de atenção'],
+  ['', 'Todos'], ['voucher', 'Com voucher'], ['teto', 'Com teto de gastos'],
+  ['nenhum', 'Sem voucher nem teto'], ['atencao', 'Precisam de atenção'], ['pedido', 'Com pedido de voucher ao ADM'],
 ];
 
 export const centrosGastos = {
@@ -364,15 +422,20 @@ export const centrosGastos = {
   entidades: ['material', 'fechamento', 'compra', 'centro_custo', 'reembolso', 'estoque', 'voucher'],
   async montar(el) {
     let dados = [];
-    const f = { busca: '', tipo: '' };
-    el.innerHTML = h`${cabecalho('Centros de custo', 'Gasto de cada projeto ativo comparado com o voucher e o teto de gastos. Clique no projeto para abrir o dashboard dele.')}
+    let vouchersPorCentro = new Map();
+    let pedidos = [];
+    const f = { busca: '', tipo: '', centro: '' };
+    el.innerHTML = h`${cabecalho('Centros de custo', 'Gasto de cada centro de custo ativo (projetos e áreas) comparado com o voucher e o teto de gastos. Clique no centro para abrir o dashboard dele. Alterações de voucher vão como pedido para o ADM aprovar.')}
       ${abasCentros('gastos')}
       <div data-kpis></div>
+      <div data-pedidos></div>
       <div class="filtros">
-        <label>Buscar<input type="search" data-filtro="busca" placeholder="Projeto, código ou gerente"></label>
+        <label>Buscar<input type="search" data-filtro="busca" placeholder="Centro, código ou gerente"></label>
+        <label>Tipo<select data-filtro="centro"><option value="">Projetos e áreas</option><option value="PROJETO">Projetos</option><option value="AREA">Áreas</option></select></label>
         <label>Mostrar<select data-filtro="tipo">${FILTROS_GASTOS.map(([v, r]) => h`<option value="${v}">${r}</option>`)}</select></label>
       </div>
       <div data-lista></div>`.toString();
+    const pedidoAberto = (p) => pedidos.find((a) => a.centro_id === p.id && a.estado === 'PENDENTE');
 
     const passouTeto = (p) => p.teto != null && Number(p.realizado) > Number(p.teto) + 0.009;
     const voucherNegativo = (p) => p.voucher && Number(p.voucher.saldo) < -0.009;
@@ -380,7 +443,9 @@ export const centrosGastos = {
     const planejado = (p) => (p.fechamento_estado === 'APROVADO' ? Number(p.orcado || 0) : Number(p.previsto || 0)) + Number(p.nao_previsto || 0);
     const passa = (p) => {
       const b = normal(f.busca);
-      if (b && !normal(`${p.nome} ${p.codigo} ${p.gerente_nome || ''}`).includes(b)) return false;
+      if (b && !normal(`${p.nome} ${p.codigo || ''} ${p.gerente_nome || ''}`).includes(b)) return false;
+      if (f.centro && p.tipo !== f.centro) return false;
+      if (f.tipo === 'pedido') return Boolean(pedidoAberto(p));
       if (f.tipo === 'voucher') return Boolean(p.voucher);
       if (f.tipo === 'teto') return p.teto != null;
       if (f.tipo === 'nenhum') return !p.voucher && p.teto == null;
@@ -391,32 +456,39 @@ export const centrosGastos = {
     const desenhar = () => {
       const comVoucher = dados.filter((p) => p.voucher);
       el.querySelector('[data-kpis]').innerHTML = numeros([
-        ['Projetos ativos', String(dados.length), `${moeda(dados.reduce((s, p) => s + Number(p.realizado || 0), 0))} gastos ao todo`],
+        ['Centros ativos', String(dados.length), `${dados.filter((p) => p.tipo === 'PROJETO').length} projetos · ${dados.filter((p) => p.tipo === 'AREA').length} áreas · ${moeda(dados.reduce((s, p) => s + Number(p.realizado || 0), 0))} gastos`],
         ['Com voucher', String(comVoucher.length), comVoucher.length ? `saldo somado ${moeda(comVoucher.reduce((s, p) => s + Number(p.voucher.saldo), 0))}` : 'nenhum projeto com voucher'],
         ['Com teto de gastos', String(dados.filter((p) => p.teto != null).length), `${dados.filter(passouTeto).length} passaram do teto`],
         ['Precisam de atenção', String(dados.filter(atencao).length), 'voucher negativo ou acima do teto'],
       ]).toString();
       el.querySelector('[data-lista]').innerHTML = tabela({
         linhas: dados.filter(passa),
-        vazio: dados.length ? 'Nenhum projeto com esses filtros.' : 'Nenhum projeto ativo.',
+        vazio: dados.length ? 'Nenhum centro de custo com esses filtros.' : 'Nenhum centro de custo ativo.',
         classeLinha: () => 'clicavel',
         colunas: [
-          { titulo: 'Projeto', ordem: (p) => p.codigo, valor: (p) => h`<a href="#/dashboard?id=${p.id}&de=centros" class="forte">${p.nome}</a>
-            <span class="sub">Gerente: ${p.gerente_nome || '—'}</span>${codigoPequeno(p.codigo)}` },
+          { titulo: 'Centro de custo', ordem: (p) => `${p.tipo}${p.nome}`, valor: (p) => h`<a href="#/dashboard?id=${p.id}&de=centros" class="forte">${p.nome}</a>
+            <span class="sub">${p.tipo === 'AREA' ? 'Área · Gestor' : 'Projeto · Gerente'}: ${p.gerente_nome || '—'}</span>${p.codigo ? codigoPequeno(p.codigo) : ''}` },
           { titulo: 'Gasto (realizado)', classe: 'num', ordem: (p) => Number(p.realizado || 0), valor: (p) => h`<strong>${moeda(p.realizado)}</strong>
-            ${p.voucher ? '' : planejado(p) > 0 ? h`<span class="sub">de ${moeda(planejado(p))} planejados</span>` : h`<span class="sub">sem lista com valores</span>`}` },
-          { titulo: 'Voucher', classe: 'num', ordem: (p) => (p.voucher ? Number(p.voucher.saldo) : -Infinity), valor: (p) => (p.voucher
+            ${p.voucher || p.tipo === 'AREA' ? '' : planejado(p) > 0 ? h`<span class="sub">de ${moeda(planejado(p))} planejados</span>` : h`<span class="sub">sem lista com valores</span>`}` },
+          { titulo: 'Voucher', classe: 'num', ordem: (p) => (p.voucher ? Number(p.voucher.saldo) : -Infinity), valor: (p) => h`${p.voucher
             ? h`<strong class="${voucherNegativo(p) ? 'texto-perigo' : ''}">saldo ${moeda(p.voucher.saldo)}</strong>
               <span class="sub">disponível ${moeda(p.voucher.disponivel)} · gasto ${moeda(p.voucher.gasto)}</span>
               <span class="sub">crédito ${moeda(p.voucher.credito_atual)}/mês</span>`
-            : h`<span class="sub">—</span>`) },
+            : h`<span class="sub">—</span>`}${pedidoAberto(p) ? h`<span class="selo alerta">Pedido ao ADM: ${pedidoAberto(p).descricao}</span>` : ''}` },
           { titulo: 'Teto de gastos', classe: 'num', ordem: (p) => (p.teto == null ? -Infinity : Number(p.realizado) / Number(p.teto)), valor: (p) => (p.teto == null
             ? h`<span class="sub">—</span>`
             : h`${moeda(p.teto)}<span class="sub ${passouTeto(p) ? 'texto-perigo' : ''}">${passouTeto(p) ? `passou ${moeda(Number(p.realizado) - Number(p.teto))}` : `${Math.round((Number(p.realizado) / Number(p.teto)) * 100)}% usado`}</span>`) },
           { titulo: 'Situação', valor: (p) => (atencao(p)
             ? h`${voucherNegativo(p) ? h`<span class="selo perigo">Voucher negativo</span> ` : ''}${passouTeto(p) ? h`<span class="selo perigo">Passou do teto</span>` : ''}`
             : h`<span class="selo">Em dia</span>`) },
-          { titulo: '', valor: (p) => h`<a class="btn btn-pequeno" href="#/dashboard?id=${p.id}&de=centros">Dashboard</a>` },
+          { titulo: '', valor: (p) => {
+            const v = vouchersPorCentro.get(p.id);
+            const pode = p.tipo === 'PROJETO' && v && !pedidoAberto(p);
+            return h`<div class="acoes"><a class="btn btn-pequeno" href="#/dashboard?id=${p.id}&de=centros">Dashboard</a>${pode ? acoes([], [
+              { acao: 'voucher', id: p.id, rotulo: v.inicio ? (estado.usuario?.adm ? 'Alterar voucher' : 'Pedir alteração do voucher') : (estado.usuario?.adm ? 'Configurar voucher' : 'Pedir voucher para o projeto') },
+              v.inicio && { acao: 'vigencia', id: p.id, rotulo: estado.usuario?.adm ? 'Novo crédito mensal' : 'Pedir novo crédito mensal' },
+            ]) : ''}</div>`;
+          } },
         ],
       }).toString();
     };
@@ -425,9 +497,23 @@ export const centrosGastos = {
     // A linha inteira abre o dashboard do projeto.
     el.addEventListener('click', (ev) => {
       const tr = ev.target.closest?.('tr.clicavel');
-      if (tr && !ev.target.closest('a,button')) tr.querySelector('a')?.click();
+      if (tr && !ev.target.closest('a,button,summary,details,input,select,label')) tr.querySelector('a')?.click();
     });
-    const carregar = async () => { dados = await api('/api/dashboard/projetos'); desenhar(); };
+    const carregar = async () => {
+      let vs;
+      [dados, vs, pedidos] = await Promise.all([api('/api/dashboard/centros'), api('/api/vouchers'), api('/api/vouchers/alteracoes')]);
+      vouchersPorCentro = new Map(vs.map((v) => [v.centro_id, v]));
+      // Pedidos de voucher ao ADM: os que estão aguardando aparecem no topo.
+      const pend = pedidos.filter((a) => a.estado === 'PENDENTE');
+      el.querySelector('[data-pedidos]').innerHTML = pend.length || pedidos.length ? h`<details class="bloco" ${pend.length ? seguro('open') : ''}><summary><strong>Pedidos de voucher ao ADM</strong>${pend.length ? h` <span class="selo alerta">${pend.length} aguardando</span>` : ''}</summary>
+        ${tabelaPedidosVoucher(pedidos, { adm: estado.usuario?.adm })}</details>`.toString() : '';
+      desenhar();
+    };
+    aoClicar(el, {
+      voucher: (cid) => formVoucher(vouchersPorCentro.get(Number(cid)), carregar),
+      vigencia: (cid) => formVigencia(vouchersPorCentro.get(Number(cid)), carregar),
+      ...acoesPedidosVoucher(() => pedidos, carregar),
+    });
     await carregar();
     return { recarregar: carregar };
   },

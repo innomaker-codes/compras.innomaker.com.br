@@ -226,7 +226,16 @@ test('projeto com voucher: sem lista de materiais (compra direto por solicitaç�
   const lin = ok(await chamar(P.gerente, 'GET', '/api/projetos')).find((p) => p.codigo === 'PRJ-109');
   assert.equal(lin.tem_voucher, false);
   assert.equal((await chamar(P.gerente, 'POST', `/api/projetos/${lin.id}/materiais`, material({ lista: 'NAO_PREVISTA', nome: 'Antes do voucher' }))).status, 400);
-  ok(await chamar(P.fin, 'PUT', `/api/vouchers/${lin.id}`, { saldo_inicial: 2000, inicio: '2026-01-01', credito_mensal: 500, motivo: 'Contrato com voucher' }));
+  // O Financeiro pede o voucher; só vale depois que o ADM aprova.
+  const pedido = ok(await chamar(P.fin, 'PUT', `/api/vouchers/${lin.id}`, { saldo_inicial: 2000, inicio: '2026-01-01', credito_mensal: 500, motivo: 'Contrato com voucher' }), 202);
+  assert.equal(pedido.pendente, true);
+  assert.equal(ok(await chamar(P.gerente, 'GET', `/api/projetos/${lin.id}`)).tem_voucher, false);
+  assert.equal((await chamar(P.fin, 'PUT', `/api/vouchers/${lin.id}`, { saldo_inicial: 1, inicio: '2026-01-01', credito_mensal: 1, motivo: 'Outro pedido' })).status, 409);
+  assert.equal((await chamar(P.fin, 'POST', `/api/vouchers/alteracoes/${pedido.alteracao.id}/decisao`, { resultado: 'APROVADO', versao: 1 })).status, 403);
+  const fila = ok(await chamar(P.adm, 'GET', '/api/vouchers/alteracoes'));
+  assert.match(fila.find((a) => a.id === pedido.alteracao.id).descricao, /saldo inicial R\$\s?2\.000,00/);
+  ok(await chamar(P.adm, 'POST', `/api/vouchers/alteracoes/${pedido.alteracao.id}/decisao`, { resultado: 'APROVADO', versao: 1 }));
+  assert.ok(ok(await chamar(P.fin, 'GET', '/api/notificacoes')).some((n) => /aprovado pelo ADM/i.test(n.titulo)));
   const p = ok(await chamar(P.gerente, 'GET', `/api/projetos/${lin.id}`));
   assert.equal(p.tem_voucher, true);
   // Nenhuma lista: nem prevista, nem não prevista, nem importação, nem fechamento.
@@ -323,4 +332,23 @@ test('migração 026: item parado com o Diretor na necessidade vai para a cotaç
   assert.equal(it.estado, 'NAO_ENVIADO');
   assert.ok(it.decisoes.some((d) => d.etapa === 'NECESSIDADE_DIRETOR' && d.resultado === 'DISPENSADA'));
   await db.query('update centros_custo set nao_prevista_livre = false where id = $1', [nab.id]);
+});
+
+test('Financeiro › Centros de custo: dashboards de projetos e áreas; pedido de crédito mensal recusado pelo ADM', async () => {
+  const centros = ok(await chamar(P.fin, 'GET', '/api/dashboard/centros'));
+  assert.ok(centros.some((c) => c.tipo === 'PROJETO') && centros.some((c) => c.tipo === 'AREA'));
+  const area = centros.find((c) => c.tipo === 'AREA');
+  const dash = ok(await chamar(P.fin, 'GET', `/api/dashboard/projetos/${area.id}`));
+  assert.equal(dash.projeto.tipo, 'AREA');
+  assert.deepEqual(dash.materiais, []);
+  assert.ok(Array.isArray(dash.resumo.por_mes));
+  // Quem não é Financeiro, ADM, Gerente ou Diretor não vê.
+  assert.equal((await chamar(P.sup, 'GET', `/api/dashboard/projetos/${area.id}`)).status, 403);
+  // Pedido de novo crédito mensal: o ADM recusa (com motivo) e nada muda.
+  const v = ok(await chamar(P.fin, 'GET', '/api/vouchers')).find((x) => x.inicio);
+  const antes = v.credito_atual;
+  const ped = ok(await chamar(P.fin, 'POST', `/api/vouchers/${v.centro_id}/vigencias`, { inicio: `${new Date().toISOString().slice(0, 7)}-01`, credito_mensal: 9999, motivo: 'Aumento do contrato' }), 202);
+  assert.equal((await chamar(P.adm, 'POST', `/api/vouchers/alteracoes/${ped.alteracao.id}/decisao`, { resultado: 'RECUSADO', versao: 1 })).status, 400);
+  ok(await chamar(P.adm, 'POST', `/api/vouchers/alteracoes/${ped.alteracao.id}/decisao`, { resultado: 'RECUSADO', motivo: 'Contrato ainda não assinado', versao: 1 }));
+  assert.equal(ok(await chamar(P.fin, 'GET', '/api/vouchers')).find((x) => x.centro_id === v.centro_id).credito_atual, antes);
 });

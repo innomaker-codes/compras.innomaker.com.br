@@ -10,7 +10,7 @@ import {
 } from '../lib/http.js';
 import { proximo, pad } from '../lib/codigos.js';
 import {
-  projetoOu404, editaLista, situacaoLista, registrarDecisao, CUSTOS_SQL, conferirQuantidade, conferirCategoria,
+  projetoOu404, centroOu404, editaLista, situacaoLista, registrarDecisao, CUSTOS_SQL, conferirQuantidade, conferirCategoria,
   veProjeto, exigirVerProjeto, acessaProjeto, exigirAcessoProjeto,
 } from '../lib/regras.js';
 import { vouchersDosProjetos, voucherCurto, voucherDoProjeto, temVoucher, TEM_VOUCHER_SQL } from '../lib/voucher.js';
@@ -441,18 +441,37 @@ rotasMateriais.get('/dashboard/projetos', async (req, res) => {
   res.json(lista.map((p) => ({ ...p, voucher: voucherCurto(vouchers.get(p.id)) })));
 });
 
+// Todos os centros de custo ativos (projetos e áreas), para o Financeiro e o ADM acompanharem o gasto.
+// Os demais veem só os centros em que são Gerente ou Diretor.
+rotasMateriais.get('/dashboard/centros', async (req, res) => {
+  const db = await obterBanco();
+  const projetos = (await projetosComNumeros(db)).filter((p) => p.ativo && veDashboard(req.user, p));
+  const vouchers = new Map((await vouchersDosProjetos(db, projetos.map((p) => p.id))).map((v) => [v.centro_id, v]));
+  const areas = (await db.query(`
+    with custos as (${CUSTOS_SQL})
+    select c.id, c.tipo, c.codigo, c.nome, c.ativo, c.gerente_id, c.diretor_id, g.nome as gerente_nome,
+           (select coalesce(sum(valor), 0) from custos where custos.centro_id = c.id) as realizado
+      from centros_custo c left join usuarios g on g.id = c.gerente_id
+     where c.tipo = 'AREA' and c.ativo order by c.nome`)).rows.filter((a) => veDashboard(req.user, a));
+  res.json([
+    ...projetos.map((p) => ({ ...p, voucher: voucherCurto(vouchers.get(p.id)) })),
+    ...areas.map((a) => ({ ...a, voucher: null, teto: null })),
+  ]);
+});
+
 rotasMateriais.get('/dashboard/projetos/:id', async (req, res) => {
   const db = await obterBanco();
-  const c = await projetoOu404(db, id(req.params.id));
+  // Projeto ou área: a área não tem lista, voucher nem teto; o dashboard mostra o gasto dela.
+  const c = await centroOu404(db, id(req.params.id));
   if (!veDashboard(req.user, c)) throw erro(403, 'O dashboard do projeto é do Gerente, do Diretor, do Financeiro e do ADM.');
   const sit = await situacaoLista(db, c.id);
   const gerente = c.gerente_id ? (await db.query('select nome from usuarios where id = $1', [c.gerente_id])).rows[0]?.nome : '';
-  const [materiais, resumo] = await Promise.all([materiaisComCompra(db, c.id), resumoDoProjeto(db, c)]);
+  const [materiais, resumo] = await Promise.all([c.tipo === 'PROJETO' ? materiaisComCompra(db, c.id) : [], resumoDoProjeto(db, c)]);
   res.json({
     projeto: {
       id: c.id, nome: c.nome, codigo: c.codigo, gerente_nome: gerente || '', fechamento_vigente: sit.vigente, abre_projeto: acessaProjeto(req.user, c),
-      tem_voucher: Boolean(resumo.voucher), teto: (await db.query('select valor from tetos_gastos where centro_id = $1', [c.id])).rows[0]?.valor ?? null,
-      pode_teto: podeTeto(req.user, c),
+      tipo: c.tipo, tem_voucher: Boolean(resumo.voucher), teto: (await db.query('select valor from tetos_gastos where centro_id = $1', [c.id])).rows[0]?.valor ?? null,
+      pode_teto: c.tipo === 'PROJETO' && podeTeto(req.user, c),
     },
     materiais,
     resumo,

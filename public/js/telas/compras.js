@@ -762,7 +762,7 @@ export const minhas = {
     const carregar = async () => { dados = await api('/api/pedidos?escopo=minhas'); desenhar(); };
     el.addEventListener('click', (ev) => {
       const tr = ev.target.closest('tr.clicavel');
-      if (tr && !ev.target.closest('a,button')) tr.querySelector('a')?.click();
+      if (tr && !ev.target.closest('a,button,summary,details,input,select,label')) tr.querySelector('a')?.click();
     });
     // Aba Reembolsos: a mesma tela de "Meus reembolsos", montada aqui dentro (carrega na primeira vez).
     const abrirTipo = async () => {

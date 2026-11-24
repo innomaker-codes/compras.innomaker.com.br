@@ -82,7 +82,7 @@ export const projetos = {
     // A linha inteira abre o projeto.
     el.addEventListener('click', (ev) => {
       const tr = ev.target.closest('tr.clicavel');
-      if (tr && !ev.target.closest('a,button')) tr.querySelector('a')?.click();
+      if (tr && !ev.target.closest('a,button,summary,details,input,select,label')) tr.querySelector('a')?.click();
     });
     await carregar();
     return { recarregar: carregar };
@@ -311,6 +311,26 @@ function blocoVoucher(v) {
 }
 
 // Dashboard de um projeto: os quatro números (e o porquê, se o realizado passou o planejado) e os gráficos.
+// Dashboard de uma área (centro de custo que não é projeto): não tem lista, voucher nem teto, só o gasto.
+function dashboardArea(resumo) {
+  const origem = (o) => Number(resumo.por_origem.find((x) => x.origem === o)?.valor || 0);
+  const total = resumo.por_origem.reduce((s, o) => s + Number(o.valor), 0);
+  const ORIGENS = { AREA: 'Compras', NAO_PREVISTO: 'Compras', PREVISTO: 'Compras', PREVISTO_ACIMA: 'Compras', REEMBOLSO: 'Reembolsos', ESTOQUE: 'Material do estoque' };
+  const porOrigem = new Map();
+  resumo.por_origem.forEach((o) => { const k = ORIGENS[o.origem] || o.origem || 'Sem origem'; porOrigem.set(k, (porOrigem.get(k) || 0) + Number(o.valor)); });
+  return h`${numeros([
+    ['Gasto (realizado)', moeda(total), 'compras, reembolsos e material do estoque'],
+    ['Compras', moeda(total - origem('REEMBOLSO') - origem('ESTOQUE'))],
+    ['Reembolsos', moeda(origem('REEMBOLSO'))],
+    ['Material do estoque', moeda(origem('ESTOQUE'))],
+  ])}
+    <div class="grade-2">
+      <section class="bloco"><h2>Gasto por categoria</h2>${barrasSimples(resumo.por_categoria.map((c) => ({ rotulo: c.categoria || 'Sem categoria', valor: Number(c.valor) })))}</section>
+      <section class="bloco"><h2>Gasto por origem</h2>${barrasSimples([...porOrigem].map(([rotulo, valor]) => ({ rotulo, valor })).sort((x, y) => y.valor - x.valor))}</section>
+      <section class="bloco"><h2>Gasto acumulado mês a mês</h2>${curvaS(resumo.por_mes, null)}</section>
+    </div>`;
+}
+
 async function montarDashboardProjeto(el, id, de = '') {
   let p;
   const carregar = async () => {
@@ -319,12 +339,13 @@ async function montarDashboardProjeto(el, id, de = '') {
     const { materiais, resumo, voucher } = r;
     document.title = `${p.nome} · Dashboard · Innomaker`;
     const a = analisarProjeto(p, materiais, resumo);
+    const area = p.tipo === 'AREA';
     el.innerHTML = h`${de === 'centros' ? h`<a class="voltar" href="#/centros-gastos">Voltar aos centros de custo</a>` : h`<a class="voltar" href="#/dashboard">Voltar ao dashboard</a>`}
-      ${cabecalho(p.nome, h`Gerente: ${p.gerente_nome || '—'}${codigoPequeno(p.codigo)}`,
+      ${cabecalho(p.nome, h`${area ? 'Área · Gestor' : 'Gerente'}: ${p.gerente_nome || '—'}${p.codigo ? codigoPequeno(p.codigo) : ''}`,
         h`${p.pode_teto ? h`<button class="btn" data-acao="teto">Teto de gastos</button>` : ''}${p.abre_projeto ? h`<a class="btn" href="#/projeto?id=${p.id}&aba=geral">Abrir o projeto</a>` : ''}`)}
-      ${numerosProjeto(p, a, false)}
+      ${area ? dashboardArea(resumo) : h`${numerosProjeto(p, a, false)}
       ${voucher ? blocoVoucher(voucher) : ''}
-      ${graficosProjeto({ p, mats: materiais, resumo })}`.toString();
+      ${graficosProjeto({ p, mats: materiais, resumo })}`}`.toString();
     ajustarBarras(el);
   };
   aoClicar(el, { teto: () => editarTeto(p, carregar) });
