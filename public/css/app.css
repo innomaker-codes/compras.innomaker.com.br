@@ -1015,7 +1015,7 @@ tr.linha-problema td { background: var(--ambar-fundo); }
    misturadas com a superfície, funcionam no tema claro e no escuro. */
 .fx-rolagem { overflow-x: auto; margin: 8px 0 18px; }
 .fx { display: block; width: 100%; min-width: 760px; height: auto; }
-.fx text { dominant-baseline: middle; text-anchor: middle; fill: var(--tinta); font-family: var(--fonte); }
+.fx text { dominant-baseline: middle; fill: var(--tinta); font-family: var(--fonte); }
 .fx .fx-t1 { font-size: 14px; font-weight: 600; }
 .fx .fx-t2 { font-size: 12.5px; fill: var(--tinta-2); }
 .fx .fx-rot { font-size: 12.5px; font-weight: 600; fill: var(--tinta-2); paint-order: stroke; stroke: var(--superficie); stroke-width: 4px; }
@@ -1024,7 +1024,7 @@ tr.linha-problema td { background: var(--ambar-fundo); }
 .fx-ponta { fill: var(--linha-forte); }
 .fx-no rect, .fx-no polygon { stroke-width: 1.5px; }
 .fx-sol rect, .fx-sol polygon, i.fx-sol { fill: var(--superficie); background: var(--superficie); stroke: var(--linha-forte); border-color: var(--linha-forte); }
-.fx-dec rect, .fx-dec polygon { fill: var(--papel); stroke: var(--linha-forte); }
+.fx-dec rect, .fx-dec polygon { fill: color-mix(in srgb, var(--tinta) 6%, var(--superficie)); stroke: var(--linha-forte); }
 .fx-apr rect, .fx-apr polygon, i.fx-apr { fill: var(--ambar-fundo); background: var(--ambar-fundo); stroke: var(--ambar); border-color: var(--ambar); }
 .fx-sup rect, .fx-sup polygon, i.fx-sup { fill: var(--verde-claro); background: var(--verde-claro); stroke: var(--verde-forte); border-color: var(--verde-forte); }
 .fx-fin rect, .fx-fin polygon, i.fx-fin { fill: color-mix(in srgb, #2f6fb5 14%, var(--superficie)); background: color-mix(in srgb, #2f6fb5 14%, var(--superficie)); stroke: #2f6fb5; border-color: #2f6fb5; }

@@ -11,18 +11,19 @@ const PAPEIS = {
   sol: 'Solicitante', apr: 'Gerente, Gestor ou Diretor', sup: 'Suprimentos', fin: 'Financeiro', est: 'Estoque e inspeção',
 };
 
-function texto(x, y, conteudo) {
+// Texto em várias linhas, centrado verticalmente em y. classes: [primeira linha, demais].
+function texto(x, y, conteudo, classes = ['fx-t1', 'fx-t2'], ancora = 'middle') {
   const ls = conteudo.split('\n');
   const y0 = y - ((ls.length - 1) * LH) / 2;
-  return ls.map((l, i) => `<text class="${i === 0 ? 'fx-t1' : 'fx-t2'}" x="${x}" y="${y0 + i * LH}">${esc(l)}</text>`).join('');
+  return ls.map((l, i) => `<text class="${classes[i === 0 ? 0 : 1]}" text-anchor="${ancora}" x="${x}" y="${y0 + i * LH}">${esc(l)}</text>`).join('');
 }
 const caixa = (x, y, w, hh, t, papel) => `<g class="fx-no fx-${papel}"><rect x="${x - w / 2}" y="${y - hh / 2}" width="${w}" height="${hh}" rx="8"></rect>${texto(x, y, t)}</g>`;
 const oval = (x, y, w, hh, t) => `<g class="fx-no fx-fim"><rect x="${x - w / 2}" y="${y - hh / 2}" width="${w}" height="${hh}" rx="${hh / 2}"></rect>${texto(x, y, t)}</g>`;
 const losango = (x, y, w, hh, t, papel) => `<g class="fx-no fx-${papel}"><polygon points="${x},${y - hh / 2} ${x + w / 2},${y} ${x},${y + hh / 2} ${x - w / 2},${y}"></polygon>${texto(x, y, t)}</g>`;
 // Seta por uma sequência de pontos; ponta = false para linha que só se junta a outra.
 const seta = (pts, ponta = true) => `<polyline class="fx-seta" points="${pts.map((p) => p.join(',')).join(' ')}"${ponta ? ' marker-end="url(#fx-ponta)"' : ''}></polyline>`;
-const rotulo = (x, y, t, ancora = 'start') => texto(x, y, t).replace(/class="fx-t[12]"/g, `class="fx-rot" text-anchor="${ancora}"`);
-const nota = (x, y, t, ancora = 'start') => texto(x, y, t).replace(/class="fx-t[12]"/g, `class="fx-nota" text-anchor="${ancora}"`);
+const rotulo = (x, y, t, ancora = 'start') => texto(x, y, t, ['fx-rot', 'fx-rot'], ancora);
+const nota = (x, y, t, ancora = 'start') => texto(x, y, t, ['fx-nota', 'fx-nota'], ancora);
 
 const svg = (w, hh, titulo, conteudo) => `<svg class="fx" viewBox="0 0 ${w} ${hh}" role="img" aria-label="${esc(titulo)}">
   <defs><marker id="fx-ponta" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="fx-ponta"></path></marker></defs>
