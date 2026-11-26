@@ -375,3 +375,28 @@ test('inventário: estoque mínimo avisa na baixa; transferência de local fica 
   assert.equal(depois.transferencias[0].para_local, outro.nome);
   assert.equal((await chamar(EST, 'POST', `/api/estoque/${e.id}/transferir`, { local_id: outro.id, motivo: 'De novo', versao: depois.versao })).status, 400);
 });
+
+test('voucher: editar o acumulado recalcula o saldo inicial', async () => {
+  const v = ok(await chamar(P.adm, 'GET', '/api/vouchers')).find((x) => x.inicio);
+  ok(await chamar(P.adm, 'PUT', `/api/vouchers/${v.centro_id}`, { inicio: String(v.inicio).slice(0, 10), acumulado: '12345,67', versao: v.versao, motivo: 'Corrigir o acumulado' }));
+  const d = ok(await chamar(P.adm, 'GET', '/api/vouchers')).find((x) => x.centro_id === v.centro_id);
+  assert.ok(Math.abs(Number(d.saldo_inicial) + Number(d.creditos) - 12345.67) < 0.01, `acumulado ${Number(d.saldo_inicial) + Number(d.creditos)}`);
+});
+
+test('apagar categoria em uso exige outra no lugar e troca os registros', async () => {
+  const cat = ok(await chamar(P.adm, 'POST', '/api/listas', { tipo: 'CATEGORIA', valor: 'Temporária de teste', sigla: 'TMQ' }), 201);
+  const nab = ok(await chamar(P.adm, 'GET', '/api/projetos')).find((p) => p.codigo === 'PRJ-102');
+  await db.query('update centros_custo set nao_prevista_livre = true where id = $1', [nab.id]);
+  const m = ok(await chamar(P.adm, 'POST', `/api/projetos/${nab.id}/materiais`, material({ lista: 'NAO_PREVISTA', nome: 'Com categoria temporária', categoria: 'Temporária de teste' })), 201);
+  const uso = ok(await chamar(P.adm, 'GET', `/api/listas/${cat.id}/uso`));
+  assert.equal(uso.usos[0].n, 1);
+  const sem = await chamar(P.adm, 'POST', `/api/listas/${cat.id}/apagar`, { motivo: 'Categoria repetida' });
+  assert.equal(sem.status, 409);
+  assert.match(sem.corpo.erro, /em uso/);
+  const eletrica = ok(await chamar(P.adm, 'GET', '/api/listas?tipo=CATEGORIA')).find((l) => l.valor === 'Elétrica');
+  ok(await chamar(P.adm, 'POST', `/api/listas/${cat.id}/apagar`, { substituto_id: eletrica.id, motivo: 'Categoria repetida' }));
+  const depois = ok(await chamar(P.adm, 'GET', `/api/projetos/${nab.id}/materiais`)).find((x) => x.id === m.id);
+  assert.equal(depois.categoria, 'Elétrica');
+  assert.ok(!ok(await chamar(P.adm, 'GET', '/api/listas')).some((l) => l.id === cat.id));
+  await db.query('update centros_custo set nao_prevista_livre = false where id = $1', [nab.id]);
+});

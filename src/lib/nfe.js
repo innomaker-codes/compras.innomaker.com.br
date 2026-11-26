@@ -39,7 +39,8 @@ export function conferirNfe(nota, compra) {
   if (cnpjForn && nota.cnpj_emitente && cnpjForn !== nota.cnpj_emitente) {
     div.push(`CNPJ do emitente (${nota.cnpj_emitente}) não é o do fornecedor da compra (${cnpjForn})`);
   }
-  const esperado = Number(compra.valor_total) - Number(compra.devolvido || 0);
+  // Despesas à parte (frete pago a outro, retirada) não estão na nota do fornecedor.
+  const esperado = Number(compra.valor_total) - Number(compra.despesas || 0) - Number(compra.devolvido || 0);
   // Tolerância de 1% (mínimo R$ 1,00): arredondamentos e pequenas diferenças de frete.
   const tolerancia = Math.max(1, esperado * 0.01);
   if (nota.valor && Math.abs(nota.valor - esperado) > tolerancia) {

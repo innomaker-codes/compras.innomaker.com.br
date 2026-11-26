@@ -275,6 +275,47 @@ test('reembolso: o Gerente do centro aprova; quem pediu ou recebe não aprova ne
   assert.equal((await chamar(P.sol, 'POST', '/api/reembolsos', { centro_id: ctx.lava.id, despesas: [] })).status, 403);
 });
 
+test('compra com frete pago à parte: cada um com quem pagou, comprovante e reembolso próprio', async () => {
+  const c2 = ctx.compra2; // produto pago pelo funcionário 7 (já tem o reembolso dele)
+  const antes = ok(await chamar(P.sup, 'GET', '/api/compras?aba=todas')).find((x) => x.id === c2.id);
+  // Pago por funcionário: o comprovante é obrigatório (vai no reembolso).
+  assert.equal((await chamar(P.sup, 'POST', `/api/compras/${c2.id}/despesas`, { tipo: 'FRETE', valor: 15, quem_paga: 'FUNCIONARIO', funcionario_id: 5 })).status, 400);
+  const comp = await anexo(P.sup, 'COMPROVANTE');
+  const frete = ok(await chamar(P.sup, 'POST', `/api/compras/${c2.id}/despesas`, {
+    tipo: 'FRETE', descricao: 'Retirada na loja', valor: '15,00', quem_paga: 'FUNCIONARIO', funcionario_id: 5, comprovante_id: comp.id,
+  }), 201);
+  assert.ok(frete.reembolso_id);
+  const re = ok(await chamar(P.fin, 'GET', `/api/reembolsos/${frete.reembolso_id}`));
+  assert.equal(re.favorecido_id, 5);
+  assert.equal(re.compra_id, c2.id);
+  assert.equal(Number(re.total), 15);
+  assert.equal(re.despesas[0].documento_id, comp.id);
+  // A compra continua com o reembolso do produto e ganha o do frete: dois reembolsos separados.
+  const doGerente = ok(await chamar(P.gerente, 'GET', '/api/aprovacoes')).reembolsos;
+  assert.ok(doGerente.some((x) => x.id === frete.reembolso_id));
+  // Outra despesa paga pela Empresa: sem reembolso, entra em Contas a pagar só com a parte dela.
+  const emb = ok(await chamar(P.sup, 'POST', `/api/compras/${c2.id}/despesas`, { tipo: 'OUTRO', descricao: 'Embalagem', valor: 7, quem_paga: 'EMPRESA' }), 201);
+  assert.equal(emb.reembolso_id, null);
+  const depois = ok(await chamar(P.sup, 'GET', '/api/compras?aba=todas')).find((x) => x.id === c2.id);
+  assert.equal(Number(depois.valor_total), Number(antes.valor_total) + 22);
+  assert.equal(depois.despesas.length, 2);
+  assert.equal(Number(depois.valor_empresa), 7);
+  const aPagar = ok(await chamar(P.fin, 'GET', '/api/financeiro/compras')).find((x) => x.id === c2.id);
+  assert.equal(Number(aPagar.total), 7);
+  // O Financeiro paga só a parte da Empresa (sem exigir a NFe do produto, que o funcionário pagou).
+  const pg = await anexo(P.fin, 'COMPROVANTE');
+  assert.equal((await chamar(P.fin, 'POST', `/api/compras/${c2.id}/pagamentos`, { valor: 8, comprovante_id: pg.id })).status, 400);
+  ok(await chamar(P.fin, 'POST', `/api/compras/${c2.id}/pagamentos`, { valor: 7, comprovante_id: pg.id }), 201);
+  assert.ok(!ok(await chamar(P.fin, 'GET', '/api/financeiro/compras')).some((x) => x.id === c2.id));
+  // Compra paga pela Empresa com frete pago por funcionário: a Empresa deve só o produto.
+  const c1 = ctx.compra1;
+  const comp2 = await anexo(P.sup, 'COMPROVANTE');
+  ok(await chamar(P.sup, 'POST', `/api/compras/${c1.id}/despesas`, { tipo: 'FRETE', valor: 30, quem_paga: 'FUNCIONARIO', funcionario_id: 7, comprovante_id: comp2.id }), 201);
+  const c1d = ok(await chamar(P.sup, 'GET', '/api/compras?aba=todas')).find((x) => x.id === c1.id);
+  assert.equal(Number(c1d.valor_empresa), 600);
+  assert.ok(ok(await chamar(P.fin, 'GET', '/api/financeiro/compras?aba=pagas')).some((x) => x.id === c1.id));
+});
+
 test('reembolso: o Financeiro pede correção; quem pediu corrige e ele volta para aprovação', async () => {
   const [d1, d2] = [await anexo(P.gerente, 'COMPROVANTE'), await anexo(P.gerente, 'COMPROVANTE')];
   const r = ok(await chamar(P.gerente, 'POST', '/api/reembolsos', {
@@ -318,7 +359,9 @@ test('recebimento, inspeção com defeito e entrada no estoque por unidade', asy
   const c2 = ctx.compra2;
   // Recebimento não passa do saldo comprado.
   assert.equal((await chamar(P.sup, 'POST', `/api/compras/${c2.id}/recebimentos`, { quantidade: 4 })).status, 400);
-  ok(await chamar(P.sup, 'POST', `/api/compras/${c2.id}/recebimentos`, { quantidade: 3, inspetor_id: 6 }), 201);
+  // Suprimentos decide se precisa de inspeção: dizendo que sim, precisa escolher quem inspeciona.
+  assert.equal((await chamar(P.sup, 'POST', `/api/compras/${c2.id}/recebimentos`, { quantidade: 3, precisa_inspecao: true })).status, 400);
+  ok(await chamar(P.sup, 'POST', `/api/compras/${c2.id}/recebimentos`, { quantidade: 3, precisa_inspecao: true, inspetor_id: 6 }), 201);
   const pend = ok(await chamar(P.est, 'GET', '/api/inspecoes?minhas=1'));
   const ins = pend.find((x) => x.compra_id === c2.id);
   assert.ok(ins);

@@ -1,4 +1,4 @@
-import { api, h, avisar, formulario, dialogoEnvio, painel, verHistorico, tabela, aoClicar, aoDigitar, selecionados, cabecalho, abas, acoes, numeros, moeda, num, dataBR, dataCurta, normal, pode, hojeISO, opcoesLista, opcoesLocais, opcoesCentros, campoHtml, confirmar, enviarArquivo } from '../ui.js';
+import { api, h, avisar, formulario, dialogoEnvio, painel, verHistorico, tabela, aoClicar, aoDigitar, selecionados, cabecalho, abas, acoes, numeros, moeda, num, dataBR, dataCurta, normal, pode, hojeISO, opcoesLista, opcoesLocais, opcoesCentros, opcoesResponsaveis, campoHtml, confirmar, enviarArquivo } from '../ui.js';
 import { imprimirEtiquetasQr } from '../qr.js';
 import { locais as locaisTela } from './cadastros.js';
 
@@ -6,10 +6,10 @@ const CLASSES = { ATI: 'Ativo / Bem permanente', TEC: 'Componente / Equipamento 
 const classes = Object.entries(CLASSES).map(([valor, rotulo]) => ({ valor, rotulo }));
 const decimal = (s) => { const t = String(s ?? '').trim(); return Number(t.includes(',') ? t.replace(/\./g, '').replace(',', '.') : t); };
 const options = (lista) => lista.map((c) => h`<option value="${c.valor}">${c.rotulo}</option>`);
-const camposInventario = [
+const camposInventario = (responsaveis) => [
   { nome: 'emprestavel_lava', rotulo: 'Disponibilizar para empréstimos de equipamentos LAVA', tipo: 'checkbox', largo: true },
   { nome: 'referencia', rotulo: 'Modelo / referência', max: 200 },
-  { nome: 'responsavel', rotulo: 'Responsável pelo recebimento ou item', max: 160 },
+  { nome: 'responsavel', rotulo: 'Responsável pelo recebimento ou item', tipo: 'select', opcoes: responsaveis, vazio: 'Ninguém em especial' },
   { nome: 'manual', rotulo: 'Manual: link, referência ou localização', max: 1000, largo: true },
 ];
 
@@ -78,7 +78,7 @@ const linkReposicao = (e) => `#/solicitar?${new URLSearchParams({
 })}`;
 
 async function editarItem(e, aoConcluir) {
-  const [locais, centros, categorias] = await Promise.all([opcoesLocais(), opcoesCentros('PROJETO'), opcoesLista('CATEGORIA')]);
+  const [locais, centros, categorias, responsaveis] = await Promise.all([opcoesLocais(), opcoesCentros('PROJETO'), opcoesLista('CATEGORIA'), opcoesResponsaveis(e.responsavel)]);
   if (e.categoria && !categorias.some((c) => c.valor === e.categoria)) categorias.unshift({ valor: e.categoria, rotulo: e.categoria });
   await formulario({ titulo: `Editar ${e.nome}`, descricao: `ID ${e.codigo}. O ID do item não muda.`, largo: true, valores: e, pedirMotivo: true, campos: [
     { nome: 'nome', rotulo: 'Nome do produto', obrigatorio: true, max: 160, largo: true },
@@ -86,7 +86,7 @@ async function editarItem(e, aoConcluir) {
     { nome: 'unitario', rotulo: 'Valor unitário', tipo: 'moeda' },
     { nome: 'local_id', rotulo: 'Local', tipo: 'select', opcoes: locais, obrigatorio: true }, { nome: 'centro_id', rotulo: 'Projeto de destino', tipo: 'select', opcoes: centros, vazio: 'Uso geral' },
     { nome: 'estoque_minimo', rotulo: `Estoque mínimo (${e.unidade})`, tipo: 'decimal', max: 20, ajuda: 'Ao chegar nele, Estoque e Suprimentos são avisados para repor. Em branco: sem aviso.' },
-    ...(e.manutencao ? [{ nome: 'serie', rotulo: 'Número de série', max: 80 }] : []), ...camposInventario, { nome: 'descricao', rotulo: 'Descrição', tipo: 'textarea' }, { nome: 'observacoes', rotulo: 'Observações', tipo: 'textarea', max: 1000 },
+    ...(e.manutencao ? [{ nome: 'serie', rotulo: 'Número de série', max: 80 }] : []), ...camposInventario(responsaveis), { nome: 'descricao', rotulo: 'Descrição', tipo: 'textarea' }, { nome: 'observacoes', rotulo: 'Observações', tipo: 'textarea', max: 1000 },
   ], aoEnviar: async (d, opId) => { const r = await api(`/api/estoque/${e.id}`, { metodo: 'PUT', dados: { ...d, versao: e.versao }, opId }); avisar('Item atualizado.'); await aoConcluir(); return r; } });
 }
 
@@ -161,7 +161,7 @@ function escolherChegada(aoConcluir) {
 }
 
 async function chegadaAvulsa(aoConcluir) {
-  const [categorias, unidades, locais, centros] = await Promise.all([opcoesLista('CATEGORIA'), opcoesLista('UNIDADE'), opcoesLocais(), opcoesCentros('PROJETO')]);
+  const [categorias, unidades, locais, centros, responsaveis] = await Promise.all([opcoesLista('CATEGORIA'), opcoesLista('UNIDADE'), opcoesLocais(), opcoesCentros('PROJETO'), opcoesResponsaveis()]);
   if (!locais.length) return avisar('Cadastre um local de estoque antes de registrar a chegada.', 'erro');
   const campos = [
     { nome: 'classificacao', rotulo: 'Classificação', tipo: 'select', vazio: false, opcoes: classes },
@@ -173,7 +173,7 @@ async function chegadaAvulsa(aoConcluir) {
     { nome: 'local_id', rotulo: 'Local de estoque', tipo: 'select', opcoes: locais, obrigatorio: true },
     { nome: 'centro_id', rotulo: 'Projeto de destino', tipo: 'select', opcoes: centros, vazio: 'Uso geral' },
     { nome: 'data', rotulo: 'Data da chegada', tipo: 'data', obrigatorio: true },
-    ...camposInventario,
+    ...camposInventario(responsaveis),
     { nome: 'descricao', rotulo: 'Descrição', tipo: 'textarea' },
     { nome: 'observacoes', rotulo: 'Observações / origem', tipo: 'textarea', max: 1000 },
   ];

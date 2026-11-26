@@ -92,7 +92,7 @@ export const pagamentos = {
       const linhas = dados.filter((r) => filtros.passa(r, {
         texto: (x) => `${x.nome} ${x.fornecedor} ${x.pedido_codigo} ${x.centro_codigo} ${x.centro_nome}`, centro: (x) => x.centro_id, data: (x) => x.data_compra,
       }));
-      el.querySelector('[data-kpis]').innerHTML = numeros([['Compras', String(linhas.length)], ['Valor total', moeda(linhas.reduce((s, r) => s + Number(r.valor_total), 0))], ['Pendente', moeda(linhas.reduce((s, r) => s + saldo(r), 0))],
+      el.querySelector('[data-kpis]').innerHTML = numeros([['Compras', String(linhas.length)], ['Valor total', moeda(linhas.reduce((s, r) => s + Number(r.total ?? r.valor_total), 0))], ['Pendente', moeda(linhas.reduce((s, r) => s + saldo(r), 0))],
         aba !== 'pagas' && ['Vencidas ou em até 3 dias', String(linhas.filter((r) => dias(r) != null && dias(r) <= 3).length), moeda(linhas.filter((r) => dias(r) != null && dias(r) <= 3).reduce((s, r) => s + saldo(r), 0))],
         aba === 'a_pagar' && ['Sem nota fiscal', String(linhas.filter((r) => !tem(r, 'NFE')).length), `${linhas.filter((r) => r.docs_pedidos).length} já pedidas a Suprimentos`]]).toString();
       if (aba === 'previsao') {
@@ -104,7 +104,7 @@ export const pagamentos = {
         <button class="btn" data-acao="pedirLote">Pedir NF ou boleto das marcadas</button></div>`.toString() : '';
       el.querySelector('[data-lista]').innerHTML = tabela({ linhas, vazio: 'Nenhuma compra nesta aba.', selecionar: aba === 'a_pagar' ? {} : null, colunas: [
         { titulo: 'Compra', valor: (r) => h`<strong>${r.nome}</strong><span class="sub">${r.centro_nome}</span>${codigoPequeno(r.pedido_codigo, `#/pedido?id=${r.pedido_id}`)}` },
-        { titulo: 'Fornecedor', valor: (r) => r.fornecedor }, { titulo: 'Total', classe: 'num', valor: (r) => moeda(r.valor_total) },
+        { titulo: 'Fornecedor', valor: (r) => r.fornecedor }, { titulo: 'Total', classe: 'num', valor: (r) => h`${moeda(r.total ?? r.valor_total)}${Math.abs(Number(r.total ?? r.valor_total) - Number(r.valor_total)) > 0.009 ? h`<span class="sub">parte da Empresa · compra ${moeda(r.valor_total)}</span>` : ''}` },
         aba === 'a_pagar' && { titulo: 'Vencimento', ordem: (r) => r.vencimento || '9999', valor: seloVencimento },
         { titulo: 'Pago / Pendente', classe: 'num', valor: (r) => h`${moeda(r.pago)}<span class="sub">${moeda(saldo(r))} pendente</span>` },
         { titulo: 'Documentos', valor: (r) => h`${(r.documentos || []).map((d) => h`${linkAnexo(d)} `)}

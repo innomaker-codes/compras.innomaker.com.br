@@ -593,6 +593,13 @@ export async function opcoesLista(tipo) {
 export async function opcoesPessoas() {
   return (await emCache('/api/usuarios/opcoes')).map((p) => ({ valor: p.id, rotulo: `${p.nome} (${p.email})` }));
 }
+// Responsável por um item do estoque: guarda o nome da pessoa. Um nome antigo (digitado à mão
+// ou de alguém desativado) continua na lista para não se perder ao editar.
+export async function opcoesResponsaveis(atual = '') {
+  const lista = (await emCache('/api/usuarios/opcoes')).map((p) => ({ valor: p.nome, rotulo: p.nome }));
+  if (atual && !lista.some((p) => p.valor === atual)) lista.unshift({ valor: atual, rotulo: atual });
+  return lista;
+}
 // inativos: true inclui os centros desativados (para filtros de consulta do histórico).
 export async function opcoesCentros(tipo, { inativos = false } = {}) {
   const lista = await emCache('/api/centros');

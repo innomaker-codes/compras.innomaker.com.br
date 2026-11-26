@@ -9,6 +9,7 @@ import { CUSTOS_SQL, projetoOu404, exigirVerProjeto, exigirAcessoProjeto, APROVA
 import { SALDO_SQL, SALDO_TOTAL_SQL } from '../lib/estoque.js';
 import { SELECT_ITENS } from './pedidos.js';
 import { processarFilaEmails } from '../lib/email.js';
+import { valorEmpresaSql } from '../lib/despesas.js';
 
 export const rotasPainel = Router();
 
@@ -58,9 +59,9 @@ rotasPainel.get('/painel', async (req, res) => {
     p.estoque_baixo = await n(`select count(*)::int as n from estoque_itens e where e.estoque_minimo is not null and ${SALDO_SQL} <= e.estoque_minimo`);
   }
   if (pode(u, 'financeiro')) {
-    p.a_pagar = await n(`select count(*)::int as n from compras where quem_paga = 'EMPRESA' and situacao <> 'CANCELADO' and pago_em is null and not pago_legado`);
+    p.a_pagar = await n(`select count(*)::int as n from compras co where ${valorEmpresaSql('co')} > 0 and situacao <> 'CANCELADO' and pago_em is null and not pago_legado`);
     // Vencidas ou vencendo nos próximos 3 dias.
-    p.vencendo = await n(`select count(*)::int as n from compras where quem_paga = 'EMPRESA' and situacao <> 'CANCELADO' and pago_em is null and not pago_legado
+    p.vencendo = await n(`select count(*)::int as n from compras co where ${valorEmpresaSql('co')} > 0 and situacao <> 'CANCELADO' and pago_em is null and not pago_legado
         and vencimento <= current_date + 3`);
     p.reembolsos_aprovar = await n(`select count(*)::int as n from reembolsos where estado = 'AGUARDANDO_APROVACAO'`);
     p.reembolsos_pagar = await n(`select count(*)::int as n from reembolsos where estado = 'APROVADO'`);
@@ -214,10 +215,10 @@ rotasPainel.get('/indicadores', exigir('adm'), async (req, res) => {
        (select coalesce(sum(ct.unitario * i.quantidade + ct.frete - ct.desconto), 0) from pedido_itens i
           join cotacoes ct on ct.item_id = i.id and ct.escolhida and ct.ativo
          where i.estado = 'APROVADO' and not exists (select 1 from compras co where co.item_id = i.id and co.situacao <> 'CANCELADO')) as itens,
-       (select coalesce(sum(greatest(co.valor_total
+       (select coalesce(sum(greatest(${valorEmpresaSql('co')}
             - coalesce((select sum(valor) from pagamentos pg where pg.compra_id = co.id and not pg.anulado), 0)
-            - coalesce((select sum(valor) from devolucoes_fornecedor d where d.compra_id = co.id), 0), 0)), 0)
-          from compras co where co.quem_paga = 'EMPRESA' and co.situacao <> 'CANCELADO' and co.pago_em is null and not co.pago_legado) as compras,
+            - case when co.quem_paga = 'EMPRESA' then coalesce((select sum(valor) from devolucoes_fornecedor d where d.compra_id = co.id), 0) else 0 end, 0)), 0)
+          from compras co where ${valorEmpresaSql('co')} > 0 and co.situacao <> 'CANCELADO' and co.pago_em is null and not co.pago_legado) as compras,
        (select coalesce(sum(greatest((select coalesce(sum(valor), 0) from reembolso_despesas d where d.reembolso_id = r.id)
             - (select coalesce(sum(valor), 0) from pagamentos pg where pg.reembolso_id = r.id and not pg.anulado), 0)), 0)
           from reembolsos r where r.estado in ('AGUARDANDO_APROVACAO', 'APROVADO', 'CORRECAO')) as reembolsos`),

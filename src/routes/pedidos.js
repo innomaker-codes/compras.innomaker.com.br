@@ -17,6 +17,7 @@ import { SELECT_REEMBOLSOS } from './financeiro.js';
 import { cancelarCompra, conferirCancelavel, efeitosCancelarCompra } from '../lib/cascata.js';
 import { CUSTOS_SQL } from '../lib/regras.js';
 import { vouchersDosProjetos, voucherCurto } from '../lib/voucher.js';
+import { valorEmpresaSql } from '../lib/despesas.js';
 
 export const rotasPedidos = Router();
 
@@ -118,6 +119,11 @@ rotasPedidos.get('/itens/:id', async (req, res) => {
     db.query(`select co.*, coalesce(f.nome, co.fornecedor_nome) as fornecedor, fu.nome as funcionario_nome,
                 (select coalesce(sum(valor), 0) from devolucoes_fornecedor d where d.compra_id = co.id) as devolvido,
                 (select coalesce(sum(valor), 0) from pagamentos pg where pg.compra_id = co.id and not pg.anulado) as pago,
+                ${valorEmpresaSql('co')} as valor_empresa,
+                (select json_agg(json_build_object('tipo', cd.tipo, 'descricao', cd.descricao, 'valor', cd.valor, 'data', cd.data, 'quem_paga', cd.quem_paga,
+                         'funcionario_nome', uf.nome, 'comprovante_id', cd.comprovante_id, 'reembolso_codigo', rd.codigo, 'reembolso_estado', rd.estado) order by cd.id)
+                   from compra_despesas cd left join usuarios uf on uf.id = cd.funcionario_id left join reembolsos rd on rd.id = cd.reembolso_id
+                  where cd.compra_id = co.id) as despesas,
                 (select json_agg(json_build_object('id', d.id, 'nome', d.nome, 'tipo', d.tipo)) from documentos d where d.entidade = 'compra' and d.entidade_id = co.id and d.ativo) as anexos
                 from compras co left join fornecedores f on f.id = co.fornecedor_id left join usuarios fu on fu.id = co.funcionario_id
                where co.item_id = $1 order by co.id`, [item.id]),

@@ -4,6 +4,7 @@
 import { erro } from './http.js';
 import { idsComArea } from './avisos.js';
 import { registrarDecisao } from './regras.js';
+import { valorEmpresaSql } from './despesas.js';
 
 const fmt = (v) => `R$ ${Number(v || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
@@ -15,13 +16,14 @@ async function situacaoDaCompra(q, compraId) {
   )).rows[0];
 }
 
-async function reembolsoDaCompra(q, compraId) {
+// Reembolsos da compra: o do valor principal e um por despesa à parte paga por funcionário.
+async function reembolsosDaCompra(q, compraId) {
   return (await q.query(
     `select r.*, f.nome as favorecido_nome,
             (select coalesce(sum(valor), 0) from reembolso_despesas d where d.reembolso_id = r.id) as total,
             (select coalesce(sum(valor), 0) from pagamentos pg where pg.reembolso_id = r.id and not pg.anulado) as pago
-       from reembolsos r join usuarios f on f.id = r.favorecido_id where r.compra_id = $1`, [compraId],
-  )).rows[0] || null;
+       from reembolsos r join usuarios f on f.id = r.favorecido_id where r.compra_id = $1 order by r.id`, [compraId],
+  )).rows;
 }
 
 // O que impede cancelar a compra (recebimento ou pagamento da empresa ao fornecedor).
@@ -37,13 +39,14 @@ export async function conferirCancelavel(q, co) {
 // Lista, em texto, tudo o que o cancelamento vai mudar (para a janela de confirmação).
 export async function efeitosCancelarCompra(q, co) {
   const efeitos = [];
-  const re = await reembolsoDaCompra(q, co.id);
-  if (re && !['CANCELADO', 'RECUSADO'].includes(re.estado)) {
+  for (const re of await reembolsosDaCompra(q, co.id)) {
+    if (['CANCELADO', 'RECUSADO'].includes(re.estado)) continue;
     efeitos.push(Number(re.pago) > 0.009
       ? `Cancela o reembolso ${re.codigo} (${fmt(re.total)}). Ele já foi pago a ${re.favorecido_nome}: ${fmt(re.pago)} ficam como estorno a receber, para o Financeiro cobrar.`
       : `Cancela o reembolso ${re.codigo} de ${fmt(re.total)} para ${re.favorecido_nome}, que ainda não foi pago.`);
   }
-  if (co.quem_paga === 'EMPRESA' && !co.pago_em && !co.pago_legado) efeitos.push('Tira a compra de Contas a pagar.');
+  const empresa = Number((await q.query(`select ${valorEmpresaSql('co')} as v from compras co where co.id = $1`, [co.id])).rows[0]?.v || 0);
+  if (empresa > 0 && !co.pago_em && !co.pago_legado) efeitos.push('Tira a compra de Contas a pagar.');
   if (co.previsao_entrega) efeitos.push('Tira a entrega de Acompanhamento e do Calendário.');
   efeitos.push('O valor deixa de contar no realizado do centro de custo.');
   return efeitos;
@@ -55,8 +58,9 @@ export async function cancelarCompra(ctx, co, m, acao = 'CANCELADA') {
   await conferirCancelavel(q, co);
   const it = (await q.query('select * from pedido_itens where id = $1', [co.item_id])).rows[0];
   const pedido = (await q.query('select id, codigo from pedidos where id = $1', [it.pedido_id])).rows[0];
-  const re = await reembolsoDaCompra(q, co.id);
-  if (re && !['CANCELADO', 'RECUSADO'].includes(re.estado)) {
+  const reembolsos = await reembolsosDaCompra(q, co.id);
+  for (const re of reembolsos) {
+    if (['CANCELADO', 'RECUSADO'].includes(re.estado)) continue;
     const pago = Math.round(Number(re.pago) * 100) / 100;
     const estorno = pago > 0.009;
     await q.query(
@@ -89,5 +93,7 @@ export async function cancelarCompra(ctx, co, m, acao = 'CANCELADA') {
   await registrarDecisao(q, { entidade: 'item', entidadeId: it.id, etapa: 'COMPRA', resultado: acao, motivo: m, usuarioId: user.id });
   await auditar('compra', co.id, acao === 'RECOTACAO' ? 'Compra cancelada para comprar em outro fornecedor' : 'Compra cancelada',
     { situacao: co.situacao, rotulo: `${pedido.codigo} ${it.nome}` }, { situacao: 'CANCELADO' }, m);
-  return { novo, it, reembolso: re };
+  // Quem chama avisa a tela do primeiro reembolso; os demais (despesas à parte) são avisados aqui.
+  for (const re of reembolsos.slice(1)) ctx.avisar?.('reembolso', re.id);
+  return { novo, it, reembolso: reembolsos[0] || null };
 }

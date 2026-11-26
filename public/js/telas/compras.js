@@ -3,7 +3,7 @@
 import {
   estado, api, h, seguro, avisar, formulario, dialogoEnvio, painel, verHistorico, tabela, acoes, aoClicar, aoDigitar,
   cabecalho, abas, numeros, moeda, num, dataBR, dataHora, normal, selo, situacaoItem, selecionados, opcoesLista,
-  opcoesCentros, opcoesPessoas, opcoesLocais, opcoesFornecedores, confirmar, pode, hojeISO, mesISO, enviarArquivo,
+  opcoesCentros, opcoesPessoas, opcoesResponsaveis, opcoesLocais, opcoesFornecedores, confirmar, pode, hojeISO, mesISO, enviarArquivo,
   linkAnexo, dataCurta, ESTADOS_ITEM, COMPRA, TIPOS_ITEM, campoHtml, codigoPequeno, tituloPedido, ICONE_COPIAR, ICONE_LIXEIRA,
 } from '../ui.js';
 import { resumoEstados } from './materiais.js';
@@ -21,6 +21,57 @@ const ETAPA = {
 const COMERCIAL = ['AGUARDANDO_GESTOR', 'AGUARDANDO_DIRETOR'];
 const FORMAS = [['PIX', 'Pix'], ['BOLETO', 'Boleto'], ['CARTAO', 'Cartão'], ['TRANSFERENCIA', 'Transferência'], ['DINHEIRO', 'Dinheiro']]
   .map(([valor, rotulo]) => ({ valor, rotulo }));
+const NOME_DESPESA = { FRETE: 'Frete', OUTRO: 'Outra despesa' };
+const QUEM_PAGA = [{ valor: 'EMPRESA', rotulo: 'Empresa (o Financeiro paga, sem reembolso)' }, { valor: 'FUNCIONARIO', rotulo: 'Funcionário (gera reembolso para ele)' }];
+
+// Quem pagou cada parte da compra: o valor principal e cada despesa à parte (frete etc.).
+const linhasPagamento = (c) => {
+  const despesas = c.despesas || [];
+  const principal = Number(c.valor_total) - despesas.reduce((s, x) => s + Number(x.valor), 0);
+  const linha = (rotulo, valor, quem, extra) => h`<span class="sub">${rotulo}: ${moeda(valor)} · ${quem}${extra || ''}</span>`;
+  return h`${linha('Produto', principal, c.quem_paga === 'FUNCIONARIO' ? `pago por ${c.funcionario_nome || 'funcionário'}` : 'Empresa')}
+    ${despesas.map((x) => linha(`${NOME_DESPESA[x.tipo] || 'Despesa'}${x.descricao ? ` (${x.descricao})` : ''}`, x.valor,
+      x.quem_paga === 'FUNCIONARIO' ? `pago por ${x.funcionario_nome}` : 'Empresa',
+      h`${x.reembolso_codigo ? ` · reembolso ${x.reembolso_codigo}` : ''}${x.comprovante_id ? h` · ${linkAnexo({ id: x.comprovante_id, nome: 'comprovante' })}` : ''}`))}`;
+};
+
+// Frete ou outra despesa paga à parte, com quem pagou e o comprovante.
+// Paga por funcionário: gera um reembolso só dela. Paga pela Empresa: vai para Contas a pagar.
+async function lancarDespesa(c, aoConcluir) {
+  const pessoas = await opcoesPessoas();
+  return formulario({
+    titulo: `Lançar frete ou outra despesa: ${c.nome}`,
+    descricao: 'Use quando uma parte da compra foi paga separadamente, por outra pessoa ou com outro comprovante (ex.: o frete pago por quem foi buscar).',
+    largo: true,
+    campos: [
+      { nome: 'tipo', rotulo: 'O que foi pago', tipo: 'select', vazio: false, opcoes: Object.entries(NOME_DESPESA).map(([valor, rotulo]) => ({ valor, rotulo })) },
+      { nome: 'descricao', rotulo: 'Descrição', max: 200, placeholder: 'Ex.: retirada na loja, motoboy' },
+      { nome: 'valor', rotulo: 'Valor (R$)', tipo: 'moeda', obrigatorio: true },
+      { nome: 'data', rotulo: 'Data do pagamento', tipo: 'data', obrigatorio: true },
+      { nome: 'quem_paga', rotulo: 'Quem pagou', tipo: 'select', vazio: false, opcoes: QUEM_PAGA },
+      { nome: 'funcionario_id', rotulo: 'Funcionário que pagou', tipo: 'select', opcoes: pessoas, ajuda: 'Recebe o reembolso deste valor.' },
+      { nome: 'comprovante_id', rotulo: 'Comprovante do pagamento', tipo: 'arquivo', docTipo: 'COMPROVANTE', largo: true, ajuda: 'Obrigatório quando o funcionário pagou: vai junto no reembolso.' },
+    ],
+    valores: { tipo: 'FRETE', data: hojeISO(), quem_paga: 'FUNCIONARIO' },
+    botao: 'Lançar',
+    aoMontar: (_dlg, form) => {
+      const campo = form.querySelector('label[for="c-funcionario_id"]');
+      const mostrar = () => { campo.hidden = form.elements.quem_paga.value !== 'FUNCIONARIO'; };
+      form.elements.quem_paga.addEventListener('change', mostrar);
+      mostrar();
+    },
+    aoEnviar: async (d, opId) => {
+      if (d.quem_paga === 'FUNCIONARIO' && !d.funcionario_id) throw new Error('Escolha o funcionário que pagou.');
+      if (d.quem_paga === 'FUNCIONARIO' && !d.comprovante_id) throw new Error('Anexe o comprovante: ele vai no reembolso.');
+      if (d.quem_paga !== 'FUNCIONARIO') delete d.funcionario_id;
+      const r = await api(`/api/compras/${c.id}/despesas`, { metodo: 'POST', opId, dados: d });
+      avisar(d.quem_paga === 'FUNCIONARIO' ? 'Despesa lançada e reembolso gerado para quem pagou.' : 'Despesa lançada. A parte da Empresa vai para Contas a pagar.');
+      await aoConcluir?.();
+      return r;
+    },
+  });
+}
+
 const NOME_ETAPA = {
   ENVIO: 'Enviado', REENVIO: 'Reenviado', NECESSIDADE_GERENTE: 'Necessidade (Gerente)', NECESSIDADE_DIRETOR: 'Necessidade (Diretor)',
   COTACAO: 'Cotação enviada', COMERCIAL_GERENTE: 'Comercial (Gerente)', COMERCIAL_DIRETOR: 'Comercial (Diretor)', COMPRA: 'Compra',
@@ -79,6 +130,7 @@ export async function detalheItem(id) {
         <dt>Situação</dt><dd>${selo(COMPRA, c.situacao)} ${c.quem_paga === 'FUNCIONARIO' ? h`<span class="selo off">Pago por ${c.funcionario_nome}</span>` : (c.pago_em ? h`<span class="selo">Pago em ${dataBR(c.pago_em)}</span>` : c.pago_legado ? h`<span class="selo">Pago no histórico · data não informada</span>` : h`<span class="selo alerta">Aguardando pagamento</span>`)}</dd>
         <dt>Fornecedor</dt><dd>${c.fornecedor}${c.numero_pedido_fornecedor ? ` · pedido ${c.numero_pedido_fornecedor}` : ''}</dd>
         <dt>Valor</dt><dd>${moeda(c.valor_total)}${Number(c.valor_total) > Number(c.valor_aprovado) + 0.009 ? h` <span class="selo alerta">acima do aprovado (${moeda(c.valor_aprovado)})</span>` : ''}${Number(c.devolvido) ? ` · devolvido ${moeda(c.devolvido)}` : ''}</dd>
+        ${(c.despesas || []).length ? h`<dt>Pagamentos</dt><dd>${linhasPagamento(c)}</dd>` : ''}
         <dt>Datas</dt><dd>Compra ${dataBR(c.data_compra)}${c.previsao_entrega ? ` · previsão ${dataBR(c.previsao_entrega)}` : ''}</dd>
         ${c.rastreio || c.transportadora ? h`<dt>Transporte</dt><dd>${[c.transportadora, c.rastreio].filter(Boolean).join(' · ')}</dd>` : ''}
         ${(c.anexos || []).length ? h`<dt>Documentos</dt><dd>${c.anexos.map((d) => h`${linkAnexo(d)} `)}</dd>` : ''}
@@ -1365,10 +1417,12 @@ export const comprar = {
           largo: true,
           campos: [
             ...(Number(i.quantidade) > 0 ? [] : [{ nome: 'quantidade', rotulo: `Quantidade comprada (${i.unidade || 'un'})`, tipo: 'decimal', obrigatorio: true, ajuda: 'Este item veio da planilha antiga sem quantidade.' }]),
-            { nome: 'valor_total', rotulo: 'Valor total pago (R$)', tipo: 'moeda', obrigatorio: true },
+            { nome: 'valor_total', rotulo: 'Valor pago (R$)', tipo: 'moeda', obrigatorio: true, ajuda: 'Se o frete (ou outra despesa) foi pago à parte, informe aqui só o produto e marque a opção abaixo.' },
             { nome: 'forma_pagamento', rotulo: 'Forma de pagamento', tipo: 'select', opcoes: FORMAS, obrigatorio: true },
             { nome: 'quem_paga', rotulo: 'Quem paga', tipo: 'select', vazio: false, opcoes: [{ valor: 'EMPRESA', rotulo: 'Empresa (o Financeiro paga)' }, { valor: 'FUNCIONARIO', rotulo: 'Funcionário (gera reembolso)' }] },
             { nome: 'funcionario_id', rotulo: 'Funcionário que pagou', tipo: 'select', opcoes: pessoas, ajuda: 'Quem pagou do próprio bolso e vai receber o reembolso.' },
+            { nome: 'comprovante_id', rotulo: 'Comprovante do pagamento (opcional)', tipo: 'arquivo', docTipo: 'COMPROVANTE', ajuda: 'Pago por funcionário: vai junto no reembolso.' },
+            { nome: 'tem_despesa', rotulo: 'Frete ou outra despesa foi paga à parte (outra pessoa ou outro comprovante)', tipo: 'checkbox', largo: true },
             { nome: 'data_compra', rotulo: 'Data da compra', tipo: 'data', obrigatorio: true },
             { nome: 'vencimento', rotulo: 'Vencimento do pagamento', tipo: 'data', ajuda: 'Boleto ou prazo combinado. Com o XML da nota, é preenchido sozinho.' },
             { nome: 'previsao_entrega', rotulo: 'Previsão de entrega', tipo: 'data' },
@@ -1392,9 +1446,13 @@ export const comprar = {
             const anexos = [d.nfe, d.boleto].filter(Boolean);
             delete d.nfe; delete d.boleto;
             if (d.quem_paga !== 'FUNCIONARIO') delete d.funcionario_id;
+            const temDespesa = d.tem_despesa;
+            delete d.tem_despesa;
             const r = await api('/api/compras', { metodo: 'POST', opId, dados: { ...d, item_id: i.id, anexos } });
             avisar(d.quem_paga === 'FUNCIONARIO' ? 'Compra registrada e reembolso gerado.' : 'Compra registrada.');
             await carregar();
+            // Em seguida, o frete (ou outra despesa) com quem pagou e o comprovante.
+            if (temDespesa) setTimeout(() => lancarDespesa({ ...r, nome: i.nome }).catch((e) => avisar(e.message, 'erro')), 0);
             return r;
           },
         });
@@ -1421,7 +1479,7 @@ export const acompanhamento = {
     ] });
     const ler = {
       texto: (c) => `${c.nome} ${c.pedido_codigo} ${c.fornecedor} ${c.rastreio || ''} ${c.funcionario_nome || ''} ${c.centro_codigo || ''} ${c.centro_nome}`,
-      centro: (c) => c.centro_id, data: (c) => c.data_compra || c.criado_em, reembolso: (c) => (c.quem_paga === 'FUNCIONARIO' ? 'SIM' : 'NAO'),
+      centro: (c) => c.centro_id, data: (c) => c.data_compra || c.criado_em, reembolso: (c) => (c.quem_paga === 'FUNCIONARIO' || (c.despesas || []).some((x) => x.quem_paga === 'FUNCIONARIO') ? 'SIM' : 'NAO'),
       docs: (c) => (c.docs_pedidos ? 'PEDIDOS' : ''),
     };
     const NOME_DOC = { NFE: 'nota fiscal', BOLETO: 'boleto' };
@@ -1441,7 +1499,7 @@ export const acompanhamento = {
           { titulo: 'Item', ordem: (c) => c.nome, valor: (c) => h`<a href="#" data-item="${c.item_id}" class="forte">${c.nome}</a><span class="sub">${c.centro_nome}</span>${codigoPequeno(c.pedido_codigo, `#/pedido?id=${c.pedido_id}`)}` },
           { titulo: 'Fornecedor', ordem: (c) => c.fornecedor, valor: (c) => h`${c.fornecedor}<span class="sub">${c.numero_pedido_fornecedor || ''}</span>
             ${c.docs_pedidos ? h`<span class="selo perigo">Financeiro pediu ${c.docs_pedidos.tipos.map((t) => NOME_DOC[t]).join(' e ')}</span><span class="sub">em ${dataBR(c.docs_pedidos.em)}${c.docs_pedidos.observacao ? ` · ${c.docs_pedidos.observacao}` : ''}</span>` : ''}` },
-          { titulo: 'Valor', classe: 'num', ordem: (c) => Number(c.valor_total), valor: (c) => h`${moeda(c.valor_total)}<span class="sub">${c.quem_paga === 'FUNCIONARIO' ? `pago por ${c.funcionario_nome || 'funcionário não informado'}` : (c.pago_em ? `pago em ${dataBR(c.pago_em)}` : c.pago_legado ? 'pago no histórico · data não informada' : 'aguardando pagamento')}</span>` },
+          { titulo: 'Valor', classe: 'num', ordem: (c) => Number(c.valor_total), valor: (c) => h`${moeda(c.valor_total)}<span class="sub">${c.quem_paga === 'FUNCIONARIO' ? `pago por ${c.funcionario_nome || 'funcionário não informado'}` : (c.pago_em ? `pago em ${dataBR(c.pago_em)}` : c.pago_legado ? 'pago no histórico · data não informada' : 'aguardando pagamento')}</span>${(c.despesas || []).length ? h`<details class="sub"><summary>+ ${c.despesas.length} ${c.despesas.length > 1 ? 'despesas à parte' : 'despesa à parte'}</summary>${linhasPagamento(c)}</details>` : ''}` },
           { titulo: 'Situação', ordem: (c) => c.situacao, valor: (c) => h`${selo(COMPRA, c.situacao)}${semQuantidade(c)
             ? h`<span class="sub"><span class="selo alerta">Quantidade não informada</span></span>`
             : h`<span class="sub">${num(Number(c.recebido) - Number(c.reprovado))} de ${num(Number(c.quantidade) - Number(c.quantidade_cancelada))} ${c.unidade} aceitos</span>`}` },
@@ -1452,6 +1510,7 @@ export const acompanhamento = {
               : c.situacao !== 'ENTREGUE' && { acao: 'chegada', id: c.id, rotulo: 'Registrar chegada', principal: true }],
             [c.situacao !== 'ENTREGUE' && { acao: 'atualizar', id: c.id, rotulo: 'Atualizar previsão e rastreio' },
               { acao: 'documento', id: c.id, rotulo: 'Anexar NFe ou boleto' },
+              { acao: 'despesa', id: c.id, rotulo: 'Lançar frete ou outra despesa' },
               { acao: 'devolucao', id: c.id, rotulo: 'Registrar devolução de valor' },
               Number(c.recebido) === 0 && { acao: 'recotar', id: c.id, rotulo: 'Comprar em outro fornecedor' },
               Number(c.recebido) === 0 && { acao: 'cancelar', id: c.id, rotulo: 'Cancelar compra', perigo: true },
@@ -1546,6 +1605,7 @@ export const acompanhamento = {
           },
         });
       },
+      despesa: (id) => lancarDespesa(compra(id), carregar),
       devolucao: (id) => {
         const c = compra(id);
         return formulario({
@@ -1669,7 +1729,7 @@ export const inspecoes = telaInspecoes(false);
 export const minhasInspecoes = telaInspecoes(true);
 
 async function inspecionar(x, aoConcluir) {
-  const [locais, projetos, todosCentros] = await Promise.all([opcoesLocais(), opcoesCentros('PROJETO'), opcoesCentros()]);
+  const [locais, projetos, todosCentros, responsaveis] = await Promise.all([opcoesLocais(), opcoesCentros('PROJETO'), opcoesCentros(), opcoesResponsaveis()]);
   const fracionavel = (await opcoesLista('UNIDADE')).find((u) => u.valor === x.unidade)?.fracionavel;
   const total = Number(x.quantidade);
   return dialogoEnvio({
@@ -1701,7 +1761,7 @@ async function inspecionar(x, aoConcluir) {
       <div data-inventario>${campoHtml({ nome: 'local_id', rotulo: 'Local', tipo: 'select', opcoes: locais, obrigatorio: true })}</div>
       <div data-inventario>${campoHtml({ nome: 'centro_destino_id', rotulo: 'Destinado a algum projeto?', tipo: 'select', opcoes: projetos, vazio: 'Não, uso geral' }, x.centro_tipo === 'PROJETO' ? x.centro_id : '')}</div>
       <div data-inventario>${campoHtml({ nome: 'referencia', rotulo: 'Modelo / referência', max: 200 })}</div>
-      <div data-inventario>${campoHtml({ nome: 'responsavel', rotulo: 'Responsável pelo item', max: 160 })}</div>
+      <div data-inventario>${campoHtml({ nome: 'responsavel', rotulo: 'Responsável pelo item', tipo: 'select', opcoes: responsaveis, vazio: 'Ninguém em especial' })}</div>
       <div data-inventario class="largo">${campoHtml({ nome: 'manual', rotulo: 'Manual: link, referência ou localização', max: 1000, largo: true })}</div>
       <div class="campo largo" data-series hidden></div>
     </div>`,

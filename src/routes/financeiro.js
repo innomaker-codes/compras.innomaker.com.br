@@ -13,6 +13,7 @@ import {
   centroOu404, registrarDecisao, conferirCategoria, APROVADOR_REEMBOLSO_SQL, aprovadorReembolso, podeAprovarPor, comSubstitutos,
 } from '../lib/regras.js';
 import { vouchersDosProjetos } from '../lib/voucher.js';
+import { valorEmpresaSql } from '../lib/despesas.js';
 
 export const rotasFinanceiro = Router();
 
@@ -41,7 +42,8 @@ rotasFinanceiro.get('/financeiro/compras', exigir('financeiro'), async (req, res
     select co.*, i.nome, i.categoria, i.centro_id, p.codigo as pedido_codigo, p.id as pedido_id, c.codigo as centro_codigo, c.nome as centro_nome,
            coalesce(f.nome, co.fornecedor_nome) as fornecedor, f.documento as fornecedor_documento,
            (select coalesce(sum(valor), 0) from pagamentos pg where pg.compra_id = co.id and not pg.anulado) as pago,
-           (select coalesce(sum(valor), 0) from devolucoes_fornecedor d where d.compra_id = co.id) as devolvido,
+           ${valorEmpresaSql('co')} as total,
+           case when co.quem_paga = 'EMPRESA' then (select coalesce(sum(valor), 0) from devolucoes_fornecedor d where d.compra_id = co.id) else 0 end as devolvido,
            (select json_agg(json_build_object('id', d.id, 'nome', d.nome, 'tipo', d.tipo)) from documentos d
              where d.entidade = 'compra' and d.entidade_id = co.id and d.ativo) as documentos,
            (select json_agg(json_build_object('numero', nf.numero, 'chave', nf.chave, 'emitente', nf.nome_emitente, 'valor', nf.valor,
@@ -57,7 +59,7 @@ rotasFinanceiro.get('/financeiro/compras', exigir('financeiro'), async (req, res
               from pagamentos pg where pg.compra_id = co.id) as pagamentos
       from compras co join pedido_itens i on i.id = co.item_id join pedidos p on p.id = i.pedido_id
       join centros_custo c on c.id = i.centro_id left join fornecedores f on f.id = co.fornecedor_id
-     where co.quem_paga = 'EMPRESA' and co.situacao <> 'CANCELADO' and ${pagas ? '(co.pago_em is not null or co.pago_legado)' : '(co.pago_em is null and not co.pago_legado)'}
+     where ${valorEmpresaSql('co')} > 0 and co.situacao <> 'CANCELADO' and ${pagas ? '(co.pago_em is not null or co.pago_legado)' : '(co.pago_em is null and not co.pago_legado)'}
      order by ${pagas ? 'co.pago_em desc nulls last, co.data_compra desc nulls last, co.id desc' : 'co.vencimento nulls last, co.data_compra nulls first, co.id'} limit 500`);
   res.json(r.rows);
 });
@@ -65,7 +67,11 @@ rotasFinanceiro.get('/financeiro/compras', exigir('financeiro'), async (req, res
 rotasFinanceiro.post('/compras/:id/pagamentos', exigir('financeiro'), mutacao(async ({ q, user, auditar, avisar, notificar }, req) => {
   const co = await buscarOu404(q, 'compras', id(req.params.id));
   if (co.situacao === 'CANCELADO') throw erro(400, 'Compra cancelada.');
-  if (co.quem_paga !== 'EMPRESA') throw erro(400, 'Compra paga por funcionário: o pagamento é feito pelo reembolso.');
+  // Parte da Empresa: a compra toda (menos despesas pagas por funcionário) ou, se o produto foi pago
+  // por funcionário, só as despesas à parte (frete etc.) que a Empresa paga.
+  const empresa = Number((await q.query(`select ${valorEmpresaSql('co')} as v from compras co where co.id = $1`, [co.id])).rows[0].v);
+  if (!(empresa > 0)) throw erro(400, 'Compra paga por funcionário: o pagamento é feito pelo reembolso.');
+  const soDespesas = co.quem_paga !== 'EMPRESA';
   if (co.pago_em || co.pago_legado) throw erro(409, 'Esta compra já está paga.');
   const forma = opcao(req.body.forma || (FORMAS.includes(co.forma_pagamento) ? co.forma_pagamento : 'PIX'), FORMAS, 'Forma de pagamento');
   const valor = decimal(req.body.valor, 'Valor pago', { min: 0.01 });
@@ -73,18 +79,20 @@ rotasFinanceiro.post('/compras/:id/pagamentos', exigir('financeiro'), mutacao(as
   const comprovante = await documentoLivre(q, id(req.body.comprovante_id, 'Comprovante'), user.id, ['COMPROVANTE'], 'Comprovante');
   const docs = (await q.query(`select tipo from documentos where entidade = 'compra' and entidade_id = $1 and ativo`, [co.id])).rows.map((d) => d.tipo);
   const exigeNfe = (await q.query(`select valor from configuracoes where chave = 'exigir_nfe_para_pagar'`)).rows[0]?.valor;
-  if (exigeNfe && !docs.includes('NFE')) throw erro(400, 'Anexe a nota fiscal (NFe) à compra antes de registrar o pagamento.');
+  // A nota e a conferência são do produto; pagando só o frete de uma compra paga por funcionário, não se aplicam.
+  if (exigeNfe && !soDespesas && !docs.includes('NFE')) throw erro(400, 'Anexe a nota fiscal (NFe) à compra antes de registrar o pagamento.');
   if (forma === 'BOLETO' && !docs.includes('BOLETO')) throw erro(400, 'Pagamento por boleto exige o documento de cobrança (boleto) anexado à compra.');
   // Conferência antes de pagar (pedido × recebimento × nota), quando a configuração está ligada.
   const exigeConferencia = (await q.query(`select valor from configuracoes where chave = 'exigir_conferencia_para_pagar'`)).rows[0]?.valor;
-  if (exigeConferencia) {
+  if (exigeConferencia && !soDespesas) {
     const nf = (await q.query('select divergencias from notas_fiscais where compra_id = $1 order by id desc limit 1', [co.id])).rows[0];
     if (!nf) throw erro(400, 'Conferência ligada: anexe o XML da nota fiscal à compra antes de pagar.');
     if (nf.divergencias.length) throw erro(400, `Conferência ligada: a nota não bate com a compra (${nf.divergencias.join('; ')}).`);
     if (co.situacao !== 'ENTREGUE') throw erro(400, 'Conferência ligada: a compra só é paga depois de entregue (chegada e inspeção registradas).');
   }
   const devido = (await q.query(
-    `select co.valor_total - coalesce((select sum(valor) from devolucoes_fornecedor where compra_id = co.id), 0)
+    `select ${valorEmpresaSql('co')}
+            - case when co.quem_paga = 'EMPRESA' then coalesce((select sum(valor) from devolucoes_fornecedor where compra_id = co.id), 0) else 0 end
             - coalesce((select sum(valor) from pagamentos where compra_id = co.id and not anulado), 0) as devido
        from compras co where co.id = $1`, [co.id],
   )).rows[0].devido;
@@ -188,7 +196,7 @@ export const SELECT_REEMBOLSOS = `
          ${APROVADOR_REEMBOLSO_SQL} as aprovador_id,
          (select u.nome from usuarios u where u.id = ${APROVADOR_REEMBOLSO_SQL}) as aprovador_nome,
          (select coalesce(sum(valor), 0) from reembolso_despesas d where d.reembolso_id = r.id) as total,
-         (select coalesce(sum(valor), 0) from devolucoes_fornecedor d where d.compra_id = r.compra_id) as devolvido,
+         (select coalesce(sum(valor), 0) from devolucoes_fornecedor d where d.compra_id = r.compra_id and not r.despesa_extra) as devolvido,
          (select coalesce(sum(valor), 0) from pagamentos pg where pg.reembolso_id = r.id and not pg.anulado) as pago
     from reembolsos r join centros_custo c on c.id = r.centro_id
     join usuarios s on s.id = r.solicitante_id join usuarios f on f.id = r.favorecido_id`;
@@ -489,8 +497,8 @@ rotasFinanceiro.post('/reembolsos/:id/pagamentos', exigir('financeiro'), mutacao
   // Devolução do fornecedor reduz o valor devido.
   const devido = (await q.query(
     `select (select coalesce(sum(valor), 0) from reembolso_despesas where reembolso_id = $1)
-          - coalesce((select sum(valor) from devolucoes_fornecedor where compra_id = $2), 0)
-          - (select coalesce(sum(valor), 0) from pagamentos where reembolso_id = $1 and not anulado) as devido`, [r.id, r.compra_id],
+          - coalesce((select sum(valor) from devolucoes_fornecedor where compra_id = $2 and not $3), 0)
+          - (select coalesce(sum(valor), 0) from pagamentos where reembolso_id = $1 and not anulado) as devido`, [r.id, r.compra_id, r.despesa_extra],
   )).rows[0].devido;
   const valor = decimal(req.body.valor ?? devido, 'Valor pago', { min: 0.01 });
   if (valor > Number(devido) + 0.009) throw erro(400, `O valor passa do devido (${fmt(devido)}).`);

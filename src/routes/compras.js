@@ -18,6 +18,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { config } from '../config.js';
 import { lerNfe, conferirNfe } from '../lib/nfe.js';
+import { valorEmpresaSql, valorDespesasSql } from '../lib/despesas.js';
 
 export const rotasCompras = Router();
 
@@ -34,6 +35,12 @@ const SELECT_COMPRAS = `
            where r.compra_id = co.id and ins.estado = 'CONCLUIDA') as reprovado,
          (select coalesce(sum(valor), 0) from pagamentos pg where pg.compra_id = co.id and not pg.anulado) as pago,
          (select coalesce(sum(valor), 0) from devolucoes_fornecedor d where d.compra_id = co.id) as devolvido,
+         ${valorEmpresaSql('co')} as valor_empresa,
+         (select json_agg(json_build_object('id', cd.id, 'tipo', cd.tipo, 'descricao', cd.descricao, 'valor', cd.valor, 'data', cd.data,
+                  'quem_paga', cd.quem_paga, 'funcionario_nome', uf.nome, 'comprovante_id', cd.comprovante_id,
+                  'reembolso_id', cd.reembolso_id, 'reembolso_codigo', rd.codigo, 'reembolso_estado', rd.estado) order by cd.id)
+            from compra_despesas cd left join usuarios uf on uf.id = cd.funcionario_id left join reembolsos rd on rd.id = cd.reembolso_id
+           where cd.compra_id = co.id) as despesas,
          (select array_agg(distinct d.tipo) from documentos d where d.entidade = 'compra' and d.entidade_id = co.id and d.ativo) as documentos,
          (select json_build_object('tipos', sd.tipos, 'em', sd.solicitado_em, 'observacao', sd.observacao, 'por', us.nome)
               from solicitacoes_documento sd left join usuarios us on us.id = sd.solicitado_por
@@ -111,6 +118,9 @@ rotasCompras.post('/compras', exigir('suprimentos'), mutacao(async ({ q, user, a
     const fu = (await q.query('select ativo from usuarios where id = $1', [funcionarioId])).rows[0];
     if (!fu?.ativo) throw erro(400, 'Funcionário não encontrado ou desativado.');
   }
+  // Despesas à parte (frete etc.), cada uma com quem pagou e comprovante. O valor informado em
+  // "valor_total" é o principal; o total da compra soma as despesas.
+  const despesas = await lerDespesas(q, req.body.despesas, user.id);
   const d = {
     valor_total: decimal(req.body.valor_total, 'Valor total pago'),
     forma_pagamento: opcao(req.body.forma_pagamento, FORMAS, 'Forma de pagamento'),
@@ -120,6 +130,9 @@ rotasCompras.post('/compras', exigir('suprimentos'), mutacao(async ({ q, user, a
     vencimento: dataISO(req.body.vencimento, 'Vencimento do pagamento', { obrigatorio: false }),
     observacoes: textoLongo(req.body.observacoes, 'Observações', { max: 1000 }),
   };
+  const valorPrincipal = d.valor_total;
+  d.valor_total = Math.round((valorPrincipal + despesas.reduce((s, x) => s + x.valor, 0)) * 100) / 100;
+  const comprovanteId = idOpcional(req.body.comprovante_id, 'Comprovante');
   const co = (await q.query(
     `insert into compras (item_id, cotacao_id, fornecedor_id, fornecedor_nome, quem_paga, funcionario_id, quantidade, valor_total,
        valor_aprovado, forma_pagamento, numero_pedido_fornecedor, data_compra, previsao_entrega, observacoes, criado_por, vencimento)
@@ -127,7 +140,7 @@ rotasCompras.post('/compras', exigir('suprimentos'), mutacao(async ({ q, user, a
     [it.id, cot.id, cot.fornecedor_id, cot.fornecedor_nome, quemPaga, funcionarioId, quantidade, d.valor_total, valorAprovado,
       d.forma_pagamento, d.numero_pedido_fornecedor, d.data_compra, d.previsao_entrega, d.observacoes, user.id, d.vencimento],
   )).rows[0];
-  await anexar(q, req.body.anexos, 'compra', co.id, user.id);
+  await anexar(q, [...(req.body.anexos || []), ...(comprovanteId ? [comprovanteId] : [])], 'compra', co.id, user.id);
   const centro = await centroOu404(q, it.centro_id);
   const pedido = await buscarOu404(q, 'pedidos', it.pedido_id);
   await registrarDecisao(q, { entidade: 'item', entidadeId: it.id, etapa: 'COMPRA', resultado: 'COMPRADO', usuarioId: user.id });
@@ -165,15 +178,16 @@ rotasCompras.post('/compras', exigir('suprimentos'), mutacao(async ({ q, user, a
       [codigo, it.centro_id, user.id, funcionarioId, co.id, `Gerado pela compra de ${it.nome} (${pedido.codigo}).`],
     )).rows[0];
     await q.query(
-      'insert into reembolso_despesas (reembolso_id, data, descricao, categoria, valor) values ($1, $2, $3, $4, $5)',
-      [r.id, d.data_compra, `${it.nome} (${pedido.codigo})`, it.categoria, d.valor_total],
+      'insert into reembolso_despesas (reembolso_id, data, descricao, categoria, valor, documento_id) values ($1, $2, $3, $4, $5, $6)',
+      [r.id, d.data_compra, `${it.nome} (${pedido.codigo})`, it.categoria, valorPrincipal, comprovanteId],
     );
-    await auditar('reembolso', r.id, 'Reembolso gerado pela compra', null, { rotulo: codigo, valor: d.valor_total });
-    const avisoReembolso = { titulo: `${codigo}: reembolso de compra paga por funcionário`, texto: `${it.nome}, ${fmt(d.valor_total)}.` };
+    await auditar('reembolso', r.id, 'Reembolso gerado pela compra', null, { rotulo: codigo, valor: valorPrincipal });
+    const avisoReembolso = { titulo: `${codigo}: reembolso de compra paga por funcionário`, texto: `${it.nome}, ${fmt(valorPrincipal)}.` };
     await notificar(await quemAprovaReembolso(q, r), { ...avisoReembolso, link: 'aprovacoes?tipo=reembolsos' });
     await notificar([funcionarioId], { ...avisoReembolso, link: `meus-reembolsos?id=${r.id}` });
     avisar('reembolso', r.id);
   }
+  for (const x of despesas) await gravarDespesa({ q, user, auditar, avisar, notificar }, co, it, pedido, x);
   avisar('compra', co.id);
   avisar('pedido', pedido.id);
   return { status: 201, corpo: co };
@@ -287,6 +301,105 @@ rotasCompras.post('/compras/:id/devolucoes', exigir('suprimentos', 'financeiro')
   return { status: 201, corpo: dv };
 }));
 
+// ---------------- Despesas à parte (frete etc.) ----------------
+// Cada despesa tem quem pagou e o comprovante. Paga por funcionário: gera um reembolso só dela
+// (com o comprovante). Paga pela Empresa: soma na parte da Empresa em Contas a pagar.
+const TIPOS_DESPESA = ['FRETE', 'OUTRO'];
+const NOME_DESPESA = { FRETE: 'Frete', OUTRO: 'Despesa' };
+
+async function lerDespesas(q, lista, userId) {
+  if (lista == null || lista === '') return [];
+  if (!Array.isArray(lista)) throw erro(400, 'Despesas inválidas.');
+  if (lista.length > 10) throw erro(400, 'No máximo 10 despesas à parte por vez.');
+  const saida = [];
+  for (const [n, x] of lista.entries()) {
+    const ref = lista.length > 1 ? ` (despesa ${n + 1})` : '';
+    const quemPaga = opcao(x.quem_paga, ['EMPRESA', 'FUNCIONARIO'], `Quem pagou${ref}`);
+    const funcionarioId = quemPaga === 'FUNCIONARIO' ? id(x.funcionario_id, `Funcionário que pagou${ref}`) : null;
+    if (funcionarioId) {
+      const fu = (await q.query('select ativo from usuarios where id = $1', [funcionarioId])).rows[0];
+      if (!fu?.ativo) throw erro(400, `Funcionário não encontrado ou desativado${ref}.`);
+    }
+    const comprovanteId = idOpcional(x.comprovante_id, `Comprovante${ref}`);
+    if (quemPaga === 'FUNCIONARIO' && !comprovanteId) throw erro(400, `Anexe o comprovante de quem pagou${ref}: ele vai no reembolso.`);
+    if (comprovanteId) {
+      const doc = (await q.query('select id from documentos where id = $1 and enviado_por = $2 and entidade is null', [comprovanteId, userId])).rows[0];
+      if (!doc) throw erro(400, `Comprovante inválido ou já usado${ref}. Envie o arquivo de novo.`);
+    }
+    saida.push({
+      tipo: opcao(x.tipo || 'FRETE', TIPOS_DESPESA, `Tipo${ref}`),
+      descricao: texto(x.descricao, `Descrição${ref}`, { max: 200 }),
+      valor: decimal(x.valor, `Valor${ref}`, { min: 0.01 }),
+      data: dataISO(x.data || hojeISO(), `Data do pagamento${ref}`),
+      quem_paga: quemPaga, funcionario_id: funcionarioId, comprovante_id: comprovanteId,
+    });
+  }
+  return saida;
+}
+
+async function gravarDespesa({ q, user, auditar, avisar, notificar }, co, it, pedido, x) {
+  if (x.comprovante_id) await anexar(q, [x.comprovante_id], 'compra', co.id, user.id);
+  const nome = `${NOME_DESPESA[x.tipo]}${x.descricao ? `: ${x.descricao}` : ''}`;
+  const desp = (await q.query(
+    `insert into compra_despesas (compra_id, tipo, descricao, valor, data, quem_paga, funcionario_id, comprovante_id, criado_por)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9) returning *`,
+    [co.id, x.tipo, x.descricao, x.valor, x.data, x.quem_paga, x.funcionario_id, x.comprovante_id, user.id],
+  )).rows[0];
+  await auditar('compra', co.id, 'Despesa à parte lançada', null, {
+    rotulo: `${pedido.codigo} ${it.nome}`, despesa: nome, valor: x.valor, quem_paga: x.quem_paga,
+  });
+  if (x.quem_paga !== 'FUNCIONARIO') return desp;
+  const codigo = `REE-${pad(await proximo(q, 'ree'), 4)}`;
+  const r = (await q.query(
+    `insert into reembolsos (codigo, centro_id, solicitante_id, favorecido_id, compra_id, estado, observacoes, despesa_extra)
+     values ($1, $2, $3, $4, $5, 'AGUARDANDO_APROVACAO', $6, true) returning *`,
+    [codigo, it.centro_id, user.id, x.funcionario_id, co.id, `${nome} da compra de ${it.nome} (${pedido.codigo}).`],
+  )).rows[0];
+  await q.query(
+    'insert into reembolso_despesas (reembolso_id, data, descricao, categoria, valor, documento_id) values ($1, $2, $3, $4, $5, $6)',
+    [r.id, x.data, `${nome} · ${it.nome} (${pedido.codigo})`, x.tipo === 'FRETE' ? 'Frete' : it.categoria, x.valor, x.comprovante_id],
+  );
+  await q.query('update compra_despesas set reembolso_id = $2 where id = $1', [desp.id, r.id]);
+  await auditar('reembolso', r.id, 'Reembolso gerado por despesa da compra', null, { rotulo: codigo, valor: x.valor });
+  const aviso = { titulo: `${codigo}: reembolso de ${nome.toLowerCase()} pago por funcionário`, texto: `${it.nome} (${pedido.codigo}), ${fmt(x.valor)}.` };
+  await notificar(await quemAprovaReembolso(q, r), { ...aviso, link: 'aprovacoes?tipo=reembolsos' });
+  await notificar([x.funcionario_id], { ...aviso, link: `meus-reembolsos?id=${r.id}` });
+  avisar('reembolso', r.id);
+  return { ...desp, reembolso_id: r.id };
+}
+
+// Despesa lançada depois da compra (ex.: frete pago por quem foi buscar).
+rotasCompras.post('/compras/:id/despesas', exigir('suprimentos'), mutacao(async (ctx, req) => {
+  const { q, user, avisar, notificar } = ctx;
+  const co = await buscarOu404(q, 'compras', id(req.params.id));
+  if (co.situacao === 'CANCELADO') throw erro(400, 'Compra cancelada.');
+  if (req.body.versao != null && co.versao !== versao(req.body.versao)) throw erro(409, 'Outra pessoa alterou esta compra. A tela foi atualizada.');
+  const [x] = await lerDespesas(q, [req.body], user.id);
+  if (x.quem_paga === 'EMPRESA' && co.pago_legado) {
+    throw erro(400, 'Compra paga no histórico antigo: a Empresa não tem como pagar uma despesa nova por ela. Lance a despesa como paga por funcionário ou numa compra nova.');
+  }
+  const it = await buscarOu404(q, 'pedido_itens', co.item_id);
+  const pedido = await buscarOu404(q, 'pedidos', it.pedido_id);
+  // A Empresa passa a dever mais: a compra volta para Contas a pagar.
+  const novo = (await q.query(
+    `update compras set valor_total = valor_total + $2, pago_em = case when $3 then null else pago_em end,
+       atualizado_em = now(), versao = versao + 1 where id = $1 returning *`,
+    [co.id, x.valor, x.quem_paga === 'EMPRESA'],
+  )).rows[0];
+  const desp = await gravarDespesa(ctx, co, it, pedido, x);
+  if (Number(novo.valor_total) > Number(co.valor_aprovado) + 0.009 && Number(co.valor_aprovado) > 0) {
+    const centro = await centroOu404(q, it.centro_id);
+    await notificar([centro.gerente_id, centro.diretor_id], {
+      titulo: `${pedido.codigo}: compra acima do valor aprovado`,
+      texto: `${it.nome}: aprovado ${fmt(co.valor_aprovado)}, com ${NOME_DESPESA[x.tipo].toLowerCase()} de ${fmt(x.valor)} o total vai a ${fmt(novo.valor_total)}.`,
+      link: `pedido?id=${pedido.id}`,
+    });
+  }
+  avisar('compra', co.id);
+  avisar('pedido', pedido.id);
+  return { status: 201, corpo: desp };
+}));
+
 rotasCompras.post('/compras/:id/documentos', exigir('suprimentos', 'financeiro'), mutacao(async ({ q, user, auditar, avisar, notificar }, req) => {
   const co = await buscarOu404(q, 'compras', id(req.params.id));
   await anexar(q, req.body.anexos, 'compra', co.id, user.id);
@@ -322,7 +435,8 @@ async function lerNotaAnexada({ q, auditar, notificar }, co, docId) {
   if (!nota) return;
   const compra = (await q.query(
     `select co.*, f.documento as fornecedor_documento,
-            (select coalesce(sum(valor), 0) from devolucoes_fornecedor d where d.compra_id = co.id) as devolvido
+            (select coalesce(sum(valor), 0) from devolucoes_fornecedor d where d.compra_id = co.id) as devolvido,
+            ${valorDespesasSql('co')} as despesas
        from compras co left join fornecedores f on f.id = co.fornecedor_id where co.id = $1`, [co.id],
   )).rows[0];
   const divergencias = conferirNfe(nota, compra);
