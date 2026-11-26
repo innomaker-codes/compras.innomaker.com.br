@@ -1049,3 +1049,10 @@ tr.linha-problema td { background: var(--ambar-fundo); }
 .etiqueta-qr strong { display: block; font-size: 8.5pt; letter-spacing: .1px; white-space: nowrap; }
 .etiqueta-qr span { display: block; font-size: 8pt; line-height: 1.2; max-height: 3.6em; overflow: hidden; }
 @media print { .folha-qr { print-color-adjust: exact; } }
+
+/* Despesas pagas à parte (frete etc.) dentro do formulário da compra */
+.despesas-parte { display: grid; gap: 10px; }
+.despesa-linha { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; margin: 0; padding: 12px; border: 1px solid var(--linha); border-radius: 8px; }
+.despesa-linha .largo { grid-column: 1 / -1; margin: 0; }
+.despesa-linha [hidden] { display: none; }
+@media (max-width: 640px) { .despesa-linha { grid-template-columns: 1fr; } }
