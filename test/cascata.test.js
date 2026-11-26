@@ -220,6 +220,49 @@ test('inspeção com baixa direta: entra e sai do estoque na hora para o centro 
   assert.equal(ok(await chamar(P.sup, 'GET', `/api/itens/${it.id}`)).compras[0].situacao, 'ENTREGUE');
 });
 
+test('registro da compra Misto e Funcionário com frete de outra pessoa: um reembolso por quem pagou', async () => {
+  // Misto: a Empresa paga 30 (com duas notas), o funcionário 7 pagou o frete de 10 com comprovante.
+  const { it } = await itemAprovado('Parafuso inox');
+  const [nf1, nf2, comp] = [await anexo(P.sup, 'NFE'), await anexo(P.sup, 'NFE'), await anexo(P.sup, 'COMPROVANTE')];
+  // Pagamento de funcionário sem comprovante não passa.
+  assert.equal((await chamar(P.sup, 'POST', '/api/compras', {
+    item_id: it.id, quem_paga: 'EMPRESA', valor_total: 30, forma_pagamento: 'PIX',
+    despesas: [{ tipo: 'FRETE', valor: 10, quem_paga: 'FUNCIONARIO', funcionario_id: 7 }],
+  })).status, 400);
+  const co = ok(await chamar(P.sup, 'POST', '/api/compras', {
+    item_id: it.id, quem_paga: 'EMPRESA', valor_total: 30, forma_pagamento: 'PIX', anexos: [nf1.id, nf2.id],
+    despesas: [{ tipo: 'FRETE', valor: '10,00', quem_paga: 'FUNCIONARIO', funcionario_id: 7, comprovante_id: comp.id }],
+  }), 201);
+  assert.equal(Number(co.valor_total), 40);
+  const aPagar = ok(await chamar(P.fin, 'GET', '/api/financeiro/compras')).find((x) => x.id === co.id);
+  assert.equal(Number(aPagar.total), 30);
+  assert.equal(aPagar.documentos.filter((d) => d.tipo === 'NFE').length, 2);
+  const res = ok(await chamar(P.fin, 'GET', '/api/reembolsos?aba=todos')).filter((r) => r.compra_id === co.id);
+  assert.equal(res.length, 1);
+  assert.equal(Number(res[0].total), 10);
+  // O Financeiro, no reembolso, vê tudo o que foi anexado à compra.
+  const det = ok(await chamar(P.fin, 'GET', `/api/reembolsos/${res[0].id}`));
+  assert.deepEqual(det.documentos_compra.map((d) => d.tipo).sort(), ['COMPROVANTE', 'NFE', 'NFE']);
+
+  // Funcionário: o 7 pagou o produto (40) e o 5 pagou o frete (12): dois reembolsos, nada a pagar pela Empresa.
+  const { it: it2 } = await itemAprovado('Porca inox');
+  const [c1, c2] = [await anexo(P.sup, 'COMPROVANTE'), await anexo(P.sup, 'COMPROVANTE')];
+  const co2 = ok(await chamar(P.sup, 'POST', '/api/compras', {
+    item_id: it2.id, quem_paga: 'FUNCIONARIO', funcionario_id: 7, valor_total: 40, comprovante_id: c1.id, forma_pagamento: 'CARTAO',
+    despesas: [{ tipo: 'FRETE', valor: 12, quem_paga: 'FUNCIONARIO', funcionario_id: 5, comprovante_id: c2.id }],
+  }), 201);
+  assert.equal(Number(co2.valor_total), 52);
+  assert.ok(!ok(await chamar(P.fin, 'GET', '/api/financeiro/compras')).some((x) => x.id === co2.id));
+  const res2 = ok(await chamar(P.fin, 'GET', '/api/reembolsos?aba=todos')).filter((r) => r.compra_id === co2.id);
+  assert.deepEqual(res2.map((r) => [r.favorecido_id, Number(r.total)]).sort(), [[5, 12], [7, 40]]);
+  const principal = ok(await chamar(P.fin, 'GET', `/api/reembolsos/${res2.find((r) => r.favorecido_id === 7).id}`));
+  assert.equal(principal.despesas[0].documento_id, c1.id);
+  // Cancelar a compra cancela os dois reembolsos.
+  ok(await chamar(P.sup, 'POST', `/api/compras/${co2.id}/cancelar`, { motivo: 'Teste', versao: co2.versao }));
+  const depois = ok(await chamar(P.fin, 'GET', '/api/reembolsos?aba=todos')).filter((r) => r.compra_id === co2.id);
+  assert.ok(depois.every((r) => r.estado === 'CANCELADO'));
+});
+
 test('excluir pessoa que aprova exige substituto e passa os centros e as aprovações pendentes para ele', async () => {
   const ADM = 'rebecacarvalho.innomaker@gmail.com';
   const { it } = await itemAprovado('Cola epóxi', 'AGUARDANDO_GESTOR');

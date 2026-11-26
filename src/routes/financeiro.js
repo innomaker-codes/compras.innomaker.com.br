@@ -388,6 +388,10 @@ rotasFinanceiro.get('/reembolsos/:id', async (req, res) => {
     `select d.*, doc.nome as documento_nome from reembolso_despesas d left join documentos doc on doc.id = d.documento_id
       where d.reembolso_id = $1 order by d.data, d.id`, [r.id],
   )).rows;
+  // Reembolso de compra: quem paga o reembolso vê tudo o que foi anexado à compra (comprovantes, notas, boletos).
+  r.documentos_compra = r.compra_id ? (await db.query(
+    `select id, nome, tipo from documentos where entidade = 'compra' and entidade_id = $1 and ativo order by tipo, id`, [r.compra_id],
+  )).rows : [];
   r.pagamentos = (await db.query('select * from pagamentos where reembolso_id = $1 order by id', [r.id])).rows;
   // O comprovante mostra os dados bancários (pix, conta) de quem recebeu: só o Financeiro e o favorecido veem.
   // Quem pediu o reembolso para outra pessoa sabe que foi pago, mas não abre o comprovante.

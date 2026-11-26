@@ -5,7 +5,7 @@
 create table compra_despesas (
   id             integer generated always as identity primary key,
   compra_id      integer not null references compras (id),
-  tipo           text not null check (tipo in ('FRETE', 'OUTRO')),
+  tipo           text not null check (tipo in ('PRODUTO', 'FRETE', 'OUTRO')),
   descricao      text not null default '',
   valor          numeric(14, 2) not null check (valor > 0),
   data           date not null,

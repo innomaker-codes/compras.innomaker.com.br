@@ -21,7 +21,7 @@ const ETAPA = {
 const COMERCIAL = ['AGUARDANDO_GESTOR', 'AGUARDANDO_DIRETOR'];
 const FORMAS = [['PIX', 'Pix'], ['BOLETO', 'Boleto'], ['CARTAO', 'Cartão'], ['TRANSFERENCIA', 'Transferência'], ['DINHEIRO', 'Dinheiro']]
   .map(([valor, rotulo]) => ({ valor, rotulo }));
-const NOME_DESPESA = { FRETE: 'Frete', OUTRO: 'Outra despesa' };
+const NOME_DESPESA = { FRETE: 'Frete', PRODUTO: 'Parte do produto', OUTRO: 'Outra despesa' };
 const QUEM_PAGA = [{ valor: 'EMPRESA', rotulo: 'Empresa (o Financeiro paga, sem reembolso)' }, { valor: 'FUNCIONARIO', rotulo: 'Funcionário (gera reembolso para ele)' }];
 
 // Quem pagou cada parte da compra: o valor principal e cada despesa à parte (frete etc.).
@@ -35,78 +35,91 @@ const linhasPagamento = (c) => {
       h`${x.reembolso_codigo ? ` · reembolso ${x.reembolso_codigo}` : ''}${x.comprovante_id ? h` · ${linkAnexo({ id: x.comprovante_id, nome: 'comprovante' })}` : ''}`))}`;
 };
 
-// Despesas pagas à parte no próprio formulário da compra: ao marcar a opção, aparecem as linhas
-// (o que foi pago, valor, quem pagou, comprovante) e o valor de cima passa a ser só o do produto.
+// Registro da compra: "Como foi pago" decide o que o formulário pede.
+//  Empresa: valor, forma, vencimento e notas/boletos (sem comprovante: o Financeiro paga e anexa o dele).
+//  Funcionário: quem pagou, quanto e o comprovante de cada um (gera reembolso); notas/boletos opcionais.
+//  Misto: a parte da Empresa e os pagamentos de funcionário, com tudo anexado.
+const COMO_PAGO = [
+  { valor: 'EMPRESA', rotulo: 'Empresa (o Financeiro paga o fornecedor)' },
+  { valor: 'FUNCIONARIO', rotulo: 'Funcionário (pagou do próprio bolso: gera reembolso)' },
+  { valor: 'MISTO', rotulo: 'Misto (uma parte a Empresa, outra parte funcionário)' },
+];
+const O_QUE_PAGO = [{ valor: 'PRODUTO', rotulo: 'Produto' }, { valor: 'FRETE', rotulo: 'Frete' }, { valor: 'OUTRO', rotulo: 'Outra despesa' }];
 const valorBR = (s) => { const t = String(s ?? '').trim(); return Number(t.includes(',') ? t.replace(/\./g, '').replace(',', '.') : t) || 0; };
-function linhaDespesaParte(pessoas) {
+function linhaPagamentoFuncionario(pessoas, tipo = 'PRODUTO') {
   return h`<fieldset class="despesa-linha">
-    <label class="campo"><span>O que foi pago</span><select name="dp_tipo">${Object.entries(NOME_DESPESA).map(([v, r]) => h`<option value="${v}">${r}</option>`)}</select></label>
-    <label class="campo"><span>Descrição</span><input name="dp_descricao" maxlength="200" placeholder="Ex.: retirada na loja, motoboy"></label>
-    <label class="campo"><span>Valor (R$) *</span><input name="dp_valor" inputmode="decimal" maxlength="20"></label>
-    <label class="campo"><span>Quem pagou</span><select name="dp_quem_paga">${QUEM_PAGA.map((o) => h`<option value="${o.valor}" ${o.valor === 'FUNCIONARIO' ? seguro('selected') : ''}>${o.rotulo}</option>`)}</select></label>
-    <label class="campo" data-dp-func><span>Funcionário que pagou *</span><select name="dp_funcionario_id"><option value="">Selecione</option>${pessoas.map((o) => h`<option value="${o.valor}">${o.rotulo}</option>`)}</select></label>
-    <label class="campo"><span>Comprovante <small data-dp-obrig></small></span><input type="file" name="dp_comprovante" accept=".pdf,.png,.jpg,.jpeg,.webp"></label>
-    <p class="largo"><button type="button" class="btn btn-pequeno" data-dp-remover>Remover esta despesa</button></p>
+    <label class="campo"><span>Funcionário que pagou *</span><select name="pf_funcionario_id"><option value="">Selecione</option>${pessoas.map((o) => h`<option value="${o.valor}">${o.rotulo}</option>`)}</select></label>
+    <label class="campo"><span>Valor pago (R$) *</span><input name="pf_valor" inputmode="decimal" maxlength="20"></label>
+    <label class="campo"><span>O que pagou</span><select name="pf_tipo">${O_QUE_PAGO.map((o) => h`<option value="${o.valor}" ${o.valor === tipo ? seguro('selected') : ''}>${o.rotulo}</option>`)}</select></label>
+    <label class="campo"><span>Comprovante de pagamento *</span><input type="file" name="pf_comprovante" accept=".pdf,.png,.jpg,.jpeg,.webp"></label>
+    <p class="largo"><button type="button" class="btn btn-pequeno" data-pf-remover>Remover</button></p>
   </fieldset>`;
 }
-function ligarDespesasParte(form, pessoas) {
-  const caixa = form.querySelector('[data-despesas]');
-  const linhas = caixa.querySelector('[data-linhas]');
-  const rotuloValor = form.querySelector('label[for="c-valor_total"] > span');
-  const textoValor = rotuloValor.textContent;
+function ligarComoPago(form, pessoas) {
+  const caixa = form.querySelector('[data-pf]');
+  const linhas = caixa.querySelector('[data-pf-linhas]');
+  const rotulo = (nome) => form.querySelector(`label[for="c-${nome}"]`);
   const atualizar = () => {
-    const ligado = form.elements.tem_despesa.checked;
-    caixa.hidden = !ligado;
-    rotuloValor.textContent = ligado ? 'Valor do produto (R$) *' : textoValor;
-    if (ligado && !linhas.children.length) linhas.insertAdjacentHTML('beforeend', linhaDespesaParte(pessoas).toString());
-    let soma = 0;
-    linhas.querySelectorAll('.despesa-linha').forEach((l) => {
-      const func = l.querySelector('[name="dp_quem_paga"]').value === 'FUNCIONARIO';
-      l.querySelector('[data-dp-func]').hidden = !func;
-      l.querySelector('[data-dp-obrig]').textContent = func ? '(obrigatório: vai no reembolso)' : '(opcional)';
-      soma += valorBR(l.querySelector('[name="dp_valor"]').value);
-    });
-    caixa.querySelector('[data-total-compra]').textContent = ligado
-      ? `Total da compra: ${moeda(valorBR(form.elements.valor_total.value) + soma)} (produto + despesas)` : '';
+    const modo = form.elements.como_pago.value;
+    const temEmpresa = modo !== 'FUNCIONARIO';
+    const temFunc = modo !== 'EMPRESA';
+    // Valor da Empresa e vencimento só quando a Empresa paga alguma parte.
+    rotulo('valor_total').hidden = !temEmpresa;
+    rotulo('valor_total').querySelector('span').textContent = modo === 'MISTO' ? 'Parte paga pela Empresa (R$) *' : 'Valor pago (R$) *';
+    rotulo('vencimento').hidden = !temEmpresa;
+    caixa.hidden = !temFunc;
+    if (temFunc && !linhas.children.length) linhas.insertAdjacentHTML('beforeend', linhaPagamentoFuncionario(pessoas).toString());
+    linhas.querySelectorAll('[data-pf-remover]').forEach((b) => { b.hidden = linhas.children.length < 2; });
+    const func = [...linhas.querySelectorAll('[name="pf_valor"]')].reduce((t, i) => t + valorBR(i.value), 0);
+    const empresa = temEmpresa ? valorBR(form.elements.valor_total.value) : 0;
+    caixa.querySelector('[data-pf-total]').textContent = temFunc
+      ? (modo === 'MISTO' ? `Total da compra: ${moeda(empresa + func)} (Empresa ${moeda(empresa)} + funcionários ${moeda(func)})` : `Total da compra: ${moeda(func)}`) : '';
+    form.querySelector('[data-docs-ajuda]').textContent = modo === 'FUNCIONARIO'
+      ? 'Opcional. Tudo o que for anexado aqui vai junto para o Financeiro no reembolso.'
+      : 'Pode anexar mais de um arquivo de cada. Se ainda não tiver, anexe depois em Acompanhamento.';
   };
-  caixa.querySelector('[data-mais]').addEventListener('click', () => { linhas.insertAdjacentHTML('beforeend', linhaDespesaParte(pessoas).toString()); atualizar(); });
+  caixa.querySelector('[data-pf-mais]').addEventListener('click', () => { linhas.insertAdjacentHTML('beforeend', linhaPagamentoFuncionario(pessoas, 'FRETE').toString()); atualizar(); });
   linhas.addEventListener('click', (ev) => {
-    const b = ev.target.closest('[data-dp-remover]');
-    if (!b) return;
-    b.closest('.despesa-linha').remove();
-    if (!linhas.children.length) form.elements.tem_despesa.checked = false;
-    atualizar();
+    const b = ev.target.closest('[data-pf-remover]');
+    if (b) { b.closest('.despesa-linha').remove(); atualizar(); }
   });
   form.addEventListener('input', atualizar);
   form.addEventListener('change', atualizar);
   atualizar();
 }
-// Confere as linhas antes de enviar qualquer arquivo; depois envia os comprovantes.
-async function lerDespesasParte(form) {
-  const linhas = [...form.querySelectorAll('.despesa-linha')];
-  if (!linhas.length) throw new Error('Preencha a despesa paga à parte ou desmarque a opção.');
+// Confere tudo antes de enviar qualquer arquivo; depois envia os comprovantes e monta o que vai ao servidor.
+async function lerComoPago(form) {
+  const modo = form.elements.como_pago.value;
+  if (modo === 'EMPRESA') return { quem_paga: 'EMPRESA', despesas: [] };
+  const linhas = [...form.querySelectorAll('[data-pf-linhas] .despesa-linha')];
+  if (!linhas.length) throw new Error('Informe quem pagou.');
+  if (modo === 'MISTO' && !(valorBR(form.elements.valor_total.value) > 0)) throw new Error('Informe a parte paga pela Empresa.');
   linhas.forEach((l, n) => {
-    const ref = linhas.length > 1 ? ` (despesa ${n + 1})` : '';
-    if (!(valorBR(l.querySelector('[name="dp_valor"]').value) > 0)) throw new Error(`Informe o valor da despesa paga à parte${ref}.`);
-    if (l.querySelector('[name="dp_quem_paga"]').value === 'FUNCIONARIO') {
-      if (!l.querySelector('[name="dp_funcionario_id"]').value) throw new Error(`Escolha o funcionário que pagou${ref}.`);
-      if (!l.querySelector('[name="dp_comprovante"]').files.length) throw new Error(`Anexe o comprovante${ref}: ele vai no reembolso.`);
-    }
+    const ref = linhas.length > 1 ? ` (pagamento ${n + 1})` : '';
+    if (!l.querySelector('[name="pf_funcionario_id"]').value) throw new Error(`Escolha o funcionário que pagou${ref}.`);
+    if (!(valorBR(l.querySelector('[name="pf_valor"]').value) > 0)) throw new Error(`Informe o valor pago${ref}.`);
+    if (!l.querySelector('[name="pf_comprovante"]').files.length) throw new Error(`Anexe o comprovante de pagamento${ref}.`);
   });
-  const saida = [];
+  const pagos = [];
   for (const l of linhas) {
-    const arq = l.querySelector('[name="dp_comprovante"]').files[0];
-    const quem = l.querySelector('[name="dp_quem_paga"]').value;
-    saida.push({
-      tipo: l.querySelector('[name="dp_tipo"]').value,
-      descricao: l.querySelector('[name="dp_descricao"]').value,
-      valor: l.querySelector('[name="dp_valor"]').value,
-      quem_paga: quem,
-      funcionario_id: quem === 'FUNCIONARIO' ? l.querySelector('[name="dp_funcionario_id"]').value : '',
-      comprovante_id: arq ? (await enviarArquivo(arq, 'COMPROVANTE')).id : '',
+    pagos.push({
+      tipo: l.querySelector('[name="pf_tipo"]').value,
+      valor: l.querySelector('[name="pf_valor"]').value,
+      quem_paga: 'FUNCIONARIO',
+      funcionario_id: l.querySelector('[name="pf_funcionario_id"]').value,
+      comprovante_id: (await enviarArquivo(l.querySelector('[name="pf_comprovante"]').files[0], 'COMPROVANTE')).id,
     });
   }
-  return saida;
+  // Misto: a Empresa fica com o valor principal; cada funcionário vira um pagamento com reembolso próprio.
+  if (modo === 'MISTO') return { quem_paga: 'EMPRESA', despesas: pagos };
+  // Funcionário: o primeiro é o pagamento principal; os demais (outra pessoa, frete) têm reembolso próprio.
+  const [primeiro, ...resto] = pagos;
+  return { quem_paga: 'FUNCIONARIO', funcionario_id: primeiro.funcionario_id, valor_total: primeiro.valor, comprovante_id: primeiro.comprovante_id, despesas: resto };
+}
+async function enviarVarios(form, nome, tipo) {
+  const ids = [];
+  for (const arq of form.querySelector(`[name="${nome}"]`).files) ids.push((await enviarArquivo(arq, tipo)).id);
+  return ids;
 }
 
 // Frete ou outra despesa paga à parte, com quem pagou e o comprovante.
@@ -1486,49 +1499,43 @@ export const comprar = {
         const pessoas = await opcoesPessoas();
         let formCompra = null;
         const prazo = i.cotacao_prazo != null ? new Date(new Date(`${hojeISO()}T12:00:00Z`).getTime() + i.cotacao_prazo * 86400000).toISOString().slice(0, 10) : '';
+        const arquivosMultiplos = (nome, rotulo, accept) => h`<label class="campo"><span>${rotulo}</span><input type="file" name="${nome}" multiple accept="${accept}"></label>`;
         return formulario({
           titulo: `Registrar compra: ${i.nome}`,
           descricao: `${i.pedido_codigo} · ${num(i.quantidade)} ${i.unidade} · ${i.cotacao_fornecedor} · aprovado ${moeda(i.cotacao_total)}. Valor acima do aprovado avisa o Gerente e o Diretor.`,
           largo: true,
           campos: [
+            { nome: 'como_pago', rotulo: 'Como foi pago', tipo: 'select', vazio: false, largo: true, opcoes: COMO_PAGO },
             ...(Number(i.quantidade) > 0 ? [] : [{ nome: 'quantidade', rotulo: `Quantidade comprada (${i.unidade || 'un'})`, tipo: 'decimal', obrigatorio: true, ajuda: 'Este item veio da planilha antiga sem quantidade.' }]),
             { nome: 'valor_total', rotulo: 'Valor pago (R$)', tipo: 'moeda', obrigatorio: true },
             { nome: 'forma_pagamento', rotulo: 'Forma de pagamento', tipo: 'select', opcoes: FORMAS, obrigatorio: true },
-            { nome: 'quem_paga', rotulo: 'Quem paga', tipo: 'select', vazio: false, opcoes: [{ valor: 'EMPRESA', rotulo: 'Empresa (o Financeiro paga)' }, { valor: 'FUNCIONARIO', rotulo: 'Funcionário (gera reembolso)' }] },
-            { nome: 'funcionario_id', rotulo: 'Funcionário que pagou', tipo: 'select', opcoes: pessoas, ajuda: 'Quem pagou do próprio bolso e vai receber o reembolso.' },
-            { nome: 'comprovante_id', rotulo: 'Comprovante do pagamento (opcional)', tipo: 'arquivo', docTipo: 'COMPROVANTE', ajuda: 'Pago por funcionário: vai junto no reembolso.' },
-            { nome: 'tem_despesa', rotulo: 'Frete ou outra despesa foi paga à parte (outra pessoa ou outro comprovante)', tipo: 'checkbox', largo: true },
-            { nome: 'despesas_html', tipo: 'html', html: h`<div class="despesas-parte" data-despesas hidden><div data-linhas></div>
-              <p><button type="button" class="btn btn-pequeno" data-mais>+ Adicionar outra despesa</button> <strong data-total-compra></strong></p></div>` },
-            { nome: 'data_compra', rotulo: 'Data da compra', tipo: 'data', obrigatorio: true },
             { nome: 'vencimento', rotulo: 'Vencimento do pagamento', tipo: 'data', ajuda: 'Boleto ou prazo combinado. Com o XML da nota, é preenchido sozinho.' },
+            { nome: 'pagamentos_func', tipo: 'html', html: h`<div class="despesas-parte" data-pf hidden>
+              <strong>Pagamentos feitos por funcionário</strong>
+              <span class="sub">Cada funcionário recebe o reembolso do que pagou, com o comprovante dele.</span>
+              <div data-pf-linhas></div>
+              <p><button type="button" class="btn btn-pequeno" data-pf-mais>+ Outro funcionário ou frete pago por outra pessoa</button></p>
+              <strong data-pf-total></strong></div>` },
+            { nome: 'data_compra', rotulo: 'Data da compra', tipo: 'data', obrigatorio: true },
             { nome: 'previsao_entrega', rotulo: 'Previsão de entrega', tipo: 'data' },
             { nome: 'numero_pedido_fornecedor', rotulo: 'Nº do pedido no fornecedor', max: 80 },
-            { nome: 'nfe', rotulo: 'Nota fiscal (opcional agora)', tipo: 'arquivo', docTipo: 'NFE' },
-            { nome: 'boleto', rotulo: 'Boleto (se a forma for boleto)', tipo: 'arquivo', docTipo: 'BOLETO' },
+            { nome: 'documentos_html', tipo: 'html', html: h`<div class="campos">
+              ${arquivosMultiplos('nfes', 'Notas fiscais (NFe: PDF ou XML)', '.pdf,.png,.jpg,.jpeg,.webp,.xml')}
+              ${arquivosMultiplos('boletos', 'Boletos', '.pdf,.png,.jpg,.jpeg,.webp')}
+              <span class="sub campo largo" data-docs-ajuda></span></div>` },
             { nome: 'observacoes', rotulo: 'Observações', tipo: 'textarea', max: 1000 },
           ],
-          valores: { valor_total: i.cotacao_total, data_compra: hojeISO(), previsao_entrega: prazo, quem_paga: 'EMPRESA' },
+          valores: { como_pago: 'EMPRESA', valor_total: i.cotacao_total, data_compra: hojeISO(), previsao_entrega: prazo },
           botao: 'Registrar compra',
-          // "Funcionário que pagou" só aparece quando quem paga é o funcionário.
-          aoMontar: (_dlg, form) => {
-            formCompra = form;
-            const quem = form.elements.quem_paga;
-            const campo = form.querySelector('label[for="c-funcionario_id"]');
-            const mostrar = () => { campo.hidden = quem.value !== 'FUNCIONARIO'; };
-            quem.addEventListener('change', mostrar);
-            mostrar();
-            ligarDespesasParte(form, pessoas);
-          },
+          aoMontar: (_dlg, form) => { formCompra = form; ligarComoPago(form, pessoas); },
           aoEnviar: async (d, opId) => {
-            if (d.quem_paga === 'FUNCIONARIO' && !d.funcionario_id) throw new Error('Escolha o funcionário que pagou.');
-            const anexos = [d.nfe, d.boleto].filter(Boolean);
-            delete d.nfe; delete d.boleto;
-            if (d.quem_paga !== 'FUNCIONARIO') delete d.funcionario_id;
-            const despesas = d.tem_despesa ? await lerDespesasParte(formCompra) : [];
-            delete d.tem_despesa;
-            const r = await api('/api/compras', { metodo: 'POST', opId, dados: { ...d, item_id: i.id, anexos, despesas } });
-            const reembolsos = (d.quem_paga === 'FUNCIONARIO' ? 1 : 0) + despesas.filter((x) => x.quem_paga === 'FUNCIONARIO').length;
+            const modo = d.como_pago;
+            delete d.como_pago;
+            const pago = await lerComoPago(formCompra);
+            const anexos = [...await enviarVarios(formCompra, 'nfes', 'NFE'), ...await enviarVarios(formCompra, 'boletos', 'BOLETO')];
+            if (modo === 'FUNCIONARIO') delete d.vencimento;
+            const r = await api('/api/compras', { metodo: 'POST', opId, dados: { ...d, ...pago, item_id: i.id, anexos } });
+            const reembolsos = (pago.quem_paga === 'FUNCIONARIO' ? 1 : 0) + pago.despesas.length;
             avisar(reembolsos > 1 ? `Compra registrada e ${reembolsos} reembolsos gerados.` : reembolsos ? 'Compra registrada e reembolso gerado.' : 'Compra registrada.');
             await carregar();
             return r;

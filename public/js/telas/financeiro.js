@@ -277,7 +277,7 @@ export async function abrirReembolso(id, aoConcluir) {
     <h3>Despesas</h3>${tabela({ linhas: r.despesas, colunas: [
       { titulo: 'Data', valor: (d) => dataBR(d.data) }, { titulo: 'Descrição', valor: (d) => h`${d.descricao}<span class="sub">${d.categoria}</span>` },
       { titulo: 'Valor', classe: 'num', valor: (d) => moeda(d.valor) }, { titulo: 'Documento', valor: (d) => (d.documento_id ? linkAnexo({ id: d.documento_id, nome: d.documento_nome }) : h`<span class="sub">Sem comprovante</span>`) },
-    ] })}<h3>Pagamentos</h3>${tabelaPagamentos(r.pagamentos)}
+    ] })}${(r.documentos_compra || []).length ? h`<h3>Documentos da compra</h3><p>${r.documentos_compra.map((d) => h`<span class="selo off">${({ NFE: 'Nota fiscal', BOLETO: 'Boleto', COMPROVANTE: 'Comprovante' })[d.tipo] || 'Documento'}</span> ${linkAnexo(d)} `)}</p>` : ''}<h3>Pagamentos</h3>${tabelaPagamentos(r.pagamentos)}
     <h3>Histórico de decisões</h3><ol class="linha-tempo">${r.decisoes.map((d) => h`<li><span class="quando">${dataHora(d.data)} · ${d.usuario_nome || 'Sistema'}</span><strong>${DECISAO_REEMBOLSO[d.resultado] || SIT[d.resultado] || d.resultado}</strong><span>${d.motivo}</span></li>`)}</ol>` });
   const concluir = async () => { dlg.close(); await aoConcluir(); };
   aoClicar(dlg, {

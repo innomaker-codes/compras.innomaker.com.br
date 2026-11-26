@@ -188,6 +188,8 @@ rotasCompras.post('/compras', exigir('suprimentos'), mutacao(async ({ q, user, a
     avisar('reembolso', r.id);
   }
   for (const x of despesas) await gravarDespesa({ q, user, auditar, avisar, notificar }, co, it, pedido, x);
+  // XML de nota já anexado no registro: confere com a compra e preenche o vencimento.
+  for (const docId of req.body.anexos || []) await lerNotaAnexada({ q, auditar, notificar }, co, Number(docId));
   avisar('compra', co.id);
   avisar('pedido', pedido.id);
   return { status: 201, corpo: co };
@@ -304,8 +306,8 @@ rotasCompras.post('/compras/:id/devolucoes', exigir('suprimentos', 'financeiro')
 // ---------------- Despesas à parte (frete etc.) ----------------
 // Cada despesa tem quem pagou e o comprovante. Paga por funcionário: gera um reembolso só dela
 // (com o comprovante). Paga pela Empresa: soma na parte da Empresa em Contas a pagar.
-const TIPOS_DESPESA = ['FRETE', 'OUTRO'];
-const NOME_DESPESA = { FRETE: 'Frete', OUTRO: 'Despesa' };
+const TIPOS_DESPESA = ['PRODUTO', 'FRETE', 'OUTRO'];
+const NOME_DESPESA = { PRODUTO: 'Parte do produto', FRETE: 'Frete', OUTRO: 'Despesa' };
 
 async function lerDespesas(q, lista, userId) {
   if (lista == null || lista === '') return [];
