@@ -52,6 +52,10 @@ before(async () => {
   const entrada = await gravar('/api/estoque', { classificacao: 'ATI', nome: 'Equipamento LAVA da interface', categoria: 'Ferramentas', unidade: 'un', quantidade: 3, local_id: (await json('/api/locais'))[0].id, emprestavel_lava: true });
   const em = await gravar('/api/emprestimos-lava', { prazo_horas: 24, itens: [{ estoque_id: entrada.criados[0].id, quantidade: 2 }] });
   const detalhes = await json(`/api/emprestimos-lava/${em.id}`);
+  // Manutenção: uma OM aberta para o drone do banco de teste (telas OM e Equipamento).
+  const drone = (await json('/api/manutencao/equipamentos')).find((x) => x.nome === 'Drone de inspeção');
+  const omTeste = await gravar('/api/manutencao/oms', { estoque_id: drone.id, tipo: 'CORRETIVA_PROGRAMADA', prioridade: 'MEDIA', identificacao: 'USO', situacao_informada: 'RESTRICAO', descricao: 'Teste de tela' });
+  ids.om = omTeste.id; ids.equipamento = drone.id;
   await gravar(`/api/emprestimos-lava/${em.id}/devolucoes`, { versao: em.versao, itens: [{ item_id: detalhes.itens[0].id, quantidade: 1, condicao: 'DANIFICADO', quantidade_problema: 1, descricao: 'Teste de renderização da pendência' }] });
 });
 after(async () => { globalThis.fetch = fetchOriginal; await new Promise((r) => server.close(r)); });
@@ -67,7 +71,7 @@ test('todas as telas renderizam com os dados reais do servidor', async (t) => {
   Object.assign(estado, { usuario: me.usuario, areas: me.areas, papeis: { ...p.papeis, aprova: true }, pendencias: p.pendencias });
   for (const [rota, pagina] of Object.entries(PAGINAS)) await t.test(rota, async () => {
     const el = new Saida();
-    const id = rota === 'projeto' ? ids.projeto : rota === 'pedido' ? ids.pedido : rota === 'estoque-item' ? ids.estoque : '';
+    const id = rota === 'projeto' ? ids.projeto : rota === 'pedido' ? ids.pedido : rota === 'estoque-item' ? ids.estoque : rota === 'om' ? ids.om : rota === 'equipamento' ? ids.equipamento : '';
     const parametros = new URLSearchParams(id ? { id: String(id) } : {});
     if (rota === 'etiquetas') { parametros.set('texto', 'LAVA'); parametros.set('qtd', '12'); }
     await pagina.montar(el, parametros);

@@ -94,7 +94,7 @@ for (const quem of ['adm@teste.invalid', 'fin@teste.invalid']) {
         const el = new Saida();
         const id = rota === 'projeto' ? projeto?.id : rota === 'pedido' ? pedido?.id : '';
         if (['projeto', 'pedido'].includes(rota) && !id) return;
-        if (rota === 'estoque-item') return; // este pacote não tem item de estoque
+        if (['estoque-item', 'om', 'equipamento'].includes(rota)) return; // este pacote não tem item de estoque nem manutenção
         const params = new URLSearchParams(id ? { id: String(id) } : {});
         if (rota === 'etiquetas') { params.set('texto', 'LAVA'); params.set('qtd', '2'); }
         await pagina.montar(el, params);

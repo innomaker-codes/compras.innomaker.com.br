@@ -54,14 +54,18 @@ test('números só para Gerente, Diretor e ADM; Financeiro e Suprimentos não ve
   assert.ok(Number(ctx.lava.orcado) > 0);
   assert.equal(ok(await chamar(P.gerente, 'GET', `/api/projetos/${ctx.lava.id}`)).ve_numeros, true);
   assert.equal(ok(await chamar(P.adm, 'GET', `/api/projetos/${ctx.lava.id}`)).ve_numeros, true);
-  // Quem está no grupo do projeto abre a lista, mas não edita nem vê preços e números.
+  // Quem está no grupo do projeto (funcionário) abre a lista e vê os preços dela, mas não vê
+  // revisões, teto, voucher nem o resumo do projeto.
   const doResp = ok(await chamar(P.sol, 'GET', `/api/projetos/${ctx.lava.id}`));
   assert.equal(doResp.ve_numeros, false);
   assert.equal(doResp.pode_editar, false);
+  assert.equal(doResp.funcionario, true);
+  assert.equal(doResp.fechamentos.length, 0);
+  assert.equal(doResp.teto, null);
   assert.equal(doResp.responsavel_nome, undefined); // o centro de custo não tem mais Responsável
   assert.equal(doResp.fechamento_vigente.total, null);
   const mats = ok(await chamar(P.sol, 'GET', `/api/projetos/${ctx.lava.id}/materiais`));
-  assert.ok(mats.length && mats.every((m) => m.preco === null && m.total === null));
+  assert.ok(mats.length && mats.every((m) => m.preco !== null && m.total !== null));
   assert.equal((await chamar(P.sol, 'GET', `/api/projetos/${ctx.lava.id}/resumo`)).status, 403);
   // Suprimentos e Financeiro: nada de projetos.
   for (const quem of [P.sup, P.fin]) {
@@ -70,16 +74,29 @@ test('números só para Gerente, Diretor e ADM; Financeiro e Suprimentos não ve
   }
 });
 
-test('só o Gerente, o Diretor e o ADM editam a lista; quem está no grupo não inclui nem fecha', async () => {
+test('funcionário inclui material (o Gerente é avisado) e mexe só no que incluiu; não fecha a lista', async () => {
   // O Gerente inclui com preço.
   const doGerente = ok(await chamar(P.gerente, 'POST', `/api/projetos/${ctx.nab.id}/materiais`, {
     lista: 'PREVISTA', importacao: 'NAC', categoria: 'Elétrica', nome: 'Relé 12V', quantidade: 4, unidade: 'un', preco: 9.9,
   }), 201);
   assert.equal(Number(doGerente.preco), 9.9);
-  // Quem está só no grupo do projeto não inclui material.
-  assert.equal((await chamar(P.sol, 'POST', `/api/projetos/${ctx.lava.id}/materiais`, {
-    lista: 'NAO_PREVISTA', importacao: 'NAC', categoria: 'Elétrica', nome: 'Borne 4mm', quantidade: 10, unidade: 'un', preco: 50,
-  })).status, 403);
+  // O funcionário (grupo do projeto) inclui material, com preço e link de sugestão; o Gerente é avisado.
+  const doSol = ok(await chamar(P.sol, 'POST', `/api/projetos/${ctx.lava.id}/materiais`, {
+    lista: 'NAO_PREVISTA', importacao: 'NAC', categoria: 'Elétrica', nome: 'Borne 4mm', quantidade: 10, unidade: 'un', preco: 5, frete: 3,
+    link: 'https://loja.exemplo/borne',
+  }), 201);
+  assert.equal(Number(doSol.preco), 5);
+  assert.equal(doSol.link, 'https://loja.exemplo/borne');
+  ctx.borne = doSol;
+  assert.ok(ok(await chamar(P.gerente, 'GET', '/api/notificacoes')).some((a) => a.titulo.includes('Borne 4mm')));
+  // Não mexe no material de outra pessoa; o que ele incluiu, edita.
+  const doGer = ok(await chamar(P.gerente, 'POST', `/api/projetos/${ctx.lava.id}/materiais`, {
+    lista: 'NAO_PREVISTA', importacao: 'NAC', categoria: 'Elétrica', nome: 'Canaleta 30x30', quantidade: 2, unidade: 'un', preco: 20,
+  }), 201);
+  ctx.canaleta = doGer;
+  assert.equal((await chamar(P.sol, 'PUT', `/api/materiais/${doGer.id}`, { ...doGer, motivo: 'teste', versao: doGer.versao })).status, 403);
+  assert.equal((await chamar(P.sol, 'POST', `/api/materiais/${doGer.id}/situacao`, { ativo: false, motivo: 'teste', versao: doGer.versao })).status, 403);
+  ctx.borne = ok(await chamar(P.sol, 'PUT', `/api/materiais/${doSol.id}`, { ...doSol, quantidade: 12, motivo: 'Ajuste', versao: doSol.versao }));
   // Fechar a lista prevista é só do Gerente e do Diretor.
   assert.equal((await chamar(P.sol, 'POST', `/api/projetos/${ctx.lava.id}/fechamentos`, {})).status, 403);
 });
@@ -117,4 +134,51 @@ test('Gerente pede a cotação; Suprimentos cota e conclui; o Gerente usa os pre
   // Pode pedir de novo depois de concluída.
   const outra = ok(await chamar(P.gerente, 'POST', `/api/projetos/${ctx.nab.id}/cotacoes-lista`, { lista: 'TODAS' }), 201);
   ok(await chamar(P.gerente, 'POST', `/api/cotacoes-lista/${outra.id}/cancelar`, { motivo: 'Pedido em duplicidade' }));
+});
+
+test('funcionário pede cotação: fica com o Gerente, que tira materiais e envia; material em cotação não entra em outro pedido', async () => {
+  const ids = [ctx.borne.id, ctx.canaleta.id];
+  const cl = ok(await chamar(P.sol, 'POST', `/api/projetos/${ctx.lava.id}/cotacoes-lista`, { materiais: ids, observacoes: 'Para a montagem' }), 201);
+  assert.equal(cl.estado, 'AGUARDANDO_GERENTE');
+  // Só o Gerente é avisado; Suprimentos ainda não vê o pedido.
+  assert.ok(ok(await chamar(P.gerente, 'GET', '/api/notificacoes')).some((a) => a.titulo.includes('pediu cotação de 2 materiais')));
+  assert.ok(!ok(await chamar(P.sup, 'GET', '/api/cotacoes-lista')).some((x) => x.id === cl.id));
+  // Material que está sendo cotado não entra em outro pedido (nem do Gerente).
+  assert.equal((await chamar(P.gerente, 'POST', `/api/projetos/${ctx.lava.id}/cotacoes-lista`, { materiais: [ctx.borne.id] })).status, 409);
+  // O funcionário vê só os pedidos dele; o Gerente vê todos.
+  const doSol = ok(await chamar(P.sol, 'GET', `/api/projetos/${ctx.lava.id}/cotacoes-lista`));
+  assert.ok(doSol.pedidos.every((x) => x.solicitado_por === cl.solicitado_por));
+  assert.ok(doSol.em_cotacao.some((x) => x.material_id === ctx.borne.id));
+  // O funcionário não decide; o Gerente tira a canaleta e envia.
+  assert.equal((await chamar(P.sol, 'POST', `/api/cotacoes-lista/${cl.id}/decisao`, { resultado: 'APROVADO', materiais: ids, versao: cl.versao })).status, 403);
+  assert.equal((await chamar(P.gerente, 'POST', `/api/cotacoes-lista/${cl.id}/decisao`, { resultado: 'APROVADO', materiais: [999999], versao: cl.versao })).status, 400);
+  const env = ok(await chamar(P.gerente, 'POST', `/api/cotacoes-lista/${cl.id}/decisao`, {
+    resultado: 'APROVADO', materiais: [ctx.borne.id], observacoes: 'Para a montagem (só o borne)', versao: cl.versao,
+  }));
+  assert.equal(env.estado, 'ABERTA');
+  const det = ok(await chamar(P.sup, 'GET', `/api/cotacoes-lista/${cl.id}`));
+  assert.deepEqual(det.itens.map((i) => i.material_id), [ctx.borne.id]);
+  assert.equal(det.itens[0].link_referencia, 'https://loja.exemplo/borne');
+  assert.equal(det.observacoes, 'Para a montagem (só o borne)');
+  assert.ok(ok(await chamar(P.sol, 'GET', '/api/notificacoes')).some((a) => a.titulo.includes('enviado a Suprimentos')));
+  // A canaleta saiu do pedido: pode ser pedida de novo. O Gerente recusa esse outro pedido.
+  const cl2 = ok(await chamar(P.sol, 'POST', `/api/projetos/${ctx.lava.id}/cotacoes-lista`, { materiais: [ctx.canaleta.id] }), 201);
+  assert.equal((await chamar(P.gerente, 'POST', `/api/cotacoes-lista/${cl2.id}/decisao`, { resultado: 'RECUSADO', versao: cl2.versao })).status, 400);
+  ok(await chamar(P.gerente, 'POST', `/api/cotacoes-lista/${cl2.id}/decisao`, { resultado: 'RECUSADO', motivo: 'Já temos em estoque', versao: cl2.versao }));
+  // Quem pediu cancela o seu pedido.
+  ok(await chamar(P.sol, 'POST', `/api/cotacoes-lista/${cl.id}/cancelar`, { motivo: 'Não precisa mais' }));
+});
+
+test('pedido de compra do funcionário passa pelo Gerente, mesmo o previsto já aprovado', async () => {
+  const mats = ok(await chamar(P.sol, 'GET', `/api/projetos/${ctx.lava.id}/materiais`));
+  const previsto = mats.find((m) => m.lista === 'PREVISTA' && m.ativo && !m.item_id);
+  const ped = ok(await chamar(P.sol, 'POST', '/api/pedidos', {
+    centro_id: ctx.lava.id, materiais: [{ material_id: previsto.id }, { material_id: ctx.borne.id }],
+  }), 201);
+  const [i1, i2] = ped.itens;
+  assert.equal(i1.tipo, 'PREVISTO');
+  assert.equal(i1.estado, 'AGUARDANDO_NECESSIDADE');
+  // O não previsto cadastrado o funcionário também pede (passa pelo Gerente).
+  assert.equal(i2.tipo, 'NAO_PREVISTO');
+  assert.equal(i2.estado, 'AGUARDANDO_NECESSIDADE');
 });

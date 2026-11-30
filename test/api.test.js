@@ -46,7 +46,7 @@ test('quem está logado recebe suas permissões', async () => {
 
 test('primeiro acesso cria a pessoa com Solicitação e Minhas solicitações', async () => {
   const r = await chamar('nova.pessoa@innomaker.test', 'GET', '/api/me');
-  assert.deepEqual(r.corpo.usuario.permissoes, ['solicitacao', 'minhas']);
+  assert.deepEqual(r.corpo.usuario.permissoes, ['solicitacao', 'minhas', 'manutencao']); // hoje todo funcionário é técnico de manutenção
 });
 
 test('projeto recebe código PRJ com 3 dígitos e repetir o envio não duplica', async () => {

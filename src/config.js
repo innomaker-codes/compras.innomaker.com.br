@@ -29,6 +29,10 @@ export const config = {
     admin: env.GRUPO_ADMIN || 'sac_admin',
     financeiro: env.GRUPO_FINANCEIRO || 'Compras_Financeiro',
     suprimentos: env.GRUPO_SUPRIMENTOS || 'Compras_Suprimentos',
+    // Técnicos de manutenção (o gestor é o Gerente do centro de custo Manutenção).
+    // Por enquanto todo funcionário é técnico; para restringir, crie o grupo "Manutencao" no
+    // login e use GRUPO_MANUTENCAO=Manutencao.
+    manutencao: env.GRUPO_MANUTENCAO || env.GRUPO_FUNCIONARIOS || 'funcionarios',
   },
   // Endereço público do site, usado nos links dos e-mails.
   urlBase: (env.URL_BASE || `http://localhost:${env.PORT || 3000}`).replace(/\/+$/, ''),

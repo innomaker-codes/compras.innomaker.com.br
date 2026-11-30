@@ -13,6 +13,7 @@ import {
   filtrosReembolso, leituraReembolso, abrirReembolso, decidirReembolso, meusReembolsos, SIT_REEMBOLSO,
 } from './financeiro.js';
 import { mesBR } from '../graficos.js';
+import { solicitarManutencao } from './manutencao.js';
 
 const ETAPA = {
   AGUARDANDO_NECESSIDADE: 'Necessidade', AGUARDANDO_DIRETOR_NECESSIDADE: 'Necessidade',
@@ -190,6 +191,8 @@ export async function detalheItem(id) {
   try {
     const i = await api(`/api/itens/${id}`);
     dlg.querySelector('.dlg-topo h2').textContent = i.nome;
+    // Suprimentos e Financeiro anexam NFe ou boleto mesmo com a compra já entregue.
+    const podeAnexar = (c) => c.situacao !== 'CANCELADO' && pode('suprimentos', 'financeiro');
     const passos = [
       ...i.decisoes.map((d) => ({ data: d.data, titulo: `${NOME_ETAPA[d.etapa] || d.etapa}${RESULTADO[d.resultado] ? `: ${RESULTADO[d.resultado]}` : d.resultado && !RESULTADO[d.resultado] && d.resultado !== 'ENVIADO' ? `: ${d.resultado}` : ''}`, quem: d.usuario_nome, texto: d.motivo })),
       ...i.recebimentos.map((r) => ({ data: r.criado_em, titulo: Number(r.quantidade) > 0 ? `Chegada de ${num(r.quantidade)} ${i.unidade}` : "Chegada registrada (quantidade não informada na planilha)", quem: '', texto: r.inspecao_estado === 'CONCLUIDA' ? `Inspeção: ${num(r.aprovada)} aprovada(s)${Number(r.reprovada) ? `, ${num(r.reprovada)} reprovada(s) (${r.tratativa?.toLowerCase()})` : ''}` : `Inspeção pendente com ${r.inspetor_nome || '—'}` })),
@@ -220,16 +223,42 @@ export async function detalheItem(id) {
         ${(c.despesas || []).length ? h`<dt>Pagamentos</dt><dd>${linhasPagamento(c)}</dd>` : ''}
         <dt>Datas</dt><dd>Compra ${dataBR(c.data_compra)}${c.previsao_entrega ? ` · previsão ${dataBR(c.previsao_entrega)}` : ''}</dd>
         ${c.rastreio || c.transportadora ? h`<dt>Transporte</dt><dd>${[c.transportadora, c.rastreio].filter(Boolean).join(' · ')}</dd>` : ''}
-        ${(c.anexos || []).length ? h`<dt>Documentos</dt><dd>${c.anexos.map((d) => h`${linkAnexo(d)} `)}</dd>` : ''}
+        ${(c.anexos || []).length || podeAnexar(c) ? h`<dt>Documentos</dt><dd>${(c.anexos || []).map((d) => h`${linkAnexo(d)} `)}${podeAnexar(c) ? h`<button type="button" class="btn btn-pequeno" data-anexar-compra="${c.id}">Anexar NFe ou boleto</button>` : ''}</dd>` : ''}
       </dl>`)}` : ''}
       ${i.estoque.length ? h`<h3>No estoque</h3><div class="chips">${i.estoque.map((e) => h`<a class="selo" href="#/estoque-item?id=${e.id}">${e.codigo}${e.serie ? ` · ${e.serie}` : ''}</a>`)}</div>` : ''}
       <h3>Linha do tempo</h3>
       <ol class="linha-tempo">${passos.map((s) => h`<li><span class="quando">${dataHora(s.data)}${s.quem ? ` · ${s.quem}` : ''}</span><strong>${s.titulo}</strong>${s.texto ? h`<span class="motivo">${s.texto}</span>` : ''}</li>`)}</ol>
       <p><button class="btn btn-pequeno" data-hist>Ver histórico completo</button></p>`.toString();
     dlg.querySelector('[data-hist]').addEventListener('click', () => verHistorico('item', i.id, i.nome));
+    dlg.querySelectorAll('[data-anexar-compra]').forEach((b) => b.addEventListener('click', () => {
+      const c = i.compras.find((x) => String(x.id) === b.dataset.anexarCompra);
+      anexarDocumentoCompra({ ...c, nome: i.nome }, () => { dlg.close?.(); return detalheItem(id); });
+    }));
   } catch (e) {
     dlg.querySelector('.dlg-corpo').textContent = e.message;
   }
+}
+
+// Anexa NFe, boleto ou outro documento a uma compra, em qualquer situação (inclusive já entregue).
+function anexarDocumentoCompra(c, depois) {
+  return formulario({
+    titulo: `Anexar documento: ${c.nome}`,
+    campos: [
+      { nome: 'tipo', rotulo: 'Tipo', tipo: 'select', vazio: false, opcoes: [{ valor: 'NFE', rotulo: 'Nota fiscal (NFe)' }, { valor: 'BOLETO', rotulo: 'Boleto' }, { valor: 'OUTRO', rotulo: 'Outro' }] },
+      { nome: 'arquivo', rotulo: 'Arquivo (PDF, imagem ou XML)', tipo: 'html', html: h`<input type="file" name="arquivo" accept=".pdf,.png,.jpg,.jpeg,.webp,.xml" required>` },
+    ],
+    botao: 'Anexar',
+    aoEnviar: async (_d, opId) => {
+      const form = [...document.querySelectorAll('dialog[open] form')].pop(); // a janela de cima
+      const arq = form.elements.arquivo.files[0];
+      if (!arq) throw new Error('Escolha o arquivo.');
+      const doc = await enviarArquivo(arq, form.elements.tipo.value);
+      const r = await api(`/api/compras/${c.id}/documentos`, { metodo: 'POST', opId, dados: { anexos: [doc.id] } });
+      avisar('Documento anexado.');
+      if (depois) await depois();
+      return r;
+    },
+  });
 }
 
 // Abre o detalhe ao clicar em qualquer elemento com data-item.
@@ -273,10 +302,13 @@ export const solicitar = {
   async montar(el, params) {
     // ?pedido=ID: adicionar itens a um pedido já feito (o centro de custo é o do pedido).
     const pedidoId = params?.get('pedido') || '';
+    // ?om=ID: peças de uma ordem de manutenção. O pedido fica no centro Manutenção e ligado à OM.
+    const omId = params?.get('om') || '';
+    const omAtual = omId ? await api(`/api/manutencao/oms/${omId}`) : null;
     const [centros, cats, unids, pedidoAtual] = await Promise.all([api('/api/solicitacao/centros'), opcoesLista('CATEGORIA'), opcoesLista('UNIDADE'),
       pedidoId ? api(`/api/pedidos/${pedidoId}`) : null]);
     const adicionando = Boolean(pedidoAtual);
-    const chave = adicionando ? `solicitacao:${estado.usuario.id}:pedido:${pedidoAtual.id}` : `solicitacao:${estado.usuario.id}`;
+    const chave = adicionando ? `solicitacao:${estado.usuario.id}:pedido:${pedidoAtual.id}` : omAtual ? `solicitacao:${estado.usuario.id}:om:${omAtual.id}` : `solicitacao:${estado.usuario.id}`;
     const ler = () => { try { return JSON.parse(localStorage.getItem(chave) || 'null'); } catch { return null; } };
     const esquecer = () => { try { localStorage.removeItem(chave); } catch { /* sem armazenamento */ } };
     const salvo = ler();
@@ -285,6 +317,7 @@ export const solicitar = {
     f.itens.forEach((it) => { if (!it.id) it.id = crypto.randomUUID(); });
     if (adicionando) f.centro_id = String(pedidoAtual.centro_id);
     // ?centro=ID: vindo do botão "Solicitar compra" de um projeto (ex.: projeto com voucher).
+    else if (omAtual) f.centro_id = String(omAtual.centro_id || '');
     else if (params?.get('centro')) f.centro_id = params.get('centro');
     if (f.centro_id && !centros.some((c) => String(c.id) === String(f.centro_id))) f.centro_id = '';
     // ?nome=…&quantidade=…: item já preenchido (ex.: "Pedir reposição" no inventário). Entra como mais um item.
@@ -343,7 +376,9 @@ export const solicitar = {
     el.innerHTML = h`
       ${adicionando
         ? cabecalho(`Adicionar itens ao pedido de ${pedidoAtual.centro_nome}`, h`Pedido ${pedidoAtual.codigo}. Os itens novos entram no mesmo pedido e seguem o fluxo normal. O Gestor de ${pedidoAtual.centro_nome} é avisado de que houve adição de itens. <a href="#/pedido?id=${pedidoAtual.id}">Voltar ao pedido</a>`)
-        : cabecalho('Nova solicitação de compra', 'Preencha os itens e envie. O Gestor do centro de custo aprova a necessidade, Suprimentos faz a cotação e você acompanha tudo em Minhas solicitações.')}
+        : omAtual
+          ? cabecalho(`Comprar peças para a ${omAtual.codigo}`, h`${omAtual.equipamento_nome}. O pedido fica no centro de custo Manutenção e ligado à OM, que passa para Aguardando peça. Segue o fluxo normal: o gestor aprova, Suprimentos cota e o Diretor aprova a compra. <a href="#/om?id=${omAtual.id}">Voltar à OM</a>`)
+          : cabecalho('Nova solicitação de compra', 'Preencha os itens e envie. O Gestor do centro de custo aprova a necessidade, Suprimentos faz a cotação e você acompanha tudo em Minhas solicitações.')}
       <form class="solicitacao" novalidate>
         <div class="erro-dlg" hidden role="alert"></div>
         <section class="bloco sol-cabeca">
@@ -351,7 +386,7 @@ export const solicitar = {
             <label class="campo"><span>Solicitante</span><input value="${estado.usuario.nome}" readonly></label>
             <label class="campo"><span>E-mail</span><input value="${estado.usuario.email}" readonly></label>
             <label class="campo sol-centro"><span>Projeto ou centro de custo *</span>
-              <select name="centro_id" ${adicionando ? seguro('disabled') : ''}>
+              <select name="centro_id" ${adicionando || omAtual ? seguro('disabled') : ''}>
                 <option value="">Selecione…</option>
                 ${projetos.length ? h`<optgroup label="Projetos">${projetos.map((c) => h`<option value="${c.id}" ${String(c.id) === String(f.centro_id) ? 'selected' : ''}>${c.nome}</option>`)}</optgroup>` : ''}
                 <optgroup label="Áreas">${areasCC.map((c) => h`<option value="${c.id}" ${String(c.id) === String(f.centro_id) ? 'selected' : ''}>${c.nome}</option>`)}</optgroup>
@@ -539,6 +574,7 @@ export const solicitar = {
             centro_id: f.centro_id,
             observacoes: f.observacoes || '',
             enviar: enviarAgora,
+            ...(omAtual ? { manutencao_id: omAtual.id } : {}),
             itens: f.itens.filter((it) => !it.material_id).map((it) => ({
               nome: it.nome, descricao: it.descricao, categoria: it.categoria, quantidade: numero(it.quantidade), unidade: it.unidade,
               preco_estimado: numero(it.preco), frete: numero(it.frete), link_referencia: it.link, data_desejada: it.data, prioridade: it.prioridade,
@@ -555,7 +591,7 @@ export const solicitar = {
           return;
         }
         avisar(enviarAgora ? `Solicitação ${r.codigo} enviada.` : `Rascunho ${r.codigo} salvo em Minhas solicitações.`);
-        location.hash = `#/pedido?id=${r.id}`;
+        location.hash = omAtual ? `#/om?id=${omAtual.id}` : `#/pedido?id=${r.id}`;
       } catch (e) {
         if (!e.rede) opId = crypto.randomUUID();
         caixaErro.textContent = e.message;
@@ -932,7 +968,7 @@ export const minhas = {
       { nome: 'situacao', rotulo: 'Situação', opcoes: Object.entries(GRUPOS_PEDIDO), todos: 'Todas' },
     ] });
     el.innerHTML = h`${cabecalho('Minhas solicitações', 'Seus pedidos de compra e seus reembolsos, com a situação de cada um.',
-      h`<button class="btn" data-acao="fluxo">Fluxo de compra</button><a class="btn" href="#/reembolso">Solicitar reembolso</a><button class="btn btn-principal" data-acao="solicitar">Solicitar compra</button>`)}<div data-tipo></div><div data-compras><div class="segmentos" data-abas></div><div data-filtros></div><div data-corpo></div></div><div data-reembolsos hidden></div>`.toString();
+      h`<button class="btn" data-acao="fluxo">Fluxo de compra</button><a class="btn" href="#/reembolso">Solicitar reembolso</a><button class="btn" data-acao="manutencao">Solicitar manutenção</button><button class="btn btn-principal" data-acao="solicitar">Solicitar compra</button>`)}<div data-tipo></div><div data-compras><div class="segmentos" data-abas></div><div data-filtros></div><div data-corpo></div></div><div data-reembolsos hidden></div>`.toString();
     const concluido = (p) => p.cancelado || (p.itens && (p.entregues === p.itens || (p.estados || []).every((e) => ['RECUSADO', 'CANCELADO'].includes(e))));
     // Rascunho salvo: pedido que ainda tem itens não enviados.
     const rascunho = (p) => !p.cancelado && (p.estados || []).includes('RASCUNHO');
@@ -976,7 +1012,7 @@ export const minhas = {
     };
     aoClicar(el.querySelector('[data-tipo]'), { aba: async (a) => { tipo = a; await abrirTipo(); } });
     aoClicar(el.querySelector('[data-compras]'), { filtro: (a) => { f = a; desenhar(); } });
-    aoClicar(el.querySelector('.cabecalho'), { solicitar: () => escolherSolicitacao(), fluxo: () => abrirFluxoCompra() });
+    aoClicar(el.querySelector('.cabecalho'), { solicitar: () => escolherSolicitacao(), fluxo: () => abrirFluxoCompra(), manutencao: () => solicitarManutencao() });
     filtros.montar(el.querySelector('[data-filtros]'), desenhar);
     await carregar();
     await abrirTipo();
@@ -1004,7 +1040,7 @@ export const pedido = {
       const total = p.itens.filter((i) => !['RECUSADO', 'CANCELADO'].includes(i.estado))
         .reduce((s, i) => s + Number(i.compra_valor ?? i.cotacao_total ?? i.preco_estimado * i.quantidade), 0);
       el.innerHTML = h`
-        ${cabecalho(tituloPedido(p.itens[0]?.nome, p.itens.length), h`${p.centro_nome} · ${p.solicitante_nome} · ${dataHora(p.criado_em)}${p.cancelado ? h` <span class="selo off">Cancelado</span>` : ''}${codigoPequeno(`Pedido ${p.codigo}`)}`,
+        ${cabecalho(tituloPedido(p.itens[0]?.nome, p.itens.length), h`${p.centro_nome} · ${p.solicitante_nome} · ${dataHora(p.criado_em)}${p.cancelado ? h` <span class="selo off">Cancelado</span>` : ''}${p.manutencao_id ? h` <a class="selo info" href="#/om?id=${p.manutencao_id}">Peças de uma manutenção</a>` : ''}${codigoPequeno(`Pedido ${p.codigo}`)}`,
           h`${meu() && rascunhos.length ? h`<button class="btn btn-principal" data-acao="enviar">Enviar ${rascunhos.length} ${rascunhos.length === 1 ? 'item' : 'itens'}</button>` : ''}
             ${(meu() || estado.usuario.adm) && !p.cancelado ? h`<a class="btn" href="#/solicitar?pedido=${p.id}">Adicionar itens</a>` : ''}
             ${!p.cancelado && (pode('suprimentos') || (meu() && !p.itens.some((i) => i.compra_id && i.compra_situacao !== 'CANCELADO'))) ? h`<button class="btn btn-perigo" data-acao="cancelarPedido">${estado.usuario.adm ? 'Cancelar pedido (ADM)' : 'Cancelar pedido'}</button>` : ''}`)}
@@ -1589,18 +1625,23 @@ export const acompanhamento = {
             ? h`<span class="sub"><span class="selo alerta">Quantidade não informada</span></span>`
             : h`<span class="sub">${num(Number(c.recebido) - Number(c.reprovado))} de ${num(Number(c.quantidade) - Number(c.quantidade_cancelada))} ${c.unidade} aceitos</span>`}` },
           { titulo: 'Previsão', ordem: (c) => c.previsao_entrega || '9999', valor: (c) => h`${dataBR(c.previsao_entrega) || '—'}${atrasada(c) ? h`<span class="sub texto-perigo">atrasada</span>` : ''}${c.rastreio ? h`<span class="sub">${c.transportadora} ${c.rastreio}</span>` : ''}` },
-          { titulo: '', valor: (c) => (edita && !['CANCELADO'].includes(c.situacao) ? acoes(
-            [c.docs_pedidos ? { acao: 'documento', id: c.id, rotulo: 'Anexar NFe ou boleto', principal: true }
+          { titulo: '', valor: (c) => {
+            if (!edita || c.situacao === 'CANCELADO') return acoes([], [{ acao: 'historico', id: c.id, rotulo: 'Histórico' }]);
+            // Entregue não tem mais chegada a registrar: anexar NFe ou boleto vira a ação principal.
+            const docPrincipal = c.docs_pedidos || (!semQuantidade(c) && c.situacao === 'ENTREGUE');
+            return acoes(
+            [docPrincipal ? { acao: 'documento', id: c.id, rotulo: 'Anexar NFe ou boleto', principal: true }
               : semQuantidade(c) ? { acao: 'quantidade', id: c.id, rotulo: 'Informar quantidade', principal: true }
-              : c.situacao !== 'ENTREGUE' && { acao: 'chegada', id: c.id, rotulo: 'Registrar chegada', principal: true }],
+              : { acao: 'chegada', id: c.id, rotulo: 'Registrar chegada', principal: true }],
             [c.situacao !== 'ENTREGUE' && { acao: 'atualizar', id: c.id, rotulo: 'Atualizar previsão e rastreio' },
-              { acao: 'documento', id: c.id, rotulo: 'Anexar NFe ou boleto' },
+              !docPrincipal && { acao: 'documento', id: c.id, rotulo: 'Anexar NFe ou boleto' },
               { acao: 'despesa', id: c.id, rotulo: 'Lançar frete ou outra despesa' },
               { acao: 'devolucao', id: c.id, rotulo: 'Registrar devolução de valor' },
               Number(c.recebido) === 0 && { acao: 'recotar', id: c.id, rotulo: 'Comprar em outro fornecedor' },
               Number(c.recebido) === 0 && { acao: 'cancelar', id: c.id, rotulo: 'Cancelar compra', perigo: true },
               { acao: 'historico', id: c.id, rotulo: 'Histórico' }],
-          ) : acoes([], [{ acao: 'historico', id: c.id, rotulo: 'Histórico' }])) },
+            );
+          } },
         ],
       }).toString();
     };
@@ -1669,27 +1710,7 @@ export const acompanhamento = {
           },
         });
       },
-      documento: (id) => {
-        const c = compra(id);
-        return formulario({
-          titulo: `Anexar documento: ${c.nome}`,
-          campos: [
-            { nome: 'tipo', rotulo: 'Tipo', tipo: 'select', vazio: false, opcoes: [{ valor: 'NFE', rotulo: 'Nota fiscal (NFe)' }, { valor: 'BOLETO', rotulo: 'Boleto' }, { valor: 'OUTRO', rotulo: 'Outro' }] },
-            { nome: 'arquivo', rotulo: 'Arquivo (PDF, imagem ou XML)', tipo: 'html', html: h`<input type="file" name="arquivo" accept=".pdf,.png,.jpg,.jpeg,.webp,.xml" required>` },
-          ],
-          botao: 'Anexar',
-          aoEnviar: async (_d, opId) => {
-            const form = [...document.querySelectorAll('dialog[open] form')].pop(); // a janela de cima
-            const arq = form.elements.arquivo.files[0];
-            if (!arq) throw new Error('Escolha o arquivo.');
-            const doc = await enviarArquivo(arq, form.elements.tipo.value);
-            const r = await api(`/api/compras/${c.id}/documentos`, { metodo: 'POST', opId, dados: { anexos: [doc.id] } });
-            avisar('Documento anexado.');
-            await carregar();
-            return r;
-          },
-        });
-      },
+      documento: (id) => anexarDocumentoCompra(compra(id), carregar),
       despesa: (id) => lancarDespesa(compra(id), carregar),
       devolucao: (id) => {
         const c = compra(id);

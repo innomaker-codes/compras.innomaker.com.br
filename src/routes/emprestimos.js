@@ -7,6 +7,7 @@ import { proximo, pad } from '../lib/codigos.js';
 import { SALDO_SQL, saldoItem } from '../lib/estoque.js';
 import { conferirQuantidade } from '../lib/regras.js';
 import { idsComArea } from '../lib/avisos.js';
+import { BLOQUEIO_SQL, abrirOm } from '../lib/manutencao.js';
 
 export const rotasEmprestimos = Router();
 rotasEmprestimos.use('/emprestimos-lava', exigir('solicitacao', 'estoque', 'suprimentos'));
@@ -29,7 +30,8 @@ rotasEmprestimos.get('/emprestimos-lava/catalogo', async (req, res) => {
   const itens = (await db.query(`select e.id, e.codigo, e.nome, e.descricao, e.categoria, e.unidade, e.serie,
     e.manutencao, e.referencia, e.manual, e.versao, e.imagem_id, e.observacoes, l.nome as local_nome, ${SALDO_SQL} as disponivel,
     (select coalesce(sum(li.quantidade - li.devolvida), 0) from emprestimo_lava_itens li where li.estoque_id = e.id) as em_posse,
-    (select coalesce(sum(lm.quantidade), 0) from emprestimo_lava_manutencoes lm where lm.estoque_id = e.id and lm.concluida_em is null) as em_manutencao
+    (select coalesce(sum(lm.quantidade), 0) from emprestimo_lava_manutencoes lm where lm.estoque_id = e.id and lm.concluida_em is null) as em_manutencao,
+    case when e.manutencao then ${BLOQUEIO_SQL('e')} end as bloqueio_manutencao
     from estoque_itens e left join locais l on l.id = e.local_id where e.emprestavel_lava order by e.nome, e.codigo`)).rows;
   const atraso = (await db.query('select codigo from emprestimos_lava where usuario_id = $1 and devolvido_em is null and prazo_em < now() order by prazo_em', [req.user.id])).rows;
   const permitir = (await db.query("select valor from configuracoes where chave = 'emprestimos_lava_permitir_atraso'")).rows[0]?.valor === true;
@@ -66,6 +68,11 @@ rotasEmprestimos.post('/emprestimos-lava', exigir('solicitacao'), mutacao(async 
     await conferirQuantidade(q, e.unidade, i.quantidade);
     if (e.manutencao && i.quantidade !== 1) throw erro(400, 'Equipamentos por série são retirados como unidade inteira.');
     if (i.quantidade > await saldoItem(q, e.id)) throw erro(409, `${e.nome}: quantidade indisponível. Atualize o catálogo.`);
+    // Equipamento em manutenção, inoperante ou com componente parado não sai para empréstimo.
+    if (e.manutencao) {
+      const bloqueio = (await q.query(`select ${BLOQUEIO_SQL('e')} as b from estoque_itens e where e.id = $1`, [e.id])).rows[0].b;
+      if (bloqueio) throw erro(409, `${e.nome} (${e.codigo}) está indisponível para empréstimo: ${bloqueio.charAt(0).toLowerCase()}${bloqueio.slice(1)}.`);
+    }
   }
   // Retirada de um kit: guarda qual kit foi usado (os itens vêm da tela e são conferidos acima).
   const kitId = req.body.kit_id ? id(req.body.kit_id, 'Kit') : null;
@@ -171,7 +178,8 @@ rotasEmprestimos.get('/emprestimos-lava/:id', async (req, res) => {
   res.json(em);
 });
 
-rotasEmprestimos.post('/emprestimos-lava/:id/devolucoes', mutacao(async ({ q, user, auditar, avisar, notificar }, req) => {
+rotasEmprestimos.post('/emprestimos-lava/:id/devolucoes', mutacao(async (ctx, req) => {
+  const { q, user, auditar, avisar, notificar } = ctx;
   const em = (await q.query('select * from emprestimos_lava where id = $1 for update', [id(req.params.id)])).rows[0];
   if (!em) throw erro(404, 'Empréstimo não encontrado.');
   if (em.usuario_id !== user.id && !gerencia(user)) throw erro(403, 'Você não pode devolver os itens de outra pessoa.');
@@ -203,7 +211,16 @@ rotasEmprestimos.post('/emprestimos-lava/:id/devolucoes', mutacao(async ({ q, us
     const d = (await q.query(`insert into emprestimo_lava_devolucoes (item_id, usuario_id, quantidade, condicao, quantidade_problema, descricao)
       values ($1, $2, $3, $4, $5, $6) returning *`, [li.id, user.id, quantidade, condicao, problema, descricao])).rows[0];
     await q.query('update emprestimo_lava_itens set devolvida = devolvida + $2 where id = $1', [li.id, quantidade]);
-    if (problema) await q.query('insert into emprestimo_lava_manutencoes (estoque_id, devolucao_id, quantidade, descricao) values ($1, $2, $3, $4)', [e.id, d.id, problema, descricao]);
+    // Equipamento por unidade com problema: abre uma OM no módulo Manutenção (o equipamento fica
+    // indisponível até a OM ser finalizada). Os demais seguem a liberação pelo Estoque.
+    if (problema && e.manutencao) {
+      await abrirOm(ctx, e, {
+        tipo: 'CORRETIVA_PROGRAMADA', prioridade: 'MEDIA', identificacao: 'EMPRESTIMO', origem: 'EMPRESTIMO', devolucao_id: d.id,
+        situacao_informada: condicao === 'INCOMPLETO' ? 'RESTRICAO' : 'INOPERANTE',
+        descricao: `Devolvido com problema no ${em.codigo} (${{ DANIFICADO: 'danificado', INCOMPLETO: 'incompleto', MANUTENCAO: 'precisa de manutenção' }[condicao]}): ${descricao}`,
+        solicitanteId: user.id,
+      });
+    } else if (problema) await q.query('insert into emprestimo_lava_manutencoes (estoque_id, devolucao_id, quantidade, descricao) values ($1, $2, $3, $4)', [e.id, d.id, problema, descricao]);
     await q.query('update estoque_itens set versao = versao + 1, atualizado_em = now() where id = $1', [e.id]);
     await auditar('estoque', e.id, 'Devolução de empréstimo LAVA', null, { rotulo: em.codigo, quantidade, condicao, quantidade_problema: problema }, descricao);
     avisar('estoque', e.id);

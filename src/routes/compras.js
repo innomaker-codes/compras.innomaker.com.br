@@ -19,6 +19,7 @@ import path from 'node:path';
 import { config } from '../config.js';
 import { lerNfe, conferirNfe } from '../lib/nfe.js';
 import { valorEmpresaSql, valorDespesasSql } from '../lib/despesas.js';
+import { pecaEntregue } from '../lib/manutencao.js';
 
 export const rotasCompras = Router();
 
@@ -685,6 +686,8 @@ rotasCompras.post('/inspecoes/:id/concluir', mutacao(async (ctx, req) => {
   }
   if (situacao === 'ENTREGUE') {
     await notificar([pedido.solicitante_id], { titulo: `${pedido.codigo}: item entregue`, texto: it.nome, link: `pedido?id=${pedido.id}` });
+    // Peça de uma OM: sem mais peça a caminho, a OM volta para Em andamento.
+    await pecaEntregue(ctx, pedido.id);
   }
   avisar('inspecao', ins.id);
   avisar('compra', co.id);

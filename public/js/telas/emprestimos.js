@@ -43,7 +43,7 @@ export const emprestimosLava = {
             { titulo: '', valor: (e) => h`<button type="button" class="miniatura-botao" data-acao="vermais" data-id="${e.id}" aria-label="Ver mais de ${e.nome}">${miniatura(e)}</button>` },
             { titulo: 'Equipamento', ordem: (e) => e.nome, valor: (e) => h`<button type="button" class="link forte" data-acao="vermais" data-id="${e.id}">${e.nome}</button><span class="sub">${e.codigo}${e.serie ? ` · Série ${e.serie}` : ''}</span><span class="sub">${e.referencia || e.descricao}</span>` },
             { titulo: 'Local', valor: (e) => e.local_nome || '—' },
-            { titulo: 'Disponível', classe: 'num', valor: (e) => h`<strong>${num(e.disponivel)}</strong> ${e.unidade}` },
+            { titulo: 'Disponível', classe: 'num', valor: (e) => (e.bloqueio_manutencao ? h`<span class="selo perigo" title="${e.bloqueio_manutencao}">Indisponível</span><span class="sub">${e.bloqueio_manutencao}</span>` : h`<strong>${num(e.disponivel)}</strong> ${e.unidade}`) },
             { titulo: 'Em posse', classe: 'num', valor: (e) => num(e.em_posse) },
             { titulo: 'Manutenção', classe: 'num', valor: (e) => num(e.em_manutencao) },
             { titulo: 'Manual', valor: (e) => /^https?:\/\//i.test(e.manual) ? h`<a href="${e.manual}" target="_blank" rel="noopener noreferrer">Abrir manual</a>` : e.manual || '—' },
@@ -73,6 +73,8 @@ export const emprestimosLava = {
     };
     const carregar = async () => {
       catalogo = await api('/api/emprestimos-lava/catalogo');
+      // Equipamento em manutenção, inoperante ou com componente parado: aparece, mas não pode ser escolhido.
+      catalogo.itens = catalogo.itens.map((e) => (e.bloqueio_manutencao ? { ...e, disponivel: 0 } : e));
       if (aba === 'manutencoes') manutencoes = await api('/api/emprestimos-lava/manutencoes');
       else if (aba !== 'catalogo') emprestimos = await api(`/api/emprestimos-lava?escopo=${aba === 'todos' ? 'todos' : 'meus'}`);
       desenhar();

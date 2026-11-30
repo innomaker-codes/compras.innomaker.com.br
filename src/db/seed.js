@@ -18,6 +18,8 @@ const PESSOAS = [
   { email: 'financeiro.teste@innomaker.test', nome: 'Financeiro de Teste', grupos: [F, 'Compras_Financeiro'], permissoes: [] },
   { email: 'estoque.teste@innomaker.test', nome: 'Estoque de Teste', grupos: [F], permissoes: ['estoque'] },
   { email: 'solicitante.teste@innomaker.test', nome: 'Solicitante de Teste', grupos: [F, 'Projeto_LAVA'], permissoes: [] },
+  // Técnico de manutenção (grupo Manutencao). O gestor de manutenção é o Gerente do centro Manutenção.
+  { email: 'tecnico.teste@innomaker.test', nome: 'Técnico de Manutenção', grupos: [F, 'Manutencao'], permissoes: [] },
 ];
 
 // Nomes reais dos projetos (vindos do Inventário); NÚMEROS FICTÍCIOS, só para teste.
@@ -81,6 +83,15 @@ async function exemplosModulos(q, { gerente, diretora }) {
   await criarItensEstoque(q, { prefixo: 'CON', nome: 'Cabo de Rede CAT6', categoria: 'Elétrica', unidade: 'm', quantidade: 120, local_id: local, unitario: 3.2, origem: 'AVULSA', observacoes: 'Sobra de obra', data: hoje, usuarioId: estoque });
   await criarItensEstoque(q, { prefixo: 'TEC', nome: 'Multímetro digital', categoria: 'Ferramentas', unidade: 'un', quantidade: 2, series: ['MD-2231', ''], local_id: oficina, unitario: 320, origem: 'AVULSA', data: hoje, usuarioId: estoque });
   await criarItensEstoque(q, { prefixo: 'ATI', manutencao: false, nome: 'Cadeira de escritório', categoria: 'Outros', unidade: 'un', quantidade: 6, local_id: local, unitario: 450, origem: 'AVULSA', data: hoje, usuarioId: estoque });
+  // Manutenção: um drone (equipamento principal) com duas baterias que impedem o uso dele e um plano preventivo.
+  const drone = (await criarItensEstoque(q, { prefixo: 'TEC', nome: 'Drone de inspeção', categoria: 'Eletrônica', unidade: 'un', quantidade: 1, series: ['DRN-0001'], local_id: oficina, unitario: 18000, origem: 'AVULSA', data: hoje, usuarioId: estoque })).criados[0];
+  const baterias = (await criarItensEstoque(q, { prefixo: 'TEC', nome: 'Bateria do drone', categoria: 'Eletrônica', unidade: 'un', quantidade: 2, series: ['BAT-0001', 'BAT-0002'], local_id: oficina, unitario: 1200, origem: 'AVULSA', data: hoje, usuarioId: estoque })).criados;
+  for (const b of baterias) await q.query('update estoque_itens set pai_id = $2, impede_pai = true where id = $1', [b.id, drone.id]);
+  const proxima = new Date(Date.now() + 20 * 86400000).toISOString().slice(0, 10);
+  await q.query(`insert into manutencao_planos (estoque_id, atividade, periodicidade, unidade, checklist, proxima, criado_por)
+    values ($1, 'Inspeção geral e calibração', 3, 'MESES', 'Hélices e motores
+Gimbal e câmera
+Firmware', $2, $3)`, [drone.id, proxima, gerente]);
 }
 
 export async function semear() {

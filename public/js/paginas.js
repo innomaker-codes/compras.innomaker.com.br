@@ -8,6 +8,7 @@ import { inicio, indicadores, emails, manual } from './telas/painel.js';
 import { emprestimosLava } from './telas/emprestimos.js';
 import { importacoes } from './telas/importacoes.js';
 import { reembolso } from './telas/reembolso.js';
+import * as manutencao from './telas/manutencao.js';
 
 export const PAGINAS = {
   inicio, projetos, projeto, dashboard, solicitar, aprovacoes, minhas, pedido, cotacoes, comprar,
@@ -20,4 +21,8 @@ export const PAGINAS = {
   listas: cadastros.listas, acessos: cadastros.acessos, configuracoes: cadastros.configuracoes,
   auditoria: cadastros.auditoria,
   importacoes,
+  // Manutenção
+  'minhas-manutencoes': manutencao.minhasManutencoes, manutencao: manutencao.manutencaoOms, om: manutencao.om, equipamento: manutencao.equipamento,
+  'manutencao-ativos': manutencao.manutencaoAtivos, 'manutencao-calendario': manutencao.manutencaoCalendario, 'manutencao-planos': manutencao.manutencaoPlanos,
+  'manutencao-indicadores': manutencao.manutencaoIndicadores, 'manutencao-faq': manutencao.manutencaoFaq, 'manutencao-manual': manutencao.manutencaoManual,
 };

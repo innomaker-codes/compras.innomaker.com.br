@@ -43,10 +43,10 @@ test('sem o grupo funcionarios ninguém entra', async () => {
 });
 
 test('funcionarios libera Minhas; os demais grupos liberam suas áreas', async () => {
-  assert.deepEqual(await areas('ana@innomaker.com.br', 'funcionarios'), ['solicitacao', 'minhas']);
-  assert.deepEqual(await areas('bia@innomaker.com.br', 'funcionarios,Compras_Suprimentos'), ['solicitacao', 'minhas', 'suprimentos', 'consulta']);
-  assert.deepEqual(await areas('caio@innomaker.com.br', 'funcionarios, Compras_Financeiro'), ['solicitacao', 'minhas', 'financeiro', 'consulta']);
-  assert.deepEqual(await areas('rebeca@innomaker.com.br', 'funcionarios,sac_admin'), ['solicitacao', 'minhas', 'adm']);
+  assert.deepEqual(await areas('ana@innomaker.com.br', 'funcionarios'), ['solicitacao', 'minhas', 'manutencao']); // hoje todo funcionário é técnico
+  assert.deepEqual(await areas('bia@innomaker.com.br', 'funcionarios,Compras_Suprimentos'), ['solicitacao', 'minhas', 'suprimentos', 'manutencao', 'consulta']);
+  assert.deepEqual(await areas('caio@innomaker.com.br', 'funcionarios, Compras_Financeiro'), ['solicitacao', 'minhas', 'manutencao', 'financeiro', 'consulta']);
+  assert.deepEqual(await areas('rebeca@innomaker.com.br', 'funcionarios,sac_admin'), ['solicitacao', 'minhas', 'manutencao', 'adm']);
 });
 
 test('trocar o grupo no Authelia muda o acesso no próximo acesso', async () => {
@@ -165,12 +165,12 @@ test('lista prevista: só o grupo do projeto, quem cuida dele e o ADM; avulsos p
   assert.equal(await usa(lia), true);
   assert.equal(await usa(adm), true);
   assert.equal(await usa(caio), false);
-  // Quem está no grupo vê a lista prevista, mas sem preço (preço é para quem vê os números do projeto).
+  // Quem está no grupo vê a lista, com os preços (teto e voucher continuam só para quem vê os números).
   const lista = await chamar(...lia, 'GET', `/api/solicitacao/centros/${projeto.id}/lista`);
   assert.equal(lista.status, 200);
   const m = lista.corpo.find((x) => x.id === mat.corpo.id);
   assert.ok(m);
-  assert.equal(m.preco, null);
+  assert.equal(Number(m.preco), 2500);
   assert.ok((await chamar(...adm, 'GET', `/api/solicitacao/centros/${projeto.id}/lista`)).corpo.find((x) => x.id === mat.corpo.id).preco > 0);
   // Fora do grupo: não vê nem pede pela lista prevista.
   assert.equal((await chamar(...caio, 'GET', `/api/solicitacao/centros/${projeto.id}/lista`)).status, 403);

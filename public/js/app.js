@@ -2,41 +2,84 @@
 // mantém a conexão de tempo real, a busca única e o sino de avisos.
 import { estado, api, h, seguro, esc, avisar, nomeArea, pode, dataHora, limparCache } from './ui.js';
 import { PAGINAS } from './paginas.js';
+import { tocar, somLigado, ligarSom } from './som.js';
+
+// Ícones do menu (traço simples, herdam a cor do texto).
+const ICONES = {
+  solicitacoes: '<path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1"/>',
+  aprovacoes: '<path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><path d="M22 4 12 14.01l-3-3"/>',
+  busca: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/>',
+  servicos: '<rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/>',
+  pacote: '<path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><path d="M3.27 6.96 12 12.01l8.73-5.05M12 22.08V12"/>',
+  chave: '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>',
+  etiqueta: '<path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><circle cx="7" cy="7" r="1"/>',
+  carrinho: '<circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/><path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6"/>',
+  caminhao: '<rect x="1" y="3" width="15" height="13"/><path d="M16 8h4l3 3v5h-7V8z"/><circle cx="5.5" cy="18.5" r="2.5"/><circle cx="18.5" cy="18.5" r="2.5"/>',
+  calendario: '<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>',
+  arquivo: '<path d="M21 8v13H3V8M1 3h22v5H1zM10 12h4"/>',
+  pessoas: '<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>',
+  cartao: '<rect x="1" y="4" width="22" height="16" rx="2"/><path d="M1 10h22"/>',
+  dinheiro: '<path d="M12 1v22M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/>',
+  pizza: '<path d="M21.21 15.89A10 10 0 1 1 8 2.83"/><path d="M22 12A10 10 0 0 0 12 2v10z"/>',
+  barras: '<path d="M12 20V10M18 20V4M6 20v-4"/>',
+  presente: '<path d="M20 12v10H4V12M2 7h20v5H2zM12 22V7M12 7H7.5a2.5 2.5 0 0 1 0-5C11 2 12 7 12 7zM12 7h4.5a2.5 2.5 0 0 0 0-5C13 2 12 7 12 7z"/>',
+  acesso: '<rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
+  enviar: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"/>',
+  ajustes: '<path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/>',
+  grade: '<rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/>',
+  repetir: '<path d="M17 1l4 4-4 4"/><path d="M3 11V9a4 4 0 0 1 4-4h14M7 23l-4-4 4-4"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/>',
+  ajuda: '<circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3M12 17h.01"/>',
+  livro: '<path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2zM22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/>',
+  lista: '<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
+};
+const icone = (nome) => (ICONES[nome] ? seguro(`<svg class="nav-icone" viewBox="0 0 24 24" aria-hidden="true">${ICONES[nome]}</svg>`) : '');
+const equipeManutencao = () => Boolean(estado.papeis?.manutencao?.ve_tudo);
 
 // ver(): quem vê o item. n: chave da contagem de pendências mostrada ao lado.
 const MENU = [
   { grupo: 'Minhas' },
   // Reembolso é uma solicitação: fica dentro de Solicitações (aba Reembolsos).
-  { rota: 'minhas', rotulo: 'Solicitações', n: ['correcoes', 'rascunhos', 'meus_reembolsos'] },
+  { rota: 'minhas', rotulo: 'Solicitações', icone: 'solicitacoes', n: ['correcoes', 'rascunhos', 'meus_reembolsos'] },
   // Aprovações tem duas abas: Compras e Reembolsos (o Gerente do centro aprova os reembolsos).
-  { rota: 'aprovacoes', rotulo: 'Aprovações', n: ['aprovacoes'] },
-  { rota: 'minhas-inspecoes', rotulo: 'Inspeções', n: ['inspecoes'] },
+  { rota: 'aprovacoes', rotulo: 'Aprovações', icone: 'aprovacoes', n: ['aprovacoes'] },
+  { rota: 'minhas-inspecoes', rotulo: 'Inspeções', icone: 'busca', n: ['inspecoes'] },
+  // Manutenção: quem pede e quem atende (técnico) acompanha aqui.
+  { rota: 'minhas-manutencoes', rotulo: 'Manutenção', icone: 'chave', n: ['om_atendo'] },
   // Serviços: todos os projetos, para qualquer pessoa (os números só para quem pode ver).
-  { rota: 'projetos', rotulo: 'Serviços' },
-  { rota: 'emprestimos-lava', rotulo: 'Empréstimos LAVA', ver: () => pode('solicitacao', 'estoque', 'suprimentos'), n: ['emprestimos_atrasados'], alerta: true },
+  { rota: 'projetos', rotulo: 'Serviços', icone: 'servicos' },
+  { rota: 'emprestimos-lava', rotulo: 'Empréstimos LAVA', icone: 'pacote', ver: () => pode('solicitacao', 'estoque', 'suprimentos'), n: ['emprestimos_atrasados'], alerta: true },
+  // Manutenção (gestor, técnicos, Diretor do centro Manutenção e ADM).
+  { grupo: 'Manutenção', ver: equipeManutencao },
+  { rota: 'manutencao-ativos', rotulo: 'Painel de ativos', icone: 'grade', ver: equipeManutencao },
+  { rota: 'manutencao', rotulo: 'Ordens de manutenção', icone: 'lista', ver: equipeManutencao, n: ['om_triagem'], alerta: true },
+  { rota: 'manutencao-calendario', rotulo: 'Calendário', icone: 'calendario', ver: equipeManutencao },
+  { rota: 'manutencao-planos', rotulo: 'Planos preventivos', icone: 'repetir', ver: equipeManutencao },
+  { rota: 'manutencao-indicadores', rotulo: 'Indicadores', icone: 'barras', ver: equipeManutencao },
+  { rota: 'manutencao-faq', rotulo: 'FAQ', icone: 'ajuda', ver: equipeManutencao },
+  { rota: 'manutencao-manual', rotulo: 'Manual', icone: 'livro', ver: equipeManutencao },
   { grupo: 'Suprimentos', ver: () => pode('suprimentos', 'estoque') },
-  { rota: 'cotacoes', rotulo: 'Cotações', ver: () => pode('suprimentos'), n: ['para_cotar', 'listas_cotar'] },
-  { rota: 'comprar', rotulo: 'Comprar', ver: () => pode('suprimentos'), n: ['comprar'] },
-  { rota: 'acompanhamento', rotulo: 'Acompanhamento', ver: () => pode('suprimentos'), n: ['atrasadas', 'documentos_pedidos'], alerta: true },
-  { rota: 'inspecoes', rotulo: 'Inspeções', ver: () => pode('suprimentos'), n: ['inspecoes_todas'] },
-  { rota: 'calendario', rotulo: 'Calendário', ver: () => pode('suprimentos') },
-  { rota: 'estoque', rotulo: 'Inventário', ver: () => pode('suprimentos', 'estoque') },
-  { rota: 'fornecedores', rotulo: 'Fornecedores', ver: () => pode('suprimentos') },
+  { rota: 'cotacoes', rotulo: 'Cotações', icone: 'etiqueta', ver: () => pode('suprimentos'), n: ['para_cotar', 'listas_cotar'] },
+  { rota: 'comprar', rotulo: 'Comprar', icone: 'carrinho', ver: () => pode('suprimentos'), n: ['comprar'] },
+  { rota: 'acompanhamento', rotulo: 'Acompanhamento', icone: 'caminhao', ver: () => pode('suprimentos'), n: ['atrasadas', 'documentos_pedidos'], alerta: true },
+  { rota: 'inspecoes', rotulo: 'Inspeções', icone: 'busca', ver: () => pode('suprimentos'), n: ['inspecoes_todas'] },
+  { rota: 'calendario', rotulo: 'Calendário', icone: 'calendario', ver: () => pode('suprimentos') },
+  { rota: 'estoque', rotulo: 'Inventário', icone: 'arquivo', ver: () => pode('suprimentos', 'estoque') },
+  { rota: 'fornecedores', rotulo: 'Fornecedores', icone: 'pessoas', ver: () => pode('suprimentos') },
   { grupo: 'Financeiro', ver: () => pode('financeiro') },
-  { rota: 'pagamentos', rotulo: 'Contas a pagar', ver: () => pode('financeiro'), n: ['a_pagar'] },
-  { rota: 'reembolsos', rotulo: 'Reembolsos', ver: () => pode('financeiro'), n: ['reembolsos_pagar', 'estornos'] },
+  { rota: 'pagamentos', rotulo: 'Contas a pagar', icone: 'cartao', ver: () => pode('financeiro'), n: ['a_pagar'] },
+  { rota: 'reembolsos', rotulo: 'Reembolsos', icone: 'dinheiro', ver: () => pode('financeiro'), n: ['reembolsos_pagar', 'estornos'] },
   // Centros de custo do Financeiro: abre no acompanhamento (gasto x voucher x teto); o cadastro é a outra aba.
   // O Financeiro propõe mudanças no cadastro; quem decide é o ADM (a tela fica no grupo ADM para ele).
-  { rota: 'centros-gastos', rotulo: 'Centros de custo', ver: () => pode('financeiro') && !estado.usuario.adm },
+  { rota: 'centros-gastos', rotulo: 'Centros de custo', icone: 'pizza', ver: () => pode('financeiro') && !estado.usuario.adm },
   { grupo: 'ADM', ver: () => estado.usuario.adm },
-  { rota: 'indicadores', rotulo: 'Indicadores', ver: () => estado.usuario.adm },
-  { rota: 'vouchers', rotulo: 'Vouchers', ver: () => estado.usuario.adm },
-  { rota: 'centros', rotulo: 'Centros de custo', ver: () => estado.usuario.adm, n: ['centros_pendentes'], alerta: true },
-  { rota: 'acessos', rotulo: 'Acessos', ver: () => estado.usuario.adm },
-  { rota: 'importacoes', rotulo: 'Importações', ver: () => estado.usuario.adm },
-  { rota: 'configuracoes', rotulo: 'Configurações', ver: () => estado.usuario.adm, n: ['emails_erro'], alerta: true },
+  { rota: 'indicadores', rotulo: 'Indicadores', icone: 'barras', ver: () => estado.usuario.adm },
+  { rota: 'vouchers', rotulo: 'Vouchers', icone: 'presente', ver: () => estado.usuario.adm },
+  { rota: 'centros', rotulo: 'Centros de custo', icone: 'pizza', ver: () => estado.usuario.adm, n: ['centros_pendentes'], alerta: true },
+  { rota: 'acessos', rotulo: 'Acessos', icone: 'acesso', ver: () => estado.usuario.adm },
+  { rota: 'importacoes', rotulo: 'Importações', icone: 'enviar', ver: () => estado.usuario.adm },
+  { rota: 'configuracoes', rotulo: 'Configurações', icone: 'ajustes', ver: () => estado.usuario.adm, n: ['emails_erro'], alerta: true },
   // Consulta é um link direto, sem grupo.
-  { rota: 'consulta', rotulo: 'Consulta', topo: true, ver: () => pode('consulta', 'suprimentos', 'financeiro') },
+  { rota: 'consulta', rotulo: 'Consulta', icone: 'busca', topo: true, ver: () => pode('consulta', 'suprimentos', 'financeiro') },
 ];
 
 let paginaAtual = null;
@@ -57,7 +100,7 @@ function montarMenu() {
   const contagem = (m) => (m.n || []).reduce((s, k) => s + (Number(p[k]) || 0), 0);
   const link = (m) => {
     const n = contagem(m);
-    return h`<a href="#/${m.rota}" data-rota="${m.rota}" class="${m.topo ? 'nav-topo' : ''}">${m.rotulo}${n ? h`<span class="cont ${m.alerta ? 'alerta' : ''}">${n}</span>` : ''}</a>`;
+    return h`<a href="#/${m.rota}" data-rota="${m.rota}" class="${m.topo ? 'nav-topo' : ''}">${icone(m.icone)}<span class="nav-rotulo">${m.rotulo}</span>${n ? h`<span class="cont ${m.alerta ? 'alerta' : ''}">${n}</span>` : ''}</a>`;
   };
   // Monta as seções: cada grupo com seus itens visíveis; grupos sem itens visíveis somem.
   const secoes = [];
@@ -123,6 +166,8 @@ function rotaAtual() {
   return PAGINAS[r] ? r : 'inicio';
 }
 
+// Último aviso já visto nesta aba: um aviso novo toca o sino (ou o alarme, se for emergência) e balança o ícone.
+let ultimoAvisoVisto = null;
 async function atualizarPendencias() {
   try {
     const r = await api('/api/painel');
@@ -133,7 +178,60 @@ async function atualizarPendencias() {
     const bol = document.getElementById('sino-n');
     bol.hidden = !n;
     bol.textContent = n > 99 ? '99+' : String(n);
+    const ultimo = r.ultimo_aviso;
+    if (ultimo && ultimoAvisoVisto !== null && ultimo.id > ultimoAvisoVisto) {
+      tocar(/EMERGENCIAL|🚨/.test(ultimo.titulo) ? 'alerta' : 'aviso');
+      const sino = document.getElementById('sino');
+      sino.classList.remove('balanca');
+      void sino.offsetWidth; // reinicia a animação
+      sino.classList.add('balanca');
+    }
+    if (ultimo) ultimoAvisoVisto = Math.max(ultimoAvisoVisto || 0, ultimo.id);
+    else if (ultimoAvisoVisto === null) ultimoAvisoVisto = 0;
   } catch { /* tenta de novo no próximo aviso */ }
+}
+
+// Números dos cartões (KPIs) "contam" até o valor quando a tela abre. Só anima o que mudou.
+const valoresVistos = new Map();
+const semMovimento = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+function animarNumeros(raiz) {
+  if (semMovimento()) return;
+  raiz.querySelectorAll('.kpi strong:not([data-contado])').forEach((el) => {
+    el.dataset.contado = '1';
+    if (el.children.length) return;
+    const texto = el.textContent.trim();
+    const m = texto.match(/^([^\d-]*)(-?[\d.]+(?:,\d+)?)(.*)$/);
+    if (!m) return;
+    const chave = `${rotaAtual()}|${el.parentElement.querySelector('span')?.textContent}`;
+    if (valoresVistos.get(chave) === texto) return;
+    valoresVistos.set(chave, texto);
+    const casas = (m[2].split(',')[1] || '').length;
+    const alvo = Number(m[2].replace(/\./g, '').replace(',', '.'));
+    if (!Number.isFinite(alvo) || alvo === 0) return;
+    const ini = performance.now();
+    const dur = Math.min(900, 350 + Math.log10(Math.abs(alvo) + 1) * 120);
+    const passo = (t) => {
+      const k = Math.min(1, (t - ini) / dur);
+      const v = alvo * (1 - (1 - k) ** 3);
+      el.textContent = `${m[1]}${v.toLocaleString('pt-BR', { minimumFractionDigits: casas, maximumFractionDigits: casas })}${m[3]}`;
+      if (k < 1) requestAnimationFrame(passo); else el.textContent = texto;
+    };
+    requestAnimationFrame(passo);
+  });
+}
+new MutationObserver(() => animarNumeros(document.getElementById('conteudo'))).observe(document.getElementById('conteudo'), { childList: true, subtree: true });
+
+// Botão de som (🔊/🔇) no topo: a escolha fica neste navegador.
+function montarSom() {
+  const bt = document.getElementById('som');
+  const atualizar = () => {
+    const ligado = somLigado();
+    bt.textContent = ligado ? '🔊' : '🔇';
+    bt.title = ligado ? 'Sons ligados: clique para desligar' : 'Sons desligados: clique para ligar';
+    bt.setAttribute('aria-pressed', String(ligado));
+  };
+  bt.addEventListener('click', () => { ligarSom(!somLigado()); atualizar(); tocar('ok'); });
+  atualizar();
 }
 
 let tPend;
@@ -329,6 +427,7 @@ async function iniciar() {
   montarBusca();
   montarSino();
   montarTema();
+  montarSom();
   await atualizarPendencias();
   window.addEventListener('hashchange', navegar);
   await navegar();

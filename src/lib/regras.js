@@ -43,7 +43,7 @@ export const editaLista = (user, c) => user.adm || [c.gerente_id, c.diretor_id].
 
 // Quem pode pedir compra para um centro de custo: qualquer funcionário, em qualquer área ou projeto
 // ativo. Item digitado num projeto entra como não previsto e passa pela aprovação do Gerente e do
-// Diretor; puxar itens da lista de materiais continua só para quem cuida do projeto (editaLista).
+// Diretor. Itens da lista de materiais: o grupo do projeto pede (sempre com a aprovação do Gerente).
 export function podePedirNoCentro(_user, c) {
   return Boolean(c.ativo ?? true);
 }
@@ -72,8 +72,14 @@ export function exigirAcessoProjeto(user, c) {
   }
 }
 
-// Números do projeto (orçado, preços, realizado, resumo, visão do cliente): só o Gerente e o
-// Diretor do projeto, e o ADM. Grupo do projeto, Financeiro e Suprimentos não veem.
+// Funcionário do projeto (no grupo, sem ser Gerente, Diretor ou ADM): inclui e importa materiais
+// (o Gerente é avisado), edita e cancela só os que ele incluiu, e vê os preços da lista. Os pedidos
+// de compra e de cotação dele sempre passam pelo Gerente.
+export const funcionarioDoProjeto = (user, c) => acessaProjeto(user, c) && !editaLista(user, c);
+export const mexeNoMaterial = (user, c, m) => editaLista(user, c) || (acessaProjeto(user, c) && m.criado_por === user.id);
+
+// Números do projeto (orçado, revisões, realizado, resumo, teto, voucher, visão do cliente): só o
+// Gerente e o Diretor do projeto, e o ADM. Os preços da lista o grupo do projeto também vê.
 export const veProjeto = (user, c) => Boolean(user.adm || [c.gerente_id, c.diretor_id].includes(user.id));
 export function exigirVerProjeto(user, c) {
   if (!veProjeto(user, c)) throw erro(403, 'Só o Gerente e o Diretor do projeto veem os números deste projeto.');

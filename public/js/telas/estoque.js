@@ -1,6 +1,7 @@
 import { api, h, avisar, formulario, dialogoEnvio, painel, verHistorico, tabela, aoClicar, aoDigitar, selecionados, cabecalho, abas, acoes, numeros, moeda, num, dataBR, dataCurta, normal, pode, hojeISO, opcoesLista, opcoesLocais, opcoesCentros, opcoesResponsaveis, campoHtml, confirmar, enviarArquivo } from '../ui.js';
 import { imprimirEtiquetasQr } from '../qr.js';
 import { locais as locaisTela } from './cadastros.js';
+import { equipamento as fichaEquipamento, seloSituacao, solicitarManutencao } from './manutencao.js';
 
 const CLASSES = { ATI: 'Ativo / Bem permanente', TEC: 'Componente / Equipamento técnico', CON: 'Consumível / Uso e consumo' };
 const classes = Object.entries(CLASSES).map(([valor, rotulo]) => ({ valor, rotulo }));
@@ -228,15 +229,23 @@ async function baixar(e, aoConcluir) {
   aoEnviar: async (d, opId) => { const r = await api(`/api/estoque/${e.id}/baixas`, { metodo: 'POST', opId, dados: { ...d, quantidade: e.manutencao ? e.saldo : d.quantidade, versao: e.versao } }); avisar('Baixa registrada.'); await aoConcluir(); return r; } });
 }
 
+// O QR da etiqueta abre esta tela. Quem não tem acesso ao Inventário (qualquer funcionário) vê a
+// ficha de manutenção do equipamento, com "Solicitar manutenção".
 export const estoqueItem = {
-  titulo: 'Item do inventário', menu: 'estoque', ver: estoque.ver, entidades: ['estoque'],
+  titulo: 'Item do inventário', menu: 'estoque', entidades: ['estoque', 'manutencao'],
   async montar(el, params) {
+    if (!estoque.ver()) return fichaEquipamento.montar(el, params);
     let e;
+    let man = null;
     const carregar = async () => {
       e = await api(`/api/estoque/${params.get('id')}`);
+      man = e.manutencao ? await api(`/api/manutencao/equipamentos/${e.id}`).catch(() => null) : null;
       el.innerHTML = h`<a class="voltar" href="#/estoque">Voltar ao estoque</a>${cabecalho(e.nome, e.codigo, h`<button class="btn" data-acao="etiqueta">Etiqueta com QR</button>${pode('estoque', 'suprimentos') ? h`<button class="btn" data-acao="transferir">Transferir de local</button>` : ''}${pode('estoque', 'suprimentos') ? h`<button class="btn" data-acao="editar">Editar</button>` : ''}${pode('estoque') && Number(e.saldo) > 0 ? h`<button class="btn btn-principal" data-acao="baixa">Dar baixa</button>` : ''}<button class="btn" data-acao="historico">Histórico</button>`)}
         ${abaixoMinimo(e) ? h`<div class="nota nota-alerta"><strong>No estoque mínimo:</strong> ${num(e.saldo)} ${e.unidade} disponíveis (mínimo ${num(e.estoque_minimo)}). ${pode('solicitacao') ? h`<a href="${linkReposicao(e)}">Pedir reposição</a>` : ''}</div>` : ''}
         ${numeros([['Disponível', `${num(e.saldo)} ${e.unidade}`, e.estoque_minimo != null ? `mínimo ${num(e.estoque_minimo)}` : ''], ['Em posse LAVA', num(e.em_posse_lava)], ['Em manutenção LAVA', num(e.em_manutencao_lava)], ['Valor total do item', moeda(Number(e.saldo_total) * Number(e.unitario))], ['Local', e.local_nome || '—'], ['Destino', e.centro_nome || 'Uso geral']])}
+        ${man ? h`<section class="bloco bloco-manutencao"><h2>Manutenção</h2>
+          <p>${seloSituacao(man)} · ${man.oms.filter((x) => ['EM_ANALISE', 'EM_ANDAMENTO', 'AGUARDANDO_PECA'].includes(x.estado)).length} abertas${man.proxima_preventiva ? ` · próxima preventiva ${dataBR(man.proxima_preventiva)}` : ''}${man.pai_nome ? ` · componente de ${man.pai_nome}` : ''}${man.filhos.length ? ` · ${man.filhos.length} componentes` : ''}</p>
+          <div class="acoes"><a class="btn" href="#/equipamento?id=${e.id}">Ficha de manutenção</a><button class="btn btn-principal" data-acao="manutencao">Solicitar manutenção</button></div></section>` : ''}
         ${e.emprestavel_lava ? h`<p class="nota">Este equipamento integra o <a href="#/emprestimos-lava">catálogo de empréstimos LAVA</a>. Quantidade total: ${num(e.saldo_total)} ${e.unidade}. Os equipamentos em posse ou manutenção ficam fora do disponível.</p>` : ''}
         <section class="bloco"><h2>Dados do item</h2>
         <button type="button" class="ficha-foto pequena" data-acao="foto" aria-label="Ver foto e dados">${e.imagem_id ? h`<img src="${urlFoto(e.imagem_id)}" alt="Foto de ${e.nome}">` : h`<span class="sem-foto">${pode('estoque') ? 'Adicionar foto' : 'Sem foto'}</span>`}</button>
@@ -261,6 +270,7 @@ export const estoqueItem = {
       editar: () => editarItem(e, carregar),
       foto: () => verMaisItem(e.id, carregar),
       etiqueta: () => imprimirEtiquetasQr([e]),
+      manutencao: () => solicitarManutencao({ estoqueId: e.id }),
       transferir: async () => formulario({
         titulo: `Transferir ${e.nome} de local`,
         descricao: `Hoje em ${e.local_nome || '—'}. A transferência fica no histórico do item.`,

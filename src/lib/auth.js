@@ -24,21 +24,25 @@ export const AREAS = [
   { id: 'minhas', nome: 'Minhas solicitações' },
   { id: 'suprimentos', nome: 'Suprimentos' },
   { id: 'estoque', nome: 'Estoque' },
+  { id: 'manutencao', nome: 'Manutenção (técnico)' },
   { id: 'financeiro', nome: 'Financeiro' },
   { id: 'consulta', nome: 'Consulta' },
   { id: 'adm', nome: 'ADM' },
 ];
 export const IDS_AREAS = AREAS.map((a) => a.id);
 
-// Áreas liberadas por cada grupo do Authelia.
+// Áreas liberadas por cada grupo do Authelia. Dois papéis podem usar o mesmo grupo (ex.: hoje
+// GRUPO_MANUTENCAO = funcionarios, ou seja, todo funcionário é técnico): as áreas se somam.
 export function areasDosGrupos() {
   const g = config.grupos;
-  return {
-    [g.funcionarios.toLowerCase()]: ['solicitacao', 'minhas'],
-    [g.admin.toLowerCase()]: ['adm'],
-    [g.financeiro.toLowerCase()]: ['financeiro', 'consulta'],
-    [g.suprimentos.toLowerCase()]: ['suprimentos', 'consulta'],
-  };
+  const mapa = {};
+  const dar = (grupo, areas) => { const k = grupo.toLowerCase(); mapa[k] = [...new Set([...(mapa[k] || []), ...areas])]; };
+  dar(g.funcionarios, ['solicitacao', 'minhas']);
+  dar(g.admin, ['adm']);
+  dar(g.financeiro, ['financeiro', 'consulta']);
+  dar(g.suprimentos, ['suprimentos', 'consulta']);
+  dar(g.manutencao, ['manutencao']);
+  return mapa;
 }
 export const GRUPOS_CONHECIDOS = () => Object.keys(areasDosGrupos());
 

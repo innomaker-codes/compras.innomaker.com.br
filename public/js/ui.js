@@ -1,4 +1,5 @@
 // Funções de interface compartilhadas pelas telas.
+import { tocar } from './som.js';
 
 export const estado = {
   usuario: null, areas: [], modoTeste: false, dialogosAbertos: 0, papeis: {}, pendencias: {},
@@ -138,13 +139,20 @@ document.addEventListener('reset', (ev) => {
 });
 
 // ---------- Avisos ----------
-export function avisar(texto, tipo = 'ok') {
+// Aviso no canto da tela, com um ícone animado (check ao salvar, exclamação no erro) e o som certo.
+export function avisar(texto, tipo = 'ok', { som = true } = {}) {
   const caixa = document.getElementById('avisos');
   const div = document.createElement('div');
   div.className = `aviso ${tipo === 'erro' ? 'erro' : ''}`;
-  div.textContent = texto;
+  div.innerHTML = tipo === 'erro'
+    ? '<svg class="aviso-icone" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 7v6M12 16.5v.5"/></svg>'
+    : '<svg class="aviso-icone" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path class="check" d="M7 12.5l3.2 3.2L17 9"/></svg>';
+  const span = document.createElement('span');
+  span.textContent = texto;
+  div.append(span);
   caixa.append(div);
-  setTimeout(() => div.remove(), tipo === 'erro' ? 7000 : 3500);
+  if (som) tocar(tipo === 'erro' ? 'erro' : 'ok');
+  setTimeout(() => { div.classList.add('saindo'); setTimeout(() => div.remove(), 300); }, tipo === 'erro' ? 7000 : 3500);
 }
 
 // ---------- Formatação ----------

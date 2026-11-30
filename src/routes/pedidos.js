@@ -11,13 +11,14 @@ import { codigoPedido, pad } from '../lib/codigos.js';
 import { idsComArea } from '../lib/avisos.js';
 import {
   ETAPAS_ITEM, ESTADOS_ITEM, ESTADOS_FINAIS, centroOu404, editaLista, registrarDecisao, idAprovador, podeAprovarPor, comSubstitutos, comoSubstituto,
-  conferirQuantidade, conferirCategoria, podePedirNoCentro, podeUsarListaPrevista, veProjeto, APROVADOR_REEMBOLSO_SQL,
+  conferirQuantidade, conferirCategoria, podePedirNoCentro, podeUsarListaPrevista, APROVADOR_REEMBOLSO_SQL,
 } from '../lib/regras.js';
 import { SELECT_REEMBOLSOS } from './financeiro.js';
 import { cancelarCompra, conferirCancelavel, efeitosCancelarCompra } from '../lib/cascata.js';
 import { CUSTOS_SQL } from '../lib/regras.js';
 import { vouchersDosProjetos, voucherCurto } from '../lib/voucher.js';
 import { valorEmpresaSql } from '../lib/despesas.js';
+import { omParaPecas, ligarPedidoNaOm } from '../lib/manutencao.js';
 
 export const rotasPedidos = Router();
 
@@ -165,7 +166,9 @@ async function classificarMaterial(q, material, quantidade) {
   return { tipo: 'PREVISTO', motivoAcima: '' };
 }
 
-const estadoAoEnviar = (tipo) => (tipo === 'PREVISTO' ? 'NAO_ENVIADO' : 'AGUARDANDO_NECESSIDADE');
+// Previsto dentro do aprovado vai direto para a cotação só quando quem pede cuida do projeto
+// (Gerente, Diretor ou ADM). Pedido do funcionário do projeto sempre passa pelo Gerente antes.
+const estadoAoEnviar = (tipo, cuida) => (tipo === 'PREVISTO' && cuida ? 'NAO_ENVIADO' : 'AGUARDANDO_NECESSIDADE');
 
 // Aprovação da necessidade (antes da cotação) é só do Gerente (ou Gestor). Se quem pediu é o próprio
 // Gerente do centro, ela é dispensada e o item vai para a cotação. Depois da cotação, Gerente e
@@ -285,25 +288,22 @@ rotasPedidos.get('/solicitacao/centros', async (req, res) => {
   })));
 });
 
-// Materiais que a pessoa pode pedir pela lista do projeto: os da lista prevista (para o grupo do
-// projeto) e também os não previstos já cadastrados (para quem cuida do projeto). Só os que não
-// estão em outro pedido em andamento. Preço só para quem vê os números do projeto.
+// Materiais que a pessoa pode pedir pela lista do projeto (prevista e não prevista), com os preços.
+// Só os que não estão em outro pedido em andamento. O pedido do funcionário passa pelo Gerente.
 rotasPedidos.get('/solicitacao/centros/:id/lista', async (req, res) => {
   const db = await obterBanco();
   const c = await centroOu404(db, id(req.params.id));
   if (!podeUsarListaPrevista(req.user, c)) {
     throw erro(403, `A lista prevista de ${c.nome} é pedida por quem está no grupo do projeto no login da Innomaker, pelo Gerente, Diretor ou ADM.`);
   }
-  const cuida = editaLista(req.user, c);
   const r = await db.query(
     `select m.id, m.codigo, m.nome, m.descricao, m.categoria, m.quantidade, m.unidade, m.lista, m.link, m.prioridade, m.preco, m.frete
        from materiais m
-      where m.centro_id = $1 and m.ativo and ($2 or m.lista = 'PREVISTA')
+      where m.centro_id = $1 and m.ativo
         and not exists (select 1 from pedido_itens i where i.material_id = m.id and i.estado not in ('RECUSADO', 'CANCELADO'))
-      order by m.lista, m.codigo`, [c.id, cuida],
+      order by m.lista, m.codigo`, [c.id],
   );
-  const vePreco = veProjeto(req.user, c);
-  res.json(r.rows.map((m) => (vePreco ? m : { ...m, preco: null, frete: null })));
+  res.json(r.rows);
 });
 
 // Lê e confere os itens enviados (da lista de materiais e digitados), do jeito que entram no pedido.
@@ -320,7 +320,6 @@ async function lerLinhas(q, user, centro, body) {
     if (!podeUsarListaPrevista(user, centro)) {
       throw erro(403, 'Itens da lista prevista são pedidos por quem está no grupo do projeto no login da Innomaker, pelo Gerente, Diretor ou ADM.');
     }
-    const cuida = editaLista(user, centro);
     if (mats.length > 200) throw erro(400, 'Materiais demais num pedido só.');
     const vistos = new Set();
     for (const sel of mats) {
@@ -330,7 +329,6 @@ async function lerLinhas(q, user, centro, body) {
       const m = (await q.query('select * from materiais where id = $1', [materialId])).rows[0];
       if (!m || m.centro_id !== centro.id) throw erro(400, 'Material não pertence a este projeto.');
       if (!m.ativo) throw erro(400, `O material ${m.codigo} está cancelado.`);
-      if (m.lista !== 'PREVISTA' && !cuida) throw erro(403, `O material ${m.codigo} não é da lista prevista; peça como item digitado.`);
       const quantidade = decimal(sel.quantidade ?? m.quantidade, `Quantidade de ${m.codigo}`, { min: 0.001, casas: 3 });
       await conferirQuantidade(q, m.unidade, quantidade);
       const em = (await q.query(
@@ -361,12 +359,12 @@ async function lerLinhas(q, user, centro, body) {
 }
 
 // Grava os itens no pedido, a partir da sequência informada. Enviados já seguem para a primeira etapa.
-async function inserirItens(q, { pedido, centro, linhas, enviar, seqInicial, dataPadrao, etapa = 'ENVIO', usuarioId }) {
+async function inserirItens(q, { pedido, centro, linhas, enviar, seqInicial, dataPadrao, etapa = 'ENVIO', usuarioId, cuida }) {
   const criados = [];
   let seq = seqInicial;
   for (const l of linhas) {
     seq += 1;
-    const estado = enviar ? estadoAoEnviar(l.tipo) : 'RASCUNHO';
+    const estado = enviar ? estadoAoEnviar(l.tipo, cuida) : 'RASCUNHO';
     let it = (await q.query(
       `insert into pedido_itens (pedido_id, seq, material_id, centro_id, tipo, motivo_acima, categoria, nome, descricao,
          unidade, quantidade, preco_estimado, link_referencia, estado, frete, prioridade, data_desejada)
@@ -397,6 +395,8 @@ rotasPedidos.post('/pedidos', mutacao(async (ctx, req) => {
   const dataDesejada = dataISO(req.body.data_desejada, 'Data desejada', { obrigatorio: false });
   const observacoes = textoLongo(req.body.observacoes, 'Observações', { max: 2000 });
   const linhas = await lerLinhas(q, user, centro, req.body);
+  // Peças de uma ordem de manutenção (OM): o pedido fica ligado a ela.
+  const om = await omParaPecas(q, user, req.body.manutencao_id, centro);
   // Data desejada do pedido: a mais próxima entre os itens (usada nos avisos de atraso).
   const datasItens = linhas.map((l) => l.data_desejada).filter(Boolean).sort();
   const dataDoPedido = dataDesejada || datasItens[0] || null;
@@ -407,12 +407,13 @@ rotasPedidos.post('/pedidos', mutacao(async (ctx, req) => {
      values ($1, $2, $3, $4, $5, $6) returning *`,
     [codigo, centro.id, centro.tipo === 'PROJETO' ? 'PROJETO' : 'AREA', user.id, observacoes, dataDoPedido],
   )).rows[0];
-  const criados = await inserirItens(q, { pedido, centro, linhas, enviar, seqInicial: 0, dataPadrao: dataDoPedido, usuarioId: user.id });
+  const criados = await inserirItens(q, { pedido, centro, linhas, enviar, seqInicial: 0, dataPadrao: dataDoPedido, usuarioId: user.id, cuida: editaLista(user, centro) });
   await auditar('pedido', pedido.id, enviar ? 'Pedido enviado' : 'Pedido salvo como rascunho', null,
     { rotulo: `${codigo} ${centro.nome}`, itens: criados.map((i) => `${i.nome} (${i.quantidade} ${i.unidade})`) });
+  await ligarPedidoNaOm(ctx, om, pedido, enviar);
   if (enviar) await avisarItens(ctx, criados);
   avisar('pedido', pedido.id);
-  return { status: 201, corpo: { ...pedido, itens: criados } };
+  return { status: 201, corpo: { ...pedido, manutencao_id: om?.id || null, itens: criados } };
 }));
 
 // Adicionar itens a um pedido já feito: quem fez o pedido (ou o ADM), enquanto ele não foi cancelado.
@@ -433,6 +434,7 @@ rotasPedidos.post('/pedidos/:id/itens', mutacao(async (ctx, req) => {
   const enviar = Boolean(info.enviado);
   const criados = await inserirItens(q, {
     pedido, centro, linhas, enviar, seqInicial: Number(info.seq), dataPadrao: pedido.data_desejada, etapa: 'ADICAO', usuarioId: user.id,
+    cuida: editaLista(user, centro),
   });
   // A data desejada do pedido acompanha o item mais urgente.
   const maisCedo = criados.map((i) => i.data_desejada).filter(Boolean).map((d) => String(d instanceof Date ? d.toISOString() : d).slice(0, 10)).sort()[0];
@@ -462,6 +464,7 @@ rotasPedidos.post('/pedidos/:id/enviar', mutacao(async (ctx, req) => {
   const itens = (await q.query(`select * from pedido_itens where pedido_id = $1 and estado = 'RASCUNHO'`, [pedido.id])).rows;
   if (!itens.length) throw erro(400, 'Não há itens em rascunho neste pedido.');
   const enviados = [];
+  const cuida = editaLista(user, await centroOu404(q, pedido.centro_id));
   for (const it of itens) {
     let { tipo, motivo_acima: motivoAcima } = it;
     if (it.material_id) {
@@ -471,7 +474,7 @@ rotasPedidos.post('/pedidos/:id/enviar', mutacao(async (ctx, req) => {
     let novo = (await q.query(
       `update pedido_itens set estado = $2, tipo = $3, motivo_acima = $4, aguardando_desde = now(), lembretes = 0,
          atualizado_em = now(), versao = versao + 1 where id = $1 returning *`,
-      [it.id, estadoAoEnviar(tipo), tipo, motivoAcima],
+      [it.id, estadoAoEnviar(tipo, cuida), tipo, motivoAcima],
     )).rows[0];
     await registrarDecisao(q, { entidade: 'item', entidadeId: it.id, etapa: 'ENVIO', resultado: 'ENVIADO', usuarioId: user.id });
     novo = await dispensarNecessidadePropria(q, novo, user.id);
@@ -641,7 +644,7 @@ rotasPedidos.post('/itens/:id/reenviar', mutacao(async (ctx, req) => {
   // Volta para o início do fluxo do seu tipo, com nova revisão (R01, R02…).
   await q.query('update cotacoes set escolhida = false, atualizado_em = now() where item_id = $1 and escolhida', [it.id]);
   let novo = await atualizarComVersao(q, 'pedido_itens', it.id, versao(req.body.versao), {
-    estado: estadoAoEnviar(tipo), tipo, motivo_acima: motivoAcima, revisao: it.revisao + 1, aguardando_desde: new Date(), lembretes: 0,
+    estado: estadoAoEnviar(tipo, editaLista(user, await centroOu404(q, it.centro_id))), tipo, motivo_acima: motivoAcima, revisao: it.revisao + 1, aguardando_desde: new Date(), lembretes: 0,
   });
   await registrarDecisao(q, { entidade: 'item', entidadeId: it.id, etapa: 'REENVIO', resultado: `R${pad(novo.revisao, 2)}`, usuarioId: user.id });
   novo = await dispensarNecessidadePropria(q, novo, user.id);

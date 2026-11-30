@@ -1,0 +1,88 @@
+# Módulo Manutenção — especificação
+
+Substitui o sistema de manutenção em Google Apps Script (Portal do Gestor, Portal do Técnico e App
+QR). Começa do zero, sem importar a planilha antiga.
+
+## Papéis
+- **Qualquer funcionário:** solicita manutenção e acompanha as que abriu (Minhas › Manutenção).
+- **Técnico:** área de acesso nova `manutencao` (grupo do login). Recebe as OMs distribuídas pelo
+  gestor, registra o serviço, dá baixa de peças do estoque e pede peças.
+- **Gestor de manutenção:** o Gerente do centro de custo "Manutenção" (e os substitutos dele).
+  Faz a triagem e distribui as OMs, cria planos preventivos, mantém o FAQ, vê o painel e os
+  indicadores. Aprova as compras de peças (é o Gerente do centro).
+- **Diretor do centro Manutenção:** vê tudo; faz a aprovação comercial das compras de peças.
+- **ADM:** tudo.
+
+## Equipamentos (pai e filhos)
+- Equipamento = item do Inventário marcado "passível de manutenção". Todo equipamento precisa
+  estar no inventário (cada unidade tem código e QR próprios).
+- Campos novos no item: **equipamento principal** (pai), **impede o uso do principal?** e
+  **situação** (Operacional, Operacional com restrição, Em manutenção, Inoperante, Descartado).
+- Pai fica **Indisponível** quando algum filho que impede o uso está Em manutenção ou Inoperante,
+  com o motivo à vista ("Bateria 2 em manutenção"). Volta sozinho quando o filho volta a operar.
+- **Empréstimos LAVA:** equipamento em manutenção, inoperante ou indisponível fica bloqueado para
+  retirada. Devolução com problema abre uma OM automaticamente (no lugar da manutenção simples).
+
+## Solicitação de manutenção
+- Por Minhas › Solicitações › "Solicitar manutenção", por Minhas › Manutenção ou pelo QR Code do
+  equipamento (já preenchido).
+- Campos: equipamento (busca no inventário; pai → componente), tipo (Preventiva, Corretiva
+  emergencial, Corretiva programada, Preditiva, Pró-ativa), prioridade (Baixa, Média, Alta,
+  Crítica), como foi identificado (Inspeção, Solicitação, Falha, Preventiva programada, Outro),
+  situação do equipamento agora, descrição, fotos, observações e, se souber, peças necessárias.
+- Ao enviar: o gestor é avisado (emergencial com destaque e som próprio); a situação do
+  equipamento muda na hora.
+
+## Ordem de manutenção (OM)
+- Triagem pelo gestor: a OM nasce **Em análise**; o gestor confirma tipo e prioridade e escolhe
+  o técnico (pode trocar depois). Depois: Em andamento → Aguardando peça → Finalizada (ou Cancelada).
+- Registros de serviço (um ou mais por OM): data, início, fim, técnico, auxiliares, causa,
+  serviço feito, referência técnica, componentes trocados.
+- Peças: do estoque (baixa no inventário, centro Manutenção) ou compra — vira solicitação de
+  compra no centro Manutenção, no fluxo normal (gestor aprova a necessidade → cotação → gestor →
+  diretor, com a alçada de sempre). A OM fica "Aguardando peça" até a compra ser recebida.
+- Custo da OM = compras ligadas + peças tiradas do estoque.
+- Finalizar: situação final do equipamento; preventiva recalcula a próxima data; "Transformar em
+  FAQ" com um clique.
+- O solicitante é avisado a cada mudança.
+
+## Preventivas
+- Planos por equipamento: atividade, periodicidade só por tempo (dias, semanas, meses),
+  checklist, tempo estimado, responsável.
+- Status: Em dia, Vence em breve (7 dias), Atrasada.
+- 7 dias antes do vencimento o sistema abre a OM preventiva sozinho e avisa o gestor.
+
+## Telas
+- **Minhas › Manutenção:** minhas solicitações, OMs que atendo, "Solicitar manutenção", FAQ.
+- **Grupo Manutenção (gestor, técnicos, diretor, ADM):** Painel de ativos (pais com filhos e
+  situação), OMs, Calendário das manutenções (preventivas e OMs por dia/semana/mês), Planos
+  preventivos, Indicadores (disponibilidade, MTTR, MTBF, lead time, preventiva × corretiva, custo
+  por equipamento, itens que mais falham; Excel e PDF), FAQ, Manual.
+- **Ficha do item (QR):** situação, componentes, última e próxima manutenção, manual do
+  fabricante, histórico, FAQ do equipamento, "Solicitar manutenção" (todos) e "Registrar serviço"
+  (técnico da OM).
+- **Manual:** guia de uso do módulo (como solicitar, triagem, registro, peças, preventivas, FAQ).
+
+## FAQ (base de conhecimento)
+- Entradas por equipamento ou categoria: problema, causa, solução, anexos e fotos.
+- Gestor e técnicos alimentam; todos consultam (pelo QR e pela OM).
+
+## Visual do site inteiro
+- Mesmo estilo (verde Innomaker, mesmas fontes), com mais vida: entrada suave das telas, cartões
+  que sobem no hover, sublinhado deslizante nas abas, janelas com zoom leve, números que contam,
+  carregamento em esqueleto, check animado ao salvar, sino que balança, selo pulsando na
+  emergencial, ícones no menu.
+- Sons curtos gerados pelo navegador (sem arquivos): salvar, erro, aviso novo, OM emergencial.
+  Ligados por padrão, com botão 🔊/🔇 no menu do usuário (guardado no navegador).
+- "Reduzir movimento" do sistema desliga as animações.
+
+## Implantação
+1. Deploy normal: as migrações `032` e `033` rodam sozinhas ao subir o servidor.
+2. No login (lldap/Authelia), criar o grupo `Manutencao` e colocar os técnicos nele
+   (o nome pode ser trocado com `GRUPO_MANUTENCAO` no `.env`). Também dá para dar a área
+   "Manutenção (técnico)" como extra em ADM › Acessos.
+3. Em Centros de custo, conferir que a área **Manutenção** existe e está ativa, com o Gerente
+   (gestor de manutenção) e o Diretor cadastrados.
+4. No Inventário, marcar os equipamentos como "passível de manutenção" (TEC já é) e, na ficha de
+   manutenção de cada componente, ligar ao equipamento principal ("Equipamento principal").
+5. As preventivas são abertas pela rotina diária (a partir das 6h), 7 dias antes do vencimento.

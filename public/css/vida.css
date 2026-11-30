@@ -1,0 +1,205 @@
+/* =====================================================================
+   Vida no site inteiro: animações suaves, ícones no menu, retorno visual
+   e as telas do módulo Manutenção. Carregado depois de app.css.
+   Tudo some com "reduzir movimento" do sistema (bloco no fim).
+   ===================================================================== */
+:root { --ease: cubic-bezier(.2, .8, .2, 1); --mola: cubic-bezier(.34, 1.56, .64, 1); }
+
+/* Menu: ícone + rótulo; o item atual ganha uma barrinha que desliza. */
+.nav a { justify-content: flex-start; position: relative; transition: background .18s var(--ease), color .18s, padding-left .18s var(--ease); }
+.nav a .nav-rotulo { flex: 1; }
+.nav a:hover { padding-left: 14px; }
+.nav-icone { width: 17px; height: 17px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; opacity: .85; transition: transform .25s var(--mola); }
+.nav a:hover .nav-icone { transform: scale(1.15) rotate(-6deg); }
+.nav a[aria-current="page"] .nav-icone { opacity: 1; }
+.nav a[aria-current="page"]::before { content: ""; position: absolute; left: -10px; top: 7px; bottom: 7px; width: 3px; border-radius: 3px; background: #fff; animation: barra-entra .3s var(--ease); }
+.nav .nav-topo[aria-current="page"]::before { display: none; }
+.nav .cont { margin-left: auto; transition: transform .2s var(--mola); }
+.nav a:hover .cont { transform: scale(1.12); }
+@keyframes barra-entra { from { transform: scaleY(0); } to { transform: scaleY(1); } }
+
+/* Telas entram subindo de leve; blocos e cartões em sequência. */
+.pagina { animation: entra .38s var(--ease) both; }
+.pagina > .kpis, .pagina > .bloco, .pagina > section, .pagina > .tabela-caixa, .pagina > .duas-colunas > * { animation: entra .45s var(--ease) both; }
+.pagina > :nth-child(2) { animation-delay: .03s; }
+.pagina > :nth-child(3) { animation-delay: .06s; }
+.pagina > :nth-child(4) { animation-delay: .09s; }
+.pagina > :nth-child(5) { animation-delay: .12s; }
+.pagina > :nth-child(6) { animation-delay: .15s; }
+.pagina > :nth-child(n+7) { animation-delay: .18s; }
+@keyframes entra { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+
+/* Carregando: esqueleto com brilho passando. */
+.esqueleto span { position: relative; overflow: hidden; }
+.esqueleto span::after { content: ""; position: absolute; inset: 0; transform: translateX(-100%); background: linear-gradient(90deg, transparent, rgb(255 255 255 / 45%), transparent); animation: brilho 1.2s infinite; }
+@keyframes brilho { to { transform: translateX(100%); } }
+
+/* Botões: sobem um pouco e afundam no clique. */
+.btn { transition: transform .15s var(--ease), box-shadow .2s, background .15s, border-color .15s, filter .15s; }
+.btn:not(:disabled):hover { transform: translateY(-1px); box-shadow: 0 4px 12px rgb(15 43 51 / 10%); }
+.btn:not(:disabled):active { transform: translateY(0) scale(.97); box-shadow: none; }
+.btn-ok { background: var(--verde-claro); border-color: var(--verde); color: var(--verde-forte); font-weight: 600; }
+
+/* Números (KPIs): o cartão com link realça ao passar o mouse. */
+.kpi { transition: background .2s; }
+a.kpi:hover { background: var(--verde-claro); }
+.kpi > strong .selo { font-size: 14px; }
+
+/* Abas: sublinhado que cresce do centro. */
+.abas button { position: relative; transition: color .15s; border-bottom-color: transparent !important; }
+.abas button::after { content: ""; position: absolute; left: 10px; right: 10px; bottom: 0; height: 3px; border-radius: 3px 3px 0 0; background: var(--verde); transform: scaleX(0); transition: transform .28s var(--mola); }
+.abas button[aria-selected="true"]::after { transform: scaleX(1); }
+.abas button:hover { color: var(--tinta); }
+
+/* Janelas: abrem com zoom leve; o fundo escurece aos poucos. */
+dialog[open] { animation: zoom-entra .26s var(--mola); }
+dialog[open].lateral-dlg { animation: desliza-esq .3s var(--ease); }
+dialog[open]::backdrop { animation: aparece .25s ease; }
+@keyframes zoom-entra { from { opacity: 0; transform: scale(.95) translateY(6px); } to { opacity: 1; transform: none; } }
+@keyframes desliza-esq { from { transform: translateX(40px); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes aparece { from { opacity: 0; } to { opacity: 1; } }
+
+/* Avisos do canto: entram deslizando, com check desenhado (ou exclamação no erro). */
+.aviso { display: flex; align-items: center; gap: 10px; animation: aviso-entra .35s var(--mola); }
+.aviso.saindo { animation: aviso-sai .28s ease forwards; }
+.aviso-icone { width: 22px; height: 22px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.aviso-icone circle { opacity: .35; }
+.aviso-icone .check { stroke-dasharray: 16; stroke-dashoffset: 16; animation: desenha .45s .12s var(--ease) forwards; }
+.aviso:not(.erro) { background: var(--mata); color: #fff; }
+.aviso.erro { animation: aviso-entra .35s var(--mola), treme .4s .3s; }
+@keyframes aviso-entra { from { opacity: 0; transform: translateX(30px) scale(.96); } to { opacity: 1; transform: none; } }
+@keyframes aviso-sai { to { opacity: 0; transform: translateX(30px); } }
+@keyframes desenha { to { stroke-dashoffset: 0; } }
+@keyframes treme { 20%, 60% { transform: translateX(-4px); } 40%, 80% { transform: translateX(4px); } }
+
+/* Sino: balança quando chega aviso; a bolinha pulsa. */
+#sino.balanca svg { animation: balanca .9s var(--ease); transform-origin: 50% 10%; }
+@keyframes balanca { 15% { transform: rotate(16deg); } 30% { transform: rotate(-14deg); } 45% { transform: rotate(10deg); } 60% { transform: rotate(-6deg); } 75% { transform: rotate(3deg); } }
+#sino .bolinha:not([hidden]) { animation: pulsa-bolinha 2.4s ease-in-out infinite; }
+@keyframes pulsa-bolinha { 0%, 100% { box-shadow: 0 0 0 0 rgb(232 89 12 / 45%); } 50% { box-shadow: 0 0 0 5px rgb(232 89 12 / 0%); } }
+#som { font-size: 15px; line-height: 1; }
+
+/* Tabelas: a linha realça ao passar o mouse. */
+.tabela-caixa tbody tr { transition: background .15s; }
+.tabela-caixa tbody tr:hover { background: color-mix(in srgb, var(--verde-claro) 55%, transparent); }
+
+/* Selos: verde de "ok" e o pulso da prioridade crítica. */
+.selo.ok { background: var(--verde-claro); color: var(--verde-forte); }
+.selo.pulsa { animation: pulsa-selo 1.6s ease-in-out infinite; }
+@keyframes pulsa-selo { 0%, 100% { box-shadow: 0 0 0 0 rgb(180 35 24 / 40%); } 50% { box-shadow: 0 0 0 5px rgb(180 35 24 / 0%); } }
+a.selo { text-decoration: none; }
+
+/* =====================================================================
+   Manutenção
+   ===================================================================== */
+.linha-critica { background: color-mix(in srgb, var(--vermelho-fundo) 60%, transparent); }
+.linha-critica td:first-child { box-shadow: inset 3px 0 0 var(--vermelho); }
+.texto-livre { white-space: pre-wrap; }
+.duas-colunas { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin: 16px 0; }
+.duas-colunas > .bloco { margin: 0; }
+@media (max-width: 860px) { .duas-colunas { grid-template-columns: 1fr; } }
+.pagina > .bloco + .bloco, .pagina > section + section { margin-top: 16px; }
+.bloco h3 { font-size: 14.5px; margin: 14px 0 8px; color: var(--tinta-2); }
+.nota-ok { border-left-color: var(--verde); background: var(--verde-claro); }
+.eq-fixo { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 10px; border: 1px solid var(--linha); border-radius: 8px; background: var(--papel); }
+select[size] { padding: 4px; }
+select[size] option { padding: 6px 8px; border-radius: 4px; }
+select[size] option:checked { background: var(--verde-claro); color: var(--tinta); }
+.busca-grande { flex: 1; min-width: min(100%, 420px); }
+.busca-grande input { font-size: 16px; padding: 10px 12px; }
+
+/* Etapas da OM: Triagem, Execução, Finalizada. */
+.etapas-om { display: flex; list-style: none; padding: 0; margin: 0 0 18px; counter-reset: etapa; }
+.etapas-om li { flex: 1; position: relative; padding: 28px 6px 0; text-align: center; font-size: 13px; color: var(--tinta-2); counter-increment: etapa; }
+.etapas-om li::before { content: counter(etapa); position: absolute; top: 0; left: 50%; transform: translateX(-50%); width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; font-weight: 600; background: var(--superficie); border: 2px solid var(--linha-forte); z-index: 1; transition: background .3s, border-color .3s; }
+.etapas-om li::after { content: ""; position: absolute; top: 11px; left: -50%; width: 100%; height: 2px; background: var(--linha); }
+.etapas-om li:first-child::after { display: none; }
+.etapas-om li.feita::before { content: "\2713"; background: var(--verde); border-color: var(--verde); color: #fff; }
+.etapas-om li.feita::after, .etapas-om li.atual::after { background: var(--verde); }
+.etapas-om li.atual { color: var(--tinta); font-weight: 600; }
+.etapas-om li.atual::before { border-color: var(--verde); color: var(--verde-forte); animation: pulsa-etapa 2s ease-in-out infinite; }
+.etapas-om small { display: block; font-weight: 400; color: var(--ambar); }
+@keyframes pulsa-etapa { 0%, 100% { box-shadow: 0 0 0 0 rgb(65 166 57 / 45%); } 50% { box-shadow: 0 0 0 6px rgb(65 166 57 / 0%); } }
+
+/* Galeria de fotos (OM e FAQ). */
+.galeria { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+.galeria img { width: 96px; height: 96px; object-fit: cover; border-radius: 8px; border: 1px solid var(--linha); transition: transform .2s var(--mola); }
+.galeria a:hover img { transform: scale(1.06); }
+.anexo-arq { display: inline-flex; align-items: center; padding: 8px 10px; border: 1px solid var(--linha); border-radius: 8px; font-size: 13px; }
+
+/* Linha do tempo da OM. */
+.linha-tempo { list-style: none; margin: 0; padding: 0 0 0 16px; border-left: 2px solid var(--linha); }
+.linha-tempo li { position: relative; padding: 0 0 12px 12px; display: flex; flex-direction: column; }
+.linha-tempo li::before { content: ""; position: absolute; left: -23px; top: 4px; width: 10px; height: 10px; border-radius: 50%; background: var(--verde); border: 2px solid var(--superficie); }
+.linha-tempo .quando { font-size: 12px; color: var(--tinta-2); }
+
+/* Painel de ativos: um cartão por equipamento principal. */
+.cartoes-ativos { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; }
+.cartao-ativo { background: var(--superficie); border: 1px solid var(--linha); border-top: 4px solid var(--verde); border-radius: var(--raio); padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; transition: transform .22s var(--ease), box-shadow .22s; animation: entra .4s var(--ease) both; }
+.cartao-ativo:hover { transform: translateY(-3px); box-shadow: var(--sombra); }
+.cartao-ativo.parado { border-top-color: var(--vermelho); }
+.cartao-ativo header { display: flex; flex-direction: column; }
+.cartao-ativo dl { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; margin: 0; font-size: 13px; }
+.cartao-ativo dt { color: var(--tinta-2); }
+.cartao-ativo dd { margin: 0; }
+.cartao-ativo footer { margin-top: auto; }
+.cartoes-ativos > :nth-child(2) { animation-delay: .04s; }
+.cartoes-ativos > :nth-child(3) { animation-delay: .08s; }
+.cartoes-ativos > :nth-child(n+4) { animation-delay: .12s; }
+.componentes { list-style: none; margin: 0; padding: 8px 0 0; border-top: 1px dashed var(--linha); display: grid; gap: 4px; font-size: 13px; }
+.componentes li { display: flex; justify-content: space-between; gap: 8px; align-items: center; padding-left: 10px; border-left: 3px solid var(--verde); }
+.componentes li.situacao-em_manutencao, .componentes li.situacao-restricao { border-left-color: var(--ambar); }
+.componentes li.situacao-inoperante { border-left-color: var(--vermelho); }
+.cartoes-mini { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; }
+.cartao-mini { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 12px; border: 1px solid var(--linha); border-left: 4px solid var(--verde); border-radius: 8px; text-decoration: none; color: var(--tinta); transition: transform .2s var(--ease), box-shadow .2s; }
+.cartao-mini:hover { transform: translateY(-2px); box-shadow: var(--sombra); }
+.cartao-mini.situacao-inoperante { border-left-color: var(--vermelho); }
+.cartao-mini.situacao-em_manutencao, .cartao-mini.situacao-restricao { border-left-color: var(--ambar); }
+.cartao-mini small { color: var(--tinta-2); }
+.ficha-equipamento { overflow: hidden; }
+
+/* Calendário de manutenção. */
+.ev-preventiva { background: var(--verde); }
+.ev-atrasada { background: var(--vermelho); }
+.ev-corretiva { background: var(--ambar); }
+.ev-om { background: #2f6fb5; }
+.ev-finalizada { background: var(--linha-forte); }
+.calendario .evento.ev-preventiva, .calendario .evento.ev-atrasada, .calendario .evento.ev-corretiva, .calendario .evento.ev-om, .calendario .evento.ev-finalizada {
+  display: block; font-size: 12px; margin-top: 3px; border-radius: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; transition: transform .15s var(--ease);
+}
+.calendario .evento.ev-preventiva { background: var(--verde-claro); border-left-color: var(--verde); }
+.calendario .evento.ev-atrasada { background: var(--vermelho-fundo); border-left-color: var(--vermelho); color: var(--vermelho); }
+.calendario .evento.ev-corretiva { background: var(--ambar-fundo); border-left-color: var(--ambar); }
+.calendario .evento.ev-om { background: color-mix(in srgb, #2f6fb5 12%, var(--superficie)); border-left-color: #2f6fb5; }
+.calendario .evento.ev-finalizada { background: var(--papel); color: var(--tinta-2); text-decoration: line-through; }
+.calendario .evento:hover { transform: translateX(2px); }
+.calendario .dia.hoje { box-shadow: inset 0 0 0 2px var(--verde); }
+
+/* FAQ em sanfona. */
+.faq { display: grid; gap: 8px; }
+.faq-item { border: 1px solid var(--linha); border-radius: 10px; background: var(--superficie); padding: 0 16px; transition: box-shadow .2s, border-color .2s; }
+.faq-item[open] { border-color: var(--verde); box-shadow: var(--sombra); padding-bottom: 12px; }
+.faq-item summary { cursor: pointer; padding: 12px 0; display: flex; flex-direction: column; list-style: none; }
+.faq-item summary::-webkit-details-marker { display: none; }
+.faq-item summary strong::before { content: "\25B8"; display: inline-block; margin-right: 8px; color: var(--verde); transition: transform .2s var(--ease); }
+.faq-item[open] summary strong::before { transform: rotate(90deg); }
+.faq-item[open] > :not(summary) { animation: entra .3s var(--ease); }
+
+/* Manual: o fluxo da manutenção em etapas que acendem em sequência. */
+.fluxo-manutencao { display: flex; flex-wrap: wrap; gap: 8px 22px; align-items: center; margin: 0 0 18px; }
+.fluxo-manutencao span { position: relative; padding: 8px 14px; border-radius: 999px; background: var(--verde-claro); color: var(--verde-forte); font-weight: 600; font-size: 13.5px; animation: entra .4s var(--ease) both; animation-delay: calc(var(--i) * 90ms); }
+.fluxo-manutencao span + span::before { content: "\2192"; position: absolute; left: -17px; color: var(--tinta-2); }
+.bloco-manutencao { border-left: 4px solid var(--verde); margin-bottom: 16px; }
+
+/* Quem prefere menos movimento: nada de animação. */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; animation-delay: 0s !important; transition-duration: .01ms !important; }
+  .btn:not(:disabled):hover, .cartao-ativo:hover, .cartao-mini:hover { transform: none; }
+}
+
+@media print {
+  .pagina, .pagina > * { animation: none !important; }
+}
+
+/* Texto (não número) dentro de um cartão de número. */
+.kpi > strong .kpi-texto { display: block; font-size: 18px; line-height: 1.3; padding-top: 4px; }

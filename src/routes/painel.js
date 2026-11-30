@@ -10,6 +10,7 @@ import { SALDO_SQL, SALDO_TOTAL_SQL } from '../lib/estoque.js';
 import { SELECT_ITENS } from './pedidos.js';
 import { processarFilaEmails } from '../lib/email.js';
 import { valorEmpresaSql } from '../lib/despesas.js';
+import { papelManutencao } from '../lib/manutencao.js';
 
 export const rotasPainel = Router();
 
@@ -78,7 +79,22 @@ rotasPainel.get('/painel', async (req, res) => {
             bool_or(tipo = 'PROJETO' and (gerente_id = $1 or diretor_id = $1)) as pede_reembolso
        from centros_custo where ativo`, [u.id],
   )).rows[0];
-  res.json({ pendencias: p, papeis: { aprova: Boolean(papeis.aprova), edita_lista: Boolean(papeis.edita_lista), pede_reembolso: Boolean(papeis.pede_reembolso) || u.adm } });
+  // Manutenção: OMs esperando a triagem (gestor), as que a pessoa atende (técnico) e as que pediu ainda abertas.
+  const man = await papelManutencao(db, u);
+  p.om_atendo = await n(`select count(*)::int as n from manutencoes where tecnico_id = $1 and estado in ('EM_ANDAMENTO', 'AGUARDANDO_PECA')`, [u.id]);
+  p.om_minhas_abertas = await n(`select count(*)::int as n from manutencoes where solicitante_id = $1 and estado in ('EM_ANALISE', 'EM_ANDAMENTO', 'AGUARDANDO_PECA')`, [u.id]);
+  if (man.gestor) p.om_triagem = await n("select count(*)::int as n from manutencoes where estado = 'EM_ANALISE'");
+  if (man.ve_tudo) p.om_abertas = await n("select count(*)::int as n from manutencoes where estado in ('EM_ANALISE', 'EM_ANDAMENTO', 'AGUARDANDO_PECA')");
+  // Último aviso ainda não lido (a tela toca o som certo quando ele muda: emergencial ou comum).
+  const ultimo = (await db.query('select id, titulo from notificacoes where usuario_id = $1 and not lida order by id desc limit 1', [u.id])).rows[0] || null;
+  res.json({
+    pendencias: p,
+    ultimo_aviso: ultimo,
+    papeis: {
+      aprova: Boolean(papeis.aprova), edita_lista: Boolean(papeis.edita_lista), pede_reembolso: Boolean(papeis.pede_reembolso) || u.adm,
+      manutencao: { gestor: man.gestor, tecnico: man.tecnico, diretor: man.diretor, ve_tudo: man.ve_tudo },
+    },
+  });
 });
 
 // ---------------- Sino ----------------
@@ -132,6 +148,21 @@ rotasPainel.get('/busca', async (req, res) => {
     [like, pode(u, 'financeiro'), u.id],
   );
   reemb.rows.forEach((r) => out.push({ tipo: 'Reembolso', titulo: r.codigo, sub: '', link: `${pode(u, 'financeiro') ? 'reembolsos' : 'meus-reembolsos'}?id=${r.id}` }));
+  // Ordens de manutenção: a equipe de manutenção acha todas; os demais, as que pediram ou atendem.
+  const man = await papelManutencao(db, u);
+  const oms = await db.query(
+    `select m.id, m.codigo, e.nome from manutencoes m join estoque_itens e on e.id = m.estoque_id
+      where (lower(m.codigo) like $1 or lower(e.nome) like $1 or lower(e.codigo) like $1) and ($2 or m.solicitante_id = $3 or m.tecnico_id = $3)
+      order by m.id desc limit 8`, [like, man.ve_tudo, u.id],
+  );
+  oms.rows.forEach((m) => out.push({ tipo: 'Manutenção', titulo: m.codigo, sub: m.nome, link: `om?id=${m.id}` }));
+  // Equipamentos (ficha de manutenção): qualquer pessoa acha, para solicitar manutenção.
+  if (!pode(u, 'estoque', 'suprimentos', 'consulta')) {
+    const eqs = await db.query(
+      `select id, codigo, nome from estoque_itens where manutencao and ativo and (lower(codigo) like $1 or lower(nome) like $1 or lower(serie) like $1) order by nome limit 8`, [like],
+    );
+    eqs.rows.forEach((e) => out.push({ tipo: 'Equipamento', titulo: e.nome, sub: e.codigo, link: `equipamento?id=${e.id}` }));
+  }
   res.json(out);
 });
 
@@ -315,7 +346,7 @@ function celula(v) {
   return /[;"\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
-function csv(colunas, linhas) {
+export function csv(colunas, linhas) {
   const cab = colunas.map((c) => celula(c[0])).join(';');
   const corpo = linhas.map((l) => colunas.map((c) => celula(typeof c[1] === 'function' ? c[1](l) : l[c[1]])).join(';'));
   return `﻿${[cab, ...corpo].join('\r\n')}\r\n`;

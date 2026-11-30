@@ -64,7 +64,7 @@ test('com sessão do Authelia a pessoa entra com nome, e-mail e grupos', async (
   const { usuario } = await r.json();
   assert.equal(usuario.email, 'conceicao@innomaker.com.br');
   assert.equal(usuario.nome, 'Conceição Lima');
-  assert.deepEqual(usuario.permissoes, ['solicitacao', 'minhas', 'suprimentos', 'consulta']);
+  assert.deepEqual(usuario.permissoes, ['solicitacao', 'minhas', 'suprimentos', 'manutencao', 'consulta']); // hoje todo funcionário é técnico de manutenção
   const c = consultas.find((x) => x.url === '/api/authz/auth-request');
   assert.equal(c.original, 'https://compras.innomaker.com.br/');
 });

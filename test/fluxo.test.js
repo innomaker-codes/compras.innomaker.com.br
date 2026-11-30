@@ -65,10 +65,10 @@ test('lista prevista aprovada fica protegida; não prevista abre', async () => {
   assert.equal(ctx.lava.fechamento_estado, 'APROVADO');
   const mats = ok(await chamar(P.sol, 'GET', `/api/projetos/${ctx.lava.id}/materiais`));
   ctx.mats = mats;
-  // Quem está no grupo do projeto vê e pede da lista, mas não edita (editam o Gerente, o Diretor e o ADM).
+  // Quem está no grupo do projeto inclui material (o Gerente é avisado), mas a lista prevista aprovada fica protegida.
   assert.equal((await chamar(P.sol, 'POST', `/api/projetos/${ctx.lava.id}/materiais`, {
-    lista: 'NAO_PREVISTA', importacao: 'NAC', categoria: 'Elétrica', nome: 'Extra', quantidade: 1, unidade: 'un', preco: 1,
-  })).status, 403);
+    lista: 'PREVISTA', importacao: 'NAC', categoria: 'Elétrica', nome: 'Extra', quantidade: 1, unidade: 'un', preco: 1,
+  })).status, 400);
   const r = await chamar(P.gerente, 'POST', `/api/projetos/${ctx.lava.id}/materiais`, {
     lista: 'PREVISTA', importacao: 'NAC', categoria: 'Elétrica', nome: 'Extra', quantidade: 1, unidade: 'un', preco: 1,
   });
@@ -87,7 +87,7 @@ test('lista prevista aprovada fica protegida; não prevista abre', async () => {
   assert.equal((await chamar(P.est, 'POST', `/api/projetos/${ctx.lava.id}/materiais`, { lista: 'NAO_PREVISTA' })).status, 403);
 });
 
-test('pedido de projeto: previsto vai direto para cotação; acima e não previsto vão para aprovação', async () => {
+test('pedido de projeto do funcionário: tudo passa pelo Gerente, mesmo o previsto', async () => {
   const cabo = ctx.mats.find((m) => m.nome.startsWith('Cabo'));
   const ctrl = ctx.mats.find((m) => m.nome.startsWith('Controlador'));
   const ped = ok(await chamar(P.sol, 'POST', '/api/pedidos', {
@@ -100,7 +100,8 @@ test('pedido de projeto: previsto vai direto para cotação; acima e não previs
   assert.match(ped.codigo, /^PED-101-\d{4}$/);
   const [i1, i2, i3] = ped.itens;
   assert.equal(i1.tipo, 'PREVISTO');
-  assert.equal(i1.estado, 'NAO_ENVIADO');
+  // Quem pediu é funcionário do projeto (não o Gerente/Diretor): o previsto também passa pelo Gerente.
+  assert.equal(i1.estado, 'AGUARDANDO_NECESSIDADE');
   assert.equal(i2.tipo, 'PREVISTO_ACIMA');
   assert.equal(i2.estado, 'AGUARDANDO_NECESSIDADE');
   assert.equal(i3.tipo, 'NAO_PREVISTO');
@@ -108,8 +109,6 @@ test('pedido de projeto: previsto vai direto para cotação; acima e não previs
   // Material já em pedido não entra em outro.
   const dup = await chamar(P.sol, 'POST', '/api/pedidos', { centro_id: ctx.lava.id, materiais: [{ material_id: cabo.id }] });
   assert.equal(dup.status, 400);
-  // Material não previsto já cadastrado: quem está só no grupo do projeto não pede (peça como item digitado).
-  assert.equal((await chamar(P.sol, 'POST', '/api/pedidos', { centro_id: ctx.lava.id, materiais: [{ material_id: ctx.naoPrevisto.id }] })).status, 403);
   // Material em pedido não pode ser alterado.
   const emPedido = ok(await chamar(P.gerente, 'GET', `/api/projetos/${ctx.lava.id}/materiais`)).find((m) => m.id === cabo.id);
   const edit = await chamar(P.gerente, 'PUT', `/api/materiais/${emPedido.id}`, { ...emPedido, motivo: 'teste de edição', versao: emPedido.versao });
@@ -117,13 +116,15 @@ test('pedido de projeto: previsto vai direto para cotação; acima e não previs
 });
 
 test('aprovação de necessidade: só o Gerente, antes da cotação; quem não é aprovador é recusado', async () => {
-  const [, i2, i3] = ctx.pedido.itens;
+  const [i1, i2, i3] = ctx.pedido.itens;
   assert.equal((await chamar(P.sol, 'POST', '/api/itens/decisoes', { decisoes: [{ item_id: i2.id, versao: i2.versao, resultado: 'APROVADO' }] })).status, 403);
   const ap = ok(await chamar(P.gerente, 'GET', '/api/aprovacoes'));
-  assert.equal(ap.itens.length, 2);
+  assert.equal(ap.itens.length, 3);
   ok(await chamar(P.gerente, 'POST', '/api/itens/decisoes', {
-    decisoes: [{ item_id: i2.id, versao: i2.versao, resultado: 'APROVADO' }, { item_id: i3.id, versao: i3.versao, resultado: 'ALTERACAO', motivo: 'Confirme a quantidade' }],
+    decisoes: [{ item_id: i1.id, versao: i1.versao, resultado: 'APROVADO' }, { item_id: i2.id, versao: i2.versao, resultado: 'APROVADO' },
+      { item_id: i3.id, versao: i3.versao, resultado: 'ALTERACAO', motivo: 'Confirme a quantidade' }],
   }));
+  assert.equal(ok(await chamar(P.sol, 'GET', `/api/itens/${i1.id}`)).estado, 'NAO_ENVIADO');
   const it3 = ok(await chamar(P.sol, 'GET', `/api/itens/${i3.id}`));
   assert.equal(it3.estado, 'CORRECAO_SOLICITACAO');
   // Solicitante corrige e reenvia: nova revisão R01.

@@ -7,7 +7,9 @@
 import { obterBanco } from '../db/index.js';
 import { processarFilaEmails } from './email.js';
 import { notificar } from './avisos.js';
-import { emitirPara } from './realtime.js';
+import { emitir, emitirPara } from './realtime.js';
+import { rodarPreventivas } from './manutencao.js';
+import { auditar } from './mutacao.js';
 import { idsComArea } from './auth.js';
 import { enviarAvisosEmprestimos } from './emprestimos.js';
 import { comSubstitutos } from './regras.js';
@@ -130,6 +132,12 @@ export async function enviarPendenciasSemana() {
   });
 }
 
+// Manutenção: abre as OMs preventivas dos planos que vencem em até 7 dias e avisa o gestor.
+export async function abrirPreventivas() {
+  const db = await obterBanco();
+  return rodarPreventivas(db, diaBrasilia(), { emitir, emitirPara, auditarFn: auditar, notificarFn: notificar });
+}
+
 async function limpar() {
   const db = await obterBanco();
   await db.query(`delete from operacoes where criado_em < now() - interval '30 days'`);
@@ -146,6 +154,7 @@ async function tique() {
     if (hora >= horaLembrete) await rodarUmaVezPorDia(db, 'lembretes', enviarLembretes);
     if (agora.getUTCDay() === 1 && hora >= 9) await rodarUmaVezPorDia(db, 'pendencias_semana', enviarPendenciasSemana);
     if (hora >= 3) await rodarUmaVezPorDia(db, 'limpeza', limpar);
+    if (hora >= 6) await rodarUmaVezPorDia(db, 'preventivas', abrirPreventivas);
     await processarFilaEmails();
   } catch (e) {
     console.error('[rotinas]', e.message);
