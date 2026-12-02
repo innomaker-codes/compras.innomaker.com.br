@@ -19,7 +19,7 @@ const SELECT_ESTOQUE = `
   select e.*, ${SALDO_SQL} as saldo, ${SALDO_TOTAL_SQL} as saldo_total,
     (select coalesce(sum(li.quantidade - li.devolvida), 0) from emprestimo_lava_itens li where li.estoque_id = e.id) as em_posse_lava,
     (select coalesce(sum(lm.quantidade), 0) from emprestimo_lava_manutencoes lm where lm.estoque_id = e.id and lm.concluida_em is null) as em_manutencao_lava,
-    l.nome as local_nome, c.codigo as centro_codigo, c.nome as centro_nome
+    l.caminho as local_nome, c.codigo as centro_codigo, c.nome as centro_nome
     from estoque_itens e
     left join locais l on l.id = e.local_id
     left join centros_custo c on c.id = e.centro_id`;
@@ -33,7 +33,7 @@ rotasEstoque.get('/estoque', exigir(...VER), async (req, res) => {
 rotasEstoque.get('/estoque/resumo', exigir(...VER), async (_req, res) => {
   const db = await obterBanco();
   const [porLocal, porCentro, porClasse] = await Promise.all([
-    db.query(`select coalesce(l.nome, 'Sem local') as nome, count(*)::int as itens, sum(s.saldo * e.unitario) as valor
+    db.query(`select coalesce(l.caminho, 'Sem local') as nome, count(*)::int as itens, sum(s.saldo * e.unitario) as valor
                 from estoque_itens e left join locais l on l.id = e.local_id, lateral (select ${SALDO_TOTAL_SQL} as saldo) s
                where s.saldo > 0 group by 1 order by 1`),
     db.query(`select coalesce(c.nome, 'Uso geral') as nome, count(*)::int as itens, sum(s.saldo * e.unitario) as valor
@@ -73,7 +73,7 @@ rotasEstoque.get('/estoque/:id', async (req, res) => {
       where ins.id = $1`, [e.inspecao_id],
   )).rows[0] : null;
   e.transferencias = (await db.query(
-    `select t.*, de.nome as de_local, pa.nome as para_local, u.nome as usuario_nome
+    `select t.*, de.caminho as de_local, pa.caminho as para_local, u.nome as usuario_nome
        from estoque_transferencias t left join locais de on de.id = t.de_local_id join locais pa on pa.id = t.para_local_id
        left join usuarios u on u.id = t.usuario_id where t.item_id = $1 order by t.id desc`, [e.id],
   )).rows;
@@ -93,8 +93,7 @@ async function fotoLivre(q, docId, userId, estoqueId) {
 // Chegada avulsa (material antigo, doação, sobra): preenchimento manual e entrada direta.
 rotasEstoque.post('/estoque', exigir('estoque'), mutacao(async ({ q, user, auditar, avisar }, req) => {
   const prefixo = opcao(req.body.classificacao, ['ATI', 'TEC', 'CON'], 'Classificação');
-  const emprestavel = bool(req.body.emprestavel_lava);
-  if (emprestavel && prefixo === 'CON') throw erro(400, 'Somente ativos e equipamentos técnicos podem ser emprestados.');
+  // Empréstimo LAVA não vem do formulário: ativo ou equipamento técnico guardado no LAVA entra no catálogo sozinho.
   const categoria = texto(req.body.categoria, 'Categoria', { max: 60, obrigatorio: true });
   await conferirCategoria(q, categoria);
   const unidade = texto(req.body.unidade, 'Unidade', { max: 30, obrigatorio: true });
@@ -128,9 +127,7 @@ rotasEstoque.post('/estoque', exigir('estoque'), mutacao(async ({ q, user, audit
   // Foto opcional: a mesma imagem vale para todas as unidades criadas na chegada.
   const imagemId = req.body.imagem_id ? (await fotoLivre(q, req.body.imagem_id, user.id, criados[0].id)).id : null;
   for (const c of criados) {
-    if (emprestavel) await q.query('update estoque_itens set emprestavel_lava = true where id = $1', [c.id]);
     if (imagemId) await q.query('update estoque_itens set imagem_id = $2 where id = $1', [c.id, imagemId]);
-    c.emprestavel_lava = emprestavel;
     c.imagem_id = imagemId;
     await auditar('estoque', c.id, 'Chegada avulsa no estoque', null, { rotulo: `${c.codigo} ${c.nome}`, serie: c.serie, local_id: c.local_id, referencia: c.referencia, responsavel: c.responsavel, manual: c.manual });
   }
@@ -160,11 +157,9 @@ rotasEstoque.put('/estoque/:id', exigir('estoque', 'suprimentos'), mutacao(async
     referencia: texto(req.body.referencia ?? e.referencia, 'Modelo / referência', { max: 200 }),
     responsavel: texto(req.body.responsavel ?? e.responsavel, 'Responsável', { max: 160 }),
     manual: texto(req.body.manual ?? e.manual, 'Manual', { max: 1000 }),
-    emprestavel_lava: req.body.emprestavel_lava == null ? e.emprestavel_lava : bool(req.body.emprestavel_lava),
     estoque_minimo: req.body.estoque_minimo === undefined ? e.estoque_minimo
       : req.body.estoque_minimo === '' || req.body.estoque_minimo == null ? null : decimal(req.body.estoque_minimo, 'Estoque mínimo', { casas: 3 }),
   };
-  if (dados.emprestavel_lava && e.prefixo === 'CON') throw erro(400, 'Consumíveis não podem ser disponibilizados para empréstimo.');
   if (e.manutencao) {
     dados.serie = texto(req.body.serie, 'Número de série', { max: 80 });
     if (dados.serie && dados.serie.toLowerCase() !== e.serie.toLowerCase()) {
@@ -194,10 +189,10 @@ rotasEstoque.post('/estoque/:id/transferir', exigir('estoque', 'suprimentos'), m
   const e = await buscarOu404(q, 'estoque_itens', id(req.params.id));
   const para = id(req.body.local_id, 'Novo local');
   if (para === e.local_id) throw erro(400, 'O item já está neste local.');
-  const local = (await q.query('select nome, ativo from locais where id = $1', [para])).rows[0];
+  const local = (await q.query('select caminho as nome, ativo from locais where id = $1', [para])).rows[0];
   if (!local?.ativo) throw erro(400, 'Local inválido ou desativado.');
   const m = motivo(req.body.motivo);
-  const de = e.local_id ? (await q.query('select nome from locais where id = $1', [e.local_id])).rows[0]?.nome : '';
+  const de = e.local_id ? (await q.query('select caminho as nome from locais where id = $1', [e.local_id])).rows[0]?.nome : '';
   await atualizarComVersao(q, 'estoque_itens', e.id, versao(req.body.versao), { local_id: para });
   const t = (await q.query(
     'insert into estoque_transferencias (item_id, de_local_id, para_local_id, motivo, usuario_id) values ($1, $2, $3, $4, $5) returning *',

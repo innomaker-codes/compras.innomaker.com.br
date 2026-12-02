@@ -286,3 +286,14 @@ select[size] option:checked { background: var(--verde-claro); color: var(--tinta
 @keyframes realce { 0%, 30% { box-shadow: 0 0 0 3px var(--verde); } 100% { box-shadow: 0 0 0 0 transparent; } }
 @media (max-width: 900px) { .manual-layout { grid-template-columns: 1fr; } .manual-nav { position: static; max-height: none; } }
 @media print { .manual-nav, .filtros { display: none !important; } .manual-layout { display: block; } .manual-completo .bloco { break-inside: avoid; } }
+
+/* Locais em árvore (LAVA › Armário 2) e armários nos empréstimos LAVA. */
+.local-arvore { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 0 6px; padding-left: calc(var(--nivel, 0) * 20px); }
+.local-arvore .sub { flex-basis: 100%; padding-left: 18px; }
+.local-ramo { color: var(--linha-forte); }
+.onde { display: block; margin: 4px 0 0; padding: 4px 10px; border-left: 3px solid var(--verde); background: var(--verde-claro); border-radius: 0 6px 6px 0; font-size: 14px; }
+.armario > header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin-bottom: 8px; }
+.armario > header h2 { margin: 0; }
+.posse { display: block; text-align: left; font-size: 13.5px; }
+.posse.atrasado { color: var(--vermelho); font-weight: 600; }
+.filtro-extra:empty { display: none; }

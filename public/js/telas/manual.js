@@ -92,7 +92,9 @@ const SECOES = [
     'Equipamento em manutenção, inoperante ou com um componente parado aparece como Indisponível, com o motivo, e não pode ser retirado.',
     'Meus empréstimos mostra prazos e pendências. O sino avisa quando o prazo está perto e quando atrasou; atraso bloqueia novas retiradas (o ADM pode liberar em Configurações).',
     'Para devolver, abra o empréstimo e informe a condição de cada item. Um equipamento devolvido com problema abre uma ordem de manutenção automaticamente; os demais ficam separados até o Estoque liberar.',
-    'Estoque e Suprimentos montam kits, veem todos os empréstimos e as devoluções com problema.',
+    'Cada equipamento mostra o armário onde fica. Na retirada, a tela diz de qual armário tirar; na devolução, em qual armário guardar. Dá para filtrar o catálogo por armário.',
+    'O catálogo é automático: ativo ou equipamento técnico guardado no local LAVA (ou num armário dentro dele) está disponível para empréstimo. Para incluir um equipamento, use Guardar equipamento no LAVA (ou transfira o item para um armário do LAVA no Inventário); para tirar, transfira para fora do LAVA.',
+    'Estoque e Suprimentos montam kits, veem todos os empréstimos, as devoluções com problema e a aba Armários: armário por armário, o que está lá e com quem está o que saiu.',
   ]],
 
   // ---------------- Suprimentos ----------------
@@ -120,6 +122,7 @@ const SECOES = [
     'Na ficha do item: foto, transferência de local, estoque mínimo (aviso para repor e botão Pedir reposição), histórico e a parte de manutenção do equipamento.',
     'Etiquetas com QR: marque os itens e imprima. O QR abre a ficha do item; para quem não é do Estoque, abre a ficha de manutenção, com Solicitar manutenção.',
     '"Passível de manutenção" marca o que é equipamento para o módulo Manutenção.',
+    'Locais podem ter sublocais (ex.: LAVA › Armário 2, Almoxarifado › Prateleira 3): em Locais de estoque, use Novo sublocal. O local marcado como "Local dos empréstimos LAVA" faz tudo o que está nele e nos sublocais entrar no catálogo de empréstimos.',
   ]],
   ['etiquetas', 'Suprimentos', 'Etiquetas de projeto', 'etiquetas', 'Estoque', [
     'Escolha o projeto (ou digite o nome) e a quantidade, de 1 a 100. A prévia ajusta a grade e a letra.',

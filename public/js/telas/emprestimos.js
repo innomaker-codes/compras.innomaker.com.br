@@ -1,4 +1,4 @@
-import { estado, api, h, avisar, formulario, dialogoEnvio, painel, tabela, aoClicar, aoDigitar, cabecalho, abas, numeros, num, dataHora, normal, pode, campoHtml, selecionados, confirmar, codigoPequeno } from '../ui.js';
+import { estado, api, h, avisar, formulario, dialogoEnvio, painel, tabela, aoClicar, aoDigitar, cabecalho, abas, numeros, num, dataHora, normal, pode, campoHtml, selecionados, confirmar, codigoPequeno, opcoesLocais, emCache } from '../ui.js';
 import { verMaisItem, miniatura } from './estoque.js';
 
 const CONDICOES = { NORMAL: 'Em boas condições', DANIFICADO: 'Danificado', INCOMPLETO: 'Incompleto', MANUTENCAO: 'Precisa de manutenção' };
@@ -9,9 +9,9 @@ export const emprestimosLava = {
   titulo: 'Empréstimos LAVA', ver: () => pode('solicitacao', 'estoque', 'suprimentos'),
   entidades: ['estoque', 'emprestimo_lava', 'emprestimo_kit', 'configuracao'],
   async montar(el, params) {
-    const permitidas = ['catalogo', 'meus', ...(gerente() ? ['todos', 'manutencoes'] : [])];
+    const permitidas = ['catalogo', 'meus', ...(gerente() ? ['armarios', 'todos', 'manutencoes'] : [])];
     let aba = permitidas.includes(params.get('aba')) ? params.get('aba') : 'catalogo';
-    let busca = ''; let catalogo; let emprestimos = []; let manutencoes = [];
+    let busca = ''; let armario = ''; let catalogo; let emprestimos = []; let manutencoes = [];
     // Equipamentos de um kit, com o que há disponível de cada um no catálogo.
     const itensDoKit = (k) => k.itens.map((ki) => ({ ...(catalogo.itens.find((e) => e.id === ki.estoque_id) || { id: ki.estoque_id, nome: 'Equipamento fora do catálogo', disponivel: 0, unidade: '' }), qtdKit: Number(ki.quantidade) }));
     const kitDisponivel = (k) => itensDoKit(k).every((i) => Number(i.disponivel) >= i.qtdKit);
@@ -27,22 +27,41 @@ export const emprestimosLava = {
       </article>`;
     };
     el.innerHTML = h`${cabecalho('Empréstimos de equipamentos LAVA', 'Retire equipamentos com prazo de devolução e acompanhe o que está em sua posse.')}
-      <div data-abas></div><div class="filtros"><label>Buscar<input type="search" data-filtro="busca" placeholder="Equipamento, série ou empréstimo"></label></div><div data-alerta></div><div data-kpis></div><div data-corpo></div>`.toString();
+      <div data-abas></div><div class="filtros"><label>Buscar<input type="search" data-filtro="busca" placeholder="Equipamento, série, armário ou empréstimo"></label><span class="filtro-extra" data-armarios></span></div><div data-alerta></div><div data-kpis></div><div data-corpo></div>`.toString();
     const desenhar = () => {
-      el.querySelector('[data-abas]').innerHTML = abas([['catalogo', 'Equipamentos'], ['meus', 'Meus empréstimos'], ...(gerente() ? [['todos', 'Todos os empréstimos'], ['manutencoes', 'Devoluções com problema']] : [])], aba).toString();
+      el.querySelector('[data-abas]').innerHTML = abas([['catalogo', 'Equipamentos'], ['meus', 'Meus empréstimos'], ...(gerente() ? [['armarios', 'Armários'], ['todos', 'Todos os empréstimos'], ['manutencoes', 'Devoluções com problema']] : [])], aba).toString();
       el.querySelector('[data-alerta]').innerHTML = catalogo.bloqueado ? h`<p class="nota">Você tem empréstimo atrasado (${catalogo.atrasados.map((e) => e.codigo).join(', ')}). Devolva os itens para liberar novas retiradas.</p>`.toString() : '';
       const b = normal(busca);
       const corpo = el.querySelector('[data-corpo]');
+      const armarios = [...new Map(catalogo.itens.map((e) => [String(e.local_id ?? ''), e.local_nome || 'Sem local'])).entries()].sort((x, y) => x[1].localeCompare(y[1], 'pt-BR'));
+      el.querySelector('[data-armarios]').innerHTML = ['catalogo', 'armarios'].includes(aba) && armarios.length > 1
+        ? h`<label>Armário<select data-filtro="armario"><option value="">Todos</option>${armarios.map(([v, r]) => (v === armario ? h`<option value="${v}" selected>${r}</option>` : h`<option value="${v}">${r}</option>`))}</select></label>`.toString() : '';
+      const doArmario = (e) => !armario || String(e.local_id ?? '') === armario;
+      if (aba === 'armarios') {
+        const itens = catalogo.itens.filter((e) => doArmario(e) && normal(`${e.nome} ${e.codigo} ${e.serie} ${e.local_nome} ${(e.posse || []).map((p) => p.usuario_nome).join(' ')}`).includes(b));
+        const grupos = armarios.map(([v, r]) => [r, itens.filter((e) => String(e.local_id ?? '') === v)]).filter(([, l]) => l.length);
+        el.querySelector('[data-kpis]').innerHTML = numeros([['Armários', String(armarios.length)], ['Equipamentos', String(catalogo.itens.length)], ['Emprestados agora', String(catalogo.itens.filter((e) => (e.posse || []).length).length)], ['Com empréstimo atrasado', String(catalogo.itens.filter((e) => (e.posse || []).some((p) => p.atrasado)).length)]]).toString();
+        corpo.innerHTML = (grupos.length ? h`${grupos.map(([nome, l]) => h`<section class="bloco armario">
+            <header><h2>${nome.split(' › ').pop()}</h2><span class="sub">${nome.includes(' › ') ? `${nome}. ` : ''}${l.length} ${l.length === 1 ? 'equipamento' : 'equipamentos'}, ${l.filter((e) => (e.posse || []).length).length} emprestado(s) agora</span></header>
+            ${tabela({ linhas: l, colunas: [
+              { titulo: '', valor: (e) => h`<button type="button" class="miniatura-botao" data-acao="vermais" data-id="${e.id}" aria-label="Ver mais de ${e.nome}">${miniatura(e)}</button>` },
+              { titulo: 'Equipamento', ordem: (e) => e.nome, valor: (e) => h`<button type="button" class="link forte" data-acao="vermais" data-id="${e.id}">${e.nome}</button><span class="sub">${e.codigo}${e.serie ? ` · Série ${e.serie}` : ''}</span>` },
+              { titulo: 'No armário', classe: 'num', valor: (e) => (e.bloqueio_manutencao ? h`<span class="selo perigo" title="${e.bloqueio_manutencao}">Indisponível</span>` : h`<strong>${num(e.disponivel)}</strong> ${e.unidade}`) },
+              { titulo: 'Com quem está', valor: (e) => ((e.posse || []).length ? h`${e.posse.map((p) => h`<button type="button" class="link posse ${p.atrasado ? 'atrasado' : ''}" data-acao="ver" data-id="${p.emprestimo_id}">${p.usuario_nome}: ${num(p.quantidade)} ${e.unidade}, ${p.atrasado ? 'atrasado desde' : 'até'} ${dataHora(p.prazo_em)}</button>`)}` : h`<span class="sub">Ninguém</span>`) },
+              { titulo: 'Manutenção', classe: 'num', valor: (e) => num(e.em_manutencao) },
+            ] })}</section>`)}` : h`<p class="vazio">Nenhum equipamento com esses filtros.</p>`).toString();
+        return;
+      }
       if (aba === 'catalogo') {
-        const linhas = catalogo.itens.filter((e) => normal(`${e.nome} ${e.codigo} ${e.serie} ${e.referencia} ${e.local_nome}`).includes(b));
+        const linhas = catalogo.itens.filter((e) => doArmario(e) && normal(`${e.nome} ${e.codigo} ${e.serie} ${e.referencia} ${e.local_nome}`).includes(b));
         el.querySelector('[data-kpis]').innerHTML = numeros([['Equipamentos no catálogo', String(catalogo.itens.length)], ['Com disponibilidade', String(catalogo.itens.filter((e) => Number(e.disponivel) > 0).length)], ['Em posse', num(catalogo.itens.reduce((s, e) => s + Number(e.em_posse), 0))], ['Separados para manutenção', num(catalogo.itens.reduce((s, e) => s + Number(e.em_manutencao), 0))]]).toString();
         const kits = catalogo.kits.filter((k) => !b || normal(`${k.nome} ${k.descricao} ${itensDoKit(k).map((i) => i.nome).join(' ')}`).includes(b));
-        corpo.innerHTML = h`<div class="acoes emprestimos-acoes">${pode('solicitacao') ? h`<button class="btn btn-principal" data-acao="solicitar" ${catalogo.bloqueado ? 'disabled' : ''}>Solicitar empréstimo</button>` : ''}${gerente() ? h`<button class="btn" data-acao="novoKit">Montar kit</button>` : ''}${pode('estoque') ? h`<button class="btn" data-acao="disponibilizar">Disponibilizar equipamento</button><a class="btn" href="#/estoque">Abrir inventário</a>` : ''}</div>
+        corpo.innerHTML = h`<div class="acoes emprestimos-acoes">${pode('solicitacao') ? h`<button class="btn btn-principal" data-acao="solicitar" ${catalogo.bloqueado ? 'disabled' : ''}>Solicitar empréstimo</button>` : ''}${gerente() ? h`<button class="btn" data-acao="novoKit">Montar kit</button>` : ''}${pode('estoque') ? h`<button class="btn" data-acao="disponibilizar">Guardar equipamento no LAVA</button><a class="btn" href="#/estoque">Abrir inventário</a>` : ''}</div>
           ${kits.length ? h`<h2 class="titulo-secao">Kits prontos</h2><div class="kits">${kits.map((k) => cartaoKit(k))}</div><h2 class="titulo-secao">Equipamentos</h2>` : ''}
           ${tabela({ linhas, vazio: catalogo.itens.length ? 'Nenhum equipamento com essa busca.' : 'O catálogo LAVA ainda não tem equipamentos. O Estoque pode disponibilizar ativos e equipamentos técnicos do inventário.', selecionar: pode('solicitacao') && !catalogo.bloqueado ? { habilitado: (e) => Number(e.disponivel) > 0 } : null, colunas: [
             { titulo: '', valor: (e) => h`<button type="button" class="miniatura-botao" data-acao="vermais" data-id="${e.id}" aria-label="Ver mais de ${e.nome}">${miniatura(e)}</button>` },
             { titulo: 'Equipamento', ordem: (e) => e.nome, valor: (e) => h`<button type="button" class="link forte" data-acao="vermais" data-id="${e.id}">${e.nome}</button><span class="sub">${e.codigo}${e.serie ? ` · Série ${e.serie}` : ''}</span><span class="sub">${e.referencia || e.descricao}</span>` },
-            { titulo: 'Local', valor: (e) => e.local_nome || '—' },
+            { titulo: 'Armário', ordem: (e) => e.local_nome || '', valor: (e) => (e.local_nome ? h`<strong>${e.armario}</strong>${e.local_nome !== e.armario ? h`<span class="sub">${e.local_nome}</span>` : ''}` : '—') },
             { titulo: 'Disponível', classe: 'num', valor: (e) => (e.bloqueio_manutencao ? h`<span class="selo perigo" title="${e.bloqueio_manutencao}">Indisponível</span><span class="sub">${e.bloqueio_manutencao}</span>` : h`<strong>${num(e.disponivel)}</strong> ${e.unidade}`) },
             { titulo: 'Em posse', classe: 'num', valor: (e) => num(e.em_posse) },
             { titulo: 'Manutenção', classe: 'num', valor: (e) => num(e.em_manutencao) },
@@ -79,7 +98,7 @@ export const emprestimosLava = {
       else if (aba !== 'catalogo') emprestimos = await api(`/api/emprestimos-lava?escopo=${aba === 'todos' ? 'todos' : 'meus'}`);
       desenhar();
     };
-    aoDigitar(el, (_, v) => { busca = v; desenhar(); });
+    aoDigitar(el, (c, v) => { if (c === 'armario') armario = v; else busca = v; desenhar(); });
     aoClicar(el, {
       aba: async (a) => { aba = a; await carregar(); },
       ver: (id) => abrirEmprestimo(id, carregar),
@@ -113,15 +132,21 @@ export const emprestimosLava = {
   },
 };
 
+// Disponibilizar = guardar no LAVA: o equipamento é transferido para um armário (local) do LAVA e
+// entra sozinho no catálogo. A transferência fica no histórico do item.
 async function disponibilizar(aoConcluir) {
-  const estoque = (await api('/api/estoque')).filter((e) => ['ATI', 'TEC'].includes(e.prefixo) && !e.emprestavel_lava);
-  if (!estoque.length) return avisar('Nenhum equipamento novo para disponibilizar. Cadastre um ativo ou equipamento técnico no inventário.', 'erro');
-  await formulario({ titulo: 'Disponibilizar equipamento no LAVA', descricao: 'O equipamento passa a aparecer no catálogo de empréstimos. Seu ID e histórico do inventário são preservados.', pedirMotivo: true, campos: [
-    { nome: 'estoque_id', rotulo: 'Equipamento do inventário', tipo: 'select', opcoes: estoque.map((e) => ({ valor: e.id, rotulo: `${e.nome} · ${e.codigo}${e.serie ? ` · ${e.serie}` : ''}` })), obrigatorio: true, largo: true },
+  const estoque = (await api('/api/estoque')).filter((e) => ['ATI', 'TEC'].includes(e.prefixo) && !e.emprestavel_lava && e.ativo !== false);
+  const locaisLava = (await emCache('/api/locais')).filter((l) => l.ativo && l.na_lava);
+  if (!locaisLava.length) return avisar('Nenhum local do LAVA cadastrado. Em Locais de estoque, marque o local LAVA e crie os armários dentro dele.', 'erro');
+  if (!estoque.length) return avisar('Nenhum equipamento fora do LAVA para disponibilizar. Cadastre um ativo ou equipamento técnico no inventário.', 'erro');
+  const opcoes = (await opcoesLocais()).filter((o) => locaisLava.some((l) => l.id === o.valor));
+  await formulario({ titulo: 'Guardar equipamento no LAVA', descricao: 'O equipamento é transferido para o armário escolhido e passa a aparecer no catálogo de empréstimos. O ID e o histórico do inventário continuam os mesmos.', pedirMotivo: true, campos: [
+    { nome: 'estoque_id', rotulo: 'Equipamento do inventário', tipo: 'select', opcoes: estoque.map((e) => ({ valor: e.id, rotulo: `${e.nome} · ${e.codigo}${e.serie ? ` · ${e.serie}` : ''} · hoje em ${e.local_nome || 'sem local'}` })), obrigatorio: true, largo: true },
+    { nome: 'local_id', rotulo: 'Armário do LAVA', tipo: 'select', opcoes, obrigatorio: true, largo: true },
   ], aoEnviar: async (d, opId) => {
     const e = estoque.find((x) => String(x.id) === d.estoque_id);
-    const r = await api(`/api/estoque/${e.id}`, { metodo: 'PUT', opId, dados: { ...e, emprestavel_lava: true, motivo: d.motivo } });
-    avisar('Equipamento disponibilizado no LAVA.'); await aoConcluir(); return r;
+    const r = await api(`/api/estoque/${e.id}/transferir`, { metodo: 'POST', opId, dados: { local_id: d.local_id, motivo: d.motivo, versao: e.versao } });
+    avisar(`${e.nome} guardado no LAVA e disponível para empréstimo.`); await aoConcluir(); return r;
   } });
 }
 
@@ -153,7 +178,7 @@ async function retirar(itens, prazos, aoConcluir, kit = null) {
   await dialogoEnvio({ titulo: kit ? `Solicitar o kit ${kit.nome}` : 'Solicitar empréstimo LAVA', descricao: 'Ao confirmar, a retirada é registrada e os equipamentos ficam em sua posse até a devolução.', largo: true, botao: 'Confirmar retirada',
     corpo: h`<div class="campos">${campoHtml({ nome: 'prazo_horas', rotulo: 'Prazo para devolução', tipo: 'select', obrigatorio: true, opcoes: prazos.map((p) => ({ valor: p.horas, rotulo: p.nome })) }, 24)}
       ${campoHtml({ nome: 'observacao', rotulo: 'Finalidade / observação', tipo: 'textarea', max: 1000 })}</div><h3>Equipamentos selecionados</h3>
-      ${itens.map((e) => h`<div class="emprestimo-linha">${miniatura(e)}<div><strong>${e.nome}</strong><span class="sub">${e.codigo}${e.serie ? ` · Série ${e.serie}` : ''} · ${e.local_nome || 'Sem local'}</span></div>${campoHtml({ nome: `qtd-${e.id}`, rotulo: `Quantidade (${e.unidade})`, tipo: 'decimal', obrigatorio: true, ajuda: `${num(e.disponivel)} disponível(is)` }, e.qtdKit ?? 1)}</div>`)}`,
+      ${itens.map((e) => h`<div class="emprestimo-linha">${miniatura(e)}<div><strong>${e.nome}</strong><span class="sub">${e.codigo}${e.serie ? ` · Série ${e.serie}` : ''}</span><span class="onde">Retirar de <strong>${e.local_nome || 'sem local cadastrado'}</strong></span></div>${campoHtml({ nome: `qtd-${e.id}`, rotulo: `Quantidade (${e.unidade})`, tipo: 'decimal', obrigatorio: true, ajuda: `${num(e.disponivel)} disponível(is)` }, e.qtdKit ?? 1)}</div>`)}`,
     validar: (form) => !form.reportValidity() ? 'Confira os campos obrigatórios.' : null,
     aoEnviar: async (form, opId) => {
       const r = await api('/api/emprestimos-lava', { metodo: 'POST', opId, dados: { prazo_horas: form.elements.prazo_horas.value, observacao: form.elements.observacao.value, kit_id: kit?.id ?? null,
@@ -169,7 +194,7 @@ async function abrirEmprestimo(id, aoConcluir) {
     <dl class="ficha"><dt>Devolver até</dt><dd>${dataHora(em.prazo_em)}</dd><dt>Finalidade / observação</dt><dd>${em.observacao || '—'}</dd>${em.devolvido_em ? h`<dt>Devolvido em</dt><dd>${dataHora(em.devolvido_em)}</dd>` : ''}</dl>
     ${!em.devolvido_em && (em.usuario_id === estado.usuario.id || gerente()) ? h`<p><button class="btn btn-principal" data-devolver>Registrar devolução</button></p>` : ''}
     ${tabela({ linhas: em.itens, colunas: [
-      { titulo: 'Equipamento', valor: (i) => h`${i.nome}<span class="sub">${i.codigo}${i.serie ? ` · ${i.serie}` : ''} · ${i.local_nome || '—'}</span>` },
+      { titulo: 'Equipamento', valor: (i) => h`${i.nome}<span class="sub">${i.codigo}${i.serie ? ` · ${i.serie}` : ''}</span><span class="sub">Armário: ${i.local_nome || '—'}</span>` },
       { titulo: 'Retirado', classe: 'num', valor: (i) => `${num(i.quantidade)} ${i.unidade}` }, { titulo: 'Devolvido', classe: 'num', valor: (i) => num(i.devolvida) }, { titulo: 'Pendente', classe: 'num', valor: (i) => num(i.pendente) },
     ] })}<h3>Devoluções registradas</h3>${tabela({ linhas: em.devolucoes, vazio: 'Nenhuma devolução registrada.', colunas: [
       { titulo: 'Data / Equipamento', valor: (d) => h`${dataHora(d.criado_em)}<span class="sub">${d.nome} · ${d.registrado_por}</span>` },
@@ -183,7 +208,7 @@ async function devolver(em, aoConcluir) {
   const itens = em.itens.filter((i) => Number(i.pendente) > 0);
   const condicoes = Object.entries(CONDICOES).map(([valor, rotulo]) => ({ valor, rotulo }));
   await dialogoEnvio({ titulo: `Devolver equipamentos de ${em.usuario_nome}`, descricao: 'Informe 0 nos itens que continuarão em sua posse. Quantidades com problema ficam separadas do saldo disponível.', largo: true, botao: 'Confirmar devolução',
-    corpo: h`${itens.map((i) => h`<fieldset class="despesa"><legend>${i.nome} · ${i.codigo}</legend><p class="sub">Pendente: ${num(i.pendente)} ${i.unidade}${i.serie ? ` · Série ${i.serie}` : ''}</p><div class="campos">
+    corpo: h`${itens.map((i) => h`<fieldset class="despesa"><legend>${i.nome} · ${i.codigo}</legend><p class="sub">Pendente: ${num(i.pendente)} ${i.unidade}${i.serie ? ` · Série ${i.serie}` : ''}</p><p class="onde">Guardar em <strong>${i.local_nome || 'sem local cadastrado'}</strong></p><div class="campos">
       ${campoHtml({ nome: `qtd-${i.id}`, rotulo: 'Quantidade devolvida', tipo: 'decimal', obrigatorio: true }, i.pendente)}
       ${campoHtml({ nome: `condicao-${i.id}`, rotulo: 'Condição do equipamento', tipo: 'select', opcoes: condicoes, vazio: false }, 'NORMAL')}
       ${campoHtml({ nome: `problema-${i.id}`, rotulo: 'Quantidade com problema', tipo: 'decimal' }, 0)}

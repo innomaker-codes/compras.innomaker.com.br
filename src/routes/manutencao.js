@@ -50,7 +50,7 @@ rotasManutencao.get('/manutencao/papel', async (req, res) => {
 // ---------------- Equipamentos ----------------
 const SELECT_EQUIP = `
   select e.id, e.codigo, e.nome, e.categoria, e.serie, e.referencia, e.manual, e.imagem_id, e.descricao, e.ativo,
-         e.pai_id, e.impede_pai, e.situacao, e.emprestavel_lava, l.nome as local_nome,
+         e.pai_id, e.impede_pai, e.situacao, e.emprestavel_lava, l.caminho as local_nome,
          p.nome as pai_nome, p.codigo as pai_codigo, ${BLOQUEIO_SQL('e')} as bloqueio,
          (select count(*)::int from estoque_itens f where f.pai_id = e.id and f.ativo) as filhos,
          (select count(*)::int from manutencoes m where m.estoque_id = e.id and m.estado in ${ABERTAS_SQL}) as oms_abertas,
@@ -168,7 +168,7 @@ rotasManutencao.put('/manutencao/equipamentos/:id', mutacao(async (ctx, req) => 
 const SELECT_OM = `
   select m.*, eq.nome as equipamento_nome, eq.codigo as equipamento_codigo, eq.categoria as equipamento_categoria,
          eq.situacao as equipamento_situacao, eq.pai_id, pai.nome as pai_nome, eq.imagem_id,
-         t.nome as tecnico_nome, s.nome as solicitante_nome, s.email as solicitante_email, l.nome as local_nome,
+         t.nome as tecnico_nome, s.nome as solicitante_nome, s.email as solicitante_email, l.caminho as local_nome,
          (select coalesce(sum(r.horas), 0) from manutencao_registros r where r.manutencao_id = m.id) as horas,
          (select count(*)::int from manutencao_registros r where r.manutencao_id = m.id) as registros
     from manutencoes m
@@ -444,7 +444,7 @@ rotasManutencao.get('/manutencao/pecas-estoque', async (req, res) => {
   const atende = (await db.query(`select 1 from manutencoes where tecnico_id = $1 and estado in ${ABERTAS_SQL} limit 1`, [req.user.id])).rows.length > 0;
   if (!papel.ve_tudo && !atende) throw erro(403, 'Só quem atende uma manutenção usa as peças do estoque.');
   res.json((await db.query(
-    `select * from (select e.id, e.codigo, e.nome, e.categoria, e.unidade, e.serie, e.manutencao, ${SALDO_SQL} as saldo, l.nome as local_nome
+    `select * from (select e.id, e.codigo, e.nome, e.categoria, e.unidade, e.serie, e.manutencao, ${SALDO_SQL} as saldo, l.caminho as local_nome
        from estoque_itens e left join locais l on l.id = e.local_id where e.ativo) x where x.saldo > 0 order by x.nome, x.codigo limit 3000`,
   )).rows);
 });

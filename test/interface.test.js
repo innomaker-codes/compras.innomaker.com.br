@@ -49,7 +49,7 @@ before(async () => {
     const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Request-Id': crypto.randomUUID() }, body: JSON.stringify(dados) });
     assert.ok(r.ok, await r.clone().text()); return r.json();
   };
-  const entrada = await gravar('/api/estoque', { classificacao: 'ATI', nome: 'Equipamento LAVA da interface', categoria: 'Ferramentas', unidade: 'un', quantidade: 3, local_id: (await json('/api/locais'))[0].id, emprestavel_lava: true });
+  const entrada = await gravar('/api/estoque', { classificacao: 'ATI', nome: 'Equipamento LAVA da interface', categoria: 'Ferramentas', unidade: 'un', quantidade: 3, local_id: (await json('/api/locais')).find((l) => l.na_lava).id });
   const em = await gravar('/api/emprestimos-lava', { prazo_horas: 24, itens: [{ estoque_id: entrada.criados[0].id, quantidade: 2 }] });
   const detalhes = await json(`/api/emprestimos-lava/${em.id}`);
   // Manutenção: uma OM aberta para o drone do banco de teste (telas OM e Equipamento).

@@ -20,7 +20,7 @@ const SELECT_EMPRESTIMOS = `select em.*, u.nome as usuario_nome,
   (select sum(li.quantidade - li.devolvida) from emprestimo_lava_itens li where li.emprestimo_id = em.id) as pendente,
   (select json_agg(json_build_object('id', li.id, 'estoque_id', e.id, 'codigo', e.codigo, 'nome', e.nome,
     'serie', e.serie, 'unidade', e.unidade, 'quantidade', li.quantidade, 'devolvida', li.devolvida,
-    'pendente', li.quantidade - li.devolvida, 'local_nome', l.nome) order by li.id)
+    'pendente', li.quantidade - li.devolvida, 'local_nome', l.caminho, 'local_id', l.id) order by li.id)
     from emprestimo_lava_itens li join estoque_itens e on e.id = li.estoque_id left join locais l on l.id = e.local_id
     where li.emprestimo_id = em.id) as itens
   from emprestimos_lava em join usuarios u on u.id = em.usuario_id`;
@@ -28,11 +28,17 @@ const SELECT_EMPRESTIMOS = `select em.*, u.nome as usuario_nome,
 rotasEmprestimos.get('/emprestimos-lava/catalogo', async (req, res) => {
   const db = await obterBanco();
   const itens = (await db.query(`select e.id, e.codigo, e.nome, e.descricao, e.categoria, e.unidade, e.serie,
-    e.manutencao, e.referencia, e.manual, e.versao, e.imagem_id, e.observacoes, l.nome as local_nome, ${SALDO_SQL} as disponivel,
+    e.manutencao, e.referencia, e.manual, e.versao, e.imagem_id, e.observacoes, e.local_id, l.caminho as local_nome, l.nome as armario, ${SALDO_SQL} as disponivel,
     (select coalesce(sum(li.quantidade - li.devolvida), 0) from emprestimo_lava_itens li where li.estoque_id = e.id) as em_posse,
     (select coalesce(sum(lm.quantidade), 0) from emprestimo_lava_manutencoes lm where lm.estoque_id = e.id and lm.concluida_em is null) as em_manutencao,
-    case when e.manutencao then ${BLOQUEIO_SQL('e')} end as bloqueio_manutencao
+    case when e.manutencao then ${BLOQUEIO_SQL('e')} end as bloqueio_manutencao,
+    (select json_agg(json_build_object('emprestimo_id', em.id, 'codigo', em.codigo, 'usuario_nome', u.nome, 'quantidade', li.quantidade - li.devolvida,
+        'prazo_em', em.prazo_em, 'atrasado', em.prazo_em < now()) order by em.prazo_em)
+       from emprestimo_lava_itens li join emprestimos_lava em on em.id = li.emprestimo_id join usuarios u on u.id = em.usuario_id
+      where li.estoque_id = e.id and li.quantidade > li.devolvida) as posse
     from estoque_itens e left join locais l on l.id = e.local_id where e.emprestavel_lava order by e.nome, e.codigo`)).rows;
+  // Com quem está cada equipamento: só para Estoque e Suprimentos (visão por armário).
+  if (!gerencia(req.user)) itens.forEach((i) => { delete i.posse; });
   const atraso = (await db.query('select codigo from emprestimos_lava where usuario_id = $1 and devolvido_em is null and prazo_em < now() order by prazo_em', [req.user.id])).rows;
   const permitir = (await db.query("select valor from configuracoes where chave = 'emprestimos_lava_permitir_atraso'")).rows[0]?.valor === true;
   // Kits ativos, com os equipamentos e quantidades (a disponibilidade é conferida na tela pelo catálogo).

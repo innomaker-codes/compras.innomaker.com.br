@@ -397,10 +397,12 @@ export const locais = {
     const edita = pode('estoque');
     const botaoNovo = edita ? h`<button class="btn btn-principal" data-acao="novo">Novo local</button>` : '';
     el.innerHTML = h`
-      ${semCabecalho ? h`<div class="acoes barra-direita">${botaoNovo}</div>` : cabecalho('Locais de estoque', 'Onde os materiais ficam guardados.', botaoNovo)}
+      ${semCabecalho ? h`<div class="acoes barra-direita">${botaoNovo}</div>` : cabecalho('Locais de estoque', 'Onde os materiais ficam guardados. Um local pode ter sublocais, como os armários do LAVA.', botaoNovo)}
       <div class="filtros">${filtroSituacao(fSit)}</div>
       <div data-lista></div>`.toString();
     const lista = el.querySelector('[data-lista]');
+    // Nível na árvore: quantos locais acima (pelo caminho "A › B › C").
+    const nivel = (l) => (l.caminho || l.nome).split(' › ').length - 1;
     const desenhar = () => {
       const linhas = dados.filter((l) => passaSituacao(l.ativo, fSit));
       lista.innerHTML = tabela({
@@ -408,13 +410,14 @@ export const locais = {
         vazio: 'Nenhum local com esse filtro.',
         classeLinha: (l) => (l.ativo ? '' : 'inativo'),
         colunas: [
-          { titulo: 'Local', ordem: (l) => l.nome, valor: (l) => l.nome },
+          { titulo: 'Local', ordem: (l) => normal(l.caminho || l.nome), valor: (l) => h`<span class="local-arvore" style="--nivel:${nivel(l)}">${nivel(l) ? h`<span class="local-ramo" aria-hidden="true">└</span>` : ''}<strong>${l.nome}</strong>${l.lava ? h` <span class="selo">Empréstimos LAVA</span>` : ''}${nivel(l) ? h`<span class="sub">${l.caminho}</span>` : ''}</span>` },
           { titulo: 'Descrição', valor: (l) => l.descricao || '—' },
-          { titulo: 'Situação', valor: (l) => situacao(l.ativo) },
+          { titulo: 'Itens', classe: 'num', ordem: (l) => l.itens, valor: (l) => h`${String(l.itens)}${l.sublocais ? h`<span class="sub">${l.sublocais} ${l.sublocais === 1 ? 'sublocal' : 'sublocais'}</span>` : ''}` },
+          { titulo: 'Situação', valor: (l) => h`${situacao(l.ativo)}${l.na_lava && !l.lava ? h`<span class="sub">Itens entram no catálogo LAVA</span>` : ''}` },
           {
             titulo: '',
             valor: (l) => acoes(
-              [edita && { acao: 'editar', id: l.id, rotulo: 'Editar' }],
+              [edita && { acao: 'editar', id: l.id, rotulo: 'Editar' }, edita && l.ativo && { acao: 'sublocal', id: l.id, rotulo: 'Novo sublocal' }],
               [edita && { acao: 'situacao', id: l.id, rotulo: l.ativo ? 'Desativar' : 'Reativar', perigo: l.ativo }, { acao: 'historico', id: l.id, rotulo: 'Histórico' },
                 edita && { acao: 'excluir', id: l.id, rotulo: 'Excluir local', perigo: true }],
             ),
@@ -424,19 +427,28 @@ export const locais = {
     };
     const carregar = async () => { dados = await api('/api/locais'); desenhar(); };
     aoDigitar(el, (c, v) => { if (c === 'situacao') { fSit = v; desenhar(); } });
-    const campos = [
-      { nome: 'nome', rotulo: 'Nome do local', obrigatorio: true, max: 100 },
-      { nome: 'descricao', rotulo: 'Descrição', max: 300 },
-    ];
+    // Locais que podem ficar "por cima": ativos, e nunca o próprio local nem um sublocal dele.
+    const campos = (atual = null) => {
+      const dentroDele = (l) => atual && ((l.caminho || '') === atual.caminho || (l.caminho || '').startsWith(`${atual.caminho} › `));
+      return [
+        { nome: 'nome', rotulo: 'Nome do local', obrigatorio: true, max: 100, placeholder: 'Ex.: Armário 2' },
+        { nome: 'pai_id', rotulo: 'Fica dentro de', tipo: 'select', vazio: 'Nenhum (local principal)', opcoes: dados.filter((l) => l.ativo && !dentroDele(l)).map((l) => ({ valor: l.id, rotulo: l.caminho || l.nome })) },
+        { nome: 'descricao', rotulo: 'Descrição', max: 300 },
+        { nome: 'lava', rotulo: 'Local dos empréstimos LAVA: ativos e equipamentos técnicos guardados aqui ou nos sublocais entram sozinhos no catálogo de empréstimos', tipo: 'checkbox', largo: true },
+      ];
+    };
+    const criar = (paiId = '') => formulario({
+      titulo: paiId ? `Novo sublocal em ${dados.find((x) => String(x.id) === String(paiId)).caminho}` : 'Novo local', campos: campos(), valores: { pai_id: paiId }, botao: 'Criar',
+      aoEnviar: async (d, opId) => { const r = await api('/api/locais', { metodo: 'POST', dados: d, opId }); avisar(`${r.caminho} criado.`); limparCache(); await carregar(); return r; },
+    });
     aoClicar(el, {
-      novo: () => formulario({
-        titulo: 'Novo local', campos, botao: 'Criar',
-        aoEnviar: async (d, opId) => { const r = await api('/api/locais', { metodo: 'POST', dados: d, opId }); avisar(`${r.nome} criado.`); limparCache(); await carregar(); return r; },
-      }),
+      novo: () => criar(),
+      sublocal: (id) => criar(id),
       editar: (id) => {
         const l = dados.find((x) => String(x.id) === id);
         return formulario({
-          titulo: `Editar ${l.nome}`, campos, valores: l, pedirMotivo: true,
+          titulo: `Editar ${l.caminho || l.nome}`, campos: campos(l), valores: l, pedirMotivo: true,
+          descricao: l.itens || l.sublocais ? 'Mudar "Fica dentro de" ou "Local dos empréstimos LAVA" muda junto os itens deste local e dos sublocais: entram ou saem do catálogo de empréstimos.' : '',
           aoEnviar: async (d, opId) => { const r = await api(`/api/locais/${l.id}`, { metodo: 'PUT', dados: { ...d, versao: l.versao }, opId }); avisar('Alterações salvas.'); limparCache(); await carregar(); return r; },
         });
       },

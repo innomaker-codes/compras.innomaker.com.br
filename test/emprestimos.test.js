@@ -27,9 +27,9 @@ const devolver = async (lista, versao) => chamar('sol', 'POST', `/api/emprestimo
 before(async () => {
   await semear(); ({ server } = await criarServidor());
   await new Promise((r) => server.listen(0, '127.0.0.1', r)); base = `http://127.0.0.1:${server.address().port}`;
-  local = ok(await chamar('est', 'GET', '/api/locais'))[0];
+  local = ok(await chamar('est', 'GET', '/api/locais')).find((l) => l.nome === 'Armário 1');
   centro = ok(await chamar('est', 'GET', '/api/centros')).find((c) => c.tipo === 'PROJETO');
-  const novo = (nome, classificacao, quantidade, manutencao = false) => chamar('est', 'POST', '/api/estoque', { nome, classificacao, quantidade, manutencao, emprestavel_lava: true, categoria: 'Ferramentas', unidade: 'un', local_id: local.id, unitario: 100 });
+  const novo = (nome, classificacao, quantidade, manutencao = false) => chamar('est', 'POST', '/api/estoque', { nome, classificacao, quantidade, manutencao, categoria: 'Ferramentas', unidade: 'un', local_id: local.id, unitario: 100 });
   equipamento = ok(await novo('Chave LAVA teste', 'ATI', 5), 201).criados[0];
   unidade = ok(await novo('Furadeira LAVA teste', 'TEC', 1), 201).criados[0];
 });
@@ -40,8 +40,39 @@ test('catálogo LAVA só expõe equipamentos habilitados e mantém controle de a
   assert.deepEqual(c.itens.map((i) => i.id).sort((a, b) => a - b), [equipamento.id, unidade.id].sort((a, b) => a - b));
   assert.equal((await chamar('sol', 'GET', '/api/emprestimos-lava?escopo=todos')).status, 403);
   assert.equal((await chamar('sol', 'GET', '/api/emprestimos-lava/manutencoes')).status, 403);
-  const consumidor = await chamar('est', 'POST', '/api/estoque', { nome: 'Consumível', classificacao: 'CON', emprestavel_lava: true, quantidade: 1, categoria: 'Ferramentas', unidade: 'un', local_id: local.id });
-  assert.equal(consumidor.status, 400);
+  // Consumível guardado no LAVA não entra no catálogo (só ativos e equipamentos técnicos).
+  const consumidor = ok(await chamar('est', 'POST', '/api/estoque', { nome: 'Consumível', classificacao: 'CON', emprestavel_lava: true, quantidade: 1, categoria: 'Ferramentas', unidade: 'un', local_id: local.id }), 201).criados[0];
+  assert.equal(consumidor.emprestavel_lava, false);
+  assert.ok(!(await catalogo()).itens.some((i) => i.id === consumidor.id));
+});
+
+test('sublocais e catálogo automático: no LAVA entra, fora do LAVA sai', async () => {
+  const locais = ok(await chamar('est', 'GET', '/api/locais'));
+  const lava = locais.find((l) => l.nome === 'LAVA');
+  assert.equal(local.caminho, 'LAVA › Armário 1');
+  assert.equal(local.na_lava, true);
+  // Nome repetido só é recusado entre irmãos; laço (local dentro de um sublocal dele) também.
+  assert.equal((await chamar('est', 'POST', '/api/locais', { nome: 'armário 1', pai_id: lava.id })).status, 409);
+  const solto = ok(await chamar('est', 'POST', '/api/locais', { nome: 'Armário 1' }), 201);
+  assert.equal(solto.na_lava, false);
+  const lavaAtual = locais.find((l) => l.id === lava.id);
+  assert.equal((await chamar('est', 'PUT', `/api/locais/${lava.id}`, { nome: 'LAVA', pai_id: local.id, versao: lavaAtual.versao, motivo: 'teste' })).status, 400);
+  // Item que sai do LAVA deixa o catálogo; volta e entra de novo.
+  const novo = ok(await chamar('est', 'POST', '/api/estoque', { nome: 'Osciloscópio LAVA', classificacao: 'TEC', quantidade: 1, categoria: 'Ferramentas', unidade: 'un', local_id: solto.id, unitario: 10 }), 201).criados[0];
+  assert.equal(novo.emprestavel_lava, false);
+  ok(await chamar('est', 'POST', `/api/estoque/${novo.id}/transferir`, { local_id: local.id, motivo: 'Guardar no LAVA', versao: novo.versao }), 201);
+  assert.ok((await catalogo()).itens.some((i) => i.id === novo.id && i.armario === 'Armário 1'));
+  // Armário inteiro movido para dentro do LAVA: os itens dele entram juntos.
+  const outro = ok(await chamar('est', 'POST', '/api/estoque', { nome: 'Multímetro solto', classificacao: 'ATI', quantidade: 1, categoria: 'Ferramentas', unidade: 'un', local_id: solto.id, unitario: 10 }), 201).criados[0];
+  const s = ok(await chamar('est', 'GET', '/api/locais')).find((l) => l.id === solto.id);
+  ok(await chamar('est', 'PUT', `/api/locais/${solto.id}`, { nome: 'Armário 2', pai_id: lava.id, versao: s.versao, motivo: 'Armário do LAVA' }));
+  const cat = ok(await chamar('est', 'GET', '/api/emprestimos-lava/catalogo'));
+  assert.ok(cat.itens.some((i) => i.id === outro.id && i.local_nome === 'LAVA › Armário 2'));
+  // Visão por armário: Estoque vê com quem está; quem só pede, não.
+  assert.ok(cat.itens.every((i) => 'posse' in i));
+  assert.ok(ok(await chamar('sol', 'GET', '/api/emprestimos-lava/catalogo')).itens.every((i) => !('posse' in i)));
+  // Local com sublocais não pode ser excluído.
+  assert.equal((await chamar('est', 'DELETE', `/api/locais/${lava.id}`, { motivo: 'teste' })).status, 409);
 });
 
 test('retirada com vários itens reserva o saldo uma única vez e não gera custo', async () => {

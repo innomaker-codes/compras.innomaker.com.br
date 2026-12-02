@@ -125,6 +125,9 @@ export async function semear() {
     for (const [nome, descricao] of LOCAIS) {
       await q.query('insert into locais (nome, descricao) values ($1, $2) on conflict do nothing', [nome, descricao]);
     }
+    // LAVA: local dos empréstimos, com um armário dentro (o que estiver lá entra no catálogo LAVA).
+    await q.query("insert into locais (nome, descricao, lava) values ('LAVA', 'Laboratório: equipamentos para empréstimo', true) on conflict do nothing");
+    await q.query("insert into locais (nome, descricao, pai_id) select 'Armário 1', 'Armário do LAVA', id from locais where nome = 'LAVA' and pai_id is null on conflict do nothing");
     await q.query(
       `insert into fornecedores (nome, razao_social, documento, email, contato, categorias, site)
        values ('Náutica Exemplo', 'Náutica Exemplo Comércio Ltda', '11222333000181', 'vendas@nautica-exemplo.test', 'Carlos', 'Mecânica, Ferramentas', 'https://nautica-exemplo.test')

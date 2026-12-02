@@ -615,7 +615,8 @@ export async function opcoesCentros(tipo, { inativos = false } = {}) {
     .map((c) => ({ valor: c.id, rotulo: c.nome, tipo: c.tipo, ativo: c.ativo }));
 }
 export async function opcoesLocais() {
-  return (await emCache('/api/locais')).filter((l) => l.ativo).map((l) => ({ valor: l.id, rotulo: l.nome }));
+  // Caminho completo (LAVA › Armário 2), em ordem de árvore. Locais do LAVA avisam que o item entra no catálogo de empréstimos.
+  return (await emCache('/api/locais')).filter((l) => l.ativo).map((l) => ({ valor: l.id, rotulo: `${l.caminho || l.nome}${l.na_lava ? ' (empréstimos LAVA)' : ''}` }));
 }
 export async function opcoesFornecedores() {
   return (await emCache('/api/fornecedores')).filter((f) => f.ativo).map((f) => ({ valor: f.id, rotulo: f.nome }));

@@ -8,7 +8,6 @@ const classes = Object.entries(CLASSES).map(([valor, rotulo]) => ({ valor, rotul
 const decimal = (s) => { const t = String(s ?? '').trim(); return Number(t.includes(',') ? t.replace(/\./g, '').replace(',', '.') : t); };
 const options = (lista) => lista.map((c) => h`<option value="${c.valor}">${c.rotulo}</option>`);
 const camposInventario = (responsaveis) => [
-  { nome: 'emprestavel_lava', rotulo: 'Disponibilizar para empréstimos de equipamentos LAVA', tipo: 'checkbox', largo: true },
   { nome: 'referencia', rotulo: 'Modelo / referência', max: 200 },
   { nome: 'responsavel', rotulo: 'Responsável pelo recebimento ou item', tipo: 'select', opcoes: responsaveis, vazio: 'Ninguém em especial' },
   { nome: 'manual', rotulo: 'Manual: link, referência ou localização', max: 1000, largo: true },
@@ -185,9 +184,6 @@ async function chegadaAvulsa(aoConcluir) {
     aoMontar: (dlg, form) => {
       const atualizar = () => {
         const cls = form.elements.classificacao.value;
-        const emprestavel = form.elements.emprestavel_lava;
-        emprestavel.disabled = cls === 'CON';
-        if (cls === 'CON') emprestavel.checked = false;
         dlg.querySelector('[data-manut]').hidden = cls !== 'ATI';
         const individual = cls === 'TEC' || (cls === 'ATI' && form.elements.manutencao.checked);
         const caixa = dlg.querySelector('[data-series]'); caixa.hidden = !individual;
@@ -246,7 +242,7 @@ export const estoqueItem = {
         ${man ? h`<section class="bloco bloco-manutencao"><h2>Manutenção</h2>
           <p>${seloSituacao(man)} · ${man.oms.filter((x) => ['EM_ANALISE', 'EM_ANDAMENTO', 'AGUARDANDO_PECA'].includes(x.estado)).length} abertas${man.proxima_preventiva ? ` · próxima preventiva ${dataBR(man.proxima_preventiva)}` : ''}${man.pai_nome ? ` · componente de ${man.pai_nome}` : ''}${man.filhos.length ? ` · ${man.filhos.length} componentes` : ''}</p>
           <div class="acoes"><a class="btn" href="#/equipamento?id=${e.id}">Ficha de manutenção</a><button class="btn btn-principal" data-acao="manutencao">Solicitar manutenção</button></div></section>` : ''}
-        ${e.emprestavel_lava ? h`<p class="nota">Este equipamento integra o <a href="#/emprestimos-lava">catálogo de empréstimos LAVA</a>. Quantidade total: ${num(e.saldo_total)} ${e.unidade}. Os equipamentos em posse ou manutenção ficam fora do disponível.</p>` : ''}
+        ${e.emprestavel_lava ? h`<p class="nota">Guardado em ${e.local_nome}, por isso está no <a href="#/emprestimos-lava">catálogo de empréstimos LAVA</a>. Quantidade total: ${num(e.saldo_total)} ${e.unidade}. Os equipamentos em posse ou manutenção ficam fora do disponível.</p>` : ['ATI', 'TEC'].includes(e.prefixo) ? h`<p class="nota">Para emprestar este equipamento no LAVA, transfira-o para um local do LAVA (por exemplo, um armário).</p>` : ''}
         <section class="bloco"><h2>Dados do item</h2>
         <button type="button" class="ficha-foto pequena" data-acao="foto" aria-label="Ver foto e dados">${e.imagem_id ? h`<img src="${urlFoto(e.imagem_id)}" alt="Foto de ${e.nome}">` : h`<span class="sem-foto">${pode('estoque') ? 'Adicionar foto' : 'Sem foto'}</span>`}</button>
         <dl class="ficha"><dt>Classificação</dt><dd>${CLASSES[e.prefixo]}</dd>${e.codigo_antigo ? h`<dt>Código antigo</dt><dd>${e.codigo_antigo}</dd>` : ''}<dt>Categoria</dt><dd>${e.categoria}</dd><dt>Manutenção</dt><dd>${e.manutencao ? 'Controle individual por unidade' : 'Controle por quantidade'}</dd><dt>Série</dt><dd>${e.serie || (e.manutencao ? 'Unidade sem número de série' : 'Não se aplica')}</dd><dt>Descrição</dt><dd>${e.descricao || '—'}</dd><dt>Observações</dt><dd>${e.observacoes || '—'}</dd></dl>

@@ -3,42 +3,73 @@ import { Router } from 'express';
 import { exigir } from '../lib/auth.js';
 import { mutacao, atualizarComVersao, buscarOu404 } from '../lib/mutacao.js';
 import { obterBanco } from '../db/index.js';
-import { texto, id, inteiro, bool, motivo, versao, opcao, erro } from '../lib/http.js';
+import { texto, id, idOpcional, inteiro, bool, motivo, versao, opcao, erro } from '../lib/http.js';
 
 // ---------------- Locais ----------------
-// Ler: todos. Alterar: Estoque ou ADM.
+// Ler: todos. Alterar: Estoque ou ADM. Um local pode ficar dentro de outro (LAVA › Armário 2).
+// O caminho e o "está no LAVA" são calculados no banco (migração 034).
 export const rotasLocais = Router();
+
+const SELECT_LOCAIS = `select l.*,
+    (select count(*)::int from locais f where f.pai_id = l.id) as sublocais,
+    (select count(*)::int from estoque_itens e where e.local_id = l.id and e.ativo) as itens
+  from locais l`;
 
 rotasLocais.get('/', async (_req, res) => {
   const db = await obterBanco();
-  res.json((await db.query('select * from locais order by ativo desc, nome')).rows);
+  res.json((await db.query(`${SELECT_LOCAIS} order by l.ativo desc, lower(l.caminho)`)).rows);
 });
 
-async function localDuplicado(q, nome, idAtual = 0) {
-  const r = (await q.query('select nome from locais where lower(nome) = lower($1) and id <> $2', [nome, idAtual])).rows[0];
-  if (r) throw erro(409, `Já existe um local chamado "${r.nome}".`);
+async function localDuplicado(q, nome, paiId, idAtual = 0) {
+  const r = (await q.query('select caminho from locais where lower(nome) = lower($1) and coalesce(pai_id, 0) = $2 and id <> $3', [nome, paiId || 0, idAtual])).rows[0];
+  if (r) throw erro(409, `Já existe o local "${r.caminho}".`);
 }
+
+// Local de cima: precisa existir, estar ativo e não ser o próprio local nem um sublocal dele.
+async function conferirPai(q, paiId, localId = 0) {
+  if (!paiId) return;
+  const pai = (await q.query('select caminho, ativo from locais where id = $1', [paiId])).rows[0];
+  if (!pai) throw erro(400, 'O local de cima não existe.');
+  if (!pai.ativo) throw erro(400, `${pai.caminho} está desativado.`);
+  if (!localId) return;
+  const laco = (await q.query(`with recursive sub as (select id, 1 as nivel from locais where id = $1
+      union all select l.id, s.nivel + 1 from locais l join sub s on l.pai_id = s.id where s.nivel < 20)
+    select 1 from sub where id = $2`, [localId, paiId])).rows[0];
+  if (laco) throw erro(400, 'Um local não pode ficar dentro dele mesmo nem de um sublocal dele.');
+}
+
+const lerLocal = (q, localId) => q.query(`${SELECT_LOCAIS} where l.id = $1`, [localId]).then((r) => r.rows[0]);
 
 rotasLocais.post('/', exigir('estoque'), mutacao(async ({ q, auditar, avisar }, req) => {
   const nome = texto(req.body.nome, 'Nome', { max: 100, obrigatorio: true });
   const descricao = texto(req.body.descricao, 'Descrição', { max: 300 });
-  await localDuplicado(q, nome);
-  const novo = (await q.query('insert into locais (nome, descricao) values ($1, $2) returning *', [nome, descricao])).rows[0];
-  await auditar('local', novo.id, 'Local criado', null, novo);
+  const paiId = idOpcional(req.body.pai_id, 'Dentro de');
+  const lava = bool(req.body.lava);
+  await conferirPai(q, paiId);
+  await localDuplicado(q, nome, paiId);
+  const { id: novoId } = (await q.query('insert into locais (nome, descricao, pai_id, lava) values ($1, $2, $3, $4) returning id', [nome, descricao, paiId, lava])).rows[0];
+  const novo = await lerLocal(q, novoId);
+  await auditar('local', novo.id, 'Local criado', null, { rotulo: novo.caminho, ...novo });
   avisar('local', novo.id);
   return { status: 201, corpo: novo };
 }));
 
 rotasLocais.put('/:id', exigir('estoque'), mutacao(async ({ q, auditar, avisar }, req) => {
   const localId = id(req.params.id);
-  const atual = await buscarOu404(q, 'locais', localId);
+  const atual = await lerLocal(q, localId);
+  if (!atual) throw erro(404, 'Local não encontrado.');
   const nome = texto(req.body.nome, 'Nome', { max: 100, obrigatorio: true });
   const descricao = texto(req.body.descricao, 'Descrição', { max: 300 });
+  const paiId = req.body.pai_id === undefined ? atual.pai_id : idOpcional(req.body.pai_id, 'Dentro de');
+  const lava = req.body.lava === undefined ? atual.lava : bool(req.body.lava);
   const m = motivo(req.body.motivo);
-  await localDuplicado(q, nome, localId);
-  const novo = await atualizarComVersao(q, 'locais', localId, versao(req.body.versao), { nome, descricao });
-  await auditar('local', localId, 'Local alterado', atual, novo, m);
+  if (paiId !== atual.pai_id) await conferirPai(q, paiId, localId);
+  await localDuplicado(q, nome, paiId, localId);
+  await atualizarComVersao(q, 'locais', localId, versao(req.body.versao), { nome, descricao, pai_id: paiId, lava });
+  const novo = await lerLocal(q, localId);
+  await auditar('local', localId, 'Local alterado', { rotulo: atual.caminho, ...atual }, novo, m);
   avisar('local', localId);
+  avisar('estoque', 0);
   return { corpo: novo };
 }));
 
@@ -61,6 +92,8 @@ rotasLocais.delete('/:id', exigir('estoque'), mutacao(async ({ q, auditar, avisa
   const m = motivo(req.body?.motivo);
   const n = Number((await q.query('select count(*)::int as n from estoque_itens where local_id = $1', [localId])).rows[0].n);
   if (n) throw erro(409, `${atual.nome} tem ${n} ${n === 1 ? 'item' : 'itens'} no inventário. Mova os itens para outro local (Editar, no item) ou desative o local.`);
+  const subs = Number((await q.query('select count(*)::int as n from locais where pai_id = $1', [localId])).rows[0].n);
+  if (subs) throw erro(409, `${atual.nome} tem ${subs} ${subs === 1 ? 'sublocal' : 'sublocais'}. Exclua ou mova os sublocais antes.`);
   await q.query('delete from locais where id = $1', [localId]);
   await auditar('local', localId, 'Local excluído', atual, null, m);
   avisar('local', localId);

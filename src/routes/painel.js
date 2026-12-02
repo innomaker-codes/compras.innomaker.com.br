@@ -365,7 +365,7 @@ const EXPORTS = {
   estoque: {
     areas: ['estoque', 'suprimentos', 'consulta'],
     async dados(db) {
-      return (await db.query(`select e.*, ${SALDO_SQL} as saldo, ${SALDO_TOTAL_SQL} as saldo_total, l.nome as local_nome, c.codigo as centro_codigo, c.nome as centro_nome
+      return (await db.query(`select e.*, ${SALDO_SQL} as saldo, ${SALDO_TOTAL_SQL} as saldo_total, l.caminho as local_nome, c.codigo as centro_codigo, c.nome as centro_nome
         from estoque_itens e left join locais l on l.id = e.local_id left join centros_custo c on c.id = e.centro_id order by e.codigo`)).rows;
     },
     colunas: [['ID', 'codigo'], ['Nome', 'nome'], ['Classificação', 'prefixo'], ['Categoria', 'categoria'], ['Série', 'serie'],

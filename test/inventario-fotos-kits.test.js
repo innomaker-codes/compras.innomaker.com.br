@@ -31,9 +31,9 @@ const foto = async (quem, conteudo = PNG) => ok(await chamar(quem, 'POST', '/api
 before(async () => {
   await semear(); ({ server } = await criarServidor());
   await new Promise((r) => server.listen(0, '127.0.0.1', r)); base = `http://127.0.0.1:${server.address().port}`;
-  local = ok(await chamar('est', 'GET', '/api/locais'))[0];
+  local = ok(await chamar('est', 'GET', '/api/locais')).find((l) => l.nome === 'Armário 1');
   const novo = async (nome, classificacao, quantidade, extra = {}) => ok(await chamar('est', 'POST', '/api/estoque', {
-    nome, classificacao, quantidade, emprestavel_lava: true, categoria: 'Ferramentas', unidade: 'un', local_id: local.id, unitario: 100, ...extra,
+    nome, classificacao, quantidade, categoria: 'Ferramentas', unidade: 'un', local_id: local.id, unitario: 100, ...extra,
   }), 201).criados[0];
   const img = await foto('est');
   chave = await novo('Chave de torque', 'ATI', 4, { imagem_id: img.id });
