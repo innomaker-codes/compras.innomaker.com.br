@@ -78,9 +78,8 @@ QR). Começa do zero, sem importar a planilha antiga.
 
 ## Implantação
 1. Deploy normal: as migrações `032` e `033` rodam sozinhas ao subir o servidor.
-2. No login (lldap/Authelia), criar o grupo `Manutencao` e colocar os técnicos nele
-   (o nome pode ser trocado com `GRUPO_MANUTENCAO` no `.env`). Também dá para dar a área
-   "Manutenção (técnico)" como extra em ADM › Acessos.
+2. Técnicos: não precisa criar grupo no login (lldap/Authelia). Sem `GRUPO_MANUTENCAO` no
+   `.env`, todo funcionário (grupo `funcionarios`) já é técnico de manutenção.
 3. Em Centros de custo, conferir que a área **Manutenção** existe e está ativa, com o Gerente
    (gestor de manutenção) e o Diretor cadastrados.
 4. No Inventário, marcar os equipamentos como "passível de manutenção" (TEC já é) e, na ficha de
