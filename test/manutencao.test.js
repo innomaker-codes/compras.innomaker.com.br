@@ -264,6 +264,13 @@ test('calendário, planos e indicadores só para a gestão; exportação para a 
   assert.equal(csv.status, 200);
   assert.match(await csv.text(), /OM-0001/);
   assert.equal((await chamar(P.sol, 'GET', '/api/manutencao/indicadores')).status, 403);
+  // Painel de ativos: OM mais urgente, preventiva e LAVA de cada equipamento; técnico vê, funcionário não.
+  const painel = ok(await chamar(P.tec, 'GET', '/api/manutencao/painel-ativos'));
+  const drone = painel.find((x) => x.id === ctx.drone.id);
+  assert.ok(['EM_DIA', 'VENCE', 'ATRASADA', 'SEM'].includes(drone.preventiva_status));
+  assert.equal(typeof drone.lava_em_posse, 'number');
+  assert.ok(painel.some((x) => x.om_codigo && x.om_prioridade));
+  assert.equal((await chamar(P.sol, 'GET', '/api/manutencao/painel-ativos')).status, 403);
   // Busca única encontra a OM.
   assert.ok(ok(await chamar(P.gestor, 'GET', '/api/busca?q=OM-0001')).some((x) => x.tipo === 'Manutenção'));
 });

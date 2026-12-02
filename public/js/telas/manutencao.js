@@ -493,48 +493,157 @@ export const equipamento = {
 };
 
 // ---------------- Painel de ativos ----------------
+// Três faixas por urgência: parados, que pedem atenção e operando. No topo, o mapa da frota
+// (um quadrado por equipamento principal) mostra o estado de tudo de uma vez.
+const FAIXAS = {
+  parado: ['Parados', 'Fora de uso agora: em manutenção, inoperantes ou travados por um componente.'],
+  atencao: ['Pedem atenção', 'Funcionam, mas têm OM aberta, restrição, componente com problema, preventiva vencendo ou empréstimo atrasado.'],
+  operando: ['Operando', 'Tudo em ordem.'],
+  descartado: ['Descartados', 'Fora da frota.'],
+};
+const PREVENTIVA_FILTRO = { ATRASADA: 'Atrasada', VENCE: 'Vence em 7 dias', EM_DIA: 'Em dia', SEM: 'Sem plano' };
+const ORDEM_PRIORIDADE = ['CRITICA', 'ALTA', 'MEDIA', 'BAIXA'];
+const diasAte = (iso) => Math.round((new Date(`${String(iso).slice(0, 10)}T12:00:00`).getTime() - new Date(`${hojeISO()}T12:00:00`).getTime()) / 86400000);
+const plural = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
+const iniciais = (nome) => String(nome || '?').split(/\s+/).filter((p) => p.length > 2 || /^[A-Z0-9]/.test(p)).slice(0, 2).map((p) => p[0]).join('').toUpperCase();
+
+function textoPreventiva(x) {
+  if (x.preventiva_status === 'SEM' || !x.proxima_preventiva) return h`<span class="sub">Sem preventiva</span>`;
+  const d = diasAte(x.proxima_preventiva);
+  if (x.preventiva_status === 'ATRASADA') return h`<span class="aviso-perigo">Preventiva atrasada há ${plural(-d, 'dia', 'dias')}</span>`;
+  if (x.preventiva_status === 'VENCE') return h`<span class="aviso-alerta">Preventiva ${d === 0 ? 'vence hoje' : `em ${plural(d, 'dia', 'dias')}`}</span>`;
+  return h`<span>Preventiva em ${dataBR(x.proxima_preventiva)}</span>`;
+}
+
+function textoLava(x) {
+  if (!x.lava_em_posse) return '';
+  const atrasado = x.lava_prazo_em && new Date(x.lava_prazo_em) < new Date();
+  return h`<span class="${atrasado ? 'aviso-perigo' : ''}">Emprestado no LAVA para ${x.lava_usuario_nome}${x.lava_prazo_em ? `, ${atrasado ? 'atrasado desde' : 'até'} ${dataHora(x.lava_prazo_em)}` : ''}</span>`;
+}
+
 export const manutencaoAtivos = {
-  titulo: 'Painel de ativos', ver: equipeManutencao, entidades: ['manutencao', 'estoque'],
+  titulo: 'Painel de ativos', ver: equipeManutencao, entidades: ['manutencao', 'estoque', 'manutencao_plano'],
   async montar(el) {
     let dados = [];
-    const f = { busca: '', situacao: '' };
-    el.innerHTML = h`${cabecalho('Painel de ativos', 'Cada equipamento principal com os seus componentes. Um componente que impede o uso parado deixa o principal indisponível.',
+    const f = { busca: '', situacao: '', local: '', categoria: '', preventiva: '', om: '', lava: '', faixa: '' };
+    const temFiltro = () => Object.values(f).some(Boolean);
+    el.innerHTML = h`${cabecalho('Painel de ativos', 'O que está parado, o que pede atenção e o que está operando, com a OM, a preventiva e o empréstimo de cada equipamento.',
       h`<button class="btn btn-principal" data-acao="solicitar">Solicitar manutenção</button>`)}
-      <div data-kpis></div><div class="filtros"><label>Buscar<input type="search" data-filtro="busca" placeholder="Nome, ID, série ou local"></label>
-      <label>Situação<select data-filtro="situacao"><option value="">Todas</option><option value="indisponivel">Indisponíveis</option>${opcoes(SITUACOES).map((o) => h`<option value="${o.valor}">${o.rotulo}</option>`)}</select></label></div>
+      <section class="frota" data-frota aria-label="Mapa da frota"></section>
+      <div class="filtros" data-filtros></div>
       <div data-lista></div>`.toString();
-    const desenhar = () => {
-      const filhosDe = (id) => dados.filter((x) => x.pai_id === id);
-      const principais = dados.filter((x) => !x.pai_id || !dados.some((p) => p.id === x.pai_id));
-      const passa = (x) => {
-        const familia = [x, ...filhosDe(x.id)];
-        if (f.busca && !familia.some((y) => normal(`${y.nome} ${y.codigo} ${y.serie} ${y.local_nome || ''}`).includes(normal(f.busca)))) return false;
-        if (f.situacao === 'indisponivel') return Boolean(x.bloqueio);
-        return !f.situacao || familia.some((y) => y.situacao === f.situacao);
-      };
-      const ind = dados.filter((x) => x.bloqueio).length;
-      el.querySelector('[data-kpis]').innerHTML = numeros([
-        ['Equipamentos', String(dados.length), `${principais.length} principais`],
-        ['Disponíveis', String(dados.length - ind), dados.length ? `${Math.round(((dados.length - ind) / dados.length) * 100)}% do total` : ''],
-        ['Indisponíveis', String(ind)],
-        ['Com manutenção aberta', String(dados.filter((x) => x.oms_abertas).length)],
-      ]).toString();
-      const lista = principais.filter(passa);
-      el.querySelector('[data-lista]').innerHTML = (lista.length ? h`<div class="cartoes-ativos">${lista.map((x) => {
-        const filhos = filhosDe(x.id);
-        return h`<article class="cartao-ativo ${x.bloqueio ? 'parado' : ''}">
-          <header><a href="#/equipamento?id=${x.id}" class="forte">${x.nome}</a>${codigoPequeno(x.codigo)}</header>
-          <div>${seloSituacao(x)}</div>
-          <dl><dt>Local</dt><dd>${x.local_nome || '—'}</dd><dt>Próxima preventiva</dt><dd>${x.proxima_preventiva ? dataBR(x.proxima_preventiva) : '—'}</dd><dt>OMs abertas</dt><dd>${String(x.oms_abertas)}</dd></dl>
-          ${filhos.length ? h`<ul class="componentes">${filhos.map((c) => h`<li class="situacao-${c.situacao.toLowerCase()}"><a href="#/equipamento?id=${c.id}">${c.nome}</a><span>${selo(SITUACOES, c.situacao)}</span></li>`)}</ul>` : ''}
-          <footer><button class="btn btn-pequeno" data-acao="solicitar" data-id="${x.id}">Solicitar manutenção</button></footer>
-        </article>`;
-      })}</div>` : h`<p class="vazio">Nenhum equipamento com esses filtros. Marque os itens como "passível de manutenção" no Inventário.</p>`).toString();
+
+    const filhosDe = (id) => dados.filter((x) => x.pai_id === id && x.situacao !== 'DESCARTADO');
+    const familia = (x) => [x, ...filhosDe(x.id)];
+    const lavaAtrasado = (y) => y.lava_em_posse > 0 && y.lava_prazo_em && new Date(y.lava_prazo_em) < new Date();
+    const faixaDe = (x) => {
+      if (x.situacao === 'DESCARTADO') return 'descartado';
+      if (x.bloqueio) return 'parado';
+      const fam = familia(x);
+      if (x.situacao === 'RESTRICAO' || fam.some((y) => y.om_id || lavaAtrasado(y) || ['ATRASADA', 'VENCE'].includes(y.preventiva_status))
+        || fam.slice(1).some((y) => y.situacao !== 'OPERACIONAL')) return 'atencao';
+      return 'operando';
     };
-    const carregar = async () => { dados = await api('/api/manutencao/equipamentos?todos=1'); desenhar(); };
+    // OMs abertas da família (o equipamento e os componentes), a mais urgente primeiro.
+    const omsDe = (x) => familia(x).filter((y) => y.om_id).sort((a, b) => ORDEM_PRIORIDADE.indexOf(a.om_prioridade) - ORDEM_PRIORIDADE.indexOf(b.om_prioridade));
+
+    const passa = (x) => {
+      const fam = familia(x);
+      if (f.busca && !fam.some((y) => normal(`${y.nome} ${y.codigo} ${y.serie || ''} ${y.local_nome || ''} ${y.om_codigo || ''} ${y.om_tecnico_nome || ''}`).includes(normal(f.busca)))) return false;
+      if ((f.situacao === 'DESCARTADO') !== (x.situacao === 'DESCARTADO')) return false;
+      if (f.situacao === 'indisponivel' && !x.bloqueio) return false;
+      if (f.situacao && !['indisponivel', 'DESCARTADO'].includes(f.situacao) && !fam.some((y) => y.situacao === f.situacao)) return false;
+      if (f.local && x.local_nome !== f.local) return false;
+      if (f.categoria && x.categoria !== f.categoria) return false;
+      if (f.preventiva && !fam.some((y) => y.preventiva_status === f.preventiva)) return false;
+      if (f.om === 'com' && !fam.some((y) => y.om_id)) return false;
+      if (f.om === 'sem' && fam.some((y) => y.om_id)) return false;
+      if (f.lava === 'emprestado' && !fam.some((y) => y.lava_em_posse > 0)) return false;
+      if (f.lava === 'atrasado' && !fam.some(lavaAtrasado)) return false;
+      if (f.faixa && faixaDe(x) !== f.faixa) return false;
+      return true;
+    };
+
+    const linha = (x) => {
+      const faixa = faixaDe(x);
+      const filhos = filhosDe(x.id);
+      const oms = omsDe(x);
+      const om = oms[0];
+      const motivo = x.bloqueio && !['EM_MANUTENCAO', 'INOPERANTE'].includes(x.situacao) ? x.bloqueio : '';
+      return h`<article class="ativo faixa-${faixa}" id="ativo-${x.id}" tabindex="-1">
+        <a class="ativo-foto" href="#/equipamento?id=${x.id}" aria-hidden="true" tabindex="-1">${x.imagem_id ? h`<img src="${fotoUrl(x.imagem_id)}" alt="" loading="lazy">` : h`<span>${iniciais(x.nome)}</span>`}</a>
+        <div class="ativo-nome">
+          <span><a href="#/equipamento?id=${x.id}" class="forte">${x.nome}</a> ${codigoPequeno(x.codigo)}</span>
+          <span class="sub">${[x.local_nome || 'Sem local', x.categoria].filter(Boolean).join(', ')}</span>
+          ${filhos.length ? h`<ul class="ativo-comp" aria-label="Componentes">${filhos.map((c) => h`<li class="comp-${c.situacao.toLowerCase()}" title="${c.nome} (${c.codigo}): ${SITUACOES[c.situacao][0]}${c.om_codigo ? `, ${c.om_codigo}` : ''}"><a href="#/equipamento?id=${c.id}">${c.nome}</a></li>`)}</ul>` : ''}
+        </div>
+        <div class="ativo-estado">${motivo ? h`<span class="selo perigo">Indisponível</span><span class="aviso-perigo">${motivo}</span>` : selo(SITUACOES, x.situacao)}</div>
+        <div class="ativo-om">${om
+          ? h`<span><a href="#/om?id=${om.om_id}" class="forte">${om.om_codigo}</a> ${selo(PRIORIDADES, om.om_prioridade)} ${selo(ESTADOS_OM, om.om_estado)}</span>
+             <span class="sub">${om.id !== x.id ? `${om.nome}: ` : ''}${om.om_tecnico_nome || 'técnico a definir'}, ${diasDesde(om.om_criado_em) ? `aberta há ${plural(diasDesde(om.om_criado_em), 'dia', 'dias')}` : 'aberta hoje'}${oms.length > 1 ? ` (mais ${oms.length - 1})` : ''}</span>`
+          : h`<span class="sub">Sem OM aberta</span>`}</div>
+        <div class="ativo-agenda">${textoPreventiva(x)}${x.ultima_manutencao ? h`<span class="sub">Última manutenção em ${dataCurta(x.ultima_manutencao)}</span>` : ''}${textoLava(x)}</div>
+        <div class="ativo-acoes">${om
+          ? h`<a class="btn btn-pequeno" href="#/om?id=${om.om_id}">Abrir OM</a>`
+          : h`<button class="btn btn-pequeno" data-acao="solicitar" data-id="${x.id}">Solicitar manutenção</button>`}</div>
+      </article>`;
+    };
+
+    const desenharFiltros = () => {
+      const unicos = (campo) => [...new Set(dados.map((x) => x[campo]).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'pt-BR'));
+      const sel = (campo, rotulo, ops) => h`<label>${rotulo}<select data-filtro="${campo}"><option value="">Todos</option>${ops.map(([v, r]) => (f[campo] === v ? h`<option value="${v}" selected>${r}</option>` : h`<option value="${v}">${r}</option>`))}</select></label>`;
+      el.querySelector('[data-filtros]').innerHTML = h`<label>Buscar<input type="search" data-filtro="busca" value="${f.busca}" placeholder="Nome, ID, série, local, OM ou técnico"></label>
+        ${sel('situacao', 'Situação', [['indisponivel', 'Indisponível (parado)'], ...Object.entries(SITUACOES).map(([v, [r]]) => [v, r])])}
+        ${sel('local', 'Local', unicos('local_nome').map((v) => [v, v]))}
+        ${sel('categoria', 'Categoria', unicos('categoria').map((v) => [v, v]))}
+        ${sel('preventiva', 'Preventiva', Object.entries(PREVENTIVA_FILTRO))}
+        ${sel('om', 'OM', [['com', 'Com OM aberta'], ['sem', 'Sem OM aberta']])}
+        ${sel('lava', 'LAVA', [['emprestado', 'Emprestado agora'], ['atrasado', 'Empréstimo atrasado']])}
+        <button class="btn" type="button" data-acao="limpar" hidden>Limpar filtros</button>`.toString();
+    };
+
+    const desenhar = () => {
+      const principais = dados.filter((x) => !x.pai_id || !dados.some((p) => p.id === x.pai_id));
+      const frota = principais.filter((x) => x.situacao !== 'DESCARTADO');
+      const ordem = { parado: 0, atencao: 1, operando: 2 };
+      const conta = { parado: 0, atencao: 0, operando: 0 };
+      frota.forEach((x) => { conta[faixaDe(x)] += 1; });
+      const disponiveis = frota.length ? Math.round(((frota.length - conta.parado) / frota.length) * 100) : 0;
+      el.querySelector('[data-frota]').innerHTML = (frota.length ? h`
+        <div class="frota-mapa">${[...frota].sort((a, b) => ordem[faixaDe(a)] - ordem[faixaDe(b)] || a.nome.localeCompare(b.nome, 'pt-BR')).map((x) => h`<button type="button" class="frota-q faixa-${faixaDe(x)}" data-acao="ir" data-id="${x.id}" title="${x.nome} (${x.codigo})" aria-label="${x.nome} (${x.codigo}): ${FAIXAS[faixaDe(x)][0].toLowerCase()}"></button>`)}</div>
+        <div class="frota-legenda">${['parado', 'atencao', 'operando'].map((k) => h`<button type="button" class="frota-leg faixa-${k}" data-acao="faixa" data-id="${k}" aria-pressed="${String(f.faixa === k)}"><strong>${String(conta[k])}</strong> ${FAIXAS[k][0].toLowerCase()}</button>`)}
+          <span class="frota-total">${disponiveis}% da frota disponível (${plural(frota.length, 'equipamento principal', 'equipamentos principais')})</span></div>` : '').toString();
+
+      const visiveis = principais.filter(passa);
+      const grupos = ['parado', 'atencao', 'operando', 'descartado'].map((k) => [k, visiveis.filter((x) => faixaDe(x) === k)])
+        .filter(([k, l]) => l.length || (k === 'parado' && !temFiltro() && frota.length));
+      el.querySelector('[data-lista]').innerHTML = (dados.length
+        ? (grupos.length ? h`${grupos.map(([k, l]) => h`<section class="faixa faixa-${k}">
+            <header><h2>${FAIXAS[k][0]} <span class="faixa-n">${String(l.length)}</span></h2><p>${FAIXAS[k][1]}</p></header>
+            ${l.length ? l.map(linha) : h`<p class="vazio">Nenhum equipamento parado agora.</p>`}
+          </section>`)}` : h`<p class="vazio">Nenhum equipamento com esses filtros.</p>`)
+        : h`<p class="vazio">Nenhum equipamento ainda. No Inventário, marque os equipamentos como "passível de manutenção" para eles aparecerem aqui.</p>`).toString();
+      const limpar = el.querySelector('[data-acao="limpar"]');
+      if (limpar) limpar.hidden = !temFiltro();
+    };
+
+    const limparFiltros = () => { Object.keys(f).forEach((k) => { f[k] = ''; }); desenharFiltros(); desenhar(); };
+    const carregar = async () => { dados = await api('/api/manutencao/painel-ativos'); desenharFiltros(); desenhar(); };
     aoDigitar(el, (c, v) => { f[c] = v; desenhar(); });
-    el.addEventListener('change', (ev) => { if (ev.target.dataset.filtro) { f[ev.target.dataset.filtro] = ev.target.value; desenhar(); } });
-    aoClicar(el, { solicitar: (idEq) => solicitarManutencao({ estoqueId: idEq || null }) });
+    el.addEventListener('change', (ev) => { if (ev.target.tagName === 'SELECT' && ev.target.dataset.filtro) { f[ev.target.dataset.filtro] = ev.target.value; desenhar(); } });
+    aoClicar(el, {
+      solicitar: (idEq) => solicitarManutencao({ estoqueId: idEq || null }),
+      faixa: (k) => { f.faixa = f.faixa === k ? '' : k; desenhar(); },
+      limpar: limparFiltros,
+      ir: (idEq) => {
+        if (!el.querySelector(`#ativo-${idEq}`)) limparFiltros();
+        const alvo = el.querySelector(`#ativo-${idEq}`);
+        if (!alvo) return;
+        alvo.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+        alvo.focus({ preventScroll: true });
+        alvo.classList.remove('destaque'); void alvo.offsetWidth; alvo.classList.add('destaque');
+      },
+    });
     await carregar();
     return { recarregar: carregar };
   },

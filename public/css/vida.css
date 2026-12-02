@@ -133,23 +133,82 @@ select[size] option:checked { background: var(--verde-claro); color: var(--tinta
 .linha-tempo li::before { content: ""; position: absolute; left: -23px; top: 4px; width: 10px; height: 10px; border-radius: 50%; background: var(--verde); border: 2px solid var(--superficie); }
 .linha-tempo .quando { font-size: 12px; color: var(--tinta-2); }
 
-/* Painel de ativos: um cartão por equipamento principal. */
-.cartoes-ativos { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; }
-.cartao-ativo { background: var(--superficie); border: 1px solid var(--linha); border-top: 4px solid var(--verde); border-radius: var(--raio); padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; transition: transform .22s var(--ease), box-shadow .22s; animation: entra .4s var(--ease) both; }
-.cartao-ativo:hover { transform: translateY(-3px); box-shadow: var(--sombra); }
-.cartao-ativo.parado { border-top-color: var(--vermelho); }
-.cartao-ativo header { display: flex; flex-direction: column; }
-.cartao-ativo dl { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; margin: 0; font-size: 13px; }
-.cartao-ativo dt { color: var(--tinta-2); }
-.cartao-ativo dd { margin: 0; }
-.cartao-ativo footer { margin-top: auto; }
-.cartoes-ativos > :nth-child(2) { animation-delay: .04s; }
-.cartoes-ativos > :nth-child(3) { animation-delay: .08s; }
-.cartoes-ativos > :nth-child(n+4) { animation-delay: .12s; }
-.componentes { list-style: none; margin: 0; padding: 8px 0 0; border-top: 1px dashed var(--linha); display: grid; gap: 4px; font-size: 13px; }
-.componentes li { display: flex; justify-content: space-between; gap: 8px; align-items: center; padding-left: 10px; border-left: 3px solid var(--verde); }
-.componentes li.situacao-em_manutencao, .componentes li.situacao-restricao { border-left-color: var(--ambar); }
-.componentes li.situacao-inoperante { border-left-color: var(--vermelho); }
+/* Painel de ativos: mapa da frota no topo e três faixas por urgência (parados, atenção, operando).
+   A cor da faixa é a única cor forte da tela: vermelho parado, âmbar atenção, verde operando. */
+.frota { --c-parado: var(--vermelho); --c-atencao: var(--ambar); --c-operando: var(--verde); --c-descartado: var(--linha-forte);
+  background: var(--superficie); border: 1px solid var(--linha); border-radius: var(--raio); padding: 16px 18px; margin-bottom: 16px; }
+.frota:empty { display: none; }
+.frota-mapa { display: flex; flex-wrap: wrap; gap: 4px; }
+.frota-q { width: 22px; height: 22px; padding: 0; border: 0; border-radius: 4px; cursor: pointer; background: var(--c-operando); transition: transform .15s var(--mola); }
+.frota-q.faixa-parado { background: var(--c-parado); }
+.frota-q.faixa-atencao { background: var(--c-atencao); }
+.frota-q:hover, .frota-q:focus-visible { transform: scale(1.25); }
+.frota-q:focus-visible { outline: 2px solid var(--foco); outline-offset: 2px; }
+.frota-legenda { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; margin-top: 12px; font-size: 14px; }
+.frota-leg { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px 3px 8px; border: 1px solid transparent; border-radius: 999px; background: none; color: var(--tinta); font: inherit; cursor: pointer; }
+.frota-leg::before { content: ""; width: 10px; height: 10px; border-radius: 3px; background: var(--c-operando); }
+.frota-leg.faixa-parado::before { background: var(--c-parado); }
+.frota-leg.faixa-atencao::before { background: var(--c-atencao); }
+.frota-leg strong { font-family: var(--fonte-titulo); font-size: 20px; line-height: 1; }
+.frota-leg:hover { border-color: var(--linha-forte); }
+.frota-leg[aria-pressed="true"] { border-color: var(--tinta); background: var(--papel); }
+.frota-total { margin-left: auto; color: var(--tinta-2); }
+
+.faixa { --c: var(--verde); margin-bottom: 22px; }
+.faixa-parado { --c: var(--vermelho); }
+.faixa-atencao { --c: var(--ambar); }
+.faixa-descartado { --c: var(--linha-forte); }
+.faixa > header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; margin-bottom: 8px; }
+.faixa > header h2 { margin: 0; font-family: var(--fonte-titulo); font-size: 21px; display: flex; align-items: center; gap: 8px; }
+.faixa > header h2::before { content: ""; width: 12px; height: 12px; border-radius: 3px; background: var(--c); }
+.faixa-n { font-size: 15px; font-weight: 600; color: var(--tinta-2); }
+.faixa > header p { margin: 0; font-size: 13px; color: var(--tinta-2); }
+.faixa > .vazio { padding: 14px; text-align: left; border: 1px dashed var(--linha); border-radius: var(--raio-controle); }
+
+.ativo { display: grid; grid-template-columns: 64px minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1.3fr) minmax(0, 1.1fr) 168px;
+  gap: 4px 18px; align-items: center; padding: 12px 16px 12px 14px; background: var(--superficie);
+  border: 1px solid var(--linha); border-left: 5px solid var(--c); border-radius: var(--raio-controle); margin-bottom: 6px; }
+.faixa-parado .ativo { background: color-mix(in srgb, var(--vermelho-fundo) 45%, var(--superficie)); }
+.ativo > div { display: flex; flex-direction: column; gap: 3px; min-width: 0; font-size: 14px; }
+.ativo .sub { font-size: 13px; }
+.ativo-foto { width: 64px; height: 64px; border-radius: 8px; overflow: hidden; background: var(--papel); border: 1px solid var(--linha);
+  display: grid; place-items: center; text-decoration: none; color: var(--tinta-2); font-family: var(--fonte-titulo); font-size: 20px; font-weight: 600; }
+.ativo-foto img { width: 100%; height: 100%; object-fit: cover; }
+.ativo-nome .forte { font-size: 15.5px; }
+.ativo-estado .selo { align-self: flex-start; }
+.ativo-acoes { justify-self: end; }
+.aviso-perigo { color: var(--vermelho); font-weight: 600; }
+.aviso-alerta { color: var(--ambar); font-weight: 600; }
+.ativo-comp { list-style: none; margin: 3px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 13px; }
+.ativo-comp li { display: inline-flex; align-items: center; gap: 5px; }
+.ativo-comp li::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--verde); flex: none; }
+.ativo-comp a { color: var(--tinta-2); }
+.ativo-comp .comp-restricao::before, .ativo-comp .comp-em_manutencao::before { background: var(--ambar); }
+.ativo-comp .comp-inoperante::before { background: var(--vermelho); }
+.ativo-comp .comp-inoperante a, .ativo-comp .comp-em_manutencao a { color: var(--tinta); font-weight: 600; }
+/* Operando: linha mais baixa, a foto encolhe. */
+.faixa-operando .ativo { grid-template-columns: 40px minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1.3fr) minmax(0, 1.1fr) 168px; padding-block: 8px; }
+.faixa-operando .ativo-foto { width: 40px; height: 40px; font-size: 15px; }
+.ativo.destaque { animation: ativo-destaque 1.6s var(--ease); }
+.ativo:focus { outline: none; }
+@keyframes ativo-destaque { 0%, 35% { box-shadow: 0 0 0 3px var(--c); } 100% { box-shadow: 0 0 0 3px transparent; } }
+@media (max-width: 1100px) {
+  .ativo, .faixa-operando .ativo { grid-template-columns: 56px 1fr 1fr; }
+  .faixa-operando .ativo { grid-template-columns: 40px 1fr 1fr; }
+  .ativo-foto { grid-row: span 2; width: 56px; height: 56px; }
+  .ativo-acoes { grid-column: 2 / -1; justify-self: start; }
+}
+@media (max-width: 640px) {
+  .ativo, .faixa-operando .ativo { grid-template-columns: 48px 1fr; }
+  .ativo-foto, .faixa-operando .ativo-foto { grid-row: span 1; width: 48px; height: 48px; }
+  .ativo > div:not(.ativo-nome), .ativo-acoes { grid-column: 1 / -1; }
+  .frota-total { margin-left: 0; width: 100%; }
+  /* Filtros do painel: dois por linha, a busca inteira. */
+  .frota + .filtros { display: grid; grid-template-columns: 1fr 1fr; }
+  .frota + .filtros > label:first-child, .frota + .filtros > .btn { grid-column: 1 / -1; }
+  .frota + .filtros select { width: 100%; min-width: 0; }
+}
+@media (prefers-reduced-motion: reduce) { .frota-q { transition: none; } .ativo.destaque { animation: none; outline: 3px solid var(--c); } }
 .cartoes-mini { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; }
 .cartao-mini { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 12px; border: 1px solid var(--linha); border-left: 4px solid var(--verde); border-radius: 8px; text-decoration: none; color: var(--tinta); transition: transform .2s var(--ease), box-shadow .2s; }
 .cartao-mini:hover { transform: translateY(-2px); box-shadow: var(--sombra); }

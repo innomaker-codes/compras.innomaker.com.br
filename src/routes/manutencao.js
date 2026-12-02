@@ -69,6 +69,36 @@ rotasManutencao.get('/manutencao/equipamentos', async (req, res) => {
   )).rows);
 });
 
+// Painel de ativos: cada equipamento com a OM aberta mais urgente, a preventiva e o empréstimo LAVA.
+rotasManutencao.get('/manutencao/painel-ativos', async (req, res) => {
+  const db = await obterBanco();
+  await exigirVeTudo(db, req.user);
+  const linhas = (await db.query(
+    `select x.*, om.id as om_id, om.codigo as om_codigo, om.prioridade as om_prioridade, om.estado as om_estado,
+            om.criado_em as om_criado_em, om.tecnico_nome as om_tecnico_nome,
+            lava.em_posse as lava_em_posse, lava.usuario_nome as lava_usuario_nome, lava.prazo_em as lava_prazo_em
+       from (${SELECT_EQUIP} where e.manutencao and e.ativo) x
+       left join lateral (
+         select m.id, m.codigo, m.prioridade, m.estado, m.criado_em, t.nome as tecnico_nome
+           from manutencoes m left join usuarios t on t.id = m.tecnico_id
+          where m.estoque_id = x.id and m.estado in ${ABERTAS_SQL}
+          order by case m.prioridade when 'CRITICA' then 0 when 'ALTA' then 1 when 'MEDIA' then 2 else 3 end, m.criado_em
+          limit 1) om on true
+       left join lateral (
+         select sum(i.quantidade - i.devolvida) as em_posse,
+                (array_agg(u.nome order by el.prazo_em))[1] as usuario_nome, min(el.prazo_em) as prazo_em
+           from emprestimo_lava_itens i join emprestimos_lava el on el.id = i.emprestimo_id join usuarios u on u.id = el.usuario_id
+          where i.estoque_id = x.id and i.quantidade > i.devolvida) lava on true
+      order by x.nome, x.codigo`,
+  )).rows;
+  const hoje = hojeISO();
+  res.json(linhas.map((l) => ({
+    ...l,
+    lava_em_posse: Number(l.lava_em_posse || 0),
+    preventiva_status: statusPlano(l.proxima_preventiva, hoje),
+  })));
+});
+
 // Ficha de manutenção do equipamento (aberta pelo QR): qualquer pessoa logada.
 rotasManutencao.get('/manutencao/equipamentos/:id', async (req, res) => {
   const db = await obterBanco();
