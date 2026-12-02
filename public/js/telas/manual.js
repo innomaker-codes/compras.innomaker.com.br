@@ -1,0 +1,225 @@
+// Manual completo do sistema: aberto pelo livro ao lado do sino (#/manual). Cada seção tem
+// quem usa, o passo a passo e o atalho para a tela. Busca, índice por área e impressão.
+import { h, cabecalho, normal } from '../ui.js';
+import { GUIAS_MANUTENCAO } from './manutencao.js';
+
+// [id, área, título, rota da tela (ou ''), quem usa, passos]
+const SECOES = [
+  // ---------------- Começo ----------------
+  ['primeiros-passos', 'Começo', 'Primeiros passos', 'inicio', 'Todos', [
+    'Você entra com o login da Innomaker (o mesmo dos outros sistemas). As telas que aparecem no menu dependem das suas áreas e dos centros de custo em que você é Gerente ou Diretor.',
+    'O menu da esquerda é dividido em grupos (Minhas, Manutenção, Suprimentos, Financeiro, ADM). Clique no nome do grupo para abrir ou fechar. O número ao lado de cada tela é o que espera por você.',
+    'No celular, use o botão Menu no topo. Todas as telas funcionam no celular; as tabelas viram cartões.',
+    'A Busca do topo (atalho: tecla /) encontra pedidos, materiais, fornecedores, itens do estoque, equipamentos e ordens de manutenção.',
+    'O Início mostra o que está pendente com você e os atalhos mais usados.',
+    'As telas se atualizam sozinhas quando outra pessoa grava algo (a bolinha verde no topo indica a conexão em tempo real).',
+  ]],
+  ['topo', 'Começo', 'Os botões do topo: som, tema, avisos e manual', '', 'Todos', [
+    '🔊 / 🔇 liga ou desliga os sons. Os sons são curtos e só nos momentos importantes: algo salvo, um erro, um aviso novo e um alerta de emergência (manutenção emergencial). A escolha fica guardada no seu navegador.',
+    '◐ troca entre tema claro e escuro.',
+    'O sino mostra os avisos. Quando chega um aviso novo, ele balança e toca um som; abrir a lista marca tudo como lido. Os avisos também chegam por e-mail.',
+    'O livro abre este manual.',
+    'Quem prefere menos movimento: com "reduzir movimento" ligado no computador ou no celular, o sistema desliga as animações.',
+  ]],
+  ['papeis', 'Começo', 'Quem faz o quê', '', 'Todos', [
+    'Funcionário: pede compras, reembolsos, empréstimos LAVA e manutenção, e acompanha tudo em Minhas.',
+    'Gerente (ou Gestor, nas áreas) do centro de custo: aprova a necessidade das compras, a cotação até a alçada e os reembolsos do centro. No projeto, cuida da lista de materiais.',
+    'Diretor do centro de custo: aprova a lista prevista e a parte comercial das compras acima da alçada.',
+    'Suprimentos: cota, compra, acompanha a entrega e cuida dos fornecedores.',
+    'Estoque: recebe, inspeciona, dá entrada e baixa, cuida das etiquetas, dos locais e do catálogo LAVA.',
+    'Financeiro: paga as compras e os reembolsos e acompanha o gasto dos centros de custo.',
+    'Manutenção: o gestor é o Gerente do centro de custo Manutenção; hoje todo funcionário também é técnico de manutenção.',
+    'ADM: cadastros, acessos, configurações e importações.',
+    'Férias: em Aprovações › Substituto nas férias, cadastre quem aprova no seu lugar por um período. A decisão fica registrada como "substituto de".',
+  ]],
+
+  // ---------------- Minhas ----------------
+  ['solicitar', 'Minhas', 'Pedir uma compra', 'solicitar', 'Todos', [
+    'Em Minhas › Solicitações, use Solicitar compra. Escolha o centro de custo (projeto ou área) e preencha cada item: produto, descrição, categoria, quantidade, unidade, data desejada e prioridade. Valor, frete e link de compra são opcionais e servem de referência para Suprimentos.',
+    'Num projeto, você também pode puxar itens da lista de materiais (se estiver no grupo do projeto).',
+    'Salvar rascunho guarda o pedido para enviar depois. O que você digita fica guardado no navegador até enviar.',
+    'Cada item segue o seu caminho: o Gerente/Gestor aprova a necessidade, Suprimentos cota, o Gerente (e o Diretor, acima da alçada) aprova a compra, Suprimentos compra e o Estoque recebe.',
+    'Precisa de mais um item num pedido que já foi feito? Abra o pedido e use Adicionar itens: o Gestor é avisado.',
+  ]],
+  ['minhas', 'Minhas', 'Acompanhar as minhas solicitações', 'minhas', 'Todos', [
+    'Em Minhas › Solicitações, a aba Compras separa Em andamento, Rascunhos salvos e Concluídos. A aba Reembolsos mostra os seus reembolsos.',
+    'Abra o pedido para ver a situação de cada item, quem decidiu e por quê, as cotações, a compra, a entrega e os documentos.',
+    'Item devolvido para correção aparece em destaque: corrija e use Reenviar (vira uma nova revisão R01, R02…).',
+    'Fluxo de compra mostra o caminho completo de uma compra, com quem age em cada etapa.',
+  ]],
+  ['aprovacoes', 'Minhas', 'Aprovações', 'aprovacoes', 'Gerentes, Gestores e Diretores', [
+    'Em Minhas › Aprovações, a aba Compras mostra os itens e as listas previstas que esperam você; a aba Reembolsos, os reembolsos.',
+    'Marque vários itens e decida de uma vez: aprovar, recusar ou pedir alteração. Recusa e alteração pedem motivo.',
+    '"Já decidi" mostra o que você já aprovou ou recusou.',
+    'Se você não decidir, o sistema manda lembretes depois de alguns dias úteis e, no fim, avisa quem pediu e o ADM.',
+  ]],
+  ['reembolso', 'Minhas', 'Reembolso', 'reembolso', 'Quem pode pedir reembolso', [
+    'Em Minhas › Solicitações, use Solicitar reembolso. Escolha o centro de custo e inclua cada despesa com o seu comprovante.',
+    'O Gerente do centro aprova; o Financeiro paga e anexa o comprovante. Quem pediu ou vai receber não aprova nem paga o próprio reembolso.',
+    'Reembolso devolvido para correção volta para você corrigir e reenviar.',
+  ]],
+  ['inspecoes', 'Minhas', 'Inspeções', 'minhas-inspecoes', 'Quem foi escolhido como inspetor', [
+    'Quando uma compra chega, Suprimentos ou o Estoque escolhe quem confere. Ela aparece em Minhas › Inspeções.',
+    'Informe a quantidade aprovada. O que tiver defeito fica fora do estoque e precisa de uma tratativa: troca, devolução ou nova cotação.',
+    'Os itens aprovados entram no inventário com classificação, local e destino; equipamentos têm uma linha por unidade, com a série.',
+  ]],
+
+  // ---------------- Serviços ----------------
+  ['servicos', 'Serviços (projetos)', 'Os projetos em Serviços', 'projetos', 'Quem está no projeto', [
+    'Em Minhas › Serviços aparecem os projetos em que você está: pelo grupo do projeto no login, ou como Gerente ou Diretor.',
+    'Cada projeto tem as abas Geral, Previstos, Não previstos, Pedidos, Cotações e Subprodutos. Gerente, Diretor e ADM veem também Revisões, Dashboard e Visão do cliente.',
+    'As tabelas de materiais mostram preço unitário, frete, total, o link de compra (botão Abrir) e a situação da compra de cada material.',
+    'Use os filtros do topo do projeto (busca, categoria e subproduto) e exporte para Excel ou PDF.',
+  ]],
+  ['servicos-funcionario', 'Serviços (projetos)', 'Funcionário do projeto', 'projetos', 'Quem está no grupo do projeto', [
+    'Você inclui materiais (Incluir material) e importa planilhas (Importar planilha). O Gerente do projeto é avisado. Você só edita ou cancela os materiais que você incluiu.',
+    'No cadastro do material, o "Link de compra (sugestão)" vai como referência para Suprimentos na cotação e na compra.',
+    'Você vê os preços da lista; o teto de gastos, o voucher e as revisões são só do Gerente e do Diretor.',
+    'Solicitar compra: marque os materiais e use o botão. O seu pedido sempre passa pelo Gerente, mesmo um item previsto que já foi aprovado na lista.',
+    'Pedir cotação: marque os materiais e use o botão. O pedido vai primeiro para o Gerente, que confere (pode tirar materiais) e envia para Suprimentos. Na aba Cotações você vê só os seus pedidos.',
+  ]],
+  ['servicos-gerente', 'Serviços (projetos)', 'Gerente e Diretor do projeto', 'projetos', 'Gerente, Diretor e ADM', [
+    'Lista prevista: inclua os materiais e use Fechar lista prevista. A revisão vai para o Gerente e depois para o Diretor; enquanto isso a lista fica travada. Aprovada, ela fica protegida e a lista não prevista é liberada.',
+    'Cotações: peça a Suprimentos para cotar os materiais marcados (ou uma lista inteira). Material que está sendo cotado não entra em outro pedido até terminar. Quando a cotação volta, use Usar preços na lista.',
+    'Pedidos dos funcionários chegam "Com o Gerente": use Conferir e enviar (dá para tirar materiais e mudar as observações) ou Recusar pedido.',
+    'Teto de gastos (Diretor e ADM): passar do teto não bloqueia, só avisa Gerente, Diretor e ADM.',
+    'Dashboard: orçado, realizado (compras, reembolsos e estoque), curva S, gasto fora da lista e voucher.',
+  ]],
+
+  // ---------------- Empréstimos ----------------
+  ['emprestimos', 'Empréstimos LAVA', 'Empréstimos de equipamentos LAVA', 'emprestimos-lava', 'Todos', [
+    'Em Minhas › Empréstimos LAVA, abra Equipamentos, marque os itens (ou escolha um kit pronto) e use Solicitar empréstimo. Escolha o prazo: 2 ou 6 horas, 1 ou 3 dias, ou 1 semana. A confirmação já registra a retirada.',
+    'Equipamento em manutenção, inoperante ou com um componente parado aparece como Indisponível, com o motivo, e não pode ser retirado.',
+    'Meus empréstimos mostra prazos e pendências. O sino avisa quando o prazo está perto e quando atrasou; atraso bloqueia novas retiradas (o ADM pode liberar em Configurações).',
+    'Para devolver, abra o empréstimo e informe a condição de cada item. Um equipamento devolvido com problema abre uma ordem de manutenção automaticamente; os demais ficam separados até o Estoque liberar.',
+    'Estoque e Suprimentos montam kits, veem todos os empréstimos e as devoluções com problema.',
+  ]],
+
+  // ---------------- Suprimentos ----------------
+  ['cotacoes', 'Suprimentos', 'Cotações', 'cotacoes', 'Suprimentos', [
+    'Em Cotações aparecem os itens liberados para cotar. Inclua as propostas: fornecedor, canal, valor unitário, frete, desconto, prazo, condições e anexos. A referência de quem pediu já entra como proposta inicial.',
+    'Escolha a proposta (com mais de uma, a escolha pede justificativa) e envie para a aprovação comercial: Gerente e, acima da alçada, Diretor.',
+    'Em aprovação mostra quem precisa decidir agora e há quanto tempo; Reenviar pedido de aprovação avisa essa pessoa (uma vez por dia).',
+    'A aba Listas mostra as cotações de listas de materiais pedidas pelos projetos: cote cada material e conclua.',
+  ]],
+  ['comprar', 'Suprimentos', 'Comprar', 'comprar', 'Suprimentos', [
+    'Em Comprar ficam os itens aprovados. Registre fornecedor, data, valor, forma de pagamento, quem paga (empresa ou funcionário) e os documentos.',
+    'Compra paga por funcionário gera um reembolso para ele. Frete ou outras despesas pagas à parte entram como despesas da compra, cada uma com quem pagou e o comprovante.',
+    'Cancelar uma compra cancela junto o reembolso dela; se já foi pago, vira um estorno a receber. A tela mostra tudo o que muda antes de confirmar.',
+  ]],
+  ['acompanhamento', 'Suprimentos', 'Acompanhamento, recebimento e calendário', 'acompanhamento', 'Suprimentos e Estoque', [
+    'Acompanhamento lista as compras feitas: previsão, transporte, rastreio, pagamento e documentos. Atrasadas aparecem em destaque.',
+    'Quando chegar, registre o recebimento (pode ser parcial) e escolha o inspetor. A inspeção libera a entrada no estoque.',
+    'Quando o Financeiro pede a nota fiscal ou o boleto de uma compra, o pedido aparece aqui para Suprimentos anexar.',
+    'O Calendário mostra as previsões de entrega e as datas desejadas do mês.',
+  ]],
+  ['inventario', 'Suprimentos', 'Inventário', 'estoque', 'Estoque e Suprimentos', [
+    'O Inventário tem ativos (ATI), equipamentos técnicos (TEC) e consumíveis (CON). Cada item tem um ID permanente; equipamentos têm uma linha por unidade, com série e QR.',
+    'Registrar chegada: vinda de uma compra (pelo recebimento e inspeção) ou avulsa (material antigo, doação, sobra).',
+    'Dar baixa: quantidade, centro de custo de destino e data. Unidade de equipamento sai inteira. Consumível para projeto com etiqueta obrigatória pede a confirmação da etiqueta. Baixa errada pode ser estornada com motivo.',
+    'Na ficha do item: foto, transferência de local, estoque mínimo (aviso para repor e botão Pedir reposição), histórico e a parte de manutenção do equipamento.',
+    'Etiquetas com QR: marque os itens e imprima. O QR abre a ficha do item; para quem não é do Estoque, abre a ficha de manutenção, com Solicitar manutenção.',
+    '"Passível de manutenção" marca o que é equipamento para o módulo Manutenção.',
+  ]],
+  ['etiquetas', 'Suprimentos', 'Etiquetas de projeto', 'etiquetas', 'Estoque', [
+    'Escolha o projeto (ou digite o nome) e a quantidade, de 1 a 100. A prévia ajusta a grade e a letra.',
+    'Imprima em A4, escala 100%, sem cabeçalhos e rodapés do navegador.',
+  ]],
+  ['fornecedores', 'Suprimentos', 'Fornecedores', 'fornecedores', 'Suprimentos', [
+    'Cadastre o fornecedor com os canais de compra (site, WhatsApp, marketplace) e o vendedor de cada canal.',
+    'Fornecedor com histórico não é apagado: é desativado com motivo e pode ser reativado.',
+  ]],
+
+  // ---------------- Financeiro ----------------
+  ['pagamentos', 'Financeiro', 'Contas a pagar', 'pagamentos', 'Financeiro', [
+    'Compras pagas pela empresa aparecem em Contas a pagar, com o vencimento. Registre o pagamento (total ou parcial) com o comprovante.',
+    'A nota fiscal e o boleto ficam ligados à compra. Faltou um documento? Peça a Suprimentos pela própria tela.',
+  ]],
+  ['reembolsos', 'Financeiro', 'Reembolsos e estornos', 'reembolsos', 'Financeiro', [
+    'Reembolsos aprovados aparecem para pagar. Registre o pagamento com o comprovante.',
+    'Estornos a receber: reembolsos já pagos de compras que foram canceladas. Registre quando o valor voltar.',
+  ]],
+  ['centros-gastos', 'Financeiro', 'Centros de custo: gasto, voucher e teto', 'centros-gastos', 'Financeiro', [
+    'Veja o gasto de cada centro ativo comparado com o voucher e o teto. Clique no centro para abrir o dashboard.',
+    'Mudanças no cadastro do centro e no voucher vão como pedido para o ADM aprovar.',
+  ]],
+
+  // ---------------- Manutenção (do manual do módulo) ----------------
+  ...GUIAS_MANUTENCAO.map(([id, titulo, passos]) => [`manutencao-${id}`, 'Manutenção', titulo, { solicitar: 'minhas-manutencoes', triagem: 'manutencao', preventivas: 'manutencao-planos', indicadores: 'manutencao-indicadores', equipamentos: 'manutencao-ativos' }[id] || 'minhas-manutencoes', id === 'triagem' ? 'Gestor de manutenção' : id === 'execucao' ? 'Técnicos' : 'Todos', passos]),
+  ['manutencao-faq', 'Manutenção', 'FAQ de manutenção', 'manutencao-faq', 'Todos', [
+    'Antes de pedir manutenção, procure o problema no FAQ: ele mostra a causa provável e o que fazer.',
+    'O gestor e os técnicos incluem perguntas, com fotos. Ao finalizar uma OM, "Transformar em FAQ" já traz a causa e a solução.',
+    'A pergunta vale para o equipamento e os componentes dele, ou para todos de uma categoria.',
+  ]],
+
+  // ---------------- ADM ----------------
+  ['centros', 'ADM', 'Centros de custo', 'centros', 'ADM', [
+    'Projetos e áreas com Gerente (Gestor), Diretor, grupo de acesso e etiqueta obrigatória. Quem define os aprovadores é o ADM; o Financeiro pode propor a mudança.',
+    'O centro de custo Manutenção (área) precisa existir e ter Gerente e Diretor: o Gerente é o gestor de manutenção.',
+    'Centros com histórico são desativados com motivo, nunca apagados.',
+  ]],
+  ['acessos', 'ADM', 'Acessos', 'acessos', 'ADM', [
+    'As áreas vêm dos grupos do login (Authelia). Todo mundo precisa do grupo funcionarios para entrar.',
+    'Aqui dá para liberar áreas extras para uma pessoa (ex.: Estoque, Manutenção).',
+  ]],
+  ['configuracoes', 'ADM', 'Configurações, e-mails e auditoria', 'configuracoes', 'ADM', [
+    'Configurações: regras gerais (lembretes de aprovação, alçadas, documentos obrigatórios, exceção de atraso no LAVA…). Toda mudança pede motivo.',
+    'Categorias e unidades, locais de estoque e a fila de e-mails (com reenvio dos que falharam).',
+    'Auditoria: tudo o que foi alterado, por quem, quando e por quê.',
+  ]],
+  ['importacoes', 'ADM', 'Importações e indicadores', 'importacoes', 'ADM', [
+    'Importações traz dados de planilhas antigas (pedidos, inventário), com conferência antes de gravar.',
+    'Indicadores mostram custos por centro, tempos de aprovação e gargalos.',
+  ]],
+
+  // ---------------- Dicas ----------------
+  ['dicas', 'Dicas', 'Dicas que valem para todo o sistema', '', 'Todos', [
+    'Histórico: quase todo registro tem o botão Histórico, com o antes e o depois de cada mudança.',
+    'Excel e PDF: as listas principais exportam para Excel; o PDF usa a impressão do navegador.',
+    '"Outra pessoa alterou este registro": a tela foi atualizada com a versão nova. Confira e repita.',
+    'Clicou duas vezes ou a internet caiu no meio? O sistema não grava em dobro: reenvie com tranquilidade.',
+    'Anexos aceitos: PDF, imagens (JPG, PNG, WEBP) e XML da nota fiscal, até 10 MB cada.',
+    'Precisa de uma tela que não aparece no seu menu? Fale com o ADM.',
+  ]],
+];
+
+const AREAS = [...new Set(SECOES.map((s) => s[1]))];
+
+export const manual = {
+  titulo: 'Manual do sistema', entidades: [],
+  async montar(el, params) {
+    el.innerHTML = h`${cabecalho('Manual do sistema', 'Tudo o que dá para fazer no Sistema Innomaker, passo a passo. Use a busca ou o índice.',
+      h`<button class="btn" data-imprimir>Imprimir manual</button>`)}
+      <div class="filtros"><label class="busca-grande">Buscar no manual<input type="search" data-busca placeholder="Ex.: reembolso, baixa, empréstimo, preventiva, cotação"></label></div>
+      <div class="manual-layout">
+        <nav class="manual-nav" aria-label="Índice do manual">${AREAS.map((a) => h`<div class="manual-nav-grupo"><strong>${a}</strong>
+          ${SECOES.filter((s) => s[1] === a).map(([id, , titulo]) => h`<a href="#manual-${id}" data-secao="${id}">${titulo}</a>`)}</div>`)}</nav>
+        <div class="manual manual-completo">${AREAS.map((a) => h`<h2 class="manual-area" data-area="${a}">${a}</h2>
+          ${SECOES.filter((s) => s[1] === a).map(([id, , titulo, rota, quem, passos]) => h`<section class="bloco" id="manual-${id}" data-area="${a}">
+            <div class="manual-topo"><h3>${titulo}</h3>${rota ? h`<a class="btn btn-pequeno" href="#/${rota}">Abrir a tela</a>` : ''}</div>
+            <p class="manual-quem">Quem usa: <span class="selo">${quem}</span></p>
+            <ol>${passos.map((t) => h`<li>${t}</li>`)}</ol></section>`)}`)}
+          <p class="vazio" data-vazio hidden>Nenhum tópico encontrado. Tente outra palavra.</p>
+        </div>
+      </div>`.toString();
+    const filtrar = (termo) => {
+      const t = normal(termo);
+      let n = 0;
+      el.querySelectorAll('.manual-completo section').forEach((s) => { s.hidden = Boolean(t) && !normal(s.textContent).includes(t); if (!s.hidden) n++; });
+      el.querySelectorAll('.manual-area').forEach((a) => { a.hidden = ![...el.querySelectorAll(`.manual-completo section[data-area="${a.dataset.area}"]`)].some((s) => !s.hidden); });
+      el.querySelector('[data-vazio]').hidden = n > 0;
+    };
+    el.querySelector('[data-busca]').addEventListener('input', (ev) => filtrar(ev.target.value));
+    el.querySelector('[data-imprimir]').addEventListener('click', () => window.print());
+    const irPara = (id) => {
+      const s = el.querySelector(`#manual-${id}`);
+      if (!s) return;
+      s.hidden = false;
+      s.scrollIntoView({ block: 'start', behavior: 'smooth' });
+      s.classList.remove('realce'); void s.offsetWidth; s.classList.add('realce');
+    };
+    el.querySelector('.manual-nav').addEventListener('click', (ev) => { const a = ev.target.closest('[data-secao]'); if (a) { ev.preventDefault(); irPara(a.dataset.secao); } });
+    // #/manual?secao=emprestimos abre direto na seção.
+    if (params?.get('secao')) setTimeout(() => irPara(params.get('secao')), 50);
+  },
+};

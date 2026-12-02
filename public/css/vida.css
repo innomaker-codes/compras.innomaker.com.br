@@ -203,3 +203,27 @@ select[size] option:checked { background: var(--verde-claro); color: var(--tinta
 
 /* Texto (não número) dentro de um cartão de número. */
 .kpi > strong .kpi-texto { display: block; font-size: 18px; line-height: 1.3; padding-top: 4px; }
+
+/* Botão do manual (livro) no topo, ao lado do sino. */
+.icone-link { display: inline-flex; align-items: center; justify-content: center; color: inherit; text-decoration: none; }
+#livro:hover svg { transform: rotate(-8deg) scale(1.08); }
+#livro svg { transition: transform .25s var(--mola); }
+
+/* Manual do sistema: índice fixo ao lado e seções por área. */
+.manual-layout { display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 20px; align-items: start; }
+.manual-nav { position: sticky; top: 12px; max-height: calc(100vh - 24px); overflow-y: auto; background: var(--superficie); border: 1px solid var(--linha); border-radius: var(--raio); padding: 12px; display: grid; gap: 12px; font-size: 13.5px; }
+.manual-nav-grupo { display: grid; gap: 2px; }
+.manual-nav-grupo strong { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--tinta-2); margin-bottom: 2px; }
+.manual-nav a { text-decoration: none; color: var(--tinta); padding: 4px 8px; border-radius: 6px; transition: background .15s, padding-left .15s var(--ease); }
+.manual-nav a:hover { background: var(--verde-claro); padding-left: 12px; }
+.manual-area { font-size: 20px; margin: 24px 0 10px; padding-bottom: 6px; border-bottom: 2px solid var(--verde); }
+.manual-area:first-child { margin-top: 0; }
+.manual-completo .bloco { margin-bottom: 12px; scroll-margin-top: 12px; }
+.manual-topo { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+.manual-topo h3 { margin: 0; font-size: 17px; }
+.manual-quem { margin: 6px 0 4px; font-size: 13px; color: var(--tinta-2); }
+.manual-completo ol { margin: 8px 0 0; padding-left: 22px; display: grid; gap: 6px; }
+.manual-completo .bloco.realce { animation: realce 1.6s var(--ease); }
+@keyframes realce { 0%, 30% { box-shadow: 0 0 0 3px var(--verde); } 100% { box-shadow: 0 0 0 0 transparent; } }
+@media (max-width: 900px) { .manual-layout { grid-template-columns: 1fr; } .manual-nav { position: static; max-height: none; } }
+@media print { .manual-nav, .filtros { display: none !important; } .manual-layout { display: block; } .manual-completo .bloco { break-inside: avoid; } }

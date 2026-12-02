@@ -761,7 +761,7 @@ export const manutencaoFaq = {
 };
 
 // ---------------- Manual ----------------
-const GUIAS_MANUTENCAO = [
+export const GUIAS_MANUTENCAO = [
   ['quem', 'Quem faz o quê', [
     'Qualquer funcionário solicita manutenção e acompanha em Minhas › Manutenção.',
     'O gestor de manutenção é o Gerente do centro de custo Manutenção (ou o substituto dele): faz a triagem, escolhe o técnico, cria os planos preventivos e aprova as compras de peças.',
@@ -810,7 +810,7 @@ const GUIAS_MANUTENCAO = [
 export const manutencaoManual = {
   titulo: 'Manual da manutenção', menu: 'manutencao-manual', entidades: [],
   async montar(el) {
-    el.innerHTML = h`${cabecalho('Manual da manutenção', 'Como pedir, distribuir, executar e acompanhar as manutenções.', h`<button class="btn" data-imprimir>Imprimir</button>`)}
+    el.innerHTML = h`${cabecalho('Manual da manutenção', 'Como pedir, distribuir, executar e acompanhar as manutenções.', h`<a class="btn" href="#/manual">Manual do sistema inteiro</a><button class="btn" data-imprimir>Imprimir</button>`)}
       <div class="filtros"><label>Buscar no manual<input type="search" data-busca placeholder="Ex.: peça, preventiva, triagem"></label></div>
       <div class="manual-indice">${GUIAS_MANUTENCAO.map(([idG, t]) => h`<a href="#manual-${idG}" data-secao="${idG}">${t}</a>`)}</div>
       <div class="fluxo-manutencao" aria-label="Fluxo da manutenção">${['Solicitação', 'Triagem do gestor', 'Execução do técnico', 'Peças (estoque ou compra)', 'Finalizada', 'FAQ'].map((t, i) => h`<span style="--i:${i}">${t}</span>`)}</div>
