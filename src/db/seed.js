@@ -18,8 +18,8 @@ const PESSOAS = [
   { email: 'financeiro.teste@innomaker.test', nome: 'Financeiro de Teste', grupos: [F, 'Compras_Financeiro'], permissoes: [] },
   { email: 'estoque.teste@innomaker.test', nome: 'Estoque de Teste', grupos: [F], permissoes: ['estoque'] },
   { email: 'solicitante.teste@innomaker.test', nome: 'Solicitante de Teste', grupos: [F, 'Projeto_LAVA'], permissoes: [] },
-  // Técnico de manutenção (grupo Manutencao). O gestor de manutenção é o Gerente do centro Manutenção.
-  { email: 'tecnico.teste@innomaker.test', nome: 'Técnico de Manutenção', grupos: [F, 'Manutencao'], permissoes: [] },
+  // Técnico de manutenção (grupo Compras_Manutencao). O gestor de manutenção é o Gerente do centro Manutenção.
+  { email: 'tecnico.teste@innomaker.test', nome: 'Técnico de Manutenção', grupos: [F, 'Compras_Manutencao'], permissoes: [] },
 ];
 
 // Nomes reais dos projetos (vindos do Inventário); NÚMEROS FICTÍCIOS, só para teste.

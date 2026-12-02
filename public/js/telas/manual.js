@@ -28,7 +28,7 @@ const SECOES = [
     'Suprimentos: cota, compra, acompanha a entrega e cuida dos fornecedores.',
     'Estoque: recebe, inspeciona, dá entrada e baixa, cuida das etiquetas, dos locais e do catálogo LAVA.',
     'Financeiro: paga as compras e os reembolsos e acompanha o gasto dos centros de custo.',
-    'Manutenção: o gestor é o Gerente do centro de custo Manutenção; hoje todo funcionário também é técnico de manutenção.',
+    'Manutenção: o gestor é o Gerente do centro de custo Manutenção. Qualquer funcionário pode ser escolhido como técnico de uma OM; quem está no grupo de técnicos (Compras_Manutencao) vê também o menu Manutenção.',
     'ADM: cadastros, acessos, configurações e importações.',
     'Férias: em Aprovações › Substituto nas férias, cadastre quem aprova no seu lugar por um período. A decisão fica registrada como "substituto de".',
   ]],

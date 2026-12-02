@@ -12,8 +12,6 @@ process.env.DB_DRIVER = 'pglite';
 process.env.ADMIN_EMAILS = 'rebecacarvalho.innomaker@gmail.com';
 process.env.ROTINAS = 'off';
 process.env.ANEXOS_DIR = './data/anexos-teste';
-// Modo restrito (técnicos só pelo grupo Manutencao); o padrão de hoje, todos técnicos, está no último teste.
-process.env.GRUPO_MANUTENCAO = 'Manutencao';
 
 const { criarServidor } = await import('../src/server.js');
 const { semear } = await import('../src/db/seed.js');
@@ -55,7 +53,7 @@ async function chamar(email, metodo, url, dados) {
 const ok = (r, status = 200) => { assert.equal(r.status, status, JSON.stringify(r.corpo)); return r.corpo; };
 const om = async (quem = P.gestor) => ok(await chamar(quem, 'GET', `/api/manutencao/oms/${ctx.om.id}`));
 
-test('papéis: gestor é o Gerente do centro Manutenção; técnico vem do grupo; funcionário só solicita', async () => {
+test('papéis: gestor é o Gerente do centro Manutenção; técnico vem do grupo Compras_Manutencao; funcionário só solicita', async () => {
   const g = ok(await chamar(P.gestor, 'GET', '/api/manutencao/papel'));
   assert.equal(g.gestor, true);
   assert.ok(g.tecnicos.some((t) => t.nome === 'Técnico de Manutenção'));
@@ -110,9 +108,9 @@ test('qualquer funcionário solicita; o equipamento muda de situação e o gesto
 
 test('triagem: só o gestor escolhe o técnico; o técnico inicia, registra e finaliza', async () => {
   let o = await om();
-  const tec = ok(await chamar(P.gestor, 'GET', '/api/manutencao/papel')).tecnicos[0];
+  const tec = ok(await chamar(P.gestor, 'GET', '/api/manutencao/papel')).tecnicos.find((t) => t.nome === 'Técnico de Manutenção');
   assert.equal((await chamar(P.tec, 'POST', `/api/manutencao/oms/${o.id}/triagem`, { tecnico_id: tec.id, versao: o.versao })).status, 403);
-  assert.equal((await chamar(P.gestor, 'POST', `/api/manutencao/oms/${o.id}/triagem`, { tecnico_id: (await om()).solicitante_id, versao: o.versao })).status, 400);
+  assert.equal((await chamar(P.gestor, 'POST', `/api/manutencao/oms/${o.id}/triagem`, { tecnico_id: 999999, versao: o.versao })).status, 400);
   ok(await chamar(P.gestor, 'POST', `/api/manutencao/oms/${o.id}/triagem`, { tecnico_id: tec.id, prioridade: 'CRITICA', versao: o.versao, comentario: 'Prioridade máxima' }));
   o = await om(P.tec);
   assert.equal(o.estado, 'EM_ANDAMENTO'); assert.equal(o.prioridade, 'CRITICA');
@@ -240,7 +238,7 @@ test('preventivas: plano gera OM 7 dias antes, uma por plano; finalizar recalcul
   assert.equal(prev.tipo, 'PREVENTIVA');
   assert.ok((await db.query(`select 1 from notificacoes n join usuarios u on u.id = n.usuario_id where u.email = $1 and n.titulo like $2`, [P.gestor, `%${prev.codigo}%`])).rows[0]);
   // Triagem, registro e finalização: a próxima data vai para a data do serviço + 3 meses.
-  const tec = ok(await chamar(P.gestor, 'GET', '/api/manutencao/papel')).tecnicos[0];
+  const tec = ok(await chamar(P.gestor, 'GET', '/api/manutencao/papel')).tecnicos.find((t) => t.nome === 'Técnico de Manutenção');
   let o = ok(await chamar(P.gestor, 'GET', `/api/manutencao/oms/${prev.id}`));
   ok(await chamar(P.gestor, 'POST', `/api/manutencao/oms/${prev.id}/triagem`, { tecnico_id: tec.id, versao: o.versao }));
   ok(await chamar(P.tec, 'POST', `/api/manutencao/oms/${prev.id}/registros`, { data: '2026-12-01', servico: 'Inspeção e calibração feitas' }), 201);
@@ -249,9 +247,13 @@ test('preventivas: plano gera OM 7 dias antes, uma por plano; finalizar recalcul
   assert.equal(fim.plano.proxima, '2027-03-01');
 });
 
-test('calendário, indicadores e exportação para a equipe de manutenção', async () => {
+test('calendário, planos e indicadores só para a gestão; exportação para a equipe', async () => {
   const hoje = new Date().toISOString().slice(0, 7);
-  const cal = ok(await chamar(P.tec, 'GET', `/api/manutencao/calendario?mes=${hoje}`));
+  // Calendário, planos e indicadores: só gestor, Diretor e ADM (o técnico não).
+  assert.equal((await chamar(P.tec, 'GET', `/api/manutencao/calendario?mes=${hoje}`)).status, 403);
+  assert.equal((await chamar(P.tec, 'GET', '/api/manutencao/planos')).status, 403);
+  assert.equal((await chamar(P.tec, 'GET', '/api/manutencao/indicadores')).status, 403);
+  const cal = ok(await chamar(P.gestor, 'GET', `/api/manutencao/calendario?mes=${hoje}`));
   assert.ok(Array.isArray(cal.eventos));
   const ind = ok(await chamar(P.diretora, 'GET', '/api/manutencao/indicadores'));
   assert.ok(ind.oms >= 2);
@@ -266,15 +268,34 @@ test('calendário, indicadores e exportação para a equipe de manutenção', as
   assert.ok(ok(await chamar(P.gestor, 'GET', '/api/busca?q=OM-0001')).some((x) => x.tipo === 'Manutenção'));
 });
 
-test('padrão de hoje: todo funcionário é técnico, sem perder as outras áreas do grupo', async () => {
+test('grupo Compras_Manutencao dá o menu de técnico; funcionário comum não', async () => {
   const { config } = await import('../src/config.js');
   const { permissoesEfetivas } = await import('../src/lib/auth.js');
-  const antes = config.grupos.manutencao;
-  config.grupos.manutencao = config.grupos.funcionarios;
-  try {
-    assert.deepEqual(permissoesEfetivas({ grupos: [config.grupos.funcionarios], permissoes: [] }), ['solicitacao', 'minhas', 'manutencao']);
-  } finally {
-    config.grupos.manutencao = antes;
-  }
+  assert.equal(config.grupos.manutencao, 'Compras_Manutencao');
+  assert.deepEqual(permissoesEfetivas({ grupos: [config.grupos.funcionarios, 'compras_manutencao'], permissoes: [] }), ['solicitacao', 'minhas', 'manutencao']);
   assert.deepEqual(permissoesEfetivas({ grupos: [config.grupos.funcionarios], permissoes: [] }), ['solicitacao', 'minhas']);
+});
+
+test('funcionário fora do grupo atende a OM que recebeu: peças do estoque, finalizar e FAQ', async () => {
+  const tecnicos = ok(await chamar(P.gestor, 'GET', '/api/manutencao/papel')).tecnicos;
+  const sup = tecnicos.find((t) => t.nome === 'Suprimentos de Teste');
+  assert.ok(sup, 'qualquer funcionário aparece na lista da triagem');
+  // Sem OM, não usa as peças do estoque.
+  assert.equal((await chamar(P.sup, 'GET', '/api/manutencao/pecas-estoque')).status, 403);
+  const nova = ok(await chamar(P.sol, 'POST', '/api/manutencao/oms', {
+    estoque_id: ctx.drone.id, tipo: 'CORRETIVA_PROGRAMADA', prioridade: 'BAIXA', identificacao: 'USO', situacao_informada: 'RESTRICAO', descricao: 'Hélice com folga.',
+  }), 201);
+  let o = ok(await chamar(P.gestor, 'GET', `/api/manutencao/oms/${nova.id}`));
+  ok(await chamar(P.gestor, 'POST', `/api/manutencao/oms/${nova.id}/triagem`, { tecnico_id: sup.id, versao: o.versao }));
+  const papel = ok(await chamar(P.sup, 'GET', '/api/manutencao/papel'));
+  assert.equal(papel.ve_tudo, false);
+  assert.equal(ok(await chamar(P.sup, 'GET', '/api/manutencao/oms?escopo=atendo')).length, 1);
+  ok(await chamar(P.sup, 'GET', '/api/manutencao/pecas-estoque'));
+  ok(await chamar(P.sup, 'POST', `/api/manutencao/oms/${nova.id}/registros`, { servico: 'Hélice reapertada' }), 201);
+  o = ok(await chamar(P.sup, 'GET', `/api/manutencao/oms/${nova.id}`));
+  ok(await chamar(P.sup, 'POST', `/api/manutencao/oms/${nova.id}/finalizar`, { situacao_final: 'OPERACIONAL', versao: o.versao }));
+  assert.equal(ok(await chamar(P.sup, 'GET', `/api/manutencao/oms/${nova.id}`)).pode.faq, true);
+  ok(await chamar(P.sup, 'POST', '/api/manutencao/faq', { estoque_id: ctx.drone.id, problema: 'Hélice com folga', solucao: 'Reapertar', manutencao_id: nova.id }), 201);
+  // FAQ solto (sem a OM dele) continua só para o grupo e o gestor.
+  assert.equal((await chamar(P.sup, 'POST', '/api/manutencao/faq', { estoque_id: ctx.drone.id, problema: 'x', solucao: 'y' })).status, 403);
 });

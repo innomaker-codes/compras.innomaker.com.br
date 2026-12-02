@@ -43,10 +43,11 @@ test('sem o grupo funcionarios ninguém entra', async () => {
 });
 
 test('funcionarios libera Minhas; os demais grupos liberam suas áreas', async () => {
-  assert.deepEqual(await areas('ana@innomaker.com.br', 'funcionarios'), ['solicitacao', 'minhas', 'manutencao']); // hoje todo funcionário é técnico
-  assert.deepEqual(await areas('bia@innomaker.com.br', 'funcionarios,Compras_Suprimentos'), ['solicitacao', 'minhas', 'suprimentos', 'manutencao', 'consulta']);
-  assert.deepEqual(await areas('caio@innomaker.com.br', 'funcionarios, Compras_Financeiro'), ['solicitacao', 'minhas', 'manutencao', 'financeiro', 'consulta']);
-  assert.deepEqual(await areas('rebeca@innomaker.com.br', 'funcionarios,sac_admin'), ['solicitacao', 'minhas', 'manutencao', 'adm']);
+  assert.deepEqual(await areas('ana@innomaker.com.br', 'funcionarios'), ['solicitacao', 'minhas']);
+  assert.deepEqual(await areas('bia@innomaker.com.br', 'funcionarios,Compras_Suprimentos'), ['solicitacao', 'minhas', 'suprimentos', 'consulta']);
+  assert.deepEqual(await areas('caio@innomaker.com.br', 'funcionarios, Compras_Financeiro'), ['solicitacao', 'minhas', 'financeiro', 'consulta']);
+  assert.deepEqual(await areas('rebeca@innomaker.com.br', 'funcionarios,sac_admin'), ['solicitacao', 'minhas', 'adm']);
+  assert.deepEqual(await areas('davi@innomaker.com.br', 'funcionarios,Compras_Manutencao'), ['solicitacao', 'minhas', 'manutencao']);
 });
 
 test('trocar o grupo no Authelia muda o acesso no próximo acesso', async () => {

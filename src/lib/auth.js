@@ -31,8 +31,7 @@ export const AREAS = [
 ];
 export const IDS_AREAS = AREAS.map((a) => a.id);
 
-// Áreas liberadas por cada grupo do Authelia. Dois papéis podem usar o mesmo grupo (ex.: hoje
-// GRUPO_MANUTENCAO = funcionarios, ou seja, todo funcionário é técnico): as áreas se somam.
+// Áreas liberadas por cada grupo do Authelia. Dois papéis podem usar o mesmo grupo: as áreas se somam.
 export function areasDosGrupos() {
   const g = config.grupos;
   const mapa = {};

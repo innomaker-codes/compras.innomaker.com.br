@@ -5,8 +5,11 @@ QR). Começa do zero, sem importar a planilha antiga.
 
 ## Papéis
 - **Qualquer funcionário:** solicita manutenção e acompanha as que abriu (Minhas › Manutenção).
-- **Técnico:** área de acesso nova `manutencao` (grupo do login). Recebe as OMs distribuídas pelo
-  gestor, registra o serviço, dá baixa de peças do estoque e pede peças.
+- **Técnico da OM:** qualquer funcionário pode ser escolhido na triagem. Atende por Minhas ›
+  Manutenção › Que atendo: registra o serviço, dá baixa de peças do estoque, pede peças, finaliza
+  e pode transformar a OM em FAQ.
+- **Grupo de técnicos:** grupo `Compras_Manutencao` do login (área `manutencao`). Vê também o menu
+  Manutenção: Painel de ativos, Ordens de manutenção, FAQ (pode editar) e Manual.
 - **Gestor de manutenção:** o Gerente do centro de custo "Manutenção" (e os substitutos dele).
   Faz a triagem e distribui as OMs, cria planos preventivos, mantém o FAQ, vê o painel e os
   indicadores. Aprova as compras de peças (é o Gerente do centro).
@@ -54,10 +57,11 @@ QR). Começa do zero, sem importar a planilha antiga.
 
 ## Telas
 - **Minhas › Manutenção:** minhas solicitações, OMs que atendo, "Solicitar manutenção", FAQ.
-- **Grupo Manutenção (gestor, técnicos, diretor, ADM):** Painel de ativos (pais com filhos e
-  situação), OMs, Calendário das manutenções (preventivas e OMs por dia/semana/mês), Planos
-  preventivos, Indicadores (disponibilidade, MTTR, MTBF, lead time, preventiva × corretiva, custo
-  por equipamento, itens que mais falham; Excel e PDF), FAQ, Manual.
+- **Menu Manutenção (grupo de técnicos, gestor, diretor, ADM):** Painel de ativos (pais com
+  filhos e situação), OMs, FAQ, Manual.
+- **Só gestor, diretor e ADM:** Calendário das manutenções (preventivas e OMs por dia/semana/mês),
+  Planos preventivos, Indicadores (disponibilidade, MTTR, MTBF, lead time, preventiva × corretiva,
+  custo por equipamento, itens que mais falham; Excel e PDF).
 - **Ficha do item (QR):** situação, componentes, última e próxima manutenção, manual do
   fabricante, histórico, FAQ do equipamento, "Solicitar manutenção" (todos) e "Registrar serviço"
   (técnico da OM).
@@ -78,8 +82,9 @@ QR). Começa do zero, sem importar a planilha antiga.
 
 ## Implantação
 1. Deploy normal: as migrações `032` e `033` rodam sozinhas ao subir o servidor.
-2. Técnicos: não precisa criar grupo no login (lldap/Authelia). Sem `GRUPO_MANUTENCAO` no
-   `.env`, todo funcionário (grupo `funcionarios`) já é técnico de manutenção.
+2. No login (lldap/Authelia), criar o grupo `Compras_Manutencao` e colocar nele quem deve ver o
+   menu Manutenção (padrão; outro nome com `GRUPO_MANUTENCAO` no `.env`). Não precisa estar no
+   grupo para ser escolhido como técnico de uma OM.
 3. Em Centros de custo, conferir que a área **Manutenção** existe e está ativa, com o Gerente
    (gestor de manutenção) e o Diretor cadastrados.
 4. No Inventário, marcar os equipamentos como "passível de manutenção" (TEC já é) e, na ficha de

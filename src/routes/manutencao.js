@@ -13,7 +13,7 @@ import { idsComArea } from '../lib/avisos.js';
 import { saldoItem, SALDO_SQL } from '../lib/estoque.js';
 import {
   TIPOS, PRIORIDADES, IDENTIFICACOES, ESTADOS, SITUACOES, ABERTAS, ABERTAS_SQL, BLOQUEIO_SQL, ehCorretiva,
-  centroManutencao, papelManutencao, exigirGestor, exigirVeTudo, idsGestores, equipamentoOu404, mudarSituacao,
+  centroManutencao, papelManutencao, exigirGestor, exigirGestao, exigirVeTudo, idsGestores, equipamentoOu404, mudarSituacao,
   outraEmExecucao, abrirOm, somarPeriodo, statusPlano,
 } from '../lib/manutencao.js';
 import { csv } from './painel.js';
@@ -24,12 +24,16 @@ const listaDe = (o) => Object.entries(o).map(([valor, rotulo]) => ({ valor, rotu
 const rotulo = (om, e) => `${om.codigo} ${e?.nome || om.equipamento_nome || ''}`.trim();
 
 // ---------------- Papel e listas ----------------
+// Quem pode receber uma OM na triagem: qualquer funcionário ativo (e quem tem a área Manutenção).
+async function idsTecnicos(q) {
+  return [...new Set([...await idsComArea(q, 'minhas'), ...await idsComArea(q, 'manutencao')])];
+}
+
 rotasManutencao.get('/manutencao/papel', async (req, res) => {
   const db = await obterBanco();
   const papel = await papelManutencao(db, req.user);
   const c = await centroManutencao(db, { obrigatorio: false });
-  // Técnicos: quem tem a área Manutenção (pelo grupo do login ou como extra).
-  const ids = await idsComArea(db, 'manutencao');
+  const ids = await idsTecnicos(db);
   const tecnicos = ids.length
     ? (await db.query('select id, nome from usuarios where id = any($1) and ativo order by nome', [ids])).rows : [];
   res.json({
@@ -277,7 +281,7 @@ rotasManutencao.get('/manutencao/oms/:id', async (req, res) => {
       finalizar: exec && ['EM_ANDAMENTO', 'AGUARDANDO_PECA'].includes(om.estado),
       cancelar: aberta && (papel.gestor || (om.solicitante_id === req.user.id && om.estado === 'EM_ANALISE')),
       anexar: aberta,
-      faq: om.estado === 'FINALIZADA' && (papel.gestor || papel.tecnico),
+      faq: om.estado === 'FINALIZADA' && (papel.gestor || papel.tecnico || om.tecnico_id === req.user.id),
     },
   });
 });
@@ -289,9 +293,9 @@ rotasManutencao.post('/manutencao/oms/:id/triagem', mutacao(async (ctx, req) => 
   if (!papel.gestor) throw erro(403, 'Só o gestor de manutenção faz a triagem e escolhe o técnico.');
   exigirAberta(om);
   const tecnicoId = id(req.body.tecnico_id, 'Técnico');
-  const tecnicos = await idsComArea(q, 'manutencao');
+  const tecnicos = await idsTecnicos(q);
   const gestores = await idsGestores(q);
-  if (!tecnicos.includes(tecnicoId) && !gestores.includes(tecnicoId)) throw erro(400, 'Escolha um técnico de manutenção (área Manutenção em Acessos) ou o próprio gestor.');
+  if (!tecnicos.includes(tecnicoId) && !gestores.includes(tecnicoId)) throw erro(400, 'Escolha um funcionário ativo ou o próprio gestor.');
   const d = {
     tipo: opcao(req.body.tipo || om.tipo, Object.keys(TIPOS), 'Tipo de manutenção'),
     prioridade: opcao(req.body.prioridade || om.prioridade, Object.keys(PRIORIDADES), 'Prioridade'),
@@ -403,9 +407,12 @@ rotasManutencao.post('/manutencao/oms/:id/estado', mutacao(async (ctx, req) => {
 }));
 
 // Itens com saldo para usar como peça (o técnico não precisa de acesso ao Inventário).
+// Também para quem atende uma OM aberta sem estar no grupo de técnicos.
 rotasManutencao.get('/manutencao/pecas-estoque', async (req, res) => {
   const db = await obterBanco();
-  await exigirVeTudo(db, req.user);
+  const papel = await papelManutencao(db, req.user);
+  const atende = (await db.query(`select 1 from manutencoes where tecnico_id = $1 and estado in ${ABERTAS_SQL} limit 1`, [req.user.id])).rows.length > 0;
+  if (!papel.ve_tudo && !atende) throw erro(403, 'Só quem atende uma manutenção usa as peças do estoque.');
   res.json((await db.query(
     `select * from (select e.id, e.codigo, e.nome, e.categoria, e.unidade, e.serie, e.manutencao, ${SALDO_SQL} as saldo, l.nome as local_nome
        from estoque_itens e left join locais l on l.id = e.local_id where e.ativo) x where x.saldo > 0 order by x.nome, x.codigo limit 3000`,
@@ -537,7 +544,7 @@ const SELECT_PLANO = `select p.*, e.nome as equipamento_nome, e.codigo as equipa
 
 rotasManutencao.get('/manutencao/planos', async (req, res) => {
   const db = await obterBanco();
-  await exigirVeTudo(db, req.user);
+  await exigirGestao(db, req.user);
   const hoje = hojeISO();
   res.json((await db.query(`${SELECT_PLANO} order by p.ativo desc, p.proxima`)).rows.map((p) => ({ ...p, status: p.ativo ? statusPlano(p.proxima, hoje) : 'INATIVO' })));
 });
@@ -578,7 +585,7 @@ rotasManutencao.put('/manutencao/planos/:id', mutacao(async ({ q, user, auditar,
 // (data prevista, abertura das abertas e finalização das encerradas).
 rotasManutencao.get('/manutencao/calendario', async (req, res) => {
   const db = await obterBanco();
-  await exigirVeTudo(db, req.user);
+  await exigirGestao(db, req.user);
   const mes = /^\d{4}-\d{2}$/.test(String(req.query.mes || '')) ? req.query.mes : hojeISO().slice(0, 7);
   const ini = `${mes}-01`;
   const [a, mm] = mes.split('-').map(Number);
@@ -617,7 +624,7 @@ rotasManutencao.get('/manutencao/calendario', async (req, res) => {
 // ---------------- Indicadores ----------------
 rotasManutencao.get('/manutencao/indicadores', async (req, res) => {
   const db = await obterBanco();
-  await exigirVeTudo(db, req.user);
+  await exigirGestao(db, req.user);
   const hoje = hojeISO();
   const de = dataISO(req.query.de || `${String(Number(hoje.slice(0, 4)) - 1)}${hoje.slice(4)}`, 'De');
   const ate = dataISO(req.query.ate || hoje, 'Até');
@@ -711,9 +718,16 @@ rotasManutencao.get('/manutencao/faq', async (req, res) => {
   )).rows);
 });
 
-async function exigirEditaFaq(q, user) {
+// O FAQ é mantido pelo gestor e pelo grupo de técnicos. Quem atendeu uma OM finalizada também
+// pode transformá-la em FAQ (só na inclusão, com a OM ligada).
+async function exigirEditaFaq(q, user, omId = null) {
   const p = await papelManutencao(q, user);
-  if (!p.gestor && !p.tecnico) throw erro(403, 'O FAQ é mantido pelo gestor e pelos técnicos de manutenção.');
+  if (p.gestor || p.tecnico) return;
+  if (omId) {
+    const om = (await q.query('select tecnico_id, estado from manutencoes where id = $1', [omId])).rows[0];
+    if (om && om.tecnico_id === user.id && om.estado === 'FINALIZADA') return;
+  }
+  throw erro(403, 'O FAQ é mantido pelo gestor e pelos técnicos de manutenção.');
 }
 
 function lerFaq(b) {
@@ -729,10 +743,10 @@ function lerFaq(b) {
 }
 
 rotasManutencao.post('/manutencao/faq', mutacao(async ({ q, user, auditar, avisar }, req) => {
-  await exigirEditaFaq(q, user);
+  const omId = idOpcional(req.body.manutencao_id, 'OM');
+  await exigirEditaFaq(q, user, omId);
   const d = lerFaq(req.body);
   if (d.estoque_id) await equipamentoOu404(q, d.estoque_id);
-  const omId = idOpcional(req.body.manutencao_id, 'OM');
   const f = (await q.query(
     `insert into manutencao_faq (estoque_id, categoria, problema, causa, solucao, manutencao_id, criado_por)
      values ($1, $2, $3, $4, $5, $6, $7) returning *`,

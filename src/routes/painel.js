@@ -92,7 +92,7 @@ rotasPainel.get('/painel', async (req, res) => {
     ultimo_aviso: ultimo,
     papeis: {
       aprova: Boolean(papeis.aprova), edita_lista: Boolean(papeis.edita_lista), pede_reembolso: Boolean(papeis.pede_reembolso) || u.adm,
-      manutencao: { gestor: man.gestor, tecnico: man.tecnico, diretor: man.diretor, ve_tudo: man.ve_tudo },
+      manutencao: { gestor: man.gestor, tecnico: man.tecnico, diretor: man.diretor, gestao: man.gestao, ve_tudo: man.ve_tudo },
     },
   });
 });

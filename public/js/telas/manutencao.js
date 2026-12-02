@@ -37,6 +37,7 @@ export const seloSituacao = (e) => (e.bloqueio && !['EM_MANUTENCAO', 'INOPERANTE
 
 const papel = () => emCache('/api/manutencao/papel', 30000);
 const equipeManutencao = () => Boolean(estado.papeis?.manutencao?.ve_tudo);
+const gestaoManutencao = () => Boolean(estado.papeis?.manutencao?.gestao);
 const fotoUrl = (idDoc) => `/api/documentos/${idDoc}`;
 const linkOm = (o) => h`<a href="#/om?id=${o.id}" class="forte">${o.equipamento_nome}</a>${codigoPequeno(o.codigo)}`;
 const diasDesde = (d) => Math.max(0, Math.floor((Date.now() - new Date(d).getTime()) / 86400000));
@@ -153,14 +154,15 @@ export const minhasManutencoes = {
   titulo: 'Manutenção', entidades: ['manutencao'],
   async montar(el, params) {
     const p = await papel();
-    let aba = params.get('aba') || (p.tecnico ? 'atendo' : 'minhas');
+    // Qualquer funcionário pode receber uma OM: quem tem OM em execução abre direto em "Que atendo".
+    let aba = params.get('aba') || (p.tecnico || estado.pendencias?.om_atendo ? 'atendo' : 'minhas');
     let filtro = 'abertas';
     const desenhar = async () => {
       const [minhas, atendo] = await Promise.all([
         api(`/api/manutencao/oms?escopo=minhas&estado=${filtro === 'todas' ? '' : filtro}`),
-        p.tecnico || p.gestor ? api(`/api/manutencao/oms?escopo=atendo&estado=${filtro === 'todas' ? '' : filtro}`) : [],
+        api(`/api/manutencao/oms?escopo=atendo&estado=${filtro === 'todas' ? '' : filtro}`),
       ]);
-      const mostraAtendo = p.tecnico || atendo.length > 0;
+      const mostraAtendo = p.tecnico || p.gestor || atendo.length > 0;
       if (!mostraAtendo) aba = 'minhas';
       el.innerHTML = h`${cabecalho('Manutenção', 'Peça manutenção de um equipamento e acompanhe. Quem atende manutenções vê aqui as que estão com você.',
         h`<a class="btn" href="#/manutencao-faq">FAQ</a><a class="btn" href="#/manutencao-manual">Como funciona</a><button class="btn btn-principal" data-acao="solicitar">Solicitar manutenção</button>`)}
@@ -315,7 +317,7 @@ export const om = {
         titulo: `Triagem: ${o.codigo}`,
         descricao: `${o.equipamento_nome}. O técnico escolhido é avisado e a OM passa para Em andamento.`,
         campos: [
-          { nome: 'tecnico_id', rotulo: 'Técnico', tipo: 'select', obrigatorio: true, opcoes: p.tecnicos.map((t) => ({ valor: t.id, rotulo: t.nome })), ajuda: p.tecnicos.length ? '' : 'Ninguém tem a área Manutenção ainda: inclua os técnicos em Acessos (ou no grupo do login).' },
+          { nome: 'tecnico_id', rotulo: 'Técnico', tipo: 'select', obrigatorio: true, opcoes: p.tecnicos.map((t) => ({ valor: t.id, rotulo: t.nome })), ajuda: 'Qualquer funcionário pode atender. A pessoa recebe o aviso e trabalha na OM por Minhas › Manutenção.' },
           { nome: 'tipo', rotulo: 'Tipo de manutenção', tipo: 'select', vazio: false, opcoes: opcoes(TIPOS) },
           { nome: 'prioridade', rotulo: 'Prioridade', tipo: 'select', vazio: false, opcoes: opcoes(PRIORIDADES) },
           { nome: 'data_prevista', rotulo: 'Data prevista', tipo: 'data' },
@@ -540,7 +542,7 @@ export const manutencaoAtivos = {
 
 // ---------------- Calendário das manutenções ----------------
 export const manutencaoCalendario = {
-  titulo: 'Calendário de manutenção', ver: equipeManutencao, entidades: ['manutencao', 'manutencao_plano'],
+  titulo: 'Calendário de manutenção', ver: gestaoManutencao, entidades: ['manutencao', 'manutencao_plano'],
   async montar(el) {
     let mes = mesISO();
     const classe = (ev) => ({ PREVENTIVA: ev.status === 'ATRASADA' ? 'ev-atrasada' : 'ev-preventiva', CORRETIVA: 'ev-corretiva', OM: 'ev-om', FINALIZADA: 'ev-finalizada' }[ev.tipo]);
@@ -612,7 +614,7 @@ async function editarPlano(plano, aoConcluir) {
 }
 
 export const manutencaoPlanos = {
-  titulo: 'Planos preventivos', ver: equipeManutencao, entidades: ['manutencao_plano', 'manutencao'],
+  titulo: 'Planos preventivos', ver: gestaoManutencao, entidades: ['manutencao_plano', 'manutencao'],
   async montar(el) {
     const p = await papel();
     let dados = [];
@@ -652,7 +654,7 @@ export const manutencaoPlanos = {
 
 // ---------------- Indicadores ----------------
 export const manutencaoIndicadores = {
-  titulo: 'Indicadores de manutenção', ver: equipeManutencao, entidades: ['manutencao'],
+  titulo: 'Indicadores de manutenção', ver: gestaoManutencao, entidades: ['manutencao'],
   async montar(el) {
     const hoje = hojeISO();
     const f = { de: `${Number(hoje.slice(0, 4)) - 1}${hoje.slice(4)}`, ate: hoje };
@@ -765,8 +767,9 @@ export const GUIAS_MANUTENCAO = [
   ['quem', 'Quem faz o quê', [
     'Qualquer funcionário solicita manutenção e acompanha em Minhas › Manutenção.',
     'O gestor de manutenção é o Gerente do centro de custo Manutenção (ou o substituto dele): faz a triagem, escolhe o técnico, cria os planos preventivos e aprova as compras de peças.',
-    'O técnico tem a área Manutenção (grupo do login ou Acessos): inicia o serviço, registra o que fez, usa peças do estoque, pede peças para compra e finaliza.',
-    'O Diretor do centro Manutenção vê tudo e faz a aprovação comercial das compras de peças, como em qualquer compra.',
+    'Qualquer funcionário pode ser escolhido como técnico de uma OM: atende por Minhas › Manutenção › Que atendo (inicia o serviço, registra o que fez, usa peças do estoque, pede peças para compra, finaliza e pode transformar a OM em FAQ).',
+    'Quem está no grupo de técnicos (Compras_Manutencao) vê também, no menu Manutenção, o Painel de ativos, as Ordens de manutenção, o FAQ e este Manual. Calendário, Planos preventivos e Indicadores são do gestor, do Diretor e do ADM.',
+    'O Diretor do centro Manutenção vê todas as telas e faz a aprovação comercial das compras de peças, como em qualquer compra.',
   ]],
   ['equipamentos', 'Equipamentos, principal e componentes', [
     'Todo equipamento está no Inventário, marcado como "passível de manutenção". Cada unidade tem o seu QR.',

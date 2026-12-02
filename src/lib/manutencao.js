@@ -57,13 +57,23 @@ export async function papelManutencao(q, user) {
   const c = await centroManutencao(q, { obrigatorio: false });
   const gestor = Boolean(user.adm || (c && c.gerente_id && await podeAprovarPor(q, c.gerente_id, user.id)));
   const diretor = Boolean(c && c.diretor_id === user.id);
+  // Técnico = grupo Compras_Manutencao (ou área extra): vê o Painel de ativos, as OMs, o FAQ e o Manual.
+  // Qualquer funcionário pode receber uma OM na triagem; sem o grupo, atende por Minhas › Manutenção.
   const tecnico = (user.permissoes || []).includes('manutencao');
-  return { gestor, diretor, tecnico, ve_tudo: gestor || diretor || tecnico || Boolean(user.adm), centro_id: c?.id || null };
+  // Gestão = gestor, Diretor e ADM: também Calendário, Planos preventivos e Indicadores.
+  const gestao = gestor || diretor || Boolean(user.adm);
+  return { gestor, diretor, tecnico, gestao, ve_tudo: gestao || tecnico, centro_id: c?.id || null };
 }
 
 export async function exigirGestor(q, user) {
   const p = await papelManutencao(q, user);
   if (!p.gestor) throw erro(403, 'Só o gestor de manutenção (Gerente do centro Manutenção) ou o ADM faz isso.');
+  return p;
+}
+
+export async function exigirGestao(q, user) {
+  const p = await papelManutencao(q, user);
+  if (!p.gestao) throw erro(403, 'Esta tela é do gestor e do Diretor de manutenção.');
   return p;
 }
 

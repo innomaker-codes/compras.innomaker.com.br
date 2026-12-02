@@ -34,6 +34,7 @@ const ICONES = {
 };
 const icone = (nome) => (ICONES[nome] ? seguro(`<svg class="nav-icone" viewBox="0 0 24 24" aria-hidden="true">${ICONES[nome]}</svg>`) : '');
 const equipeManutencao = () => Boolean(estado.papeis?.manutencao?.ve_tudo);
+const gestaoManutencao = () => Boolean(estado.papeis?.manutencao?.gestao);
 
 // ver(): quem vê o item. n: chave da contagem de pendências mostrada ao lado.
 const MENU = [
@@ -48,13 +49,13 @@ const MENU = [
   // Serviços: todos os projetos, para qualquer pessoa (os números só para quem pode ver).
   { rota: 'projetos', rotulo: 'Serviços', icone: 'servicos' },
   { rota: 'emprestimos-lava', rotulo: 'Empréstimos LAVA', icone: 'pacote', ver: () => pode('solicitacao', 'estoque', 'suprimentos'), n: ['emprestimos_atrasados'], alerta: true },
-  // Manutenção (gestor, técnicos, Diretor do centro Manutenção e ADM).
+  // Manutenção: técnicos (grupo Compras_Manutencao) veem ativos, OMs, FAQ e Manual; gestor, Diretor e ADM veem tudo.
   { grupo: 'Manutenção', ver: equipeManutencao },
   { rota: 'manutencao-ativos', rotulo: 'Painel de ativos', icone: 'grade', ver: equipeManutencao },
   { rota: 'manutencao', rotulo: 'Ordens de manutenção', icone: 'lista', ver: equipeManutencao, n: ['om_triagem'], alerta: true },
-  { rota: 'manutencao-calendario', rotulo: 'Calendário', icone: 'calendario', ver: equipeManutencao },
-  { rota: 'manutencao-planos', rotulo: 'Planos preventivos', icone: 'repetir', ver: equipeManutencao },
-  { rota: 'manutencao-indicadores', rotulo: 'Indicadores', icone: 'barras', ver: equipeManutencao },
+  { rota: 'manutencao-calendario', rotulo: 'Calendário', icone: 'calendario', ver: gestaoManutencao },
+  { rota: 'manutencao-planos', rotulo: 'Planos preventivos', icone: 'repetir', ver: gestaoManutencao },
+  { rota: 'manutencao-indicadores', rotulo: 'Indicadores', icone: 'barras', ver: gestaoManutencao },
   { rota: 'manutencao-faq', rotulo: 'FAQ', icone: 'ajuda', ver: equipeManutencao },
   { rota: 'manutencao-manual', rotulo: 'Manual', icone: 'livro', ver: equipeManutencao },
   { grupo: 'Suprimentos', ver: () => pode('suprimentos', 'estoque') },
