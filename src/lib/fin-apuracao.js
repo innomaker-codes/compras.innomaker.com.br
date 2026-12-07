@@ -13,7 +13,8 @@ function sqlFiltros(f, valores) {
 }
 
 // Movimentos do razão no período, agrupados por coluna e conta: Map coluna → Map conta → { d, c } (centavos).
-// chaveSql pode usar $3 (chaveParam), que entra antes dos filtros.
+// chaveSql pode usar $3 (chaveParam), que entra antes dos filtros. No regime de caixa, l.titulo_id,
+// l.lancamento_id e l.historico identificam a origem de cada valor (título baixado ou lançamento avulso).
 export async function movimentos(db, { de, ate, chaveSql = "''", chaveParam = null, filtros = SEM_FILTROS, regime = 'competencia' }) {
   const valores = [de, ate];
   if (chaveParam != null) valores.push(chaveParam);
@@ -40,10 +41,11 @@ export async function movimentos(db, { de, ate, chaveSql = "''", chaveParam = nu
   ), caixa as (
     select v.data, v.conta_id, v.area_id, v.projeto_id, v.dimensoes,
       case when k.natureza = 'D' then v.valor else 0 end as debito,
-      case when k.natureza = 'C' then v.valor else 0 end as credito
+      case when k.natureza = 'C' then v.valor else 0 end as credito,
+      v.titulo_id, null::integer as lancamento_id, ''::text as historico
       from valores v join fin_contas k on k.id = v.conta_id
     union all
-    select h.data, l.conta_id, l.area_id, l.projeto_id, l.dimensoes, l.debito, l.credito
+    select h.data, l.conta_id, l.area_id, l.projeto_id, l.dimensoes, l.debito, l.credito, null::integer, h.id, h.historico
       from fin_lancamento_linhas l join fin_lancamentos h on h.id = l.lancamento_id
       join fin_contas k on k.id = l.conta_id
       where h.origem = 'fin_movimentos' or h.origem = 'fin_baixas' and k.tipo = 'FINANCEIRA'

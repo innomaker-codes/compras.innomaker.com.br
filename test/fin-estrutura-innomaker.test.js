@@ -89,19 +89,31 @@ test('trimestres, semestres e média usam todos os meses escolhidos, inclusive n
   assert.equal(linha(av, 'MLP', 'media'), 27.14);
 });
 
-test('gastos mensais e semanas fecham; meses não apurados permanecem sem valor', async () => {
+test('controle de gastos do mês separa renda, despesas esperadas e gasto não planejado', async () => {
   await req('PUT', '/api/fin/orcamento/celulas', { ano: 2025, itens: [1, 2].map((mes) => ({ conta_id: cid('4.21.01'), valor: 200, mes })) });
-  const r = await get('/api/fin/controle-gastos?ano=2025&mes_final=2&regime=caixa');
-  assert.equal(r.meses[0].realizado, 25); assert.deepEqual(r.meses[0].semanas, [20, 0, 5, 0, 0]);
-  assert.equal(r.meses[1].realizado, 190); assert.equal(r.meses[1].semanas[1], 190);
-  assert.equal(r.meses[2].realizado, null); assert.equal(r.totais.planejado, 400);
-  assert.equal(r.totais.realizado, 215); assert.equal(r.totais.saldo_anual, 185);
+  const fev = await get('/api/fin/controle-gastos?ano=2025&mes=2');
+  assert.equal(fev.de, '2025-02-01'); assert.equal(fev.ate, '2025-02-28');
+  assert.deepEqual(fev.renda.linhas.map((l) => [l.nome, l.previsto, l.real]), [['Dinheiro inesperado', 0, 200]]);
+  assert.deepEqual(fev.esperadas.linhas.map((l) => [l.codigo, l.previsto, l.real]), [['4.21.01', 200, 100]]);
+  assert.deepEqual(fev.fixas.linhas, []);
+  assert.deepEqual(fev.nao_planejado.itens.map((i) => [i.data, i.valor]).sort(), [['2025-02-10', 30], ['2025-02-10', 60]]);
+  assert.ok(fev.nao_planejado.itens.every((i) => i.descricao.includes('Fornecedor sintético') && i.titulo));
+  assert.equal(fev.nao_planejado.total, 90);
+  assert.deepEqual(fev.resumo.map((l) => [l.nome, l.previsto, l.real, l.diferenca]),
+    [['Renda total', 0, 200, 200], ['Despesas totais', 200, 190, -10], ['Renda geral', -200, 10, 210]]);
+  const jan = await get('/api/fin/controle-gastos?ano=2025&mes=1');
+  assert.equal(jan.nao_planejado.total, 25); assert.equal(jan.esperadas.total.real, 0);
+  assert.equal(jan.resumo[1].real, 25);
 });
 
 test('controle de recursos não inclui abertura ou transferências e separa os rateios por projeto', async () => {
+  await req('PUT', '/api/fin/orcamento/celulas', { ano: 2025, itens: [{ conta_id: cid('4.10.01'), projeto_id: a.id, valor: 80, mes: 2 }] });
   const r = await get('/api/fin/controle-projetos?ano=2025');
   const ra = r.linhas.find((p) => p.id === a.id), rb = r.linhas.find((p) => p.id === b.id);
   assert.equal(ra.recebido, 150); assert.equal(ra.gasto, 430); assert.equal(ra.saldo_recursos, -280);
+  assert.equal(ra.planejado[1], 80); assert.equal(ra.meses[1], 190); assert.equal(ra.diferenca[1], -110);
+  assert.equal(ra.planejado_total, 80); assert.equal(ra.diferenca_total, -350); assert.equal(rb.planejado_total, 0);
+  assert.equal(r.linhas.find((p) => p.id === null).planejado, null); assert.equal(r.totais.planejado, 80);
   assert.equal(rb.recebido, 50); assert.equal(rb.saldo_recursos, 50);
   assert.equal(r.totais.gasto, 455);
   const receitas = await get('/api/fin/controle-receitas?de=2024&ate=2025');
@@ -115,6 +127,17 @@ test('projeção de despesas fixas respeita início, fim e frequência sem gerar
   const r = await get('/api/fin/despesas-fixas?ano=2025');
   assert.equal(r.total, 770); assert.equal(r.media_mensal, 64.17); assert.equal(r.meses[0], 50); assert.equal(r.meses[2], 120); assert.equal(r.meses[8], 0);
   assert.equal((await get('/api/fin/titulos')).length, antes);
+});
+
+test('controle de gastos põe a recorrência em despesas fixas, com o previsto e o pagamento do título', async () => {
+  await post('/api/fin/recorrencias/gerar', { ate: '2025-03-31' });
+  const servico = (await get('/api/fin/titulos?tipo=PAGAR')).find((t) => t.descricao.startsWith('Serviço mensal sintético') && t.vencimento.startsWith('2025-03'));
+  await post(`/api/fin/titulos/${servico.id}/confirmar`, {}); await baixar(servico, 120, '2025-03-12');
+  const mar = await get('/api/fin/controle-gastos?ano=2025&mes=3');
+  assert.deepEqual(mar.fixas.linhas.map((l) => [l.nome, l.previsto, l.real]), [['Serviço mensal sintético', 120, 120]]);
+  assert.equal(mar.nao_planejado.total, 0); assert.equal(mar.resumo[1].previsto, 120); assert.equal(mar.resumo[1].real, 120);
+  const jan = await get('/api/fin/controle-gastos?ano=2025&mes=1');
+  assert.deepEqual(jan.fixas.linhas.map((l) => [l.nome, l.previsto, l.real]), [['Renovação anual sintética', 50, 0]]);
 });
 
 test('rateios parciais em centavos não multiplicam ou perdem dinheiro na DRE de caixa', async () => {

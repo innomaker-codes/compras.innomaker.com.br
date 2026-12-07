@@ -1142,3 +1142,12 @@ tr.linha-problema td { background: var(--ambar-fundo); }
   .fin-mes { padding-left: 6px; padding-right: 6px; font-size: 13px; font-variant-numeric: tabular-nums; }
   .fin-col-nome { white-space: nowrap; }
 }
+/* Controle de gastos em formato de planilha: quadros empilhados em duas colunas. */
+.fin-pilha { display: grid; gap: 20px; align-content: start; min-width: 0; }
+.fin-planilha + .fin-ajuda, .fin-pilha:not(:empty) { margin-top: 20px; }
+.fin-planilha .fin-pilha { margin-top: 0; }
+.fin-planilha .bloco .tabela-caixa { border: 0; border-radius: 0; }
+.fin-planilha { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.fin-pilha > * { min-width: 0; }
+.fin-planilha td.num, .fin-planilha th, .fin-planilha .fin-col-nome { white-space: nowrap; }
+@media (max-width: 900px) { .fin-planilha { grid-template-columns: minmax(0, 1fr); } }

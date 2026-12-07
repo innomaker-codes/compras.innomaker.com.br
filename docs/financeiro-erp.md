@@ -43,11 +43,23 @@ o rateio de recebimentos/pagamentos parciais distribui o resíduo em centavos se
 Adiantamentos classificados entram na data financeira do adiantamento; valores ainda não
 classificados não são atribuídos às categorias. A visão de competência continua baseada no razão.
 
-**Controles dos exemplos:** Controle de gastos compara o orçamento mensal ao realizado (caixa
-ou competência) e detalha semanas nos dias 1–7, 8–14, 15–21, 22–28 e 29–31. Meses após o limite
-selecionado ficam sem apuração. Despesas fixas anuais projeta recorrências ativas sem gerar
-títulos. Recursos por projeto soma recebimentos e gastos por caixa, incluindo bens; o saldo
-atribuído a um projeto não é apresentado como saldo bancário. Receitas entre anos compara os
+**Controles dos exemplos:** Controle de gastos é a planilha de controle de um mês (Mês + Ano),
+com previsto e valor real (caixa) em cinco quadros:
+- **Renda:** uma linha por conta de receita com meta no Orçamento do mês. Recebimentos em contas
+  sem meta somam em "Dinheiro inesperado".
+- **Despesas fixas:** recorrências a pagar ativas. O previsto vem da recorrência; o real, dos
+  títulos dela pagos no mês.
+- **Despesas esperadas:** contas de despesa com meta no Orçamento do mês.
+- **Gasto não planejado:** data, descrição e valor de cada pagamento em conta sem meta e fora
+  das recorrências.
+- **Resumo da receita:** Renda total, Despesas totais e Renda geral, com diferença = real − previsto.
+
+Para não contar duas vezes, uma despesa que já é recorrência não deve ser orçada de novo.
+Despesas fixas anuais projeta recorrências ativas sem gerar títulos. Recursos por projeto soma
+recebimentos e gastos por caixa, incluindo bens; o saldo atribuído a um projeto não é
+apresentado como saldo bancário. Cada projeto traz o quadro mês a mês "Despesa planejada ×
+realizada × diferença", com o planejado vindo das metas do Orçamento ligadas ao projeto (o
+planejado × realizado mensal existe só para projetos). Receitas entre anos compara os
 recebimentos operacionais por projeto e exercício. Todos em abas internas de Financeiro teste,
 com CSV e impressão/PDF.
 
