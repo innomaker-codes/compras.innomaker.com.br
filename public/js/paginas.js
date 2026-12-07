@@ -19,15 +19,16 @@ import * as finRel from './telas/fin-relatorios.js';
 import * as finInt from './telas/fin-integracoes.js';
 import * as finCfg from './telas/fin-config.js';
 import { h, estado, pode } from './ui.js';
+import { navegacaoFinanceiroTeste } from './financeiro-teste-nav.js';
 
 // Financeiro teste: simulação isolada do Financeiro novo (docs/financeiro-erp.md). Só o ADM e o grupo
 // TesteFinanceiro. Tabelas próprias (fin_*), cadastros próprios; nada de fora entra, nada sai.
 const veFinanceiroTeste = () => Boolean(estado.usuario?.adm || pode('teste_financeiro'));
 const AVISO_SIMULACAO = h`<div class="faixa-financeiro-teste" role="note"><strong>Financeiro teste · simulação</strong> · tudo aqui é fictício e separado: nada vem do sistema e nada do que você gravar afeta compras, reembolsos ou pagamentos reais. Fornecedores, clientes, colaboradores, áreas e projetos são cadastrados em Cadastros. Para recomeçar do zero, use "Zerar simulação" no Painel.</div>`;
 const financeiroTeste = (tela, rota, aviso = AVISO_SIMULACAO) => ({
-  ...tela, menu: rota, ver: veFinanceiroTeste,
+  ...tela, menu: 'financeiro-teste', ver: veFinanceiroTeste,
   async montar(el, params) {
-    el.innerHTML = `${aviso}<div data-perfil-fin></div><div data-tela-teste></div>`;
+    el.innerHTML = `${aviso}${navegacaoFinanceiroTeste(rota)}<div data-perfil-fin></div><div data-tela-teste></div>`;
     finCfg.barraPerfil(el.querySelector('[data-perfil-fin]'));
     return tela.montar(el.querySelector("[data-tela-teste]"), params);
   },
@@ -43,6 +44,7 @@ export const PAGINAS = {
   'meus-reembolsos': minhas, vouchers, reembolso,
   estoque, 'estoque-item': estoqueItem, etiquetas, indicadores, emails, manual, faq,
   'emprestimos-lava': emprestimosLava,
+  'financeiro-teste': financeiroTeste(finRel.finPainel, 'fin-painel'),
   'fin-painel': financeiroTeste(finRel.finPainel, 'fin-painel'),
   'fin-pagar': financeiroTeste(fin.finPagar, 'fin-pagar'),
   'fin-receber': financeiroTeste(fin.finReceber, 'fin-receber'),

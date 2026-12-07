@@ -65,6 +65,27 @@ test('todos os destinos do menu têm uma tela registrada', async () => {
   for (const [, rota] of app.matchAll(/rota: '([^']+)'/g)) assert.equal(typeof PAGINAS[rota]?.montar, 'function', rota);
 });
 
+test('Financeiro teste reúne todas as telas em abas internas e mantém o acesso restrito', async () => {
+  const app = await readFile(new URL('../public/js/app.js', import.meta.url), 'utf8');
+  assert.equal([...app.matchAll(/rota: 'financeiro-teste'/g)].length, 1);
+  assert.doesNotMatch(app, /rota: 'fin-[^']+'|grupo: 'Fin\. teste/);
+  const { navegacaoFinanceiroTeste } = await import('../public/js/financeiro-teste-nav.js');
+  const destinos = new Set();
+  for (const rota of Object.keys(PAGINAS).filter((r) => r.startsWith('fin-'))) {
+    assert.equal(PAGINAS[rota].menu, 'financeiro-teste', rota);
+    const nav = navegacaoFinanceiroTeste(rota).toString();
+    assert.ok(nav.includes(`href="#/${rota}" aria-current="page"`), rota);
+    for (const [, destino] of nav.matchAll(/href="#\/([^"]+)"/g)) destinos.add(destino);
+  }
+  assert.deepEqual([...destinos].sort(), Object.keys(PAGINAS).filter((r) => r.startsWith('fin-')).sort());
+  const nav = navegacaoFinanceiroTeste('fin-conciliacao').toString();
+  assert.ok(nav.includes('href="#/fin-bancos" aria-current="location">Bancos'));
+  Object.assign(estado, { usuario: { adm: false, permissoes: ['financeiro'] } });
+  assert.equal(PAGINAS['financeiro-teste'].ver(), false);
+  estado.usuario.permissoes = ['teste_financeiro'];
+  assert.equal(PAGINAS['financeiro-teste'].ver(), true);
+});
+
 test('todas as telas renderizam com os dados reais do servidor', async (t) => {
   const me = await (await fetch('/api/me')).json();
   const p = await (await fetch('/api/painel')).json();

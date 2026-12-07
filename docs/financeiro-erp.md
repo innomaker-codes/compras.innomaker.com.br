@@ -337,6 +337,10 @@ item 8 (a pagar somando R$ 12.500 e a receber somando R$ 25.000, todos com venci
 
 ### 8.1 Mapa do menu (Financeiro teste)
 
+O menu lateral tem uma única entrada **Financeiro teste**. Dentro dela, os grupos
+abaixo são abas e cada tela é uma subaba do grupo. Os endereços `fin-*` continuam
+abrindo diretamente a tela correspondente, com o grupo e a subaba selecionados.
+
 | Grupo | Telas |
 |---|---|
 | Início | Dashboard |
