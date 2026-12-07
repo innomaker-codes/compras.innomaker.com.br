@@ -27,6 +27,7 @@ import { rotasDocumentos } from './routes/documentos.js';
 import { rotasPainel } from './routes/painel.js';
 import { rotasImportacoes } from './routes/importacoes.js';
 import { rotasManutencao } from './routes/manutencao.js';
+import { rotasFaq } from './routes/faq.js';
 import { iniciarRotinas } from './lib/rotinas.js';
 
 const raiz = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -137,6 +138,7 @@ export async function criarServidor() {
   api.use(rotasDocumentos);
   api.use(rotasPainel);
   api.use(rotasManutencao);
+  api.use(rotasFaq);
   api.use((_req, res) => res.status(404).json({ erro: 'Rota não encontrada.' }));
   app.use('/api', api);
 

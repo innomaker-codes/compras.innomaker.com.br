@@ -174,14 +174,14 @@ test('finalizar: situação final do equipamento, drone liberado e FAQ a partir 
   assert.equal(drone.bloqueio, null);
   assert.ok(ok(await chamar(P.sol, 'GET', '/api/notificacoes')).some((a) => a.titulo.includes('finalizada')));
   // FAQ: gestor e técnicos mantêm; qualquer pessoa consulta pelo equipamento.
-  assert.equal((await chamar(P.sol, 'POST', '/api/manutencao/faq', { estoque_id: ctx.baterias[0].id, problema: 'x', solucao: 'y' })).status, 403);
-  const f = ok(await chamar(P.tec, 'POST', '/api/manutencao/faq', {
+  assert.equal((await chamar(P.sol, 'POST', '/api/faq', { estoque_id: ctx.baterias[0].id, problema: 'x', solucao: 'y' })).status, 403);
+  const f = ok(await chamar(P.tec, 'POST', '/api/faq', {
     estoque_id: ctx.drone.id, problema: 'Drone desliga logo após decolar', causa: 'Bateria com célula estufada', solucao: 'Trocar as células da bateria', manutencao_id: o.id,
   }), 201);
-  const daBateria = ok(await chamar(P.sol, 'GET', `/api/manutencao/faq?estoque_id=${ctx.baterias[0].id}`));
+  const daBateria = ok(await chamar(P.sol, 'GET', `/api/faq?estoque_id=${ctx.baterias[0].id}`));
   assert.ok(daBateria.some((x) => x.id === f.id)); // vale para os componentes do drone
-  ok(await chamar(P.gestor, 'PUT', `/api/manutencao/faq/${f.id}`, { versao: f.versao, ativo: false }));
-  assert.ok(!ok(await chamar(P.sol, 'GET', '/api/manutencao/faq')).some((x) => x.id === f.id));
+  ok(await chamar(P.gestor, 'PUT', `/api/faq/${f.id}`, { versao: f.versao, ativo: false }));
+  assert.ok(!ok(await chamar(P.sol, 'GET', '/api/faq')).some((x) => x.id === f.id));
 });
 
 test('cancelar: quem pediu só enquanto está em análise; o equipamento volta a como estava', async () => {
@@ -406,7 +406,7 @@ test('funcionário fora do grupo atende a OM que recebeu: peças do estoque, fin
   o = ok(await chamar(P.sup, 'GET', `/api/manutencao/oms/${nova.id}`));
   ok(await chamar(P.sup, 'POST', `/api/manutencao/oms/${nova.id}/finalizar`, { situacao_final: 'OPERACIONAL', versao: o.versao }));
   assert.equal(ok(await chamar(P.sup, 'GET', `/api/manutencao/oms/${nova.id}`)).pode.faq, true);
-  ok(await chamar(P.sup, 'POST', '/api/manutencao/faq', { estoque_id: ctx.drone.id, problema: 'Hélice com folga', solucao: 'Reapertar', manutencao_id: nova.id }), 201);
+  ok(await chamar(P.sup, 'POST', '/api/faq', { estoque_id: ctx.drone.id, problema: 'Hélice com folga', solucao: 'Reapertar', manutencao_id: nova.id }), 201);
   // FAQ solto (sem a OM dele) continua só para o grupo e o gestor.
-  assert.equal((await chamar(P.sup, 'POST', '/api/manutencao/faq', { estoque_id: ctx.drone.id, problema: 'x', solucao: 'y' })).status, 403);
+  assert.equal((await chamar(P.sup, 'POST', '/api/faq', { estoque_id: ctx.drone.id, problema: 'x', solucao: 'y' })).status, 403);
 });

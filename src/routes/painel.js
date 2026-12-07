@@ -11,6 +11,7 @@ import { SELECT_ITENS } from './pedidos.js';
 import { processarFilaEmails } from '../lib/email.js';
 import { valorEmpresaSql } from '../lib/despesas.js';
 import { papelManutencao } from '../lib/manutencao.js';
+import { assuntosQueCuida } from '../lib/faq.js';
 
 export const rotasPainel = Router();
 
@@ -85,6 +86,9 @@ rotasPainel.get('/painel', async (req, res) => {
   p.om_minhas_abertas = await n(`select count(*)::int as n from manutencoes where solicitante_id = $1 and estado in ('EM_ANALISE', 'EM_ANDAMENTO', 'AGUARDANDO_PECA', 'AGUARDANDO_TERCEIRO')`, [u.id]);
   if (man.gestor) p.om_triagem = await n("select count(*)::int as n from manutencoes where estado = 'EM_ANALISE'");
   if (man.ve_tudo) p.om_abertas = await n("select count(*)::int as n from manutencoes where estado in ('EM_ANALISE', 'EM_ANDAMENTO', 'AGUARDANDO_PECA', 'AGUARDANDO_TERCEIRO')");
+  // FAQ: perguntas enviadas ainda sem resposta, nos assuntos de que a pessoa cuida.
+  const cuidaFaq = await assuntosQueCuida(db, u);
+  if (cuidaFaq.length) p.faq_perguntas = await n("select count(*)::int as n from faq_perguntas where estado = 'ABERTA' and assunto = any($1)", [cuidaFaq]);
   // Último aviso ainda não lido (a tela toca o som certo quando ele muda: emergencial ou comum).
   const ultimo = (await db.query('select id, titulo from notificacoes where usuario_id = $1 and not lida order by id desc limit 1', [u.id])).rows[0] || null;
   res.json({

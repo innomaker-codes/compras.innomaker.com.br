@@ -1,12 +1,14 @@
 // Módulo Manutenção (docs/manutencao.md): Minhas › Manutenção, ordens de manutenção (OMs), ficha do
-// equipamento (aberta pelo QR), painel de ativos, calendário, planos preventivos, indicadores, FAQ e manual.
+// equipamento (aberta pelo QR), painel de ativos, calendário, planos preventivos e indicadores.
+// O FAQ (assunto Manutenção) fica em telas/faq.js; o manual, em telas/manual.js (GUIAS_MANUTENCAO).
 import {
   api, h, avisar, formulario, dialogoEnvio, verHistorico, tabela, acoes, aoClicar, aoDigitar, cabecalho, abas,
   numeros, moeda, num, dataBR, dataHora, dataCurta, normal, selo, confirmar, enviarArquivo, emCache, estado, pode, hojeISO, mesISO,
-  codigoPequeno, opcoesLista, campoHtml,
+  codigoPequeno, campoHtml,
 } from '../ui.js';
 import { barrasSimples, ajustarBarras, mesBR } from '../graficos.js';
 import { tocar } from '../som.js';
+import { faqLista, editarFaq } from './faq.js';
 
 // ---------------- Rótulos e selos ----------------
 export const TIPOS = {
@@ -47,17 +49,17 @@ export const seloSituacao = (e) => (e.bloqueio && !['EM_MANUTENCAO', 'INOPERANTE
 const papel = () => emCache('/api/manutencao/papel', 30000);
 const equipeManutencao = () => Boolean(estado.papeis?.manutencao?.ve_tudo);
 const gestaoManutencao = () => Boolean(estado.papeis?.manutencao?.gestao);
-const fotoUrl = (idDoc) => `/api/documentos/${idDoc}`;
+export const fotoUrl = (idDoc) => `/api/documentos/${idDoc}`;
 const linkOm = (o) => h`<a href="#/om?id=${o.id}" class="forte">${o.equipamento_nome}</a>${codigoPequeno(o.codigo)}`;
 const diasDesde = (d) => Math.max(0, Math.floor((Date.now() - new Date(d).getTime()) / 86400000));
 
 // Envia as imagens/arquivos escolhidos e devolve os ids.
-async function enviarAnexos(input) {
+export async function enviarAnexos(input) {
   const ids = [];
   for (const arq of [...(input?.files || [])].slice(0, 10)) ids.push((await enviarArquivo(arq, arq.type.startsWith('image/') ? 'FOTO' : 'OUTRO')).id);
   return ids;
 }
-const campoFotos = (rotulo = 'Fotos ou arquivos (opcional)') => h`<label class="campo largo"><span>${rotulo}</span>
+export const campoFotos = (rotulo = 'Fotos ou arquivos (opcional)') => h`<label class="campo largo"><span>${rotulo}</span>
   <input type="file" name="anexos" multiple accept=".pdf,.png,.jpg,.jpeg,.webp"><small>Até 10 arquivos, 10 MB cada. No celular, abre a câmera.</small></label>`;
 
 // ---------------- Solicitar manutenção ----------------
@@ -174,7 +176,7 @@ export const minhasManutencoes = {
       const mostraAtendo = p.tecnico || p.gestor || atendo.length > 0;
       if (!mostraAtendo) aba = 'minhas';
       el.innerHTML = h`${cabecalho('Manutenção', 'Peça manutenção de um equipamento e acompanhe. Quem atende manutenções vê aqui as que estão com você.',
-        h`<a class="btn" href="#/manutencao-faq">FAQ</a><a class="btn" href="#/manutencao-manual">Como funciona</a><button class="btn btn-principal" data-acao="solicitar">Solicitar manutenção</button>`)}
+        h`<a class="btn" href="#/faq?assunto=MANUTENCAO">FAQ</a><a class="btn" href="#/manual?secao=manutencao-quem">Como funciona</a><button class="btn btn-principal" data-acao="solicitar">Solicitar manutenção</button>`)}
         ${abas([['minhas', 'Que pedi', minhas.filter((o) => o.estado !== 'FINALIZADA' && o.estado !== 'CANCELADA').length], mostraAtendo && ['atendo', 'Que atendo', atendo.filter((o) => EXECUCAO_OM.includes(o.estado)).length]].filter(Boolean), aba)}
         <div class="segmentos"><div role="group" aria-label="Situação">${[['abertas', 'Abertas'], ['encerradas', 'Encerradas'], ['todas', 'Todas']].map(([v, r]) => h`<button type="button" class="segmento" data-acao="filtro" data-id="${v}" aria-pressed="${String(filtro === v)}">${r}</button>`)}</div></div>
         ${aba === 'minhas'
@@ -427,7 +429,7 @@ export const om = {
         aoEnviar: async (form, opId) => { const anexos = await enviarAnexos(form.elements.anexos); const r = await api(`/api/manutencao/oms/${o.id}/anexos`, { metodo: 'POST', opId, dados: { anexos } }); avisar('Anexos incluídos.'); await recarregar(); return r; },
       }),
       faq: () => editarFaq({
-        estoque_id: o.estoque_id, problema: o.descricao.split('\n')[0].slice(0, 300),
+        assunto: 'MANUTENCAO', estoque_id: o.estoque_id, problema: o.descricao.split('\n')[0].slice(0, 300),
         causa: o.registros.map((r) => r.causa).filter(Boolean).join('\n'), solucao: [...o.registros.map((r) => r.servico), o.conclusao].filter(Boolean).join('\n'),
         manutencao_id: o.id,
       }, recarregar),
@@ -531,7 +533,7 @@ function confirmarServicoPrestado(x, o, aoConcluir) {
 
 // ---------------- Ficha do equipamento (QR) ----------------
 export const equipamento = {
-  titulo: 'Equipamento', menu: 'minhas-manutencoes', entidades: ['manutencao', 'estoque', 'manutencao_plano', 'manutencao_faq'],
+  titulo: 'Equipamento', menu: 'minhas-manutencoes', entidades: ['manutencao', 'estoque', 'manutencao_plano', 'faq'],
   async montar(el, params) {
     let e;
     const carregar = async () => {
@@ -916,86 +918,13 @@ export const manutencaoIndicadores = {
   },
 };
 
-// ---------------- FAQ ----------------
-function faqLista(lista, { editar = false } = {}) {
-  return h`<div class="faq">${lista.map((f) => h`<details class="faq-item">
-    <summary><strong>${f.problema}</strong><span class="sub">${f.equipamento_nome ? `${f.equipamento_nome}${f.equipamento_codigo ? ` · ${f.equipamento_codigo}` : ''}` : f.categoria ? `Categoria ${f.categoria}` : ''}</span></summary>
-    ${f.causa ? h`<p><strong>Causa:</strong> ${f.causa}</p>` : ''}
-    <p class="texto-livre"><strong>Solução:</strong> ${f.solucao}</p>
-    ${(f.anexos || []).length ? h`<div class="galeria">${f.anexos.map((d) => (d.mime.startsWith('image/') ? h`<a href="${fotoUrl(d.id)}" target="_blank" rel="noopener"><img src="${fotoUrl(d.id)}" alt="${d.nome}" loading="lazy"></a>` : h`<a class="anexo-arq" href="${fotoUrl(d.id)}" target="_blank" rel="noopener">${d.nome}</a>`))}</div>` : ''}
-    <p class="sub">${f.criado_por_nome ? `Por ${f.criado_por_nome} · ` : ''}${dataCurta(f.atualizado_em)}${f.om_codigo ? ` · a partir da ${f.om_codigo}` : ''}</p>
-    ${editar ? acoes([{ acao: 'editar', id: f.id, rotulo: 'Editar' }], [{ acao: 'retirar', id: f.id, rotulo: 'Retirar do FAQ', perigo: true }]) : ''}
-  </details>`)}</div>`;
-}
-
-async function editarFaq(faq, aoConcluir) {
-  const [equipamentos, categorias] = await Promise.all([api('/api/manutencao/equipamentos'), opcoesLista('CATEGORIA')]);
-  const novo = !faq.id;
-  return dialogoEnvio({
-    titulo: novo ? 'Nova pergunta no FAQ' : 'Editar pergunta do FAQ',
-    descricao: 'Vale para um equipamento (e os componentes dele) ou para todos de uma categoria.',
-    largo: true, botao: 'Salvar',
-    corpo: h`<div class="campos">
-      ${campoHtml({ nome: 'estoque_id', rotulo: 'Equipamento', tipo: 'select', vazio: 'Todos da categoria', opcoes: equipamentos.map((x) => ({ valor: x.id, rotulo: `${x.nome} · ${x.codigo}` })) }, faq.estoque_id)}
-      ${campoHtml({ nome: 'categoria', rotulo: 'Categoria', tipo: 'select', vazio: 'Nenhuma', opcoes: categorias }, faq.categoria)}
-      ${campoHtml({ nome: 'problema', rotulo: 'Problema (como as pessoas descrevem)', obrigatorio: true, max: 300, largo: true }, faq.problema)}
-      ${campoHtml({ nome: 'causa', rotulo: 'Causa provável', tipo: 'textarea', max: 2000 }, faq.causa)}
-      ${campoHtml({ nome: 'solucao', rotulo: 'Solução / o que fazer', tipo: 'textarea', obrigatorio: true, max: 4000 }, faq.solucao)}
-      ${campoFotos('Fotos ou arquivos (opcional)')}</div>`,
-    validar: (form) => {
-      if (!form.elements.estoque_id.value && !form.elements.categoria.value) return 'Escolha o equipamento ou a categoria.';
-      if (!form.elements.problema.value.trim() || !form.elements.solucao.value.trim()) return 'Preencha o problema e a solução.';
-      return null;
-    },
-    aoEnviar: async (form, opId) => {
-      const anexos = await enviarAnexos(form.elements.anexos);
-      const v = (n) => form.elements[n].value;
-      const dados = { estoque_id: v('estoque_id'), categoria: v('categoria'), problema: v('problema'), causa: v('causa'), solucao: v('solucao'), anexos, manutencao_id: faq.manutencao_id, versao: faq.versao };
-      const r = await api(novo ? '/api/manutencao/faq' : `/api/manutencao/faq/${faq.id}`, { metodo: novo ? 'POST' : 'PUT', opId, dados });
-      avisar(novo ? 'Pergunta incluída no FAQ.' : 'Pergunta alterada.');
-      await aoConcluir?.(); return r;
-    },
-  });
-}
-
-export const manutencaoFaq = {
-  titulo: 'FAQ de manutenção', menu: 'manutencao-faq', entidades: ['manutencao_faq'],
-  async montar(el) {
-    const p = await papel();
-    const edita = p.gestor || p.tecnico;
-    let dados = [];
-    let busca = '';
-    el.innerHTML = h`${cabecalho('FAQ de manutenção', 'Problemas comuns e como resolver. Antes de pedir manutenção, veja se a resposta está aqui.',
-      h`${edita ? h`<button class="btn btn-principal" data-acao="novo">Nova pergunta</button>` : ''}<button class="btn" data-acao="solicitar">Solicitar manutenção</button>`)}
-      <div class="filtros"><label class="busca-grande">Buscar<input type="search" data-filtro="busca" placeholder="Ex.: bateria não carrega, drone, hélice"></label></div><div data-lista></div>`.toString();
-    const desenhar = () => {
-      const t = normal(busca);
-      const linhas = dados.filter((f) => !t || normal(`${f.problema} ${f.causa} ${f.solucao} ${f.equipamento_nome || ''} ${f.categoria}`).includes(t));
-      el.querySelector('[data-lista]').innerHTML = (linhas.length ? faqLista(linhas, { editar: edita }) : h`<p class="vazio">${dados.length ? 'Nada encontrado com essa busca.' : 'O FAQ ainda está vazio. Os técnicos podem transformar uma OM finalizada em pergunta.'}</p>`).toString();
-    };
-    const carregar = async () => { dados = await api('/api/manutencao/faq'); desenhar(); };
-    aoDigitar(el, (_c, v) => { busca = v; desenhar(); });
-    aoClicar(el, {
-      novo: () => editarFaq({}, carregar),
-      solicitar: () => solicitarManutencao(),
-      editar: (idF) => editarFaq(dados.find((x) => String(x.id) === idF), carregar),
-      retirar: (idF) => {
-        const f = dados.find((x) => String(x.id) === idF);
-        return confirmar({ titulo: 'Retirar do FAQ', descricao: f.problema, perigo: true, botao: 'Retirar', aoEnviar: async (_m, opId) => { const r = await api(`/api/manutencao/faq/${f.id}`, { metodo: 'PUT', opId, dados: { versao: f.versao, ativo: false } }); avisar('Pergunta retirada.'); await carregar(); return r; } });
-      },
-    });
-    await carregar();
-    return { recarregar: carregar };
-  },
-};
-
 // ---------------- Manual ----------------
 export const GUIAS_MANUTENCAO = [
   ['quem', 'Quem faz o quê', [
     'Qualquer funcionário solicita manutenção e acompanha em Minhas › Manutenção.',
     'O gestor de manutenção é o Gerente do centro de custo Manutenção (ou o substituto dele): faz a triagem, escolhe o técnico, cria os planos preventivos e aprova as compras de peças.',
     'Qualquer funcionário pode ser escolhido como técnico de uma OM: atende por Minhas › Manutenção › Que atendo (inicia o serviço, registra o que fez, usa peças do estoque, pede peças para compra, finaliza e pode transformar a OM em FAQ).',
-    'Quem está no grupo de técnicos (Compras_Manutencao) vê também, no menu Manutenção, o Painel de ativos, as Ordens de manutenção, o FAQ e este Manual. Calendário, Planos preventivos e Indicadores são do gestor, do Diretor e do ADM.',
+    'Quem está no grupo de técnicos (Compras_Manutencao) vê também, no menu Manutenção, o Painel de ativos e as Ordens de manutenção, e cuida (com o gestor) do assunto Manutenção do FAQ. Calendário, Planos preventivos e Indicadores são do gestor, do Diretor e do ADM.',
     'O Diretor do centro Manutenção vê todas as telas e faz a aprovação comercial das compras de peças, como em qualquer compra.',
   ]],
   ['equipamentos', 'Equipamentos, principal e componentes', [
@@ -1008,7 +937,7 @@ export const GUIAS_MANUTENCAO = [
     'Em Minhas › Solicitações, Minhas › Manutenção ou lendo o QR do equipamento com o celular, use "Solicitar manutenção".',
     'Escolha o equipamento (ou o componente), o tipo, a prioridade, como o problema foi percebido e como o equipamento está agora. Descreva o problema e, se puder, mande fotos.',
     'Emergencial: o gestor recebe o aviso com destaque e um som de alerta.',
-    'Antes de pedir, veja o FAQ do equipamento: talvez a solução já esteja lá.',
+    'Antes de pedir, veja o FAQ (menu lateral, embaixo, assunto Manutenção) ou o FAQ na ficha do equipamento: talvez a solução já esteja lá.',
   ]],
   ['triagem', 'Triagem (gestor)', [
     'Toda solicitação nasce Em análise e aparece em Manutenção › Ordens de manutenção, com o número no menu.',
@@ -1041,22 +970,4 @@ export const GUIAS_MANUTENCAO = [
     'Exporte para Excel ou imprima em PDF.',
   ]],
 ];
-
-export const manutencaoManual = {
-  titulo: 'Manual da manutenção', menu: 'manutencao-manual', entidades: [],
-  async montar(el) {
-    el.innerHTML = h`${cabecalho('Manual da manutenção', 'Como pedir, distribuir, executar e acompanhar as manutenções.', h`<a class="btn" href="#/manual">Manual do sistema inteiro</a><button class="btn" data-imprimir>Imprimir</button>`)}
-      <div class="filtros"><label>Buscar no manual<input type="search" data-busca placeholder="Ex.: peça, preventiva, triagem"></label></div>
-      <div class="manual-indice">${GUIAS_MANUTENCAO.map(([idG, t]) => h`<a href="#manual-${idG}" data-secao="${idG}">${t}</a>`)}</div>
-      <div class="fluxo-manutencao" aria-label="Fluxo da manutenção">${['Solicitação', 'Triagem do gestor', 'Diagnóstico e caminho', 'Execução, compra ou terceiro', 'Finalizada', 'FAQ'].map((t, i) => h`<span style="--i:${i}">${t}</span>`)}</div>
-      <div class="manual">${GUIAS_MANUTENCAO.map(([idG, t, textos]) => h`<section class="bloco" id="manual-${idG}"><h2>${t}</h2><ol>${textos.map((x) => h`<li>${x}</li>`)}</ol></section>`)}</div>
-      <p data-vazio hidden>Nenhum tópico encontrado.</p>`.toString();
-    el.querySelector('[data-busca]').addEventListener('input', (ev) => {
-      let n = 0; el.querySelectorAll('.manual section').forEach((s) => { s.hidden = !normal(s.textContent).includes(normal(ev.target.value)); if (!s.hidden) n++; });
-      el.querySelector('[data-vazio]').hidden = n > 0;
-    });
-    el.querySelector('[data-imprimir]').addEventListener('click', () => window.print());
-    el.querySelector('.manual-indice').addEventListener('click', (ev) => { const a = ev.target.closest('[data-secao]'); if (a) { ev.preventDefault(); const s = el.querySelector(`#manual-${a.dataset.secao}`); s.hidden = false; s.scrollIntoView({ block: 'start', behavior: 'smooth' }); } });
-  },
-};
 

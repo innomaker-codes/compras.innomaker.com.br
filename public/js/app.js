@@ -49,15 +49,13 @@ const MENU = [
   // Serviços: todos os projetos, para qualquer pessoa (os números só para quem pode ver).
   { rota: 'projetos', rotulo: 'Serviços', icone: 'servicos' },
   { rota: 'emprestimos-lava', rotulo: 'Empréstimos LAVA', icone: 'pacote', ver: () => pode('solicitacao', 'estoque', 'suprimentos'), n: ['emprestimos_atrasados'], alerta: true },
-  // Manutenção: técnicos (grupo Compras_Manutencao) veem ativos, OMs, FAQ e Manual; gestor, Diretor e ADM veem tudo.
+  // Manutenção: técnicos (grupo Compras_Manutencao) veem ativos e OMs; gestor, Diretor e ADM veem tudo.
   { grupo: 'Manutenção', ver: equipeManutencao },
   { rota: 'manutencao-ativos', rotulo: 'Painel de ativos', icone: 'grade', ver: equipeManutencao },
   { rota: 'manutencao', rotulo: 'Ordens de manutenção', icone: 'lista', ver: equipeManutencao, n: ['om_triagem'], alerta: true },
   { rota: 'manutencao-calendario', rotulo: 'Calendário', icone: 'calendario', ver: gestaoManutencao },
   { rota: 'manutencao-planos', rotulo: 'Planos preventivos', icone: 'repetir', ver: gestaoManutencao },
   { rota: 'manutencao-indicadores', rotulo: 'Indicadores', icone: 'barras', ver: gestaoManutencao },
-  { rota: 'manutencao-faq', rotulo: 'FAQ', icone: 'ajuda', ver: equipeManutencao },
-  { rota: 'manutencao-manual', rotulo: 'Manual', icone: 'livro', ver: equipeManutencao },
   { grupo: 'Suprimentos', ver: () => pode('suprimentos', 'estoque') },
   { rota: 'cotacoes', rotulo: 'Cotações', icone: 'etiqueta', ver: () => pode('suprimentos'), n: ['para_cotar', 'listas_cotar'] },
   { rota: 'comprar', rotulo: 'Comprar', icone: 'carrinho', ver: () => pode('suprimentos'), n: ['comprar'] },
@@ -81,6 +79,10 @@ const MENU = [
   { rota: 'configuracoes', rotulo: 'Configurações', icone: 'ajustes', ver: () => estado.usuario.adm, n: ['emails_erro'], alerta: true },
   // Consulta é um link direto, sem grupo.
   { rota: 'consulta', rotulo: 'Consulta', icone: 'busca', topo: true, ver: () => pode('consulta', 'suprimentos', 'financeiro') },
+  // Pé do menu (para todos): Manual e, logo abaixo, FAQ. O número do FAQ = perguntas enviadas ainda sem
+  // resposta nos assuntos de que a pessoa cuida.
+  { rota: 'manual', rotulo: 'Manual', icone: 'livro', pe: true },
+  { rota: 'faq', rotulo: 'FAQ', icone: 'ajuda', pe: true, n: ['faq_perguntas'], alerta: true },
 ];
 
 let paginaAtual = null;
@@ -107,6 +109,7 @@ function montarMenu() {
   const secoes = [];
   let atual = null;
   for (const m of MENU) {
+    if (m.pe) continue;
     if (m.grupo) { atual = { grupo: m.grupo, ver: m.ver, itens: [] }; secoes.push(atual); continue; }
     if (m.topo) { atual = null; secoes.push({ topo: m }); continue; }
     if (atual) atual.itens.push(m);
@@ -127,7 +130,8 @@ function montarMenu() {
       <div class="nav-itens" id="${idg}" ${aberto ? '' : seguro('hidden')}>${itens.map(link)}</div>
     </div>`;
   });
-  nav.innerHTML = html.join('');
+  const pe = MENU.filter((m) => m.pe && (!m.ver || m.ver()));
+  nav.innerHTML = html.join('') + h`<div class="nav-pe">${pe.map(link)}</div>`;
   marcarAtual();
 }
 const normalId = (s) => String(s).normalize('NFD').replace(/[^a-zA-Z0-9]/g, '').toLowerCase();

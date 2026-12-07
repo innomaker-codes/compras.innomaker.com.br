@@ -9,9 +9,10 @@ QR). Começa do zero, sem importar a planilha antiga.
   Manutenção › Que atendo: registra o serviço, dá baixa de peças do estoque, pede peças, finaliza
   e pode transformar a OM em FAQ.
 - **Grupo de técnicos:** grupo `Compras_Manutencao` do login (área `manutencao`). Vê também o menu
-  Manutenção: Painel de ativos, Ordens de manutenção, FAQ (pode editar) e Manual.
+  Manutenção: Painel de ativos e Ordens de manutenção. Cuida (com o gestor) do assunto Manutenção
+  do FAQ do site.
 - **Gestor de manutenção:** o Gerente do centro de custo "Manutenção" (e os substitutos dele).
-  Faz a triagem e distribui as OMs, cria planos preventivos, mantém o FAQ, vê o painel e os
+  Faz a triagem e distribui as OMs, cria planos preventivos, cuida do assunto Manutenção do FAQ, vê o painel e os
   indicadores. Aprova as compras de peças (é o Gerente do centro).
 - **Diretor do centro Manutenção:** vê tudo; faz a aprovação comercial das compras de peças.
 - **ADM:** tudo.
@@ -73,9 +74,10 @@ QR). Começa do zero, sem importar a planilha antiga.
 - 7 dias antes do vencimento o sistema abre a OM preventiva sozinho e avisa o gestor.
 
 ## Telas
-- **Minhas › Manutenção:** minhas solicitações, OMs que atendo, "Solicitar manutenção", FAQ.
+- **Minhas › Manutenção:** minhas solicitações, OMs que atendo, "Solicitar manutenção", atalhos
+  para o FAQ (assunto Manutenção) e para o Manual.
 - **Menu Manutenção (grupo de técnicos, gestor, diretor, ADM):** Painel de ativos (pais com
-  filhos e situação), OMs, FAQ, Manual.
+  filhos e situação), OMs.
 - **Só gestor, diretor e ADM:** Calendário das manutenções (preventivas e OMs por dia/semana/mês),
   Planos preventivos, Indicadores (disponibilidade, MTTR, MTBF, lead time, preventiva × corretiva,
   custo por equipamento, itens que mais falham, divisão pelos três caminhos com tempo e custo de
@@ -83,7 +85,7 @@ QR). Começa do zero, sem importar a planilha antiga.
 - **Ficha do item (QR):** situação, componentes, última e próxima manutenção, manual do
   fabricante, histórico, FAQ do equipamento, "Solicitar manutenção" (todos) e "Registrar serviço"
   (técnico da OM).
-- **Manual:** guia de uso do módulo (como solicitar, triagem, registro, peças, preventivas, FAQ).
+- **Manual:** as seções de Manutenção do Manual do sistema (pé do menu lateral, para todos).
 
 ## Serviço comprado (qualquer área)
 - Item da categoria **Serviços** (ou unidade **Serviço**) é comprado no fluxo normal, mas **não tem
@@ -94,8 +96,9 @@ QR). Começa do zero, sem importar a planilha antiga.
   "Confirmar serviço prestado"). O ADM sempre pode. Suprimentos é avisado.
 
 ## FAQ (base de conhecimento)
-- Entradas por equipamento ou categoria: problema, causa, solução, anexos e fotos.
-- Gestor e técnicos alimentam; todos consultam (pelo QR e pela OM).
+- O FAQ agora é do site inteiro (docs/faq.md). As perguntas de manutenção são o assunto Manutenção.
+- Entradas por equipamento ou categoria (ou gerais do assunto): problema, causa, solução, anexos e fotos.
+- Gestor e técnicos alimentam; todos consultam (no FAQ, pelo QR e pela OM).
 
 ## Visual do site inteiro
 - Mesmo estilo (verde Innomaker, mesmas fontes), com mais vida: entrada suave das telas, cartões
@@ -107,7 +110,7 @@ QR). Começa do zero, sem importar a planilha antiga.
 - "Reduzir movimento" do sistema desliga as animações.
 
 ## Implantação
-1. Deploy normal: as migrações `032`, `033` e `035` (caminhos da OM e serviço prestado) rodam
+1. Deploy normal: as migrações `032`, `033`, `035` (caminhos da OM e serviço prestado) e `036` (FAQ do site) rodam
    sozinhas ao subir o servidor. OMs que já estavam em andamento precisam do diagnóstico antes de
    registrar serviço ou finalizar.
 2. No login (lldap/Authelia), criar o grupo `Compras_Manutencao` e colocar nele quem deve ver o

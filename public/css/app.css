@@ -63,7 +63,10 @@ a { color: var(--verde-forte); }
 .marca-texto > span { display: block; font-size: 13px; opacity: 0.75; }
 .marca img { flex: none; }
 
-.nav { padding: 12px 10px 24px; display: flex; flex-direction: column; gap: 2px; }
+.nav { padding: 12px 10px 16px; display: flex; flex-direction: column; gap: 2px; flex: 1; }
+/* Pé do menu: Manual e FAQ, sempre embaixo. */
+.nav-pe { margin-top: auto; padding-top: 10px; border-top: 1px solid rgb(255 255 255 / 8%); display: flex; flex-direction: column; gap: 2px; }
+.nav-secao + .nav-pe, .nav-topo + .nav-pe { margin-top: auto; }
 /* Grupos do menu em lista suspensa. */
 .nav-secao + .nav-secao, .nav-secao + .nav-topo, .nav-topo + .nav-secao { margin-top: 4px; }
 .nav-grupo {

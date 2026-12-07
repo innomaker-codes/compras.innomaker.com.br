@@ -263,10 +263,6 @@ select[size] option:checked { background: var(--verde-claro); color: var(--tinta
 /* Texto (não número) dentro de um cartão de número. */
 .kpi > strong .kpi-texto { display: block; font-size: 18px; line-height: 1.3; padding-top: 4px; }
 
-/* Botão do manual (livro) no topo, ao lado do sino. */
-.icone-link { display: inline-flex; align-items: center; justify-content: center; color: inherit; text-decoration: none; }
-#livro:hover svg { transform: rotate(-8deg) scale(1.08); }
-#livro svg { transition: transform .25s var(--mola); }
 
 /* Manual do sistema: índice fixo ao lado e seções por área. */
 .manual-layout { display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 20px; align-items: start; }

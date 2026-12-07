@@ -1,4 +1,4 @@
-// Manual completo do sistema: aberto pelo livro ao lado do sino (#/manual). Cada seção tem
+// Manual completo do sistema (um só, para o site inteiro): menu lateral, embaixo, logo acima do FAQ (#/manual). Cada seção tem
 // quem usa, o passo a passo e o atalho para a tela. Busca, índice por área e impressão.
 import { h, cabecalho, normal } from '../ui.js';
 import { GUIAS_MANUTENCAO } from './manutencao.js';
@@ -8,17 +8,17 @@ const SECOES = [
   // ---------------- Começo ----------------
   ['primeiros-passos', 'Começo', 'Primeiros passos', 'inicio', 'Todos', [
     'Você entra com o login da Innomaker (o mesmo dos outros sistemas). As telas que aparecem no menu dependem das suas áreas e dos centros de custo em que você é Gerente ou Diretor.',
-    'O menu da esquerda é dividido em grupos (Minhas, Manutenção, Suprimentos, Financeiro, ADM). Clique no nome do grupo para abrir ou fechar. O número ao lado de cada tela é o que espera por você.',
+    'O menu da esquerda é dividido em grupos (Minhas, Manutenção, Suprimentos, Financeiro, ADM). Clique no nome do grupo para abrir ou fechar. O número ao lado de cada tela é o que espera por você. No pé do menu ficam o Manual e o FAQ.',
     'No celular, use o botão Menu no topo. Todas as telas funcionam no celular; as tabelas viram cartões.',
     'A Busca do topo (atalho: tecla /) encontra pedidos, materiais, fornecedores, itens do estoque, equipamentos e ordens de manutenção.',
     'O Início mostra o que está pendente com você e os atalhos mais usados.',
     'As telas se atualizam sozinhas quando outra pessoa grava algo (a bolinha verde no topo indica a conexão em tempo real).',
   ]],
-  ['topo', 'Começo', 'Os botões do topo: som, tema, avisos e manual', '', 'Todos', [
+  ['topo', 'Começo', 'Os botões do topo: som, tema e avisos', '', 'Todos', [
     '🔊 / 🔇 liga ou desliga os sons. Os sons são curtos e só nos momentos importantes: algo salvo, um erro, um aviso novo e um alerta de emergência (manutenção emergencial). A escolha fica guardada no seu navegador.',
     '◐ troca entre tema claro e escuro.',
     'O sino mostra os avisos. Quando chega um aviso novo, ele balança e toca um som; abrir a lista marca tudo como lido. Os avisos também chegam por e-mail.',
-    'O livro abre este manual.',
+    'Manual e FAQ ficam no pé do menu lateral, para todos: o Manual (este) em cima e o FAQ logo abaixo.',
     'Quem prefere menos movimento: com "reduzir movimento" ligado no computador ou no celular, o sistema desliga as animações.',
   ]],
   ['papeis', 'Começo', 'Quem faz o quê', '', 'Todos', [
@@ -151,10 +151,10 @@ const SECOES = [
 
   // ---------------- Manutenção (do manual do módulo) ----------------
   ...GUIAS_MANUTENCAO.map(([id, titulo, passos]) => [`manutencao-${id}`, 'Manutenção', titulo, { solicitar: 'minhas-manutencoes', triagem: 'manutencao', preventivas: 'manutencao-planos', indicadores: 'manutencao-indicadores', equipamentos: 'manutencao-ativos' }[id] || 'minhas-manutencoes', id === 'triagem' ? 'Gestor de manutenção' : id === 'execucao' ? 'Técnicos' : 'Todos', passos]),
-  ['manutencao-faq', 'Manutenção', 'FAQ de manutenção', 'manutencao-faq', 'Todos', [
-    'Antes de pedir manutenção, procure o problema no FAQ: ele mostra a causa provável e o que fazer.',
+  ['manutencao-faq', 'Manutenção', 'FAQ de manutenção', 'faq', 'Todos', [
+    'Antes de pedir manutenção, procure o problema no FAQ (assunto Manutenção): ele mostra a causa provável e o que fazer.',
     'O gestor e os técnicos incluem perguntas, com fotos. Ao finalizar uma OM, "Transformar em FAQ" já traz a causa e a solução.',
-    'A pergunta vale para o equipamento e os componentes dele, ou para todos de uma categoria.',
+    'A pergunta pode valer para um equipamento (e os componentes dele) ou para todos de uma categoria: aparece também na OM e na ficha do equipamento (QR).',
   ]],
 
   // ---------------- ADM ----------------
@@ -175,6 +175,15 @@ const SECOES = [
   ['importacoes', 'ADM', 'Importações e indicadores', 'importacoes', 'ADM', [
     'Importações traz dados de planilhas antigas (pedidos, inventário), com conferência antes de gravar.',
     'Indicadores mostram custos por centro, tempos de aprovação e gargalos.',
+  ]],
+
+  // ---------------- FAQ ----------------
+  ['faq', 'FAQ', 'FAQ: perguntas frequentes', 'faq', 'Todos', [
+    'O FAQ fica no pé do menu lateral, logo abaixo do Manual. Vale para o sistema inteiro, separado por assunto: Compras, Estoque, Empréstimos LAVA, Reembolso, Financeiro, Manutenção e Geral.',
+    'Procure pela busca ou escolha o assunto. Clique na pergunta para ver a resposta.',
+    'Não achou? Use "Não achei: enviar pergunta": escolha o assunto e escreva a dúvida. Ela vai para quem cuida do assunto, e a resposta chega no sino e na aba "Minhas perguntas".',
+    'Quem cuida de cada assunto (inclui e edita as perguntas e responde as dúvidas enviadas): Compras, Suprimentos; Estoque e Empréstimos LAVA, Estoque e Suprimentos; Reembolso e Financeiro, o Financeiro; Manutenção, o gestor e os técnicos; Geral, o ADM. O ADM pode tudo.',
+    'Quem cuida vê a aba "Para responder" e o número ao lado de FAQ no menu (perguntas ainda sem resposta). Ao responder, pode também publicar no FAQ, para outras pessoas com a mesma dúvida. Pergunta no assunto errado: "Mudar assunto" passa para quem cuida do certo.',
   ]],
 
   // ---------------- Dicas ----------------

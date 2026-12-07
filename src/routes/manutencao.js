@@ -1,5 +1,5 @@
 // Módulo Manutenção: equipamentos (pai e componentes), ordens de manutenção (OMs), registros de
-// serviço, peças (estoque e compra), planos preventivos, calendário, indicadores e FAQ.
+// serviço, peças (estoque e compra), planos preventivos, calendário, indicadores. O FAQ fica em src/routes/faq.js.
 // Regras em src/lib/manutencao.js; especificação em docs/manutencao.md.
 import { Router } from 'express';
 import { pode } from '../lib/auth.js';
@@ -115,8 +115,8 @@ rotasManutencao.get('/manutencao/equipamentos/:id', async (req, res) => {
                left join usuarios t on t.id = m.tecnico_id join usuarios s on s.id = m.solicitante_id
               where m.estoque_id = $1 or eq.pai_id = $1 order by m.id desc limit 200`, [e.id]),
     db.query('select p.*, u.nome as responsavel_nome from manutencao_planos p left join usuarios u on u.id = p.responsavel_id where p.estoque_id = $1 order by p.ativo desc, p.proxima', [e.id]),
-    db.query(`select f.*, eq.nome as equipamento_nome from manutencao_faq f left join estoque_itens eq on eq.id = f.estoque_id
-               where f.ativo and (f.estoque_id = $1 or f.estoque_id = $2 or (f.estoque_id is null and f.categoria <> '' and lower(f.categoria) = lower($3)))
+    db.query(`select f.*, eq.nome as equipamento_nome from faq f left join estoque_itens eq on eq.id = f.estoque_id
+               where f.ativo and f.assunto = 'MANUTENCAO' and (f.estoque_id = $1 or f.estoque_id = $2 or (f.estoque_id is null and f.categoria <> '' and lower(f.categoria) = lower($3)))
                order by f.atualizado_em desc limit 50`, [e.id, e.pai_id || 0, e.categoria || '']),
   ]);
   const hoje = hojeISO();
@@ -211,7 +211,7 @@ function exigirAberta(om) {
 }
 
 // Fotos e anexos enviados pela própria pessoa e ainda soltos passam a ser da OM (ou do FAQ).
-async function vincularAnexos(q, user, lista, entidade, entidadeId) {
+export async function vincularAnexos(q, user, lista, entidade, entidadeId) {
   if (!Array.isArray(lista) || !lista.length) return 0;
   if (lista.length > 10) throw erro(400, 'No máximo 10 anexos de cada vez.');
   for (const docId of lista.map((x) => id(x, 'Anexo'))) {
@@ -286,7 +286,7 @@ rotasManutencao.get('/manutencao/oms/:id', async (req, res) => {
     db.query(`select id, nome, mime, tipo, enviado_em from documentos where entidade = 'manutencao' and entidade_id = $1 and ativo order by id`, [om.id]),
     db.query(`select d.*, u.nome as usuario_nome from decisoes d left join usuarios u on u.id = d.usuario_id
                where d.entidade = 'manutencao' and d.entidade_id = $1 order by d.id`, [om.id]),
-    db.query(`select f.* from manutencao_faq f where f.ativo and (f.estoque_id = $1 or f.estoque_id = $2
+    db.query(`select f.* from faq f where f.ativo and f.assunto = 'MANUTENCAO' and (f.estoque_id = $1 or f.estoque_id = $2
                or (f.estoque_id is null and f.categoria <> '' and lower(f.categoria) = lower($3))) order by f.atualizado_em desc limit 20`,
     [om.estoque_id, om.pai_id || 0, om.equipamento_categoria || '']),
     db.query(`select ${CUSTO_SQL('m')} as custo from manutencoes m where m.id = $1`, [om.id]),
@@ -786,80 +786,3 @@ rotasManutencao.get('/manutencao/exportar', async (req, res) => {
   ], linhas));
 });
 
-// ---------------- FAQ (base de conhecimento) ----------------
-rotasManutencao.get('/manutencao/faq', async (req, res) => {
-  const db = await obterBanco();
-  const valores = [];
-  const filtros = ['f.ativo'];
-  if (req.query.estoque_id) {
-    valores.push(id(req.query.estoque_id, 'Equipamento'));
-    filtros.push(`(f.estoque_id = $${valores.length} or f.estoque_id = (select pai_id from estoque_itens where id = $${valores.length})
-      or (f.estoque_id is null and f.categoria <> '' and lower(f.categoria) = (select lower(categoria) from estoque_itens where id = $${valores.length})))`);
-  }
-  res.json((await db.query(
-    `select f.*, e.nome as equipamento_nome, e.codigo as equipamento_codigo, u.nome as criado_por_nome, m.codigo as om_codigo,
-            (select json_agg(json_build_object('id', d.id, 'nome', d.nome, 'mime', d.mime) order by d.id) from documentos d
-              where d.entidade = 'faq' and d.entidade_id = f.id and d.ativo) as anexos
-       from manutencao_faq f left join estoque_itens e on e.id = f.estoque_id left join usuarios u on u.id = f.criado_por
-       left join manutencoes m on m.id = f.manutencao_id
-      where ${filtros.join(' and ')} order by f.atualizado_em desc limit 500`, valores,
-  )).rows);
-});
-
-// O FAQ é mantido pelo gestor e pelo grupo de técnicos. Quem atendeu uma OM finalizada também
-// pode transformá-la em FAQ (só na inclusão, com a OM ligada).
-async function exigirEditaFaq(q, user, omId = null) {
-  const p = await papelManutencao(q, user);
-  if (p.gestor || p.tecnico) return;
-  if (omId) {
-    const om = (await q.query('select tecnico_id, estado from manutencoes where id = $1', [omId])).rows[0];
-    if (om && om.tecnico_id === user.id && om.estado === 'FINALIZADA') return;
-  }
-  throw erro(403, 'O FAQ é mantido pelo gestor e pelos técnicos de manutenção.');
-}
-
-function lerFaq(b) {
-  const estoqueId = idOpcional(b.estoque_id, 'Equipamento');
-  const categoria = texto(b.categoria, 'Categoria', { max: 60 });
-  if (!estoqueId && !categoria) throw erro(400, 'Escolha o equipamento ou a categoria a que a pergunta se aplica.');
-  return {
-    estoque_id: estoqueId, categoria,
-    problema: texto(b.problema, 'Problema', { max: 300, obrigatorio: true }),
-    causa: textoLongo(b.causa, 'Causa', { max: 2000 }),
-    solucao: textoLongo(b.solucao, 'Solução', { max: 4000, obrigatorio: true }),
-  };
-}
-
-rotasManutencao.post('/manutencao/faq', mutacao(async ({ q, user, auditar, avisar }, req) => {
-  const omId = idOpcional(req.body.manutencao_id, 'OM');
-  await exigirEditaFaq(q, user, omId);
-  const d = lerFaq(req.body);
-  if (d.estoque_id) await equipamentoOu404(q, d.estoque_id);
-  const f = (await q.query(
-    `insert into manutencao_faq (estoque_id, categoria, problema, causa, solucao, manutencao_id, criado_por)
-     values ($1, $2, $3, $4, $5, $6, $7) returning *`,
-    [d.estoque_id, d.categoria, d.problema, d.causa, d.solucao, omId, user.id],
-  )).rows[0];
-  await vincularAnexos(q, user, req.body.anexos, 'faq', f.id);
-  await auditar('manutencao_faq', f.id, 'Pergunta incluída no FAQ', null, { rotulo: d.problema, ...d });
-  avisar('manutencao_faq', f.id);
-  return { status: 201, corpo: f };
-}));
-
-rotasManutencao.put('/manutencao/faq/:id', mutacao(async ({ q, user, auditar, avisar }, req) => {
-  await exigirEditaFaq(q, user);
-  const atual = (await q.query('select * from manutencao_faq where id = $1 for update', [id(req.params.id)])).rows[0];
-  if (!atual) throw erro(404, 'Pergunta não encontrada.');
-  if (atual.versao !== versao(req.body.versao)) throw erro(409, 'Outra pessoa alterou esta pergunta. A tela foi atualizada.');
-  const ativo = req.body.ativo === undefined ? true : bool(req.body.ativo);
-  const d = ativo ? lerFaq(req.body) : { estoque_id: atual.estoque_id, categoria: atual.categoria, problema: atual.problema, causa: atual.causa, solucao: atual.solucao };
-  const novo = (await q.query(
-    `update manutencao_faq set estoque_id = $2, categoria = $3, problema = $4, causa = $5, solucao = $6, ativo = $7,
-       atualizado_em = now(), versao = versao + 1 where id = $1 returning *`,
-    [atual.id, d.estoque_id, d.categoria, d.problema, d.causa, d.solucao, ativo],
-  )).rows[0];
-  if (ativo) await vincularAnexos(q, user, req.body.anexos, 'faq', atual.id);
-  await auditar('manutencao_faq', atual.id, ativo ? 'Pergunta do FAQ alterada' : 'Pergunta retirada do FAQ', { ...atual, rotulo: atual.problema }, novo);
-  avisar('manutencao_faq', atual.id);
-  return { corpo: novo };
-}));
