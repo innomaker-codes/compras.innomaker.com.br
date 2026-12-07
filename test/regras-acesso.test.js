@@ -127,6 +127,49 @@ test('comprovante do pagamento do reembolso: só o Financeiro e quem recebe', as
   assert.equal((await chamar(P.fin, 'GET', `/api/documentos/${comp.id}`)).status, 200);
 });
 
+test('aprovadores abrem comprovantes de despesas, inclusive compartilhados entre centros', async () => {
+  const { obterBanco, comoUsuario } = await import('../src/db/index.js');
+  const db = await obterBanco();
+  const lista = await pessoas();
+  const usuario = (email) => lista.find((p) => p.email === email).id;
+  const prj = ok(await chamar(P.gerente, 'GET', '/api/projetos')).find((p) => p.codigo === 'PRJ-101');
+  const doc = await anexo(P.gerente, 'COMPROVANTE');
+  const r = ok(await chamar(P.gerente, 'POST', '/api/reembolsos', {
+    centro_id: prj.id, favorecido_id: usuario(P.gerente),
+    despesas: [{ data: '2026-01-05', descricao: 'Transporte para aprovação', categoria: 'Transporte', valor: 30, documento_id: doc.id }],
+  }), 201);
+  const detalhe = ok(await chamar(P.diretora, 'GET', `/api/reembolsos/${r.id}`));
+  assert.equal(detalhe.pode_aprovar, true);
+  assert.equal(detalhe.despesas[0].documento_nome, 'COMPROVANTE.pdf');
+  assert.equal((await chamar(P.diretora, 'GET', `/api/documentos/${doc.id}`)).status, 200);
+  assert.ok([403, 404].includes((await chamar(P.sol, 'GET', `/api/documentos/${doc.id}`)).status));
+
+  // O arquivo continua ligado à primeira despesa, mas também comprova outra
+  // despesa em um centro com outro gerente e diretor.
+  const centro = ok(await chamar(P.adm, 'POST', '/api/centros', {
+    tipo: 'AREA', nome: 'Centro comprovante compartilhado', gerente_id: usuario(P.sol), diretor_id: usuario(P.sup),
+  }), 201);
+  const outro = (await db.query(`insert into reembolsos
+    (codigo, centro_id, solicitante_id, favorecido_id, estado)
+    values ('REE-TESTE-COMPARTILHADO', $1, $2, $2, 'AGUARDANDO_APROVACAO') returning id`,
+  [centro.id, usuario(P.gerente)])).rows[0];
+  await db.query(`insert into reembolso_despesas (reembolso_id, data, descricao, categoria, valor, documento_id)
+    values ($1, '2026-01-05', 'Despesa compartilhada', 'Transporte', 10, $2)`, [outro.id, doc.id]);
+  assert.equal((await chamar(P.sol, 'GET', `/api/documentos/${doc.id}`)).status, 200);
+  const visivel = await comoUsuario({ usuarioId: usuario(P.sol), areas: ['minhas'] },
+    () => db.query('select id from documentos where id = $1', [doc.id]));
+  assert.equal(visivel.rows.length, 1);
+  const original = (await db.query('select entidade_id from documentos where id = $1', [doc.id])).rows[0];
+  // Compras pagas por funcionário também usam a mesma referência de despesa.
+  await db.query("update documentos set entidade = 'compra', entidade_id = null where id = $1", [doc.id]);
+  assert.equal((await chamar(P.sol, 'GET', `/api/documentos/${doc.id}`)).status, 200);
+  await db.query("update documentos set entidade = 'despesa', entidade_id = $2 where id = $1", [doc.id, original.entidade_id]);
+  await db.query('delete from reembolso_despesas where reembolso_id = $1', [outro.id]);
+  assert.ok([403, 404].includes((await chamar(P.sol, 'GET', `/api/documentos/${doc.id}`)).status));
+  await db.query('delete from reembolsos where id = $1', [outro.id]);
+  await db.query('delete from centros_custo where id = $1', [centro.id]);
+});
+
 test('CPF/CNPJ e contatos de fornecedores só para Suprimentos e Financeiro', async () => {
   const doSolicitante = ok(await chamar(P.sol, 'GET', '/api/fornecedores')).find((f) => f.nome === 'Náutica Exemplo');
   assert.ok(doSolicitante.nome);

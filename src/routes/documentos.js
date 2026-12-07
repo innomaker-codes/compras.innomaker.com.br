@@ -54,6 +54,18 @@ rotasDocumentos.post('/documentos', mutacao(async ({ q, user }, req) => {
 async function podeBaixar(db, user, d) {
   if (user.adm || d.enviado_por === user.id) return true;
   if (!d.entidade) return false;
+  // Um comprovante pode ser compartilhado por despesas de vários reembolsos.
+  // Confira todas as referências, inclusive quando o arquivo pertence à compra.
+  if (['despesa', 'compra'].includes(d.entidade)) {
+    const acesso = (await db.query(
+      `select 1 from reembolso_despesas x
+        join reembolsos r on r.id = x.reembolso_id
+        join centros_custo c on c.id = r.centro_id
+        where x.documento_id = $1 and $2 in (r.solicitante_id, r.favorecido_id, c.gerente_id, c.diretor_id)
+        limit 1`, [d.id, user.id],
+    )).rows[0];
+    if (acesso) return true;
+  }
   // Foto de item do inventário: aparece também no catálogo de empréstimos LAVA.
   if (d.entidade === 'estoque') return true;
   if (['compra', 'cotacao'].includes(d.entidade)) {
