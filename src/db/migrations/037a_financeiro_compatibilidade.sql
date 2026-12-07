@@ -88,6 +88,12 @@ begin
   end loop;
   alter table fin_lancamento_linhas enable trigger fin_linhas_imutavel;
 
+  -- A 038 passa a usar arquivos próprios. Preserve a referência anterior em
+  -- separado: IDs de documentos reais não são IDs de arquivos da simulação.
+  alter table fin_baixas add column comprovante_legado_id integer references documentos (id);
+  update fin_baixas set comprovante_legado_id = comprovante_id, comprovante_id = null
+    where comprovante_id is not null;
+
   alter table fin_contas add column semente boolean not null default false;
   -- Contas originais são mantidas no reset da simulação, inclusive as já utilizadas.
   update fin_contas set semente = true;

@@ -33,8 +33,12 @@ test('atualiza a 037 publicada originalmente sem perder registros ou misturar ID
       insert into fin_titulo_rateios (titulo_id, area_id, valor) values (1, 1, 100);
       insert into fin_recorrencias (tipo, descricao, cliente_id, valor, conta_id, dia, inicio)
         values ('RECEBER', 'Cliente legado', 1, 100, (select id from fin_contas where codigo = '4.1.01'), 1, '2026-01-01');
-      insert into fin_baixas (codigo, sentido, data, conta_bancaria_id, valor)
-        select 'NAO-INSERIR', 'PAGAMENTO', '2026-01-01', id, 0 from fin_contas_bancarias;
+      insert into documentos (tipo, nome, mime, tamanho, caminho, sha256, enviado_por)
+        values ('COMPROVANTE', 'legado.pdf', 'application/pdf', 1, 'legado.pdf', 'legado', 1);
+      insert into fin_contas_bancarias (nome, tipo, conta_contabil_id, abertura_data)
+        values ('Banco legado', 'CORRENTE', (select id from fin_contas where codigo = '1.1.01'), '2026-01-01');
+      insert into fin_baixas (codigo, sentido, data, conta_bancaria_id, valor, comprovante_id)
+        values ('BAIXA-LEGADA', 'PAGAMENTO', '2026-01-01', 1, 100, 1);
       insert into fin_lancamentos (data, evento, origem, chave) values ('2026-01-01', 'TESTE', 'MANUAL', 'legado');
       insert into fin_lancamento_linhas (lancamento_id, conta_id, debito, credito, usuario_id, area_id)
         values (1, (select id from fin_contas where codigo = '4.1.01'), 100, 0, 1, 1),
@@ -55,6 +59,8 @@ test('atualiza a 037 publicada originalmente sem perder registros ou misturar ID
     assert.equal((await db.query('select nome from fornecedores')).rows[0].nome, 'Fornecedor legado');
     assert.equal((await db.query('select nome from centros_custo')).rows[0].nome, 'Área legada');
     assert.equal((await db.query('select nome from clientes')).rows[0].nome, 'Cliente legado');
+    assert.deepEqual((await db.query('select valor, comprovante_id, comprovante_legado_id from fin_baixas')).rows[0],
+      { valor: 100, comprovante_id: null, comprovante_legado_id: 1 });
     await assert.rejects(db.query('update fin_lancamento_linhas set debito = 0'), /imutável/);
     const real = await comoUsuario({ usuarioId: 1, areas: ['financeiro'] }, () => db.query('select * from fin_pessoas'));
     assert.equal(real.rows.length, 0);
