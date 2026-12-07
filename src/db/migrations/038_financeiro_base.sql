@@ -206,3 +206,25 @@ begin
     execute format($p$create policy financeiro on %I for all to compras_app using (app_tem_area('teste_financeiro')) with check (app_tem_area('teste_financeiro'))$p$, t);
   end loop;
 end $$;
+
+-- ---------------- Compromissos (compras aprovadas ainda não faturadas) ----------------
+-- Gravado pelo simulador de documentos (Compras); lido pelo fluxo projetado ("comprometido") e pelo orçamento.
+create table fin_compromissos (
+  id             integer generated always as identity primary key,
+  origem         text not null,                  -- COMPRA, MANUTENCAO…
+  origem_id      integer not null,
+  chave          text not null unique,           -- idempotência
+  descricao      text not null default '',
+  fornecedor_id  integer references fin_pessoas (id),
+  valor          numeric(14, 2) not null check (valor > 0),
+  data_prevista  date not null,
+  conta_id       integer references fin_contas (id),
+  area_id        integer references fin_centros (id),
+  projeto_id     integer references fin_centros (id),
+  status         text not null default 'ABERTO' check (status in ('ABERTO', 'FATURADO', 'CANCELADO')),
+  criado_em      timestamptz not null default now(),
+  atualizado_em  timestamptz not null default now()
+);
+alter table fin_compromissos enable row level security;
+create policy financeiro on fin_compromissos for all to compras_app using (app_tem_area('teste_financeiro')) with check (app_tem_area('teste_financeiro'));
+select fin_auditar_tabela('fin_compromissos');
