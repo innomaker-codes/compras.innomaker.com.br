@@ -82,6 +82,7 @@ export async function criarServidor() {
 
   // Anexos chegam em base64 dentro do JSON (até 10 MB de arquivo).
   app.use('/api/documentos', express.json({ limit: '15mb' }));
+  app.use('/api/fin/extratos', express.json({ limit: '3mb' }));
   // Importação da lista de materiais por planilha (até 2000 linhas).
   app.use(/^\/api\/projetos\/\d+\/materiais\/importar$/, express.json({ limit: '5mb' }));
   app.use(express.json({ limit: '1mb' }));

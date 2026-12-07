@@ -5,21 +5,34 @@ import {
   selo, confirmar, campoHtml, selecionados, hojeISO,
 } from '../ui.js';
 import { STATUS, FORMAS, TIPOS_CONTA, opcoesDe, somaMeses, centavos, contasPlano, centrosSim, pessoasSim, TIPOS_PESSOA, NOME_PESSOA, contasBancarias, analiticas } from './fin-comum.js';
+import { montarRelatorio, obterRelatorio, colunaMoeda, percentual, graficoSaldo } from './fin-visuais.js';
 
 // ---------------- Painel ----------------
 export const finPainel = {
   titulo: 'Painel financeiro', entidades: ['fin_teste'],
   async montar(el) {
     const desenhar = async () => {
-      const r = await api('/api/fin/resumo');
-      el.innerHTML = h`${cabecalho('Painel financeiro', 'Saldos das contas e o que está em aberto. Tudo calculado a partir das baixas e dos movimentos.')}
-        <div class="acoes-lista"><button class="btn btn-perigo" data-acao="zerar">Zerar simulação</button></div>
-        ${numeros([['Caixa (todas as contas)', moeda(r.caixa), '', 'fin-bancos'], ['A pagar em aberto', moeda(r.a_pagar), r.vencidos_pagar ? `${r.vencidos_pagar} vencido(s)` : '', 'fin-pagar'],
-          ['A receber em aberto', moeda(r.a_receber), r.vencidos_receber ? `${r.vencidos_receber} vencido(s)` : '', 'fin-receber']])}
+      const r = await api('/api/fin/dashboard');
+      el.innerHTML = h`${cabecalho('Visão geral financeira', `Posição em ${dataBR(r.data)}. Veja o que exige atenção hoje e antecipe os próximos 30 dias.`,
+        h`<a class="btn" href="#/fin-pagar?novo=1">Nova despesa</a><a class="btn btn-principal" href="#/fin-receber?novo=1">Nova receita</a>`)}
+        ${!r.contas.length ? h`<p class="fin-nota">Comece por <a href="#/fin-bancos">cadastrar suas contas e saldos iniciais</a>, depois <a href="#/fin-pessoas">clientes e fornecedores</a> e <a href="#/fin-pagar">seus compromissos</a>. Todos os dados ficam na simulação.</p>` : ''}
+        ${r.alertas.map((a) => h`<p class="fin-alerta" role="status">${a.mensagem} <a href="#/fin-fluxo">Ver projeção</a></p>`)}
+        ${numeros([['Saldo disponível', moeda(r.caixa), 'Movimentos até hoje', 'fin-bancos'], ['A pagar em 30 dias', moeda(r.pagar.d30), `Vencido: ${moeda(r.pagar.vencido)}`, 'fin-pagar'],
+          ['A receber em 30 dias', moeda(r.receber.d30), `Vencido: ${moeda(r.receber.vencido)}`, 'fin-receber'], ['Saldo projetado em 30 dias', moeda(r.projecao.saldo_30), `Mínimo: ${moeda(r.projecao.minimo.saldo)}`, 'fin-fluxo']])}
+        <div class="fin-duas-colunas"><section class="bloco">${graficoSaldo(r.projecao.serie, 'Projeção do caixa · próximos 30 dias')}
+          <p class="sub">Títulos vencidos entram hoje. A projeção do painel considera títulos confirmados, compromissos e movimentos futuros. <a href="#/fin-fluxo">Abrir cenários e recorrências</a></p></section>
+        <section class="bloco"><h2>Resultado do mês por competência</h2>${numeros([['Receita líquida', r.resultado_mes.receita_liquida == null ? '—' : moeda(r.resultado_mes.receita_liquida)],
+          ['Resultado', r.resultado_mes.resultado == null ? '—' : moeda(r.resultado_mes.resultado)], ['Margem', percentual(r.resultado_mes.margem)]])}
+          <p><a href="#/fin-dre">Abrir DRE gerencial</a></p><p>Inadimplência: <strong>${moeda(r.inadimplencia.valor)}</strong> (${percentual(r.inadimplencia.percentual)} da base vencida).</p>
+          <p><a href="#/fin-aging">Ver atrasos por cliente</a> · <a href="#/fin-aprovacoes">${r.aprovacoes.pendentes} aprovação(ões) pendente(s)</a></p></section></div>
+        <section class="bloco"><h2>Vencimentos de hoje</h2>${tabela({ linhas: r.vencimentos_hoje, vazio: 'Nenhum vencimento hoje.', colunas: [
+          { titulo: 'Título', valor: (t) => h`<a href="#/fin-${t.tipo === 'PAGAR' ? 'pagar' : 'receber'}?id=${t.id}">${t.codigo}</a><span class="sub">${t.descricao}</span>` },
+          { titulo: 'Pessoa', valor: (t) => t.favorecido_nome }, { titulo: 'Tipo', valor: (t) => t.tipo === 'PAGAR' ? 'A pagar' : 'A receber' }, colunaMoeda('saldo', 'Saldo'),
+        ] })}</section>
         <section class="bloco"><h2>Saldo por conta</h2>${tabela({ linhas: r.contas, vazio: 'Cadastre a primeira conta bancária em Contas bancárias.', colunas: [
           { titulo: 'Conta', valor: (c) => h`<a href="#/fin-bancos?id=${c.id}">${c.nome}</a>` },
           { titulo: 'Saldo', classe: 'num', valor: (c) => moeda(c.saldo) },
-        ] })}</section>`.toString();
+        ] })}</section><details class="fin-reiniciar"><summary>Recomeçar a simulação</summary><p>Apaga os dados de teste e preserva as configurações.</p><button class="btn btn-perigo" data-acao="zerar">Zerar simulação</button></details>`.toString();
     };
     aoClicar(el, {
       zerar: () => formulario({
@@ -65,10 +78,67 @@ export const finRazao = {
   },
 };
 
-const emConstrucao = (titulo) => ({
-  titulo, entidades: ['fin_teste'],
-  async montar(el) { el.innerHTML = h`${cabecalho(titulo, 'Em construção.')}`.toString(); },
-});
-export const finDre = emConstrucao('DRE gerencial');
-export const finAging = emConstrucao('Aging');
-export const finResultado = emConstrucao('Resultado por projeto e centro de custo');
+export const finDre = {
+  titulo: 'DRE gerencial', entidades: ['fin_teste'],
+  async montar(el) {
+    const [areas, projetos] = await Promise.all([centrosSim('AREA'), centrosSim('PROJETO')]);
+    return montarRelatorio(el, {
+      titulo: 'DRE gerencial', descricao: 'Entenda como receitas, custos e despesas formam o resultado. Regime de competência: a data do pagamento não muda o mês de reconhecimento do título.',
+      valores: { mes: hojeISO().slice(0, 7), visao: 'mensal', area_id: '', projeto_id: '' },
+      filtros: [['mes', 'Mês de referência', 'month'], ['visao', 'Visão', 'select', [['mensal', 'Mês'], ['acumulado', 'Mês e acumulado'], ['comparativo', 'Comparativo anual'], ['area', 'Por área'], ['projeto', 'Por projeto']]],
+        ['area_id', 'Área', 'select', [['', 'Todas'], ...areas.map((p) => [p.valor, p.rotulo])]], ['projeto_id', 'Projeto', 'select', [['', 'Todos'], ...projetos.map((p) => [p.valor, p.rotulo])]]],
+      carregar: obterRelatorio('dre'),
+      renderizar: (r) => h`<p class="fin-nota">${r.aviso}</p>${tabela({ linhas: r.linhas, classeLinha: (l) => l.destaque ? 'fin-linha-total' : '', colunas: [
+        { titulo: 'Demonstrativo', valor: (l) => h`<strong>${l.nome}</strong>${l.erro ? h`<span class="sub texto-perigo">${l.erro}</span>` : ''}
+          ${(l.detalhe || []).length ? h`<details><summary>Composição</summary>${tabela({ linhas: l.detalhe, colunas: [
+            { titulo: 'Conta', valor: (d) => `${d.codigo} ${d.nome}` }, ...r.colunas.map((c) => ({ titulo: c.rotulo, classe: 'num', valor: (d) => moeda(d.valores[c.chave]) })),
+          ] })}</details>` : ''}` },
+        ...r.colunas.map((c) => ({ titulo: c.rotulo, classe: 'num', valor: (l) => l.valores[c.chave] == null ? '—' : l.formato === 'PERCENTUAL' ? percentual(l.valores[c.chave]) : moeda(l.valores[c.chave]) })),
+      ] })}`,
+      linhasCSV: (r) => r.linhas,
+      colunasCSV: (r) => [{ titulo: 'Linha', valor: (l) => l.nome }, { titulo: 'Formato', valor: (l) => l.formato }, ...r.colunas.map((c) => ({ titulo: c.rotulo, valor: (l) => l.valores[c.chave] }))],
+    });
+  },
+};
+
+export const finAging = {
+  titulo: 'Atrasos e vencimentos', entidades: ['fin_teste'],
+  async montar(el) {
+    return montarRelatorio(el, {
+      titulo: 'Atrasos e vencimentos', descricao: 'Priorize cobranças e pagamentos por faixa de atraso. Os saldos consideram as baixas registradas até a data de referência.',
+      valores: { data: hojeISO(), tipo: 'RECEBER' }, filtros: [['data', 'Posição em', 'date'], ['tipo', 'Carteira', 'select', [['RECEBER', 'A receber'], ['PAGAR', 'A pagar']]]],
+      carregar: obterRelatorio('aging'),
+      renderizar: (r) => h`${numeros([['Saldo em aberto', moeda(r.total)], ['Vencido', moeda(r.vencido)], ['Percentual vencido', percentual(r.percentual_vencido)]])}
+        ${tabela({ linhas: r.faixas, colunas: [{ titulo: 'Faixa', valor: (f) => f.rotulo }, { titulo: 'Títulos', classe: 'num', valor: (f) => f.quantidade }, colunaMoeda('valor', 'Saldo')] })}
+        <section class="bloco"><h2>Por cliente ou favorecido</h2>${tabela({ linhas: r.por_favorecido, vazio: 'Nenhum saldo em aberto.', colunas: [
+          { titulo: 'Pessoa', valor: (p) => p.nome }, ...r.faixas.map((f) => colunaMoeda(f.chave, f.rotulo)), colunaMoeda('total', 'Total'),
+        ] })}</section>
+        <section class="bloco"><h2>Títulos que compõem os saldos</h2>${tabela({ linhas: r.titulos, vazio: 'Nenhum título na posição escolhida.', colunas: [
+          { titulo: 'Título', valor: (t) => h`<a href="#/fin-${r.tipo === 'PAGAR' ? 'pagar' : 'receber'}?id=${t.id}">${t.codigo}</a><span class="sub">${t.descricao}</span>` },
+          { titulo: 'Pessoa', valor: (t) => t.favorecido_nome }, { titulo: 'Vencimento', valor: (t) => dataBR(t.vencimento) },
+          { titulo: 'Dias em atraso', classe: 'num', valor: (t) => Math.max(0, t.dias) }, colunaMoeda('saldo', 'Saldo'),
+        ] })}</section>`,
+      linhasCSV: (r) => r.titulos, colunasCSV: [{ titulo: 'Título', valor: (t) => t.codigo }, { titulo: 'Pessoa', valor: (t) => t.favorecido_nome },
+        { titulo: 'Vencimento', valor: (t) => t.vencimento }, { titulo: 'Dias de atraso', valor: (t) => Math.max(0, t.dias) }, { titulo: 'Saldo', valor: (t) => t.saldo }],
+    });
+  },
+};
+
+export const finResultado = {
+  titulo: 'Resultado por projeto e centro de custo', entidades: ['fin_teste'],
+  async montar(el) {
+    return montarRelatorio(el, {
+      titulo: 'Resultado por projeto e centro de custo', descricao: 'Compare receita líquida, custos, despesas e margem por competência. Valores sem centro ficam identificados para revisão.',
+      valores: { de: `${hojeISO().slice(0, 4)}-01-01`, ate: hojeISO(), dimensao: 'projeto' },
+      filtros: [['de', 'De', 'date'], ['ate', 'Até', 'date'], ['dimensao', 'Agrupar por', 'select', [['projeto', 'Projeto'], ['area', 'Área']]]],
+      carregar: obterRelatorio('resultado'),
+      renderizar: (r) => h`${numeros([['Receita líquida', moeda(r.total.receita_liquida)], ['Margem de contribuição', moeda(r.total.margem_contribuicao)], ['Resultado', moeda(r.total.resultado)], ['Margem', percentual(r.total.margem_pct)]])}
+        ${tabela({ linhas: [...r.linhas, r.total], classeLinha: (p) => p === r.total ? 'fin-linha-total' : '', vazio: 'Sem lançamentos.', colunas: [
+          { titulo: 'Centro', valor: (p) => p.nome }, colunaMoeda('receita_liquida', 'Receita líquida'), colunaMoeda('custos', 'Custos'),
+          colunaMoeda('margem_contribuicao', 'Contribuição'), colunaMoeda('despesas', 'Despesas'), colunaMoeda('financeiro', 'Financeiro'), colunaMoeda('resultado', 'Resultado'),
+          { titulo: 'Margem', classe: 'num', valor: (p) => percentual(p.margem_pct) },
+        ] })}`,
+      linhasCSV: (r) => [...r.linhas, r.total], colunasCSV: [{ titulo: 'Centro', valor: (p) => p.nome }, ...['receita_liquida', 'custos', 'despesas', 'financeiro', 'resultado', 'margem_pct'].map((campo) => ({ titulo: campo, valor: (p) => p[campo] }))],
+    });
+  },
+};
