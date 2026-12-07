@@ -648,10 +648,8 @@ rotasManutencao.put('/manutencao/planos/:id', mutacao(async ({ q, user, auditar,
 // ---------------- Calendário ----------------
 // Mês AAAA-MM: preventivas programadas (com as repetições do plano dentro do mês) e OMs
 // (data prevista, abertura das abertas e finalização das encerradas).
-rotasManutencao.get('/manutencao/calendario', async (req, res) => {
-  const db = await obterBanco();
-  await exigirGestao(db, req.user);
-  const mes = /^\d{4}-\d{2}$/.test(String(req.query.mes || '')) ? req.query.mes : hojeISO().slice(0, 7);
+// Também usado pelo Calendário único (src/routes/calendario.js), na camada Manutenção.
+export async function eventosManutencao(db, mes) {
   const ini = `${mes}-01`;
   const [a, mm] = mes.split('-').map(Number);
   const fim = new Date(Date.UTC(a, mm, 0)).toISOString().slice(0, 10);
@@ -683,7 +681,14 @@ rotasManutencao.get('/manutencao/calendario', async (req, res) => {
     eventos.push({ data, tipo: o.estado === 'FINALIZADA' ? 'FINALIZADA' : ehCorretiva(o.tipo) ? 'CORRETIVA' : 'OM', titulo: `${o.codigo} ${o.equipamento_nome}`, om_id: o.id, estado: o.estado, prioridade: o.prioridade });
   }
   eventos.sort((x, y) => x.data.localeCompare(y.data));
-  res.json({ mes, eventos });
+  return eventos;
+}
+
+rotasManutencao.get('/manutencao/calendario', async (req, res) => {
+  const db = await obterBanco();
+  await exigirGestao(db, req.user);
+  const mes = /^\d{4}-\d{2}$/.test(String(req.query.mes || '')) ? req.query.mes : hojeISO().slice(0, 7);
+  res.json({ mes, eventos: await eventosManutencao(db, mes) });
 });
 
 // ---------------- Indicadores ----------------

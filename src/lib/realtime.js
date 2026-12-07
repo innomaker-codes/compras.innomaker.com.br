@@ -2,7 +2,7 @@
 // O aviso leva só o tipo e o número do registro; a tela busca os dados pela API (que confere a permissão).
 import { Server } from 'socket.io';
 import { config } from '../config.js';
-import { identificar, carregarUsuario, temFuncionarios, permissoesEfetivas, ehAprovador, IDS_AREAS } from './auth.js';
+import { identificar, carregarUsuario, temFuncionarios, permissoesEfetivas, ehAprovador, IDS_AREAS, comFinanceiroTeste } from './auth.js';
 
 let io = null;
 
@@ -41,7 +41,7 @@ export function iniciarTempoReal(httpServer) {
       if (!u.ativo) return next(new Error('acesso_desativado'));
       if (!temFuncionarios(u.grupos)) return next(new Error('sem_grupo_funcionarios'));
       socket.data.usuarioId = u.id;
-      const areas = permissoesEfetivas(u, await ehAprovador(u.id));
+      const { permissoes: areas } = comFinanceiroTeste(permissoesEfetivas(u, await ehAprovador(u.id)));
       socket.data.areas = areas.includes('adm') ? IDS_AREAS : areas;
       next();
     } catch (e) {

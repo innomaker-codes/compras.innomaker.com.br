@@ -32,6 +32,8 @@ export const config = {
     // Técnicos de manutenção: veem o menu Manutenção (Painel de ativos, OMs, FAQ e Manual).
     // Qualquer funcionário pode receber uma OM; o gestor é o Gerente do centro de custo Manutenção.
     manutencao: env.GRUPO_MANUTENCAO || 'Compras_Manutencao',
+    // Financeiro teste: seção do menu para validar as telas novas do Financeiro (age como Financeiro).
+    testeFinanceiro: env.GRUPO_TESTE_FINANCEIRO || 'TesteFinanceiro',
   },
   // Endereço público do site, usado nos links dos e-mails.
   urlBase: (env.URL_BASE || `http://localhost:${env.PORT || 3000}`).replace(/\/+$/, ''),

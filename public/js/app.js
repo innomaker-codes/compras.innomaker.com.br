@@ -43,7 +43,11 @@ const MENU = [
   { rota: 'minhas', rotulo: 'Solicitações', icone: 'solicitacoes', n: ['correcoes', 'rascunhos', 'meus_reembolsos'] },
   // Aprovações tem duas abas: Compras e Reembolsos (o Gerente do centro aprova os reembolsos).
   { rota: 'aprovacoes', rotulo: 'Aprovações', icone: 'aprovacoes', n: ['aprovacoes'] },
-  { rota: 'minhas-inspecoes', rotulo: 'Inspeções', icone: 'busca', n: ['inspecoes'] },
+  { rota: 'minhas-inspecoes', rotulo: 'Inspeções', icone: 'busca', n: ['inspecoes'], ver: () => !estado.usuario.adm },
+  // Telas únicas (juntam as repetidas; cada pessoa vê o que é seu ou de que cuida). Por enquanto só o ADM;
+  // para ele, as antigas repetidas saem do menu (os endereços continuam abrindo).
+  { rota: 'calendario-geral', rotulo: 'Calendário', icone: 'calendario', ver: () => estado.usuario.adm },
+  { rota: 'inspecoes-geral', rotulo: 'Inspeções', icone: 'busca', ver: () => estado.usuario.adm, n: ['inspecoes_geral'] },
   // Manutenção: quem pede e quem atende (técnico) acompanha aqui.
   { rota: 'minhas-manutencoes', rotulo: 'Manutenção', icone: 'chave', n: ['om_atendo'] },
   // Serviços: todos os projetos, para qualquer pessoa (os números só para quem pode ver).
@@ -53,23 +57,29 @@ const MENU = [
   { grupo: 'Manutenção', ver: equipeManutencao },
   { rota: 'manutencao-ativos', rotulo: 'Painel de ativos', icone: 'grade', ver: equipeManutencao },
   { rota: 'manutencao', rotulo: 'Ordens de manutenção', icone: 'lista', ver: equipeManutencao, n: ['om_triagem'], alerta: true },
-  { rota: 'manutencao-calendario', rotulo: 'Calendário', icone: 'calendario', ver: gestaoManutencao },
+  { rota: 'manutencao-calendario', rotulo: 'Calendário', icone: 'calendario', ver: () => gestaoManutencao() && !estado.usuario.adm },
   { rota: 'manutencao-planos', rotulo: 'Planos preventivos', icone: 'repetir', ver: gestaoManutencao },
   { rota: 'manutencao-indicadores', rotulo: 'Indicadores', icone: 'barras', ver: gestaoManutencao },
   { grupo: 'Suprimentos', ver: () => pode('suprimentos', 'estoque') },
   { rota: 'cotacoes', rotulo: 'Cotações', icone: 'etiqueta', ver: () => pode('suprimentos'), n: ['para_cotar', 'listas_cotar'] },
   { rota: 'comprar', rotulo: 'Comprar', icone: 'carrinho', ver: () => pode('suprimentos'), n: ['comprar'] },
   { rota: 'acompanhamento', rotulo: 'Acompanhamento', icone: 'caminhao', ver: () => pode('suprimentos'), n: ['atrasadas', 'documentos_pedidos'], alerta: true },
-  { rota: 'inspecoes', rotulo: 'Inspeções', icone: 'busca', ver: () => pode('suprimentos'), n: ['inspecoes_todas'] },
-  { rota: 'calendario', rotulo: 'Calendário', icone: 'calendario', ver: () => pode('suprimentos') },
+  { rota: 'inspecoes', rotulo: 'Inspeções', icone: 'busca', ver: () => pode('suprimentos') && !estado.usuario.adm, n: ['inspecoes_todas'] },
+  { rota: 'calendario', rotulo: 'Calendário', icone: 'calendario', ver: () => pode('suprimentos') && !estado.usuario.adm },
   { rota: 'estoque', rotulo: 'Inventário', icone: 'arquivo', ver: () => pode('suprimentos', 'estoque') },
   { rota: 'fornecedores', rotulo: 'Fornecedores', icone: 'pessoas', ver: () => pode('suprimentos') },
-  { grupo: 'Financeiro', ver: () => pode('financeiro') },
+  // Quem é só do Financeiro teste (grupo TesteFinanceiro) não vê o Financeiro de verdade no menu.
+  { grupo: 'Financeiro', ver: () => pode('financeiro') && !estado.usuario.financeiro_teste },
   { rota: 'pagamentos', rotulo: 'Contas a pagar', icone: 'cartao', ver: () => pode('financeiro'), n: ['a_pagar'] },
   { rota: 'reembolsos', rotulo: 'Reembolsos', icone: 'dinheiro', ver: () => pode('financeiro'), n: ['reembolsos_pagar', 'estornos'] },
   // Centros de custo do Financeiro: abre no acompanhamento (gasto x voucher x teto); o cadastro é a outra aba.
   // O Financeiro propõe mudanças no cadastro; quem decide é o ADM (a tela fica no grupo ADM para ele).
   { rota: 'centros-gastos', rotulo: 'Centros de custo', icone: 'pizza', ver: () => pode('financeiro') && !estado.usuario.adm },
+  // Financeiro teste: telas em validação antes de irem para o Financeiro (ADM e grupo TesteFinanceiro).
+  { grupo: 'Financeiro teste', ver: () => estado.usuario.adm || pode('teste_financeiro') },
+  { rota: 'teste-pagamentos', rotulo: 'Contas a pagar', icone: 'cartao', n: ['a_pagar'] },
+  { rota: 'teste-reembolsos', rotulo: 'Reembolsos', icone: 'dinheiro', n: ['reembolsos_pagar', 'estornos'] },
+  { rota: 'teste-centros-gastos', rotulo: 'Centros de custo', icone: 'pizza' },
   { grupo: 'ADM', ver: () => estado.usuario.adm },
   { rota: 'indicadores', rotulo: 'Indicadores', icone: 'barras', ver: () => estado.usuario.adm },
   { rota: 'vouchers', rotulo: 'Vouchers', icone: 'presente', ver: () => estado.usuario.adm },

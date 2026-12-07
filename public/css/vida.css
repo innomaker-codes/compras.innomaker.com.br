@@ -293,3 +293,21 @@ select[size] option:checked { background: var(--verde-claro); color: var(--tinta
 .posse { display: block; text-align: left; font-size: 13.5px; }
 .posse.atrasado { color: var(--vermelho); font-weight: 600; }
 .filtro-extra:empty { display: none; }
+
+/* Calendário único: uma cor por camada; botões liga/desliga. */
+.cam-minhas { --cam: #2f6fb5; }
+.cam-compras { --cam: var(--verde); }
+.cam-financeiro { --cam: var(--ambar); }
+.cam-lava { --cam: #7b4fb5; }
+.cam-manutencao { --cam: #1f8a8a; }
+.camadas { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; }
+.camada { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--linha); background: var(--superficie); color: var(--tinta); border-radius: 999px; padding: 5px 12px; font: inherit; font-size: 13px; cursor: pointer; }
+.camada i { width: 10px; height: 10px; border-radius: 50%; background: var(--cam); }
+.camada[aria-pressed="false"] { opacity: .5; text-decoration: line-through; }
+.camada[aria-pressed="false"] i { background: transparent; border: 1px solid var(--cam); }
+.calendario .evento[class*="cam-"] { border-left: 3px solid var(--cam); background: color-mix(in srgb, var(--cam) 10%, var(--superficie)); }
+.calendario .evento.atrasado { color: var(--vermelho); font-weight: 600; }
+.calendario .evento.finalizado { color: var(--tinta-2); text-decoration: line-through; }
+
+/* Financeiro teste: faixa no topo das telas em validação. */
+.faixa-financeiro-teste { margin: 0 0 14px; padding: 8px 12px; border-radius: 8px; border: 1px dashed var(--ambar); background: var(--ambar-fundo); color: var(--tinta); font-size: 13px; }

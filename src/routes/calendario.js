@@ -1,0 +1,120 @@
+// Calendário único (Minhas › Calendário): junta num calendário só tudo o que é da pessoa ou de que
+// ela cuida, em camadas. Cada camada só vem para quem pode vê-la; o ADM vê todas.
+// Por enquanto a tela só aparece para o ADM (os calendários antigos continuam para os outros).
+import { Router } from 'express';
+import { pode } from '../lib/auth.js';
+import { obterBanco } from '../db/index.js';
+import { hojeISO } from '../lib/http.js';
+import { valorEmpresaSql } from '../lib/despesas.js';
+import { papelManutencao, ABERTAS_SQL } from '../lib/manutencao.js';
+import { eventosManutencao } from './manutencao.js';
+
+export const rotasCalendario = Router();
+
+export const CAMADAS = {
+  MINHAS: 'Minhas datas',
+  COMPRAS: 'Compras',
+  FINANCEIRO: 'Financeiro',
+  LAVA: 'Empréstimos LAVA',
+  MANUTENCAO: 'Manutenção',
+};
+
+// Camadas que a pessoa vê.
+export async function camadasDe(db, user) {
+  const lista = ['MINHAS'];
+  if (pode(user, 'suprimentos', 'consulta')) lista.push('COMPRAS');
+  if (pode(user, 'financeiro')) lista.push('FINANCEIRO');
+  if (pode(user, 'estoque', 'suprimentos')) lista.push('LAVA');
+  if ((await papelManutencao(db, user)).gestao) lista.push('MANUTENCAO');
+  return lista;
+}
+
+const DIA_SP = (col) => `(${col} at time zone 'America/Sao_Paulo')::date`;
+const iso = (d) => (d instanceof Date ? d.toISOString().slice(0, 10) : String(d).slice(0, 10));
+
+rotasCalendario.get('/calendario/geral', async (req, res) => {
+  const db = await obterBanco();
+  const u = req.user;
+  const mes = /^\d{4}-\d{2}$/.test(String(req.query.mes || '')) ? req.query.mes : hojeISO().slice(0, 7);
+  const [a, m] = mes.split('-').map(Number);
+  const ini = `${mes}-01`;
+  const fim = new Date(Date.UTC(a, m, 0)).toISOString().slice(0, 10);
+  const hoje = hojeISO();
+  const camadas = await camadasDe(db, u);
+  const eventos = [];
+  const add = (camada, e) => eventos.push({ camada, ...e, data: iso(e.data) });
+
+  // ---- Minhas datas: meus pedidos (data desejada), meus empréstimos LAVA (devolução), minhas OMs.
+  for (const r of (await db.query(
+    `select p.id, p.codigo, p.data_desejada, count(*)::int as itens, min(i.nome) as nome
+       from pedidos p join pedido_itens i on i.pedido_id = p.id
+      where p.solicitante_id = $1 and p.data_desejada between $2 and $3 and i.estado not in ('RECUSADO', 'CANCELADO')
+        and not exists (select 1 from compras co where co.item_id = i.id and co.situacao = 'ENTREGUE')
+      group by p.id`, [u.id, ini, fim])).rows) {
+    add('MINHAS', { data: r.data_desejada, tipo: 'MEU_PEDIDO', titulo: `${r.codigo}: ${r.nome}${r.itens > 1 ? ` e mais ${r.itens - 1}` : ''}`, sub: 'Data desejada do meu pedido', link: `pedido?id=${r.id}` });
+  }
+  for (const r of (await db.query(
+    `select id, codigo, ${DIA_SP('prazo_em')} as dia from emprestimos_lava
+      where usuario_id = $1 and devolvido_em is null and ${DIA_SP('prazo_em')} between $2 and $3`, [u.id, ini, fim])).rows) {
+    add('MINHAS', { data: r.dia, tipo: 'MINHA_DEVOLUCAO', titulo: `Devolver ${r.codigo}`, sub: 'Meu empréstimo LAVA', link: 'emprestimos-lava', atrasado: iso(r.dia) < hoje });
+  }
+  for (const r of (await db.query(
+    `select m.id, m.codigo, m.data_prevista, m.tecnico_id, e.nome from manutencoes m join estoque_itens e on e.id = m.estoque_id
+      where (m.solicitante_id = $1 or m.tecnico_id = $1) and m.estado in ${ABERTAS_SQL} and m.data_prevista between $2 and $3`, [u.id, ini, fim])).rows) {
+    add('MINHAS', { data: r.data_prevista, tipo: 'MINHA_OM', titulo: `${r.codigo} ${r.nome}`, sub: r.tecnico_id === u.id ? 'OM que atendo' : 'OM que pedi', link: `om?id=${r.id}`, atrasado: iso(r.data_prevista) < hoje });
+  }
+
+  // ---- Compras: previsão de entrega e data desejada dos pedidos ainda não entregues (como o calendário de Suprimentos).
+  if (camadas.includes('COMPRAS')) {
+    for (const r of (await db.query(`
+      select 'ENTREGA' as tipo, co.previsao_entrega as data, i.nome, p.codigo, p.id as pedido_id, coalesce(f.nome, co.fornecedor_nome) as fornecedor
+        from compras co join pedido_itens i on i.id = co.item_id join pedidos p on p.id = i.pedido_id
+        left join fornecedores f on f.id = co.fornecedor_id
+       where co.situacao <> 'CANCELADO' and co.previsao_entrega between $1 and $2
+      union all
+      select 'DESEJADA', p.data_desejada, i.nome, p.codigo, p.id, ''
+        from pedido_itens i join pedidos p on p.id = i.pedido_id
+       where i.estado not in ('RECUSADO', 'CANCELADO') and p.data_desejada between $1 and $2
+         and not exists (select 1 from compras co where co.item_id = i.id and co.situacao = 'ENTREGUE')`, [ini, fim])).rows) {
+      add('COMPRAS', {
+        data: r.data, tipo: r.tipo, titulo: r.nome, link: `pedido?id=${r.pedido_id}`,
+        sub: r.tipo === 'ENTREGA' ? `Previsão de entrega · ${r.codigo}${r.fornecedor ? ` · ${r.fornecedor}` : ''}` : `Data desejada · ${r.codigo}`,
+      });
+    }
+  }
+
+  // ---- Financeiro: vencimento das compras ainda não pagas (parte da empresa).
+  if (camadas.includes('FINANCEIRO')) {
+    for (const r of (await db.query(
+      `select co.id, co.vencimento, i.nome, coalesce(f.nome, co.fornecedor_nome) as fornecedor, ${valorEmpresaSql('co')} as valor
+         from compras co join pedido_itens i on i.id = co.item_id left join fornecedores f on f.id = co.fornecedor_id
+        where co.situacao <> 'CANCELADO' and co.pago_em is null and not co.pago_legado and ${valorEmpresaSql('co')} > 0
+          and co.vencimento between $1 and $2`, [ini, fim])).rows) {
+      add('FINANCEIRO', { data: r.vencimento, tipo: 'VENCIMENTO', titulo: `Vence: ${r.nome}`, sub: `${r.fornecedor || ''} · R$ ${Number(r.valor).toFixed(2).replace('.', ',')}`, link: 'pagamentos', atrasado: iso(r.vencimento) < hoje });
+    }
+  }
+
+  // ---- LAVA: todas as devoluções previstas dos empréstimos em aberto.
+  if (camadas.includes('LAVA')) {
+    for (const r of (await db.query(
+      `select el.codigo, ${DIA_SP('el.prazo_em')} as dia, u.nome from emprestimos_lava el join usuarios u on u.id = el.usuario_id
+        where el.devolvido_em is null and ${DIA_SP('el.prazo_em')} between $1 and $2`, [ini, fim])).rows) {
+      add('LAVA', { data: r.dia, tipo: 'DEVOLUCAO', titulo: `Devolução ${r.codigo}`, sub: r.nome, link: 'emprestimos-lava', atrasado: iso(r.dia) < hoje });
+    }
+  }
+
+  // ---- Manutenção (gestor, Diretor e ADM): preventivas e OMs, como no calendário de manutenção.
+  if (camadas.includes('MANUTENCAO')) {
+    const nomes = { PREVENTIVA: 'Preventiva', CORRETIVA: 'Corretiva', OM: 'OM', FINALIZADA: 'Finalizada' };
+    for (const ev of await eventosManutencao(db, mes)) {
+      add('MANUTENCAO', {
+        data: ev.data, tipo: ev.tipo, titulo: ev.titulo, link: ev.om_id ? `om?id=${ev.om_id}` : `equipamento?id=${ev.estoque_id}`,
+        sub: ev.tipo === 'PREVENTIVA' && ev.status === 'PROJETADA' ? 'Preventiva (próxima repetição)' : nomes[ev.tipo],
+        atrasado: ev.status === 'ATRASADA', finalizado: ev.tipo === 'FINALIZADA',
+      });
+    }
+  }
+
+  eventos.sort((x, y) => x.data.localeCompare(y.data) || camadas.indexOf(x.camada) - camadas.indexOf(y.camada));
+  res.json({ mes, camadas: camadas.map((id) => ({ id, rotulo: CAMADAS[id] })), eventos });
+});

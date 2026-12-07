@@ -42,6 +42,9 @@ rotasPainel.get('/painel', async (req, res) => {
     notificacoes: await n('select count(*)::int as n from notificacoes where usuario_id = $1 and not lida', [u.id]),
     emprestimos_atrasados: await n('select count(*)::int as n from emprestimos_lava where usuario_id = $1 and devolvido_em is null and prazo_em < now()', [u.id]),
   };
+  // Inspeções única (Minhas › Inspeções): quem vê todas conta todas as pendentes; os outros, as suas (sem contar duas vezes).
+  p.inspecoes_geral = pode(u, 'suprimentos', 'estoque')
+    ? await n(`select count(*)::int as n from inspecoes where estado = 'PENDENTE'`) : p.inspecoes;
   p.aprovacoes_compras = p.aprovacoes;
   p.aprovacoes += p.aprovacoes_reembolsos;
   if (pode(u, 'suprimentos')) {

@@ -26,6 +26,7 @@ export const AREAS = [
   { id: 'estoque', nome: 'Estoque' },
   { id: 'manutencao', nome: 'Manutenção (técnico)' },
   { id: 'financeiro', nome: 'Financeiro' },
+  { id: 'teste_financeiro', nome: 'Financeiro teste' },
   { id: 'consulta', nome: 'Consulta' },
   { id: 'adm', nome: 'ADM' },
 ];
@@ -41,6 +42,7 @@ export function areasDosGrupos() {
   dar(g.financeiro, ['financeiro', 'consulta']);
   dar(g.suprimentos, ['suprimentos', 'consulta']);
   dar(g.manutencao, ['manutencao']);
+  dar(g.testeFinanceiro, ['teste_financeiro']);
   return mapa;
 }
 export const GRUPOS_CONHECIDOS = () => Object.keys(areasDosGrupos());
@@ -230,8 +232,17 @@ export async function carregarUsuario(ident) {
   return u;
 }
 
+// Financeiro teste (grupo TesteFinanceiro): a pessoa valida as telas novas do Financeiro antes de
+// irem para o Financeiro de verdade. Nas rotas e no banco ela age como Financeiro (dados reais, grava
+// de verdade); no menu vê só a seção Financeiro teste (financeiro_teste). Avisos e e-mails do
+// Financeiro não vão para ela (idsComArea usa permissoesEfetivas, sem esta troca).
+export function comFinanceiroTeste(permissoes) {
+  if (!permissoes.includes('teste_financeiro') || permissoes.includes('financeiro')) return { permissoes, financeiro_teste: false };
+  return { permissoes: [...permissoes, 'financeiro'], financeiro_teste: true };
+}
+
 export function publico(u, aprova = false) {
-  const permissoes = permissoesEfetivas(u, aprova);
+  const { permissoes, financeiro_teste } = comFinanceiroTeste(permissoesEfetivas(u, aprova));
   return {
     id: u.id,
     email: u.email,
@@ -240,6 +251,7 @@ export function publico(u, aprova = false) {
     extras: u.permissoes,
     grupos: u.grupos || [],
     adm: permissoes.includes('adm'),
+    financeiro_teste,
     ativo: u.ativo,
   };
 }

@@ -1859,24 +1859,29 @@ export const calendario = {
 };
 
 // =====================================================================
-const telaInspecoes = (soMinhas) => ({
-  titulo: soMinhas ? 'Minhas inspeções' : 'Inspeções',
-  ...(soMinhas ? {} : { ver: () => pode('suprimentos', 'estoque') }),
+// modo: 'minhas' (Minhas › Inspeções antiga), 'todas' (Suprimentos › Inspeções antiga) ou
+// 'geral' (Inspeções única: "Minhas" para todos e "Todas" para Suprimentos e Estoque). Por enquanto a única só para o ADM.
+const telaInspecoes = (modo) => ({
+  titulo: modo === 'minhas' ? 'Minhas inspeções' : 'Inspeções',
+  ...(modo === 'todas' ? { ver: () => pode('suprimentos', 'estoque') } : {}),
+  ...(modo === 'geral' ? { adm: true } : {}),
   entidades: ['inspecao', 'compra'],
-  async montar(el) {
+  async montar(el, params) {
+    const soMinhas = modo === 'minhas';
+    const veTodas = modo === 'geral' && pode('suprimentos', 'estoque');
     let aba = 'pendentes';
-    const minhas = soMinhas;
+    let escopo = modo === 'todas' ? 'todas' : (veTodas && (params?.get('escopo') === 'todas' || !estado.pendencias?.inspecoes) ? 'todas' : 'minhas');
     let dados = [];
     const filtros = await criarFiltros({ busca: 'Item, pedido, fornecedor, inspetor ou centro de custo' });
     const ler = {
       texto: (x) => `${x.nome} ${x.pedido_codigo} ${x.fornecedor} ${x.inspetor_nome || ''} ${x.centro_codigo || ''} ${x.centro_nome}`,
       centro: (x) => x.centro_id, data: (x) => x.data_chegada,
     };
-    el.innerHTML = h`${cabecalho(soMinhas ? 'Minhas inspeções' : 'Inspeções', soMinhas ? 'Inspeções atribuídas a você. Confira o que chegou: só a quantidade aprovada entra no estoque.' : 'Todas as inspeções. Só a quantidade aprovada entra no estoque; as unidades com defeito seguem a tratativa (troca, devolução ou nova cotação).',
+    el.innerHTML = h`${cabecalho(soMinhas ? 'Minhas inspeções' : 'Inspeções', modo === 'geral' ? 'Inspeções atribuídas a você e, para Suprimentos e Estoque, todas as inspeções. Só a quantidade aprovada entra no estoque.' : soMinhas ? 'Inspeções atribuídas a você. Confira o que chegou: só a quantidade aprovada entra no estoque.' : 'Todas as inspeções. Só a quantidade aprovada entra no estoque; as unidades com defeito seguem a tratativa (troca, devolução ou nova cotação).',
       '')}
       <div data-abas></div><div data-filtros></div><div data-corpo></div>`.toString();
     const desenhar = () => {
-      el.querySelector('[data-abas]').innerHTML = abas([['pendentes', 'Pendentes'], ['concluidas', 'Concluídas']], aba).toString();
+      el.querySelector('[data-abas]').innerHTML = h`${veTodas ? h`<div class="segmentos"><div role="group" aria-label="De quem">${[['minhas', 'Minhas'], ['todas', 'Todas']].map(([v, r]) => h`<button type="button" class="segmento" data-acao="escopo" data-id="${v}" aria-pressed="${String(escopo === v)}">${r}</button>`)}</div></div>` : ''}${abas([['pendentes', 'Pendentes'], ['concluidas', 'Concluídas']], aba)}`.toString();
       el.querySelector('[data-corpo]').innerHTML = tabela({
         linhas: dados.filter((x) => filtros.passa(x, ler)),
         vazio: filtros.ativo() ? 'Nenhuma inspeção com esses filtros.' : aba === 'pendentes' ? 'Nenhuma inspeção pendente.' : 'Nenhuma inspeção concluída.',
@@ -1892,18 +1897,20 @@ const telaInspecoes = (soMinhas) => ({
         ],
       }).toString();
     };
-    const carregar = async () => { dados = await api(`/api/inspecoes?aba=${aba === 'pendentes' ? 'pendentes' : 'concluidas'}${minhas ? '&minhas=1' : ''}`); desenhar(); };
+    const carregar = async () => { dados = await api(`/api/inspecoes?aba=${aba === 'pendentes' ? 'pendentes' : 'concluidas'}${escopo === 'minhas' ? '&minhas=1' : ''}`); desenhar(); };
     filtros.montar(el.querySelector('[data-filtros]'), desenhar);
     aoClicar(el, {
       aba: async (a) => { aba = a; await carregar(); },
+      escopo: async (e) => { escopo = e; await carregar(); },
       inspecionar: async (id) => inspecionar(dados.find((x) => String(x.id) === id), carregar),
     });
     await carregar();
     return { recarregar: carregar };
   },
 });
-export const inspecoes = telaInspecoes(false);
-export const minhasInspecoes = telaInspecoes(true);
+export const inspecoes = telaInspecoes('todas');
+export const minhasInspecoes = telaInspecoes('minhas');
+export const inspecoesGeral = telaInspecoes('geral');
 
 async function inspecionar(x, aoConcluir) {
   const [locais, projetos, todosCentros, responsaveis] = await Promise.all([opcoesLocais(), opcoesCentros('PROJETO'), opcoesCentros(), opcoesResponsaveis()]);
