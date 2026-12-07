@@ -421,7 +421,8 @@ abaixo são abas e cada tela é uma subaba do grupo (grupo de uma tela só não 
 Os endereços `fin-*` continuam abrindo diretamente a tela correspondente, com o grupo e a subaba
 selecionados. Acima das abas fica uma linha só com o selo "Simulação" e o seletor "Agindo como".
 Explicações longas ficam recolhidas em "Como ler" / "Como é calculado", e filtros pouco usados
-(como os da DRE) em "Mais filtros".
+(como os da DRE) em "Mais filtros". Os filtros aplicam sozinhos ao mudar (não há botão "Aplicar").
+Nas tabelas, valor zero aparece como "—", e as grades de 12 meses mostram os meses sem "R$".
 
 | Grupo | Telas |
 |---|---|
@@ -431,7 +432,7 @@ Explicações longas ficam recolhidas em "Como ler" / "Como é calculado", e fil
 | Planejamento | Fluxo de caixa (padrão: por semana) · Orçamento · Previsto x realizado · Projetos |
 | Controles | Controle de gastos · Despesas fixas anuais · Recursos por projeto · Receitas entre anos |
 | Relatórios | DRE · Atrasos e vencimentos · Resultado por projeto · Balancete e razão |
-| Cadastros | Clientes e fornecedores (Dados, Títulos, Adiantamentos, Cobranças enviadas, Histórico) · Plano, áreas e recorrências · Ativos · Configurações (Geral, Usuários, Alçadas, Formas e condições, Dimensões, Fiscal, Integrações, Histórico) |
+| Cadastros | Clientes e fornecedores (Dados, Títulos, Adiantamentos, Cobranças enviadas, Histórico) · Plano, áreas e recorrências (plano de contas filtrado por grupo) · Ativos e depreciação · Configurações (Geral, Usuários, Alçadas, Formas e condições, Dimensões, Fiscal, Integrações, Histórico) |
 
 ### 8.2 Como configurar
 

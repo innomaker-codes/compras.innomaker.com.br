@@ -1,10 +1,10 @@
 import { h, moeda, tabela, numeros, hojeISO } from '../ui.js';
-import { montarRelatorio, obterRelatorio, colunaMoeda, ajuda } from './fin-visuais.js';
+import { montarRelatorio, obterRelatorio, colunaMoeda, ajuda, valorGrade } from './fin-visuais.js';
 
 const MESES = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
 const ano = () => hojeISO().slice(0, 4);
-// Zero e mês sem apuração viram traço: a tabela mostra só o que tem valor.
-const valor = (v) => v == null || Number(v) === 0 ? '—' : moeda(v);
+// Grades mensais: traço no zero e no mês sem apuração; número sem "R$" repetido.
+const valor = valorGrade;
 const nota = (texto) => (texto ? ajuda(texto, 'Como é calculado') : '');
 const csvMeses = (campo = 'meses') => MESES.map((m, i) => ({ titulo: m, valor: (r) => r[campo][i] }));
 
@@ -21,10 +21,10 @@ export const finControleGastos = {
           { nome: 'Despesa planejada', valores: r.meses.map((m) => m.planejado), total: r.totais.planejado },
           { nome: `Despesa realizada (${r.regime})`, valores: r.meses.map((m) => m.realizado), total: r.totais.realizado },
           { nome: 'Diferença: planejado − realizado', valores: r.meses.map((m) => m.saldo), total: r.totais.saldo_anual },
-        ], colunas: [{ titulo: `${r.ano}`, valor: (l) => l.nome }, ...MESES.map((m, i) => ({ titulo: m, classe: 'num', valor: (l) => h`<span class="${Number(l.valores[i]) < 0 ? 'texto-perigo' : ''}">${valor(l.valores[i])}</span>` })), colunaMoeda('total', 'Total')] })}
+        ], colunas: [{ titulo: `${r.ano}`, classe: 'fin-col-nome', valor: (l) => l.nome }, ...MESES.map((m, i) => ({ titulo: m, classe: 'num fin-mes', valor: (l) => h`<span class="${Number(l.valores[i]) < 0 ? 'texto-perigo' : ''}">${valor(l.valores[i])}</span>` })), colunaMoeda('total', 'Total')] })}
         <details class="bloco fin-recolhe"><summary>Gastos por semana</summary>${tabela({ linhas: Array.from({ length: 5 }, (_, i) => i), colunas: [
           { titulo: 'Semana', valor: (i) => `${i + 1}ª · dias ${i * 7 + 1}–${i === 4 ? 31 : (i + 1) * 7}` },
-          ...MESES.map((m, i) => ({ titulo: m, classe: 'num', valor: (semana) => valor(r.meses[i].semanas[semana]) })),
+          ...MESES.map((m, i) => ({ titulo: m, classe: 'num fin-mes', valor: (semana) => valor(r.meses[i].semanas[semana]) })),
         ] })}</details>${nota(r.nota)}`,
       linhasCSV: (r) => r.meses,
       colunasCSV: [{ titulo: 'Mês', valor: (m) => MESES[m.mes - 1] }, { titulo: 'Planejado', valor: (m) => m.planejado }, { titulo: 'Realizado', valor: (m) => m.realizado },
@@ -38,11 +38,11 @@ export const finDespesasFixas = {
   async montar(el) {
     return montarRelatorio(el, {
       titulo: 'Despesas fixas anuais', descricao: 'Custos recorrentes do ano.', valores: { ano: ano() }, filtros: [['ano', 'Ano', 'number']],
-      acoes: h`<a class="btn btn-principal" href="#/fin-cadastros?aba=recorrencias">Cadastrar ou ajustar recorrências</a>`, carregar: obterRelatorio('despesas-fixas'),
+      acoes: h`<a class="btn btn-principal" href="#/fin-cadastros?aba=recorrencias">Ajustar recorrências</a>`, carregar: obterRelatorio('despesas-fixas'),
       renderizar: (r) => h`${numeros([['Total anual projetado', moeda(r.total)], ['Média mensal do ano', moeda(r.media_mensal)]])}
         ${tabela({ linhas: r.linhas, vazio: 'Cadastre recorrências a pagar para montar a projeção anual.', colunas: [
           { titulo: 'Despesa / observação', valor: (l) => h`<strong>${l.descricao}</strong><span class="sub">${l.conta} · ${l.fornecedor}</span><span class="sub">${l.observacao}</span>` },
-          ...MESES.map((m, i) => ({ titulo: m, classe: 'num', valor: (l) => valor(l.meses[i]) })), colunaMoeda('total', 'Anual'),
+          ...MESES.map((m, i) => ({ titulo: m, classe: 'num fin-mes', valor: (l) => valor(l.meses[i]) })), colunaMoeda('total', 'Anual'),
         ] })}${nota(r.nota)}`,
       linhasCSV: (r) => r.linhas, colunasCSV: [{ titulo: 'Despesa', valor: (l) => l.descricao }, { titulo: 'Observação', valor: (l) => l.observacao }, ...csvMeses(), { titulo: 'Total anual', valor: (l) => l.total }],
     });
@@ -50,15 +50,15 @@ export const finDespesasFixas = {
 };
 
 export const finControleProjetos = {
-  titulo: 'Recursos e gastos por projeto', entidades: ['fin_teste'],
+  titulo: 'Recursos por projeto', entidades: ['fin_teste'],
   async montar(el) {
     return montarRelatorio(el, {
-      titulo: 'Recursos e gastos por projeto', descricao: 'Recurso recebido, gastos e saldo de cada projeto.', valores: { ano: ano() }, filtros: [['ano', 'Ano', 'number']],
+      titulo: 'Recursos por projeto', descricao: 'Recurso recebido, gastos e saldo de cada projeto.', valores: { ano: ano() }, filtros: [['ano', 'Ano', 'number']],
       acoes: h`<a class="btn" href="#/fin-cadastros?aba=centros">Cadastrar projetos</a>`, carregar: obterRelatorio('controle-projetos'),
       renderizar: (r) => h`${numeros([['Saldo atribuído anterior', moeda(r.totais.saldo_inicial)], ['Recurso recebido no ano', moeda(r.totais.recebido)], ['Gasto no ano', moeda(r.totais.gasto)], ['Saldo atribuído final', moeda(r.totais.saldo_recursos)]])}
         ${tabela({ linhas: r.linhas, vazio: 'Cadastre projetos e rateie seus títulos para acompanhar os recursos.', colunas: [
-          { titulo: 'Projeto', valor: (p) => p.nome }, colunaMoeda('saldo_inicial', 'Saldo anterior'), colunaMoeda('recebido', 'Recurso recebido'),
-          ...MESES.map((m, i) => ({ titulo: m, classe: 'num', valor: (p) => valor(p.meses[i]) })), colunaMoeda('gasto', 'Gasto total'),
+          { titulo: 'Projeto', classe: 'fin-col-nome', valor: (p) => p.nome }, colunaMoeda('saldo_inicial', 'Saldo anterior'), colunaMoeda('recebido', 'Recurso recebido'),
+          ...MESES.map((m, i) => ({ titulo: m, classe: 'num fin-mes', valor: (p) => valor(p.meses[i]) })), colunaMoeda('gasto', 'Gasto total'),
           { titulo: 'Saldo de recursos', classe: 'num', valor: (p) => h`<strong class="${Number(p.saldo_recursos) < 0 ? 'texto-perigo' : ''}">${moeda(p.saldo_recursos)}</strong>` },
         ] })}${nota(r.nota)}`,
       linhasCSV: (r) => r.linhas, colunasCSV: [{ titulo: 'Projeto', valor: (l) => l.nome }, { titulo: 'Saldo anterior', valor: (l) => l.saldo_inicial }, { titulo: 'Recurso recebido', valor: (l) => l.recebido },

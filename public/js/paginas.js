@@ -24,7 +24,7 @@ import { navegacaoFinanceiroTeste } from './financeiro-teste-nav.js';
 // Financeiro teste: simulação isolada do Financeiro novo (docs/financeiro-erp.md). Só o ADM e o grupo
 // TesteFinanceiro. Tabelas próprias (fin_*), cadastros próprios; nada de fora entra, nada sai.
 const veFinanceiroTeste = () => Boolean(estado.usuario?.adm || pode('teste_financeiro'));
-const TOPO_SIMULACAO = h`<div class="fin-teste-topo" role="note"><span class="fin-teste-selo">Simulação</span><span class="sub">Dados fictícios, separados do sistema: nada aqui afeta compras, reembolsos ou pagamentos reais.</span><span data-perfil-fin></span></div>`;
+const TOPO_SIMULACAO = h`<div class="fin-teste-topo" role="note"><span class="fin-teste-selo">Simulação</span><span class="sub">Dados fictícios: nada aqui afeta o sistema real.</span><span data-perfil-fin></span></div>`;
 const financeiroTeste = (tela, rota) => ({
   ...tela, menu: 'financeiro-teste', ver: veFinanceiroTeste,
   async montar(el, params) {

@@ -8,7 +8,7 @@ import {
   api, h, avisar, formulario, dialogoEnvio, tabela, acoes, aoClicar, aoDigitar, cabecalho, abas, numeros, moeda, dataBR, normal,
   selo, confirmar, campoHtml, selecionados, hojeISO,
 } from '../ui.js';
-import { STATUS, FORMAS, TIPOS_CONTA, opcoesDe, somaMeses, centavos, contasPlano, centrosSim, pessoasSim, TIPOS_PESSOA, NOME_PESSOA, contasBancarias, analiticas  } from './fin-comum.js';
+import { TIPO_CONTA_NOME, nivelConta, STATUS, FORMAS, TIPOS_CONTA, opcoesDe, somaMeses, centavos, contasPlano, centrosSim, pessoasSim, TIPOS_PESSOA, NOME_PESSOA, contasBancarias, analiticas  } from './fin-comum.js';
 import { lerArquivo, linkArquivo } from './fin-comum.js';
 import { tabelaHistorico } from './fin-config.js';
 
@@ -277,8 +277,8 @@ export const finBaixas = {
     let aba = 'baixas';
     const desenhar = async () => {
       const [baixas, adiant] = await Promise.all([api('/api/fin/baixas'), api('/api/fin/adiantamentos')]);
-      el.innerHTML = h`${cabecalho('Baixas', 'Pagamentos e recebimentos registrados. O estorno reabre o título.')}
-        ${abas([['baixas', 'Baixas'], ['adiantamentos', 'Adiantamentos em aberto', adiant.length]], aba)}
+      el.innerHTML = h`${cabecalho('Pagamentos e recebimentos', 'Registrados nas contas. O estorno reabre o título.')}
+        ${abas([['baixas', 'Registrados'], ['adiantamentos', 'Adiantamentos em aberto', adiant.length]], aba)}
         ${aba === 'baixas' ? tabela({ linhas: baixas, vazio: 'Nenhuma baixa ainda.', colunas: [
           { titulo: 'Baixa', valor: (b) => h`<strong>${b.codigo}</strong>${b.estornada_em ? h`<span class="sub texto-perigo">estornada: ${b.motivo_estorno}</span>` : ''}` },
           { titulo: 'Data', valor: (b) => dataBR(b.data) },
@@ -323,26 +323,28 @@ export const finBaixas = {
 
 // ---------------- Cadastros: plano de contas, pessoas, áreas e projetos, recorrências ----------------
 export const finCadastros = {
-  titulo: 'Cadastros financeiros', entidades: ['fin_teste'],
+  titulo: 'Plano, áreas e recorrências', entidades: ['fin_teste'],
   async montar(el, params) {
     let aba = params?.get('aba') || 'plano';
     let dados = {};
     let tipoPessoa = 'FORNECEDOR';
+    let grupoPlano = null;
     const desenhar = async () => {
       if (aba === 'plano') dados.plano = await contasPlano();
+      const raizes = (dados.plano || []).filter((k) => nivelConta(k.codigo) === 0);
+      if (!raizes.some((k) => k.codigo === grupoPlano)) grupoPlano = raizes[0]?.codigo || null;
       if (aba === 'pessoas') dados.pessoas = await api(`/api/fin/pessoas?tipo=${tipoPessoa}`);
       if (aba === 'centros') dados.centros = await api('/api/fin/centros');
       if (aba === 'recorrencias') dados.rec = await api('/api/fin/recorrencias');
-      const nivel = (k) => k.codigo.split('.').length - 1;
-      el.innerHTML = h`${cabecalho('Cadastros financeiros', 'Plano de contas, áreas, projetos e recorrências.')}
+      el.innerHTML = h`${cabecalho('Plano, áreas e recorrências', 'Plano de contas, áreas, projetos e recorrências da simulação.')}
         ${abas([['plano', 'Plano de contas'], ['centros', 'Áreas e projetos'], ['recorrencias', 'Recorrências a pagar e a receber']], aba)}
-        <p class="sub">Clientes, fornecedores e colaboradores ficam em <a href="#/fin-pessoas">Clientes e fornecedores</a>.</p>
-        ${aba === 'plano' ? tabela({ linhas: dados.plano, colunas: [
-          { titulo: 'Conta', valor: (k) => h`<span style="padding-left:${nivel(k) * 16}px" class="${k.analitica ? '' : 'forte'}">${k.codigo} ${k.nome}</span>${k.ativo ? '' : h`<span class="sub">desativada</span>`}` },
-          { titulo: 'Tipo', valor: (k) => `${k.tipo}${k.analitica ? '' : ' · grupo'}` },
+        ${aba === 'plano' ? h`<div class="segmentos"><div role="group" aria-label="Grupo do plano">${raizes.map((k) => h`<button type="button" class="segmento" data-acao="grupoPlano" data-id="${k.codigo}" aria-pressed="${String(k.codigo === grupoPlano)}">${k.nome}</button>`)}</div></div>
+        ${tabela({ linhas: dados.plano.filter((k) => grupoPlano && (k.codigo === grupoPlano || k.codigo.startsWith(`${grupoPlano}.`))), colunas: [
+          { titulo: 'Conta', valor: (k) => h`<span class="fin-nivel-${nivelConta(k.codigo)} ${k.analitica ? '' : 'forte'}">${k.codigo} ${k.nome}</span>${k.ativo ? '' : h`<span class="sub">desativada</span>`}` },
+          { titulo: 'Tipo', valor: (k) => `${TIPO_CONTA_NOME[k.tipo] || k.tipo}${k.analitica ? '' : ' · grupo'}` },
           { titulo: 'DRE', valor: (k) => k.linha_dre || '—' },
           { titulo: '', valor: (k) => acoes([], [!k.analitica && { acao: 'novaConta', id: k.id, rotulo: 'Nova conta dentro' }, !k.bancaria && { acao: 'editarConta', id: k.id, rotulo: 'Renomear / desativar' }]) },
-        ] }) : ''}
+        ] })}` : ''}
         ${aba === 'pessoas' ? h`<div class="filtros">${TIPOS_PESSOA.map(([v, r]) => h`<button class="btn ${v === tipoPessoa ? 'btn-principal' : ''}" data-acao="tipoPessoa" data-id="${v}">${r}</button>`)}</div>
           <div class="acoes-lista"><button class="btn btn-principal" data-acao="novaPessoa">Novo ${NOME_PESSOA[tipoPessoa]}</button></div>${tabela({ linhas: dados.pessoas, vazio: `Nenhum ${NOME_PESSOA[tipoPessoa]} na simulação.`, colunas: [
           { titulo: 'Nome', valor: (c) => h`<strong>${c.nome}</strong>${c.ativo ? '' : h`<span class="sub">inativo</span>`}` },
@@ -384,6 +386,7 @@ export const finCadastros = {
     });
     aoClicar(el, {
       aba: async (a) => { aba = a; await desenhar(); },
+      grupoPlano: async (g) => { grupoPlano = g; await desenhar(); },
       novaConta: (idK) => { const pai = dados.plano.find((k) => String(k.id) === idK); return formulario({
         titulo: `Nova conta em ${pai.codigo} ${pai.nome}`, descricao: 'Herda o tipo e a linha da DRE do grupo.',
         campos: [{ nome: 'nome', rotulo: 'Nome', obrigatorio: true, max: 120, largo: true }, { nome: 'grupo', rotulo: 'É um grupo (terá contas dentro)', tipo: 'checkbox' }],

@@ -5,7 +5,8 @@ import {
   selo, confirmar, campoHtml, selecionados, hojeISO,
 } from '../ui.js';
 import { STATUS, FORMAS, TIPOS_CONTA, opcoesDe, somaMeses, centavos, contasPlano, centrosSim, pessoasSim, TIPOS_PESSOA, NOME_PESSOA, contasBancarias, analiticas } from './fin-comum.js';
-import { montarRelatorio, obterRelatorio, colunaMoeda, percentual, graficoSaldo, ajuda } from './fin-visuais.js';
+import { montarRelatorio, obterRelatorio, colunaMoeda, percentual, graficoSaldo, ajuda, moedaOuTraco } from './fin-visuais.js';
+import { nivelConta } from './fin-comum.js';
 import { quadroDre } from './fin-dre-layout.js';
 
 // ---------------- Painel ----------------
@@ -40,20 +41,20 @@ export const finPainel = {
 
 // ---------------- Razão e balancete ----------------
 export const finRazao = {
-  titulo: 'Razão e balancete', entidades: ['fin_teste'],
+  titulo: 'Balancete e razão', entidades: ['fin_teste'],
   async montar(el) {
     const f = { de: `${hojeISO().slice(0, 7)}-01`, ate: hojeISO() };
     let aba = 'balancete';
     const desenhar = async () => {
       const [bal, razao] = await Promise.all([api(`/api/fin/balancete?de=${f.de}&ate=${f.ate}`), aba === 'razao' ? api(`/api/fin/razao?de=${f.de}&ate=${f.ate}`) : []]);
-      el.innerHTML = h`${cabecalho('Razão e balancete', 'Débitos e créditos de cada lançamento. Correção só por estorno.')}
+      el.innerHTML = h`${cabecalho('Balancete e razão', 'Débitos e créditos de cada lançamento. Correção só por estorno.')}
         <div class="filtros"><label>De<input type="date" data-filtro="de" value="${f.de}"></label><label>Até<input type="date" data-filtro="ate" value="${f.ate}"></label></div>
         <p>${bal.fecha ? h`<span class="selo ok">Fecha</span>` : h`<span class="selo perigo">Não fecha</span>`} Débitos ${moeda(bal.total_debito)} · Créditos ${moeda(bal.total_credito)}</p>
         ${abas([['balancete', 'Balancete'], ['razao', 'Lançamentos']], aba)}
         ${aba === 'balancete' ? tabela({ linhas: bal.contas, vazio: 'Nada lançado no período.', colunas: [
-          { titulo: 'Conta', valor: (k) => h`<span style="padding-left:${(k.codigo.split('.').length - 1) * 16}px" class="${k.analitica ? '' : 'forte'}">${k.codigo} ${k.nome}</span>` },
-          { titulo: 'Débito', classe: 'num', valor: (k) => moeda(k.debito) }, { titulo: 'Crédito', classe: 'num', valor: (k) => moeda(k.credito) },
-          { titulo: 'Saldo', classe: 'num', valor: (k) => moeda(k.saldo) },
+          { titulo: 'Conta', valor: (k) => h`<span class="fin-nivel-${nivelConta(k.codigo)} ${k.analitica ? '' : 'forte'}">${k.codigo} ${k.nome}</span>` },
+          { titulo: 'Débito', classe: 'num', valor: (k) => moedaOuTraco(k.debito) }, { titulo: 'Crédito', classe: 'num', valor: (k) => moedaOuTraco(k.credito) },
+          { titulo: 'Saldo', classe: 'num', valor: (k) => moedaOuTraco(k.saldo) },
         ] }) : tabela({ linhas: razao, vazio: 'Nada lançado no período.', colunas: [
           { titulo: 'Data', valor: (l) => dataBR(l.data) },
           { titulo: 'Histórico', valor: (l) => h`${l.historico}<span class="sub">${l.evento}${l.estorno_de ? ' · estorno' : ''}</span>` },
@@ -115,11 +116,11 @@ export const finAging = {
         <section class="bloco"><h2>Por cliente ou favorecido</h2>${tabela({ linhas: r.por_favorecido, vazio: 'Nenhum saldo em aberto.', colunas: [
           { titulo: 'Pessoa', valor: (p) => p.nome }, ...r.faixas.map((f) => colunaMoeda(f.chave, f.rotulo)), colunaMoeda('total', 'Total'),
         ] })}</section>
-        <section class="bloco"><h2>Títulos que compõem os saldos</h2>${tabela({ linhas: r.titulos, vazio: 'Nenhum título na posição escolhida.', colunas: [
+        ${r.titulos.length ? h`<details class="bloco fin-recolhe"><summary>Títulos que compõem os saldos (${r.titulos.length})</summary>${tabela({ linhas: r.titulos, colunas: [
           { titulo: 'Título', valor: (t) => h`<a href="#/fin-${r.tipo === 'PAGAR' ? 'pagar' : 'receber'}?id=${t.id}">${t.codigo}</a><span class="sub">${t.descricao}</span>` },
           { titulo: 'Pessoa', valor: (t) => t.favorecido_nome }, { titulo: 'Vencimento', valor: (t) => dataBR(t.vencimento) },
-          { titulo: 'Dias em atraso', classe: 'num', valor: (t) => Math.max(0, t.dias) }, colunaMoeda('saldo', 'Saldo'),
-        ] })}</section>`,
+          { titulo: 'Dias em atraso', classe: 'num', valor: (t) => Math.max(0, t.dias) || '—' }, colunaMoeda('saldo', 'Saldo'),
+        ] })}</details>` : ''}`,
       linhasCSV: (r) => r.titulos, colunasCSV: [{ titulo: 'Título', valor: (t) => t.codigo }, { titulo: 'Pessoa', valor: (t) => t.favorecido_nome },
         { titulo: 'Vencimento', valor: (t) => t.vencimento }, { titulo: 'Dias de atraso', valor: (t) => Math.max(0, t.dias) }, { titulo: 'Saldo', valor: (t) => t.saldo }],
     });
@@ -130,7 +131,7 @@ export const finResultado = {
   titulo: 'Resultado por projeto e centro de custo', entidades: ['fin_teste'],
   async montar(el) {
     return montarRelatorio(el, {
-      titulo: 'Resultado por projeto e centro de custo', descricao: 'Receita, custos, despesas e margem por projeto ou área.',
+      titulo: 'Resultado por projeto', descricao: 'Receita, custos, despesas e margem por projeto ou área.',
       valores: { de: `${hojeISO().slice(0, 4)}-01-01`, ate: hojeISO(), dimensao: 'projeto' },
       filtros: [['de', 'De', 'date'], ['ate', 'Até', 'date'], ['dimensao', 'Agrupar por', 'select', [['projeto', 'Projeto'], ['area', 'Área']]]],
       carregar: obterRelatorio('resultado'),

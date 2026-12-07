@@ -1,7 +1,7 @@
 // Financeiro teste · Planejamento: fluxo de caixa, projetos, orçamento, previsto x realizado.
 import { api, h, tabela, numeros, moeda, dataBR, hojeISO, formulario, avisar, dialogoEnvio } from '../ui.js';
 import { contasPlano, centrosSim, analiticas } from './fin-comum.js';
-import { montarRelatorio, obterRelatorio, colunaMoeda, percentual, graficoSaldo } from './fin-visuais.js';
+import { montarRelatorio, obterRelatorio, colunaMoeda, percentual, graficoSaldo, valorGrade } from './fin-visuais.js';
 
 const FASES = { REALIZADO: 'Realizado', HOJE: 'Hoje', PROJETADO: 'Projetado' };
 
@@ -91,9 +91,9 @@ export const finOrcamento = {
       carregar: obterRelatorio('orcamento'),
       renderizar: (r) => h`${numeros([['Receitas orçadas', moeda(r.totais.receitas)], ['Despesas orçadas', moeda(r.totais.despesas)], ['Resultado orçado', moeda(r.totais.resultado)]])}
         ${tabela({ linhas: r.linhas, vazio: 'Comece em Nova linha para definir a primeira meta mensal.', colunas: [
-          { titulo: 'Conta / centro', valor: (l) => h`<strong>${l.codigo} ${l.conta_nome}</strong><span class="sub">${[l.area_nome, l.projeto_nome].filter(Boolean).join(' · ') || 'Sem centro'}${l.lista ? ' · Lista prevista (somente leitura)' : ''}</span>` },
-          ...MESES.map((m, i) => ({ titulo: m, classe: 'num', valor: (l) => moeda(l.meses[i]) })), colunaMoeda('total', 'Total anual'),
-          { titulo: '', valor: (l) => l.lista ? '' : h`<button class="btn btn-pequeno" data-acao="editar" data-id="${l.chave}">Editar metas</button>` },
+          { titulo: 'Conta / centro', valor: (l) => h`<strong>${l.codigo}</strong> ${l.conta_nome}<span class="sub">${[l.area_nome, l.projeto_nome].filter(Boolean).join(' · ') || 'Sem centro'}${l.lista ? ' · Lista prevista (somente leitura)' : ''}</span>` },
+          ...MESES.map((m, i) => ({ titulo: m, classe: 'num fin-mes', valor: (l) => valorGrade(l.meses[i]) })), colunaMoeda('total', 'Total anual'),
+          { titulo: '', valor: (l) => l.lista ? '' : h`<button class="btn btn-pequeno" data-acao="editar" data-id="${l.chave}" aria-label="Editar metas">Editar</button>` },
         ] })}`,
       linhasCSV: (r) => r.linhas,
       colunasCSV: [{ titulo: 'Conta', valor: (l) => `${l.codigo} ${l.conta_nome}` }, { titulo: 'Área', valor: (l) => l.area_nome },
@@ -122,7 +122,7 @@ export const finPrevisto = {
       renderizar: (r) => h`${numeros([['Receita realizada', moeda(r.totais.receitas.realizado), `Meta: ${moeda(r.totais.receitas.orcado)}`],
         ['Despesa realizada', moeda(r.totais.despesas.realizado), `Meta: ${moeda(r.totais.despesas.orcado)}`], ['Resultado realizado', moeda(r.totais.resultado.realizado), `Meta: ${moeda(r.totais.resultado.orcado)}`]])}
         ${tabela({ linhas: r.linhas, vazio: 'Cadastre metas no Orçamento e registre títulos para comparar os resultados.', colunas: [
-          { titulo: 'Conta / centro', valor: (l) => h`${l.codigo} ${l.rotulo}<span class="sub">${l.sub || ''}</span>` },
+          { titulo: 'Conta / centro', valor: (l) => h`${l.codigo && !String(l.rotulo).startsWith(l.codigo) ? `${l.codigo} ` : ''}${l.rotulo}${l.sub ? h`<span class="sub">${String(l.sub).charAt(0)}${String(l.sub).slice(1).toLowerCase()}</span>` : ''}` },
           colunaMoeda('orcado', 'Orçado'), colunaMoeda('realizado', 'Realizado'), colunaMoeda('variacao', 'Variação'),
           { titulo: 'Variação %', classe: 'num', valor: (l) => percentual(l.variacao_pct) },
           { titulo: 'Análise', valor: (l) => h`<span class="selo ${l.sem_orcamento || l.desfavoravel ? 'alerta' : 'ok'}">${l.sem_orcamento ? 'Sem orçamento' : l.desfavoravel ? 'Desfavorável' : 'Dentro da meta'}</span>` },
@@ -139,9 +139,9 @@ export const finProjetos = {
       titulo: 'Projetos', descricao: 'Orçamento, custos, compromissos e resultado de cada projeto.',
       valores: {}, carregar: obterRelatorio('projetos'), acoes: h`<a class="btn" href="#/fin-cadastros">Cadastrar projeto</a>`,
       renderizar: (r) => tabela({ linhas: r, vazio: 'Cadastre projetos em Plano, áreas e recorrências.', colunas: [
-        { titulo: 'Projeto', valor: (p) => h`<button class="link" data-acao="detalhe" data-id="${p.id}"><strong>${p.nome}</strong></button><span class="sub">${p.area_padrao_nome || ''} · ${p.situacao.replaceAll('_', ' ').toLowerCase()}</span>` },
+        { titulo: 'Projeto', valor: (p) => h`<button class="link" data-acao="detalhe" data-id="${p.id}"><strong>${p.nome}</strong></button><span class="sub">${[p.area_padrao_nome, p.situacao.replaceAll('_', ' ').toLowerCase()].filter(Boolean).join(' · ')}</span>` },
         colunaMoeda('orcado', 'Orçado'), colunaMoeda('realizado', 'Custos realizados'), colunaMoeda('comprometido', 'Comprometido'),
-        { titulo: 'Disponível', classe: 'num', valor: (p) => h`<span class="${Number(p.disponivel) < 0 ? 'texto-perigo' : ''}">${moeda(p.disponivel)}</span>` },
+        { titulo: 'Disponível', classe: 'num', valor: (p) => (Number(p.orcado) ? h`<span class="${Number(p.disponivel) < 0 ? 'texto-perigo' : ''}">${moeda(p.disponivel)}</span>` : '—') },
         colunaMoeda('receita', 'Receita'), colunaMoeda('resultado', 'Resultado'), { titulo: 'Margem', classe: 'num', valor: (p) => percentual(p.margem_pct) },
       ] }),
       linhasCSV: (r) => r, colunasCSV: [{ titulo: 'Projeto', valor: (p) => p.nome }, ...['orcado', 'realizado', 'comprometido', 'disponivel', 'receita', 'resultado'].map((n) => csvMoeda(n, n))],

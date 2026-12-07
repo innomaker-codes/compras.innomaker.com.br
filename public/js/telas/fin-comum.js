@@ -7,6 +7,9 @@ export const STATUS = {
 };
 export const FORMAS = [['', '—'], ['BOLETO', 'Boleto'], ['PIX', 'PIX'], ['TED', 'TED'], ['CARTAO', 'Cartão'], ['DEBITO_AUTOMATICO', 'Débito automático'], ['DINHEIRO', 'Dinheiro']];
 export const TIPOS_CONTA = { CORRENTE: 'Conta corrente', POUPANCA: 'Poupança', APLICACAO: 'Aplicação', CAIXA: 'Caixa', CARTAO: 'Cartão' };
+// Tipo da conta do plano por extenso e nível na árvore (recuo por classe: o CSP bloqueia style inline).
+export const TIPO_CONTA_NOME = { ATIVO: 'Ativo', PASSIVO: 'Passivo', PL: 'Patrimônio líquido', RECEITA: 'Receita', DEDUCAO: 'Dedução', CUSTO: 'Custo', DESPESA: 'Despesa', FINANCEIRA: 'Financeira', IR: 'IR e CSLL' };
+export const nivelConta = (codigo) => Math.min(String(codigo).split('.').length - 1, 4);
 export const opcoesDe = (lista) => lista.map(([valor, rotulo]) => ({ valor, rotulo }));
 export const somaMeses = (iso, n) => {
   const [a, m, d] = iso.split('-').map(Number);

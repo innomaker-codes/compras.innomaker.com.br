@@ -4,7 +4,12 @@ import { api, h, seguro, cabecalho, aoClicar, avisar, moeda, dataBR } from '../u
 import { baixarCSV, imprimirPDF } from './fin-comum.js';
 
 export const percentual = (v) => v == null ? '—' : `${Number(v).toLocaleString('pt-BR', { maximumFractionDigits: 1 })}%`;
-export const colunaMoeda = (campo, titulo) => ({ titulo, classe: 'num', valor: (r) => moeda(r[campo]) });
+// Zero vira traço: a tabela destaca só o que tem valor.
+export const moedaOuTraco = (v) => (v == null || Number(v) === 0 ? '—' : moeda(v));
+export const colunaMoeda = (campo, titulo) => ({ titulo, classe: 'num', valor: (r) => moedaOuTraco(r[campo]) });
+// Grades mensais: número sem "R$" em cada célula (o cabeçalho e os totais já dizem a moeda).
+export const valorGrade = (v) => (v == null || Number(v) === 0 ? '—'
+  : Number(v).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
 export const campoFiltro = (nome, rotulo, tipo, valor, opcoes = []) => h`<label>${rotulo}${tipo === 'select'
   ? h`<select name="${nome}">${opcoes.map(([v, r]) => h`<option value="${v}" ${String(v) === String(valor) ? seguro('selected') : ''}>${r}</option>`)}</select>`
   : h`<input name="${nome}" type="${tipo}" value="${valor}" ${tipo === 'text' ? '' : seguro('required')}>`}</label>`;
@@ -41,7 +46,7 @@ export async function montarRelatorio(el, { titulo, descricao, filtros = [], ava
   const resumoExtras = () => { const n = extras.filter(([c]) => String(valores[c] ?? '') !== String(iniciais[c] ?? '')).length; return `Mais filtros${n ? ` (${n} em uso)` : ''}`; };
   const campo = ([n, r, t, ops]) => campoFiltro(n, r, t, valores[n], ops);
   el.innerHTML = h`${cabecalho(titulo, descricao, h`${acoes}<button class="btn" data-acao="exportarFin">Excel</button><button class="btn" data-acao="imprimirFin">PDF</button>`)}
-    ${filtros.length ? h`<form class="filtros fin-filtros" data-fin-filtros>${filtros.filter(([n]) => !avancados.includes(n)).map(campo)}<button class="btn btn-principal" type="submit">Aplicar filtros</button>
+    ${filtros.length ? h`<form class="filtros fin-filtros" data-fin-filtros>${filtros.filter(([n]) => !avancados.includes(n)).map(campo)}
       ${extras.length ? h`<details class="fin-mais-filtros"><summary data-resumo-filtros>${resumoExtras()}</summary><div class="filtros">${extras.map(campo)}</div></details>` : ''}</form>` : ''}
     <div data-fin-relatorio aria-live="polite"></div>`.toString();
   const corpo = el.querySelector('[data-fin-relatorio]');
@@ -66,13 +71,17 @@ export async function montarRelatorio(el, { titulo, descricao, filtros = [], ava
       if (visita === requisicao) corpo.setAttribute('aria-busy', 'false');
     }
   };
-  el.querySelector('[data-fin-filtros]')?.addEventListener('submit', (ev) => {
-    ev.preventDefault();
-    for (const [chave, valor] of new FormData(ev.currentTarget)) valores[chave] = valor;
+  const form = el.querySelector('[data-fin-filtros]');
+  let espera;
+  const aplicar = () => {
+    for (const [chave, valor] of new FormData(form)) valores[chave] = valor;
     const resumo = el.querySelector('[data-resumo-filtros]');
     if (resumo) resumo.textContent = resumoExtras();
     recarregar();
-  });
+  };
+  form?.addEventListener('submit', (ev) => { ev.preventDefault(); clearTimeout(espera); aplicar(); });
+  // Espera um instante: datas digitadas disparam "change" a cada número.
+  form?.addEventListener('change', () => { clearTimeout(espera); espera = setTimeout(aplicar, 350); });
   aoClicar(el, {
     exportarFin: () => {
       if (!dados) return avisar('Aplique os filtros para carregar o relatório.', 'erro');

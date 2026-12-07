@@ -27,7 +27,7 @@ const GRUPOS = [
   ]],
   ['Cadastros', [
     ['fin-pessoas', 'Clientes e fornecedores'], ['fin-cadastros', 'Plano, áreas e recorrências'],
-    ['fin-ativos', 'Ativos'], ['fin-config', 'Configurações'],
+    ['fin-ativos', 'Ativos e depreciação'], ['fin-config', 'Configurações'],
   ]],
 ];
 

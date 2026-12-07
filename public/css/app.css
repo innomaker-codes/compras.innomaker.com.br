@@ -952,8 +952,16 @@ td.cs-col-fornecedor { max-width: 130px; }
 .abas a[aria-current="page"] { color: var(--tinta); font-weight: 600; border-bottom-color: var(--verde); }
 .fin-teste-navegacao > .abas a[aria-current="location"] { color: var(--tinta); font-weight: 600; border-bottom-color: var(--verde); }
 .fin-teste-navegacao > .abas a { white-space: nowrap; }
-.fin-teste-subabas { margin-top: -6px; }
-.fin-teste-subabas a { font-size: 13px; }
+/* Subabas do Financeiro teste em "pílulas": hierarquia clara abaixo dos grupos. */
+.fin-teste-subabas { gap: 6px; border-bottom: 0; margin: 2px 0 20px; flex-wrap: wrap; overflow: visible; }
+.fin-teste-subabas a { padding: 6px 14px; font-size: 13px; border: 1px solid var(--linha); border-radius: 999px; background: var(--superficie); }
+.fin-teste-subabas a:hover { border-color: var(--linha-forte); }
+.fin-teste-subabas a[aria-current="page"] { background: var(--verde-claro); border-color: var(--verde); color: var(--verde-forte); font-weight: 600; }
+.fin-teste-navegacao > .abas:first-child { margin-bottom: 10px; }
+.fin-nivel-1 { padding-left: 16px; } .fin-nivel-2 { padding-left: 32px; } .fin-nivel-3 { padding-left: 48px; } .fin-nivel-4 { padding-left: 64px; }
+.fin-nivel-1, .fin-nivel-2, .fin-nivel-3, .fin-nivel-4 { display: inline-block; }
+.fin-barra-lista { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px; }
+.fin-barra-lista .segmentos [role="group"] { margin-bottom: 0; }
 .fin-filtros { align-items: end; flex-wrap: wrap; }
 .fin-alerta { border-left: 4px solid var(--ambar); background: var(--ambar-fundo); padding: 12px 16px; border-radius: 0 var(--raio-controle) var(--raio-controle) 0; }
 .fin-nota { padding: 12px 16px; background: var(--papel); border: 1px solid var(--linha); border-radius: var(--raio-controle); }
@@ -1129,3 +1137,8 @@ tr.linha-problema td { background: var(--ambar-fundo); }
 .despesa-linha .largo { grid-column: 1 / -1; margin: 0; }
 .despesa-linha [hidden] { display: none; }
 @media (max-width: 640px) { .despesa-linha { grid-template-columns: 1fr; } }
+/* Grades de 12 meses (orçamento, controles): colunas de mês compactas e nome numa linha só. */
+@media (min-width: 641px) {
+  .fin-mes { padding-left: 6px; padding-right: 6px; font-size: 13px; font-variant-numeric: tabular-nums; }
+  .fin-col-nome { white-space: nowrap; }
+}

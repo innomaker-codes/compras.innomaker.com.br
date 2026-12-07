@@ -156,12 +156,11 @@ export const finPessoas = {
             { titulo: 'Título', valor: (e) => e.titulo_codigo || e.titulo_id || '—' }, { titulo: 'Etapa', valor: (e) => e.etapa || e.etapa_nome || '—' },
           ] }) : ''}
           ${aba === 'historico' ? tabelaHistorico(det.hist) : ''}</section>`
-    : h`<div class="filtros">${TIPOS_PESSOA.map(([v, r]) => h`<button class="btn ${v === tipo ? 'btn-principal' : ''}" data-acao="tipo" data-id="${v}">${r}</button>`)}</div>
-          <div class="acoes-lista"><button class="btn btn-principal" data-acao="novo">Novo ${NOME_PESSOA[tipo]}</button></div>
+    : h`<div class="fin-barra-lista"><div class="segmentos"><div role="group" aria-label="Tipo de cadastro">${TIPOS_PESSOA.map(([v, r]) => h`<button type="button" class="segmento" data-acao="tipo" data-id="${v}" aria-pressed="${String(v === tipo)}">${r}</button>`)}</div></div>
+          <button class="btn btn-principal" data-acao="novo">Novo ${NOME_PESSOA[tipo]}</button></div>
           ${tabela({ linhas: lista, vazio: `Nenhum ${NOME_PESSOA[tipo]} na simulação.`, colunas: [
             { titulo: 'Nome', valor: (c) => h`<a href="#/fin-pessoas?id=${c.id}" data-acao="abrir" data-id="${c.id}"><strong>${c.nome}</strong></a>${c.ativo ? '' : h`<span class="sub">inativo</span>`}` },
             { titulo: 'CPF/CNPJ', valor: (c) => c.documento || '—' }, { titulo: 'Contato', valor: (c) => [c.email, c.telefone].filter(Boolean).join(' · ') || '—' },
-            { titulo: '', valor: (c) => acoes([{ acao: 'abrir', id: c.id, rotulo: 'Abrir' }]) },
           ] })}`}`.toString();
     };
     aoClicar(el, {
