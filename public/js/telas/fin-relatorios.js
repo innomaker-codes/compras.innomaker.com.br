@@ -5,39 +5,13 @@ import {
   selo, confirmar, campoHtml, selecionados, hojeISO,
 } from '../ui.js';
 import { STATUS, FORMAS, TIPOS_CONTA, opcoesDe, somaMeses, centavos, contasPlano, centrosSim, pessoasSim, TIPOS_PESSOA, NOME_PESSOA, contasBancarias, analiticas } from './fin-comum.js';
-import { montarRelatorio, obterRelatorio, colunaMoeda, percentual, graficoSaldo, ajuda, moedaOuTraco } from './fin-visuais.js';
+import { montarRelatorio, obterRelatorio, colunaMoeda, percentual, ajuda, moedaOuTraco } from './fin-visuais.js';
 import { nivelConta } from './fin-comum.js';
 import { quadroDre } from './fin-dre-layout.js';
 
 // ---------------- Painel ----------------
-export const finPainel = {
-  titulo: 'Painel financeiro', entidades: ['fin_teste'],
-  async montar(el) {
-    const desenhar = async () => {
-      const r = await api('/api/fin/dashboard');
-      el.innerHTML = h`${cabecalho('Visão geral', `Posição em ${dataBR(r.data)}.`,
-        h`<a class="btn" href="#/fin-pagar?novo=1">Nova despesa</a><a class="btn btn-principal" href="#/fin-receber?novo=1">Nova receita</a>`)}
-        ${!r.contas.length ? h`<p class="fin-nota">Comece por <a href="#/fin-bancos">cadastrar uma conta bancária</a>, depois <a href="#/fin-pessoas">clientes e fornecedores</a> e <a href="#/fin-pagar">seus compromissos</a>.</p>` : ''}
-        ${r.alertas.map((a) => h`<p class="fin-alerta" role="status">${a.mensagem} <a href="#/fin-fluxo">Ver projeção</a></p>`)}
-        ${numeros([['Saldo disponível', moeda(r.caixa), 'Movimentos até hoje', 'fin-bancos'], ['A pagar em 30 dias', moeda(r.pagar.d30), `Vencido: ${moeda(r.pagar.vencido)}`, 'fin-pagar'],
-          ['A receber em 30 dias', moeda(r.receber.d30), `Vencido: ${moeda(r.receber.vencido)}`, 'fin-receber'], ['Saldo projetado em 30 dias', moeda(r.projecao.saldo_30), `Mínimo: ${moeda(r.projecao.minimo.saldo)}`, 'fin-fluxo']])}
-        <div class="fin-duas-colunas"><section class="bloco">${graficoSaldo(r.projecao.serie, 'Caixa nos próximos 30 dias')}<p class="sub"><a href="#/fin-fluxo">Abrir fluxo de caixa</a></p></section>
-        <section class="bloco"><h2>Resultado do mês</h2>${numeros([['Receita líquida', r.resultado_mes.receita_liquida == null ? '—' : moeda(r.resultado_mes.receita_liquida)],
-          ['Resultado', r.resultado_mes.resultado == null ? '—' : moeda(r.resultado_mes.resultado)], ['Margem', percentual(r.resultado_mes.margem)]])}
-          <p class="sub">Inadimplência ${moeda(r.inadimplencia.valor)} (${percentual(r.inadimplencia.percentual)}) · <a href="#/fin-dre">DRE</a> · <a href="#/fin-aging">Atrasos</a>${r.aprovacoes.pendentes ? h` · <a href="#/fin-aprovacoes">${r.aprovacoes.pendentes} aprovação(ões) pendente(s)</a>` : ''}</p></section></div>
-        ${r.vencimentos_hoje.length ? h`<section class="bloco"><h2>Vencimentos de hoje</h2>${tabela({ linhas: r.vencimentos_hoje, colunas: [
-          { titulo: 'Título', valor: (t) => h`<a href="#/fin-${t.tipo === 'PAGAR' ? 'pagar' : 'receber'}?id=${t.id}">${t.codigo}</a><span class="sub">${t.descricao}</span>` },
-          { titulo: 'Pessoa', valor: (t) => t.favorecido_nome }, { titulo: 'Tipo', valor: (t) => t.tipo === 'PAGAR' ? 'A pagar' : 'A receber' }, colunaMoeda('saldo', 'Saldo'),
-        ] })}</section>` : ''}
-        ${r.contas.length ? h`<section class="bloco"><h2>Saldo por conta</h2>${tabela({ linhas: r.contas, colunas: [
-          { titulo: 'Conta', valor: (c) => h`<a href="#/fin-bancos?id=${c.id}">${c.nome}</a>` },
-          { titulo: 'Saldo', classe: 'num', valor: (c) => moeda(c.saldo) },
-        ] })}</section>` : ''}`.toString();
-    };
-    await desenhar();
-    return { recarregar: desenhar };
-  },
-};
+// A Visão geral fica em fin-painel.js (formato livro-caixa).
+export { finPainel } from './fin-painel.js';
 
 // ---------------- Razão e balancete ----------------
 export const finRazao = {

@@ -824,7 +824,7 @@ rotasFinRelatorios.get('/fin/dashboard', async (req, res) => {
   const db = await obterBanco();
   const data = dataISO(req.query.data || hojeISO(), 'Data');
   const limite30 = somarDias(data, 30);
-  const [contas, abertos, compromissos, futuros, baseInad, aprovacoes, plano] = await Promise.all([
+  const [contas, abertos, compromissos, futuros, baseInad, aprovacoes, plano, foraDoPlano] = await Promise.all([
     db.query(`select b.id, b.nome, b.tipo, coalesce((select sum(m.valor) from fin_movimentos m where m.conta_bancaria_id = b.id and m.data <= $1), 0) as saldo
       from fin_contas_bancarias b where b.ativo order by b.nome`, [data]),
     db.query(`select * from (select t.id, t.codigo, t.tipo, t.descricao, t.vencimento, coalesce(f.nome, cl.nome, u.nome, '') as favorecido_nome,
@@ -838,6 +838,9 @@ rotasFinRelatorios.get('/fin/dashboard', async (req, res) => {
     db.query(`select id, tipo, entidade, entidade_id, descricao, valor, aviso, criado_em, count(*) over ()::int as total
       from fin_aprovacoes where status = 'PENDENTE' order by criado_em, id limit 5`),
     carregarPlano(db),
+    // Títulos em categoria que saiu do plano: precisam ser reclassificados para a DRE fechar.
+    db.query(`select t.tipo, count(*)::int as n from fin_titulos t join fin_contas k on k.id = t.conta_id
+      where not k.ativo and t.cancelado_em is null group by t.tipo`),
   ]);
   const titulos = abertos.rows.map((t) => ({ ...t, s: cent(t.saldo) }));
   const caixa = contas.rows.reduce((s, c) => s + cent(c.saldo), 0);
@@ -852,8 +855,12 @@ rotasFinRelatorios.get('/fin/dashboard', async (req, res) => {
   };
   // Saldo projetado dia a dia nos próximos 30 dias: o vencido entra hoje; depois, cada título no vencimento,
   // os compromissos (compras aprovadas ainda não faturadas) na data prevista e os movimentos já lançados com data futura.
-  const fluxo = new Map();
-  const somar = (dia, v) => fluxo.set(dia, (fluxo.get(dia) || 0) + v);
+  const fluxo = new Map(), entradas = new Map(), saidas = new Map();
+  const somar = (dia, v) => {
+    fluxo.set(dia, (fluxo.get(dia) || 0) + v);
+    const lado = v >= 0 ? entradas : saidas;
+    lado.set(dia, (lado.get(dia) || 0) + Math.abs(v));
+  };
   for (const t of titulos) if (t.vencimento <= limite30) somar(t.vencimento < data ? data : t.vencimento, t.tipo === 'RECEBER' ? t.s : -t.s);
   for (const c of compromissos.rows) somar(c.data < data ? data : c.data, -cent(c.valor));
   for (const m of futuros.rows) somar(m.data, cent(m.valor));
@@ -863,7 +870,7 @@ rotasFinRelatorios.get('/fin/dashboard', async (req, res) => {
   for (let i = 0; i <= 30; i++) {
     const dia = somarDias(data, i);
     saldo += fluxo.get(dia) || 0;
-    serie.push({ data: dia, saldo: reais(saldo) });
+    serie.push({ data: dia, saldo: reais(saldo), entrada: reais(entradas.get(dia) || 0), saida: reais(saidas.get(dia) || 0) });
     if (saldo < minimo.saldo) minimo = { data: dia, saldo };
   }
   const saldoMinimo = cent(Number(await cfg(db, 'saldo_minimo_alerta', 0)) || 0);
@@ -899,6 +906,7 @@ rotasFinRelatorios.get('/fin/dashboard', async (req, res) => {
     orcamento: await resumoOrcamento(db, data.slice(0, 7), plano),
     vencimentos_hoje: titulos.filter((t) => t.vencimento === data).map(({ s, ...t }) => ({ ...t, saldo: reais(s) })),
     aprovacoes: { pendentes: aprovacoes.rows[0]?.total || 0, lista: aprovacoes.rows.map(({ total, ...a }) => a) },
+    fora_do_plano: Object.fromEntries(['PAGAR', 'RECEBER'].map((tipo) => [tipo, foraDoPlano.rows.find((x) => x.tipo === tipo)?.n || 0])),
     alertas,
   });
 });
