@@ -462,13 +462,19 @@ Nas tabelas, valor zero aparece como "—", e as grades de 12 meses mostram os m
 
 | Grupo | Telas |
 |---|---|
-| Visão geral | Dashboard (sem subabas) |
+| Visão geral | Painel do caixa (sem subabas) |
 | Movimento | Contas a pagar · Contas a receber (detalhe: Dados, Parcelas, Baixas, Rateio, Anexos, Histórico) · Pagamentos e recebimentos · Transferências · Aprovações |
 | Bancos | Contas bancárias · Importar extrato · Conciliação · Regras de identificação · Comprovantes |
 | Planejamento | Fluxo de caixa (padrão: por semana) · Orçamento · Previsto x realizado · Projetos |
 | Controles | Controle de gastos · Despesas fixas anuais · Recursos por projeto · Receitas entre anos |
 | Relatórios | DRE · Atrasos e vencimentos · Resultado por projeto · Balancete e razão |
 | Cadastros | Clientes e fornecedores (Dados, Títulos, Adiantamentos, Cobranças enviadas, Histórico) · Plano, áreas e recorrências (plano de contas filtrado por grupo) · Ativos e depreciação · Configurações (Geral, Usuários, Alçadas, Formas e condições, Dimensões, Fiscal, Integrações, Histórico) |
+
+**Visão geral** (`public/js/telas/fin-painel.js`, dados de `GET /api/fin/dashboard`) é lida como um livro-caixa, numa folha só:
+
+- **Régua do caixa:** o nível do saldo nos próximos 30 dias, em degraus, partindo do caixa real de hoje (o mesmo total de "Saldo por conta"). O zero sempre aparece; abaixo dele a área fica vermelha. Logo abaixo, uma barra por dia: para cima o que entra, para baixo o que sai (o atrasado conta hoje). Em cima, três números: caixa hoje, o dia em que o caixa fica negativo (ou, se nunca fica, o dia do menor saldo) e o saldo em 30 dias. A régua se desenha uma vez ao abrir (sem animação se o sistema pedir menos movimento).
+- **Para hoje:** cada linha começa pelo verbo (Pagar, Receber, Cobrar, Cobrir, Decidir, Reclassificar) e leva à tela onde se resolve. Inclui os títulos em categoria fora do plano.
+- **Resultado do mês** e **Saldo por conta:** demonstrativos curtos, com régua simples antes do total e régua dupla sob o lucro líquido.
 
 ### 8.2 Como configurar
 

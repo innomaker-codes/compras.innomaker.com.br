@@ -263,3 +263,29 @@ test('recorrência com categoria fora do plano não gera título e é apontada p
     await db.query("update fin_contas set ativo = true where codigo = '4.20.02'");
   }
 });
+
+test('visão geral: cada dia da régua do caixa separa o que entra e o que sai, e conta os títulos fora do plano', async () => {
+  const db = await obterBanco();
+  const c = (v) => Math.round(Number(v) * 100);
+  let r = await get('/api/fin/dashboard');
+  const { serie } = r.projecao;
+  assert.equal(serie.length, 31);
+  // O atrasado entra hoje: o primeiro dia soma o saldo aberto de tudo que já venceu.
+  assert.ok(c(r.pagar.vencido) > 0);
+  assert.ok(c(serie[0].entrada) >= c(r.receber.vencido));
+  assert.ok(c(serie[0].saida) >= c(r.pagar.vencido));
+  let anterior = c(r.caixa);
+  for (const d of serie) {
+    assert.ok(c(d.entrada) >= 0 && c(d.saida) >= 0, d.data);
+    assert.equal(c(d.saldo), anterior + c(d.entrada) - c(d.saida), d.data);
+    anterior = c(d.saldo);
+  }
+  assert.equal(c(r.projecao.saldo_30), anterior);
+  const antes = r.fora_do_plano.PAGAR;
+  await db.query("update fin_contas set ativo = true where codigo = '4.2.01'");
+  const antigo = await titulo('PAGAR', '4.2.01', 30, '11');
+  await db.query("update fin_contas set ativo = false where codigo = '4.2.01'");
+  assert.equal((await get('/api/fin/dashboard')).fora_do_plano.PAGAR, antes + 1);
+  await post(`/api/fin/titulos/${antigo.id}/reclassificar`, { conta_id: cid('4.20.03'), versao: antigo.versao });
+  assert.equal((await get('/api/fin/dashboard')).fora_do_plano.PAGAR, antes);
+});
