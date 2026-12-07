@@ -2,6 +2,9 @@
 // títulos (rateio, parcelas, previsto, cancelamento), baixas (parcial, lote, adiantamento, estorno),
 // alocação de adiantamentos, movimentos avulsos, transferências, recorrências, razão e balancete.
 // Telas na seção Financeiro teste. Regras de lançamento em src/lib/financeiro.js.
+// Simulação isolada: só ADM e o grupo TesteFinanceiro (área teste_financeiro). Fornecedores, clientes,
+// colaboradores, áreas e projetos são cadastros próprios (fin_pessoas, fin_centros): nada do sistema
+// real entra aqui e nada daqui vai para o Financeiro real.
 import { Router } from 'express';
 import { exigir } from '../lib/auth.js';
 import { mutacao, buscarOu404 } from '../lib/mutacao.js';
@@ -13,7 +16,7 @@ import {
 } from '../lib/financeiro.js';
 
 export const rotasFin = Router();
-rotasFin.use('/fin', exigir('financeiro'));
+rotasFin.use('/fin', exigir('teste_financeiro'));
 
 const TIPOS_BANCARIA = ['CORRENTE', 'POUPANCA', 'APLICACAO', 'CAIXA', 'CARTAO'];
 const FORMAS = ['', 'BOLETO', 'PIX', 'TED', 'CARTAO', 'DEBITO_AUTOMATICO', 'DINHEIRO'];
@@ -23,8 +26,8 @@ const CONTAS_RESULTADO_RECEBER = ['RECEITA', 'FINANCEIRA'];
 async function centroDoTipo(q, valor, tipo, campo) {
   const cid = idOpcional(valor, campo);
   if (!cid) return null;
-  const c = (await q.query('select id, tipo from centros_custo where id = $1', [cid])).rows[0];
-  if (!c || c.tipo !== tipo) throw erro(400, `${campo}: escolha ${tipo === 'AREA' ? 'uma área' : 'um projeto'}.`);
+  const c = (await q.query('select id, tipo, ativo from fin_centros where id = $1', [cid])).rows[0];
+  if (!c || c.tipo !== tipo || !c.ativo) throw erro(400, `${campo}: escolha ${tipo === 'AREA' ? 'uma área' : 'um projeto'}.`);
   return c.id;
 }
 
@@ -99,7 +102,7 @@ rotasFin.post('/fin/contas-bancarias', mutacao(async ({ q, user, auditar, avisar
   )).rows[0];
   await lancarAbertura(q, user, nova, 'v1');
   await auditar('fin_conta_bancaria', nova.id, 'Conta bancária incluída', null, { rotulo: nome, saldo_inicial: nova.saldo_inicial, abertura_data: nova.abertura_data });
-  avisar('financeiro', nova.id);
+  avisar('fin_teste', nova.id);
   return { status: 201, corpo: nova };
 }));
 
@@ -131,17 +134,19 @@ rotasFin.put('/fin/contas-bancarias/:id', mutacao(async ({ q, user, auditar, avi
     await lancarAbertura(q, user, novo, `v${novo.versao}`);
   }
   await auditar('fin_conta_bancaria', b.id, 'Conta bancária alterada', { ...b, rotulo: b.nome }, novo, d.motivo || '');
-  avisar('financeiro', b.id);
+  avisar('fin_teste', b.id);
   return { corpo: novo };
 }));
 
-// ---------------- Clientes ----------------
-rotasFin.get('/fin/clientes', async (_req, res) => {
+// ---------------- Pessoas da simulação: fornecedores, clientes, colaboradores ----------------
+const TIPOS_PESSOA = ['FORNECEDOR', 'CLIENTE', 'COLABORADOR'];
+rotasFin.get('/fin/pessoas', async (req, res) => {
   const db = await obterBanco();
-  res.json((await db.query('select * from clientes order by ativo desc, nome')).rows);
+  const tipo = req.query.tipo ? opcao(req.query.tipo, TIPOS_PESSOA, 'Tipo') : null;
+  res.json((await db.query('select * from fin_pessoas where ($1::text is null or tipo = $1) order by ativo desc, nome', [tipo])).rows);
 });
 
-function lerCliente(b) {
+function lerPessoa(b) {
   return {
     nome: texto(b.nome, 'Nome', { max: 160, obrigatorio: true }), documento: documento(b.documento),
     email: texto(b.email, 'E-mail', { max: 160 }), telefone: texto(b.telefone, 'Telefone', { max: 40 }),
@@ -149,25 +154,75 @@ function lerCliente(b) {
   };
 }
 
-rotasFin.post('/fin/clientes', mutacao(async ({ q, auditar, avisar }, req) => {
-  const d = lerCliente(req.body);
-  const c = (await q.query(`insert into clientes (nome, documento, email, telefone, endereco, pix, observacoes) values ($1, $2, $3, $4, $5, $6, $7) returning *`,
-    [d.nome, d.documento, d.email, d.telefone, d.endereco, d.pix, d.observacoes])).rows[0];
-  await auditar('cliente', c.id, 'Cliente incluído', null, { rotulo: c.nome, ...d });
-  avisar('financeiro', c.id);
+rotasFin.post('/fin/pessoas', mutacao(async ({ q, auditar, avisar }, req) => {
+  const tipo = opcao(req.body.tipo, TIPOS_PESSOA, 'Tipo');
+  const d = lerPessoa(req.body);
+  const c = (await q.query(`insert into fin_pessoas (tipo, nome, documento, email, telefone, endereco, pix, observacoes) values ($1, $2, $3, $4, $5, $6, $7, $8) returning *`,
+    [tipo, d.nome, d.documento, d.email, d.telefone, d.endereco, d.pix, d.observacoes])).rows[0];
+  await auditar('fin_pessoa', c.id, 'Pessoa incluída na simulação', null, { rotulo: c.nome, tipo, ...d });
+  avisar('fin_teste', c.id);
   return { status: 201, corpo: c };
 }));
 
-rotasFin.put('/fin/clientes/:id', mutacao(async ({ q, auditar, avisar }, req) => {
-  const c = await buscarOu404(q, 'clientes', id(req.params.id));
-  if (c.versao !== versao(req.body.versao)) throw erro(409, 'Outra pessoa alterou este cliente. A tela foi atualizada.');
-  const d = lerCliente({ ...c, ...req.body });
-  const novo = (await q.query(`update clientes set nome = $2, documento = $3, email = $4, telefone = $5, endereco = $6, pix = $7, observacoes = $8, ativo = $9,
+rotasFin.put('/fin/pessoas/:id', mutacao(async ({ q, auditar, avisar }, req) => {
+  const c = await buscarOu404(q, 'fin_pessoas', id(req.params.id));
+  if (c.versao !== versao(req.body.versao)) throw erro(409, 'Outra pessoa alterou este cadastro. A tela foi atualizada.');
+  const d = lerPessoa({ ...c, ...req.body });
+  const novo = (await q.query(`update fin_pessoas set nome = $2, documento = $3, email = $4, telefone = $5, endereco = $6, pix = $7, observacoes = $8, ativo = $9,
       atualizado_em = now(), versao = versao + 1 where id = $1 returning *`,
   [c.id, d.nome, d.documento, d.email, d.telefone, d.endereco, d.pix, d.observacoes, req.body.ativo === undefined ? c.ativo : bool(req.body.ativo)])).rows[0];
-  await auditar('cliente', c.id, 'Cliente alterado', { ...c, rotulo: c.nome }, novo);
-  avisar('financeiro', c.id);
+  await auditar('fin_pessoa', c.id, 'Pessoa alterada na simulação', { ...c, rotulo: c.nome }, novo);
+  avisar('fin_teste', c.id);
   return { corpo: novo };
+}));
+
+// ---------------- Áreas e projetos da simulação ----------------
+rotasFin.get('/fin/centros', async (req, res) => {
+  const db = await obterBanco();
+  const tipo = req.query.tipo ? opcao(req.query.tipo, ['AREA', 'PROJETO'], 'Tipo') : null;
+  res.json((await db.query('select * from fin_centros where ($1::text is null or tipo = $1) order by tipo, ativo desc, nome', [tipo])).rows);
+});
+
+rotasFin.post('/fin/centros', mutacao(async ({ q, auditar, avisar }, req) => {
+  const tipo = opcao(req.body.tipo, ['AREA', 'PROJETO'], 'Tipo');
+  const nome = texto(req.body.nome, 'Nome', { max: 120, obrigatorio: true });
+  if ((await q.query('select 1 from fin_centros where tipo = $1 and lower(nome) = lower($2)', [tipo, nome])).rows[0]) {
+    throw erro(409, `Já existe ${tipo === 'AREA' ? 'uma área' : 'um projeto'} com esse nome.`);
+  }
+  const c = (await q.query('insert into fin_centros (tipo, nome) values ($1, $2) returning *', [tipo, nome])).rows[0];
+  await auditar('fin_centro', c.id, 'Área/projeto incluído na simulação', null, { rotulo: nome, tipo });
+  avisar('fin_teste', c.id);
+  return { status: 201, corpo: c };
+}));
+
+rotasFin.put('/fin/centros/:id', mutacao(async ({ q, auditar, avisar }, req) => {
+  const c = await buscarOu404(q, 'fin_centros', id(req.params.id));
+  if (c.versao !== versao(req.body.versao)) throw erro(409, 'Outra pessoa alterou este cadastro. A tela foi atualizada.');
+  const nome = texto(req.body.nome ?? c.nome, 'Nome', { max: 120, obrigatorio: true });
+  if ((await q.query('select 1 from fin_centros where tipo = $1 and lower(nome) = lower($2) and id <> $3', [c.tipo, nome, c.id])).rows[0]) throw erro(409, 'Já existe outro com esse nome.');
+  const novo = (await q.query('update fin_centros set nome = $2, ativo = $3, atualizado_em = now(), versao = versao + 1 where id = $1 returning *',
+    [c.id, nome, req.body.ativo === undefined ? c.ativo : bool(req.body.ativo)])).rows[0];
+  await auditar('fin_centro', c.id, 'Área/projeto alterado na simulação', { ...c, rotulo: c.nome }, novo);
+  avisar('fin_teste', c.id);
+  return { corpo: novo };
+}));
+
+// ---------------- Zerar simulação ----------------
+// Apaga tudo o que foi lançado e cadastrado na simulação (inclusive o razão) e volta ao plano de contas inicial.
+// Só existe porque isto é laboratório: no Financeiro de verdade o razão nunca é apagado.
+const TABELAS_ZERAR = ['fin_lancamento_linhas', 'fin_lancamentos', 'fin_alocacoes', 'fin_movimentos', 'fin_baixa_itens', 'fin_baixas',
+  'fin_transferencias', 'fin_titulo_rateios', 'fin_titulos', 'fin_recorrencias', 'fin_contas_bancarias', 'fin_pessoas', 'fin_centros'];
+rotasFin.post('/fin/zerar', mutacao(async ({ q, auditar, avisar }, req) => {
+  if (String(req.body.confirmacao || '').trim().toUpperCase() !== 'ZERAR') throw erro(400, 'Digite ZERAR para confirmar.');
+  await q.query("select set_config('fin.zerando', 'on', true)");
+  const apagados = {};
+  for (const t of TABELAS_ZERAR) apagados[t] = (await q.query(`delete from ${t}`)).rowCount;
+  await q.query('delete from fin_contas where not semente');
+  await q.query('update fin_contas set ativo = true where semente');
+  await q.query("select set_config('fin.zerando', 'off', true)");
+  await auditar('fin_simulacao', 0, 'Simulação do Financeiro teste zerada', null, { rotulo: 'Financeiro teste', ...apagados });
+  avisar('fin_teste', 0);
+  return { corpo: { ok: true, apagados } };
 }));
 
 // ---------------- Títulos ----------------
@@ -176,10 +231,10 @@ const SELECT_TITULOS = `select t.*, ${STATUS_SQL('t')} as status, ${LIQUIDADO_SQ
     coalesce(f.nome, cl.nome, u.nome, '') as favorecido_nome, k.codigo as conta_codigo, k.nome as conta_nome,
     (select json_agg(json_build_object('area_id', r.area_id, 'projeto_id', r.projeto_id, 'valor', r.valor,
         'area', a.nome, 'projeto', p.nome) order by r.id)
-       from fin_titulo_rateios r left join centros_custo a on a.id = r.area_id left join centros_custo p on p.id = r.projeto_id
+       from fin_titulo_rateios r left join fin_centros a on a.id = r.area_id left join fin_centros p on p.id = r.projeto_id
       where r.titulo_id = t.id) as rateio
   from fin_titulos t join fin_contas k on k.id = t.conta_id
-  left join fornecedores f on f.id = t.fornecedor_id left join clientes cl on cl.id = t.cliente_id left join usuarios u on u.id = t.usuario_id`;
+  left join fin_pessoas f on f.id = t.fornecedor_id left join fin_pessoas cl on cl.id = t.cliente_id left join fin_pessoas u on u.id = t.colaborador_id`;
 
 rotasFin.get('/fin/titulos', async (req, res) => {
   const db = await obterBanco();
@@ -201,14 +256,21 @@ rotasFin.get('/fin/titulos/:id', async (req, res) => {
 
 // Favorecido conforme o tipo: PAGAR = fornecedor ou colaborador; RECEBER = cliente.
 async function lerFavorecido(q, b, tipo) {
-  const f = { fornecedor_id: idOpcional(b.fornecedor_id, 'Fornecedor'), cliente_id: idOpcional(b.cliente_id, 'Cliente'), usuario_id: idOpcional(b.usuario_id, 'Colaborador') };
-  if (tipo === 'RECEBER' && (f.fornecedor_id || f.usuario_id)) throw erro(400, 'Título a receber é de um cliente.');
+  const f = { fornecedor_id: idOpcional(b.fornecedor_id, 'Fornecedor'), cliente_id: idOpcional(b.cliente_id, 'Cliente'), colaborador_id: idOpcional(b.colaborador_id, 'Colaborador') };
+  if (tipo === 'RECEBER' && (f.fornecedor_id || f.colaborador_id)) throw erro(400, 'Título a receber é de um cliente.');
   if (tipo === 'PAGAR' && f.cliente_id) throw erro(400, 'Título a pagar é de um fornecedor ou colaborador.');
-  if ([f.fornecedor_id, f.cliente_id, f.usuario_id].filter(Boolean).length > 1) throw erro(400, 'Escolha um favorecido só.');
-  if (f.fornecedor_id) await buscarOu404(q, 'fornecedores', f.fornecedor_id);
-  if (f.cliente_id) await buscarOu404(q, 'clientes', f.cliente_id);
-  if (f.usuario_id) await buscarOu404(q, 'usuarios', f.usuario_id);
+  if ([f.fornecedor_id, f.cliente_id, f.colaborador_id].filter(Boolean).length > 1) throw erro(400, 'Escolha um favorecido só.');
+  await conferirPessoas(q, f);
   return f;
+}
+
+// Cada favorecido precisa ser uma pessoa do cadastro da simulação, do tipo certo.
+async function conferirPessoas(q, f) {
+  for (const [campo, tipo, nome] of [['fornecedor_id', 'FORNECEDOR', 'Fornecedor'], ['cliente_id', 'CLIENTE', 'Cliente'], ['colaborador_id', 'COLABORADOR', 'Colaborador']]) {
+    if (!f[campo]) continue;
+    const p = (await q.query('select tipo from fin_pessoas where id = $1', [f[campo]])).rows[0];
+    if (!p || p.tipo !== tipo) throw erro(400, `${nome}: escolha um ${nome.toLowerCase()} do cadastro da simulação.`);
+  }
 }
 
 // Rateio: [{ area_id, projeto_id, percentual | valor }]. Sem rateio: 100% numa linha (área e projeto do título).
@@ -261,10 +323,10 @@ export async function criarTitulos({ q, user, auditar, avisar }, b, extra = {}) 
       if (ja) { criados.push(ja); continue; } // idempotência: o mesmo evento não cria de novo
     }
     const t = (await q.query(
-      `insert into fin_titulos (codigo, tipo, fornecedor_id, cliente_id, usuario_id, descricao, documento, emissao, competencia, vencimento, valor,
+      `insert into fin_titulos (codigo, tipo, fornecedor_id, cliente_id, colaborador_id, descricao, documento, emissao, competencia, vencimento, valor,
          conta_id, forma, previsto, origem, origem_id, chave, grupo, parcela, parcelas, recorrencia_id, observacoes, criado_por)
        values ('?', $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22) returning *`,
-      [tipo, fav.fornecedor_id, fav.cliente_id, fav.usuario_id, texto(b.descricao, 'Descrição', { max: 200, obrigatorio: true }),
+      [tipo, fav.fornecedor_id, fav.cliente_id, fav.colaborador_id, texto(b.descricao, 'Descrição', { max: 200, obrigatorio: true }),
         texto(b.documento, 'Documento', { max: 60 }), emissao, competencia, p.vencimento, reais(p.valor), conta.id,
         opcao(b.forma || '', FORMAS, 'Forma de pagamento'), previsto, extra.origem || 'MANUAL', extra.origemId || null, chave, grupo,
         i + 1, parcelas.length, extra.recorrenciaId || null, textoLongo(b.observacoes, 'Observações', { max: 2000 }), user.id],
@@ -278,7 +340,7 @@ export async function criarTitulos({ q, user, auditar, avisar }, b, extra = {}) 
     await auditar('fin_titulo', t.id, 'Título incluído', null, { rotulo: `${t.codigo} ${t.descricao}`, valor: t.valor, vencimento: t.vencimento });
     criados.push(t);
   }
-  avisar('financeiro', criados[0]?.id);
+  avisar('fin_teste', criados[0]?.id);
   return criados;
 }
 
@@ -299,7 +361,7 @@ rotasFin.post('/fin/titulos/:id/confirmar', mutacao(async ({ q, user, auditar, a
   const novo = (await q.query('update fin_titulos set previsto = false, atualizado_em = now(), versao = versao + 1 where id = $1 returning *', [t.id])).rows[0];
   await lancarTitulo(q, user, novo);
   await auditar('fin_titulo', t.id, 'Título previsto confirmado', { ...t, rotulo: t.codigo }, novo);
-  avisar('financeiro', t.id);
+  avisar('fin_teste', t.id);
   return { corpo: novo };
 }));
 
@@ -315,7 +377,7 @@ rotasFin.post('/fin/titulos/:id/cancelar', mutacao(async ({ q, user, auditar, av
     where id = $1 returning *`, [t.id, mot])).rows[0];
   if (!t.previsto) await estornarLancamento(q, user, `titulo:${t.id}`, { historico: `Cancelamento do ${t.codigo}: ${mot}` });
   await auditar('fin_titulo', t.id, 'Título cancelado', { ...t, rotulo: t.codigo }, novo, mot);
-  avisar('financeiro', t.id);
+  avisar('fin_teste', t.id);
   return { corpo: novo };
 }));
 
@@ -329,7 +391,7 @@ rotasFin.post('/fin/titulos/:id/renegociar', mutacao(async (ctx, req) => {
   if (!t.previsto) await estornarLancamento(q, user, `titulo:${t.id}`, { historico: `Renegociação do ${t.codigo}: ${mot}` });
   const rateio = (await q.query('select area_id, projeto_id, valor from fin_titulo_rateios where titulo_id = $1', [t.id])).rows;
   const novos = await criarTitulos(ctx, {
-    tipo: t.tipo, fornecedor_id: t.fornecedor_id, cliente_id: t.cliente_id, usuario_id: t.usuario_id, descricao: t.descricao, documento: t.documento,
+    tipo: t.tipo, fornecedor_id: t.fornecedor_id, cliente_id: t.cliente_id, colaborador_id: t.colaborador_id, descricao: t.descricao, documento: t.documento,
     conta_id: t.conta_id, forma: t.forma, observacoes: t.observacoes, emissao: hojeISO(), competencia: t.competencia, vencimento: t.vencimento, valor: t.valor,
     rateio: rateio.map((r) => ({ area_id: r.area_id, projeto_id: r.projeto_id, valor: r.valor })),
     ...req.body.novo,
@@ -340,7 +402,7 @@ rotasFin.post('/fin/titulos/:id/renegociar', mutacao(async (ctx, req) => {
 }));
 
 // ---------------- Baixas ----------------
-// itens: [{ titulo_id, principal, juros, multa, desconto, tarifa }] ou adiantamento: [{ fornecedor_id|cliente_id|usuario_id, principal }].
+// itens: [{ titulo_id, principal, juros, multa, desconto, tarifa }] ou adiantamento: [{ fornecedor_id|cliente_id|colaborador_id, principal }].
 // Principal acima do saldo do título: a sobra vira adiantamento do mesmo favorecido.
 // Baixa, movimento e lançamento nascem juntos.
 rotasFin.get('/fin/baixas', async (_req, res) => {
@@ -350,21 +412,21 @@ rotasFin.get('/fin/baixas', async (_req, res) => {
           'juros', bi.juros, 'multa', bi.multa, 'desconto', bi.desconto, 'tarifa', bi.tarifa,
           'favorecido', coalesce(f.nome, cl.nome, us.nome, tf.nome, tc.nome, tu.nome)) order by bi.id)
          from fin_baixa_itens bi left join fin_titulos t on t.id = bi.titulo_id
-         left join fornecedores f on f.id = bi.fornecedor_id left join clientes cl on cl.id = bi.cliente_id left join usuarios us on us.id = bi.usuario_id
-         left join fornecedores tf on tf.id = t.fornecedor_id left join clientes tc on tc.id = t.cliente_id left join usuarios tu on tu.id = t.usuario_id
+         left join fin_pessoas f on f.id = bi.fornecedor_id left join fin_pessoas cl on cl.id = bi.cliente_id left join fin_pessoas us on us.id = bi.colaborador_id
+         left join fin_pessoas tf on tf.id = t.fornecedor_id left join fin_pessoas tc on tc.id = t.cliente_id left join fin_pessoas tu on tu.id = t.colaborador_id
         where bi.baixa_id = b.id) as itens
-    from fin_baixas b join fin_contas_bancarias cb on cb.id = b.conta_bancaria_id left join usuarios u on u.id = b.criado_por
+    from fin_baixas b join fin_contas_bancarias cb on cb.id = b.conta_bancaria_id left join fin_pessoas u on u.id = b.criado_por
     order by b.data desc, b.id desc limit 1000`)).rows);
 });
 
 // Adiantamentos com saldo (crédito em aberto de fornecedor, cliente ou colaborador).
 rotasFin.get('/fin/adiantamentos', async (_req, res) => {
   const db = await obterBanco();
-  res.json((await db.query(`select * from (select bi.id, b.codigo, b.sentido, b.data, bi.principal, bi.fornecedor_id, bi.cliente_id, bi.usuario_id,
+  res.json((await db.query(`select * from (select bi.id, b.codigo, b.sentido, b.data, bi.principal, bi.fornecedor_id, bi.cliente_id, bi.colaborador_id,
       coalesce(f.nome, cl.nome, u.nome) as favorecido_nome,
       bi.principal - coalesce((select sum(a.valor) from fin_alocacoes a where a.baixa_item_id = bi.id and a.estornada_em is null), 0) as saldo
     from fin_baixa_itens bi join fin_baixas b on b.id = bi.baixa_id
-    left join fornecedores f on f.id = bi.fornecedor_id left join clientes cl on cl.id = bi.cliente_id left join usuarios u on u.id = bi.usuario_id
+    left join fin_pessoas f on f.id = bi.fornecedor_id left join fin_pessoas cl on cl.id = bi.cliente_id left join fin_pessoas u on u.id = bi.colaborador_id
     where bi.titulo_id is null and b.estornada_em is null) x where x.saldo > 0 order by x.data`)).rows);
 });
 
@@ -395,11 +457,12 @@ export async function registrarBaixa({ q, user, auditar, avisar }, b) {
         itens.push({ principal: v.principal - saldo, juros: 0, multa: 0, desconto: 0, tarifa: 0, fav: favorecido(t) });
       } else itens.push({ ...v, titulo: t });
     } else {
-      const fav = { fornecedor_id: idOpcional(x.fornecedor_id, 'Fornecedor'), cliente_id: idOpcional(x.cliente_id, 'Cliente'), usuario_id: idOpcional(x.usuario_id, 'Colaborador') };
-      if ([fav.fornecedor_id, fav.cliente_id, fav.usuario_id].filter(Boolean).length !== 1) throw erro(400, `${n}: adiantamento precisa de um favorecido.`);
+      const fav = { fornecedor_id: idOpcional(x.fornecedor_id, 'Fornecedor'), cliente_id: idOpcional(x.cliente_id, 'Cliente'), colaborador_id: idOpcional(x.colaborador_id, 'Colaborador') };
+      if ([fav.fornecedor_id, fav.cliente_id, fav.colaborador_id].filter(Boolean).length !== 1) throw erro(400, `${n}: adiantamento precisa de um favorecido.`);
       if (sentido === 'RECEBIMENTO' && !fav.cliente_id) throw erro(400, `${n}: adiantamento recebido é de um cliente.`);
       if (sentido === 'PAGAMENTO' && fav.cliente_id) throw erro(400, `${n}: adiantamento pago é a fornecedor ou colaborador.`);
       if (!v.principal) throw erro(400, `${n}: informe o valor do adiantamento.`);
+      await conferirPessoas(q, fav);
       itens.push({ ...v, fav });
     }
   }
@@ -420,9 +483,9 @@ export async function registrarBaixa({ q, user, auditar, avisar }, b) {
   for (const x of itens) {
     const fav = x.titulo ? favorecido(x.titulo) : x.fav;
     await q.query(
-      `insert into fin_baixa_itens (baixa_id, titulo_id, fornecedor_id, cliente_id, usuario_id, principal, juros, multa, desconto, tarifa)
+      `insert into fin_baixa_itens (baixa_id, titulo_id, fornecedor_id, cliente_id, colaborador_id, principal, juros, multa, desconto, tarifa)
        values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
-      [baixa.id, x.titulo?.id || null, x.titulo ? null : fav.fornecedor_id, x.titulo ? null : fav.cliente_id, x.titulo ? null : fav.usuario_id,
+      [baixa.id, x.titulo?.id || null, x.titulo ? null : fav.fornecedor_id, x.titulo ? null : fav.cliente_id, x.titulo ? null : fav.colaborador_id,
         reais(x.principal), reais(x.juros), reais(x.multa), reais(x.desconto), reais(x.tarifa)],
     );
     const contraPrincipal = x.titulo ? (await contaDoFavorecido(q, x.titulo)).id : (pag ? adiantForn.id : adiantCli.id);
@@ -443,7 +506,7 @@ export async function registrarBaixa({ q, user, auditar, avisar }, b) {
     [conta.id, data, reais(pag ? -banco : banco), `${baixa.codigo} ${itens.map((x) => x.titulo?.codigo || 'adiantamento').join(', ')}`, baixa.id, user.id]);
   await lancar(q, user, { data, evento: pag ? 'BAIXA_PAGAMENTO' : 'BAIXA_RECEBIMENTO', origem: 'fin_baixas', origemId: baixa.id, chave: `baixa:${baixa.id}`, historico: baixa.codigo, linhas });
   await auditar('fin_baixa', baixa.id, pag ? 'Pagamento registrado' : 'Recebimento registrado', null, { rotulo: baixa.codigo, valor: baixa.valor, data });
-  avisar('financeiro', baixa.id);
+  avisar('fin_teste', baixa.id);
   return baixa;
 }
 
@@ -465,7 +528,7 @@ rotasFin.post('/fin/baixas/:id/estornar', mutacao(async ({ q, user, auditar, avi
     [b.conta_bancaria_id, data, reais(-cent(mov.valor)), `Estorno da ${b.codigo}: ${mot}`, b.id, mov.id, user.id]);
   await estornarLancamento(q, user, `baixa:${b.id}`, { data, historico: `Estorno da ${b.codigo}: ${mot}` });
   await auditar('fin_baixa', b.id, 'Baixa estornada', { ...b, rotulo: b.codigo }, { estornada: true }, mot);
-  avisar('financeiro', b.id);
+  avisar('fin_teste', b.id);
   return { corpo: { ok: true } };
 }));
 
@@ -477,7 +540,7 @@ rotasFin.post('/fin/alocacoes', mutacao(async ({ q, user, auditar, avisar }, req
   const t = (await q.query('select * from fin_titulos where id = $1 for update', [id(req.body.titulo_id, 'Título')])).rows[0];
   if (!t || t.cancelado_em || t.previsto) throw erro(400, 'Escolha um título em aberto.');
   if ((t.tipo === 'PAGAR') !== (bi.sentido === 'PAGAMENTO')) throw erro(400, 'O adiantamento e o título são de lados diferentes.');
-  if ((t.fornecedor_id || null) !== (bi.fornecedor_id || null) || (t.cliente_id || null) !== (bi.cliente_id || null) || (t.usuario_id || null) !== (bi.usuario_id || null)) {
+  if ((t.fornecedor_id || null) !== (bi.fornecedor_id || null) || (t.cliente_id || null) !== (bi.cliente_id || null) || (t.colaborador_id || null) !== (bi.colaborador_id || null)) {
     throw erro(400, 'O adiantamento é de outro favorecido.');
   }
   const disponivel = await saldoAdiantamento(q, bi.id);
@@ -497,7 +560,7 @@ rotasFin.post('/fin/alocacoes', mutacao(async ({ q, user, auditar, avisar }, req
       : [{ conta_id: contaAdiant.id, debito: valor, ...favorecido(t) }, { conta_id: contraTitulo.id, credito: valor, ...favorecido(t) }],
   });
   await auditar('fin_titulo', t.id, 'Adiantamento alocado', null, { rotulo: t.codigo, valor: reais(valor) });
-  avisar('financeiro', t.id);
+  avisar('fin_teste', t.id);
   return { status: 201, corpo: a };
 }));
 
@@ -508,7 +571,7 @@ rotasFin.post('/fin/alocacoes/:id/estornar', mutacao(async ({ q, user, auditar, 
   await q.query('update fin_alocacoes set estornada_em = now() where id = $1', [a.id]);
   await estornarLancamento(q, user, `alocacao:${a.id}`, { historico: `Estorno de alocação: ${mot}` });
   await auditar('fin_titulo', a.titulo_id, 'Alocação de adiantamento estornada', null, { valor: a.valor }, mot);
-  avisar('financeiro', a.titulo_id);
+  avisar('fin_teste', a.titulo_id);
   return { corpo: { ok: true } };
 }));
 
@@ -543,7 +606,7 @@ rotasFin.post('/fin/movimentos', mutacao(async ({ q, user, auditar, avisar }, re
     linhas: entrada ? [{ ...lb, debito: v }, { ...lc, credito: v }] : [{ ...lc, debito: v }, { ...lb, credito: v }],
   });
   await auditar('fin_movimento', m.id, 'Movimento avulso lançado', null, { rotulo: descricao, valor: m.valor, data });
-  avisar('financeiro', m.id);
+  avisar('fin_teste', m.id);
   return { status: 201, corpo: m };
 }));
 
@@ -558,7 +621,7 @@ rotasFin.post('/fin/movimentos/:id/estornar', mutacao(async ({ q, user, auditar,
     [m.conta_bancaria_id, data, reais(-cent(m.valor)), `Estorno: ${m.descricao} (${mot})`, m.conta_id, m.id, user.id]);
   await estornarLancamento(q, user, `movimento:${m.id}`, { data, historico: `Estorno: ${m.descricao} (${mot})` });
   await auditar('fin_movimento', m.id, 'Movimento estornado', { ...m, rotulo: m.descricao }, null, mot);
-  avisar('financeiro', m.id);
+  avisar('fin_teste', m.id);
   return { corpo: { ok: true } };
 }));
 
@@ -581,7 +644,7 @@ rotasFin.post('/fin/transferencias', mutacao(async ({ q, user, auditar, avisar }
     linhas: [{ conta_id: destino.conta_contabil_id, conta_bancaria_id: destino.id, debito: v }, { conta_id: origem.conta_contabil_id, conta_bancaria_id: origem.id, credito: v }],
   });
   await auditar('fin_transferencia', t.id, 'Transferência entre contas', null, { rotulo: descricao, valor: t.valor });
-  avisar('financeiro', t.id);
+  avisar('fin_teste', t.id);
   return { status: 201, corpo: t };
 }));
 
@@ -597,7 +660,7 @@ rotasFin.post('/fin/transferencias/:id/estornar', mutacao(async ({ q, user, audi
   }
   await estornarLancamento(q, user, `transferencia:${t.id}`, { data, historico: `Estorno: ${t.descricao} (${mot})` });
   await auditar('fin_transferencia', t.id, 'Transferência estornada', { ...t, rotulo: t.descricao }, null, mot);
-  avisar('financeiro', t.id);
+  avisar('fin_teste', t.id);
   return { corpo: { ok: true } };
 }));
 
@@ -606,7 +669,7 @@ rotasFin.get('/fin/recorrencias', async (_req, res) => {
   const db = await obterBanco();
   res.json((await db.query(`select r.*, coalesce(f.nome, c.nome, '') as favorecido_nome, k.codigo as conta_codigo, k.nome as conta_nome,
       (select max(t.vencimento) from fin_titulos t where t.recorrencia_id = r.id) as ultima
-    from fin_recorrencias r join fin_contas k on k.id = r.conta_id left join fornecedores f on f.id = r.fornecedor_id left join clientes c on c.id = r.cliente_id
+    from fin_recorrencias r join fin_contas k on k.id = r.conta_id left join fin_pessoas f on f.id = r.fornecedor_id left join fin_pessoas c on c.id = r.cliente_id
     order by r.ativo desc, r.descricao`)).rows);
 });
 
@@ -614,7 +677,7 @@ rotasFin.post('/fin/recorrencias', mutacao(async ({ q, user, auditar, avisar }, 
   const b = req.body;
   const tipo = opcao(b.tipo, ['PAGAR', 'RECEBER'], 'Tipo');
   const fav = await lerFavorecido(q, b, tipo);
-  if (fav.usuario_id) throw erro(400, 'Recorrência é de fornecedor ou cliente.');
+  if (fav.colaborador_id) throw erro(400, 'Recorrência é de fornecedor ou cliente.');
   const conta = await contaAnalitica(q, id(b.conta_id, 'Conta'), tipo === 'PAGAR' ? CONTAS_RESULTADO_PAGAR : CONTAS_RESULTADO_RECEBER);
   const r = (await q.query(
     `insert into fin_recorrencias (tipo, descricao, fornecedor_id, cliente_id, valor, conta_id, area_id, projeto_id, forma, meses, dia, inicio, fim, criado_por)
@@ -624,7 +687,7 @@ rotasFin.post('/fin/recorrencias', mutacao(async ({ q, user, auditar, avisar }, 
       opcao(b.forma || '', FORMAS, 'Forma'), Number(b.meses || 1), Number(b.dia), dataISO(b.inicio, 'Início'), dataISO(b.fim, 'Fim', { obrigatorio: false }), user.id],
   )).rows[0];
   await auditar('fin_recorrencia', r.id, 'Recorrência criada', null, { rotulo: r.descricao, valor: r.valor });
-  avisar('financeiro', r.id);
+  avisar('fin_teste', r.id);
   return { status: 201, corpo: r };
 }));
 
@@ -635,7 +698,7 @@ rotasFin.put('/fin/recorrencias/:id', mutacao(async ({ q, auditar, avisar }, req
     [r.id, reais(cent(decimal(req.body.valor ?? r.valor, 'Valor', { min: 0.01 }))), req.body.fim === undefined ? r.fim : dataISO(req.body.fim, 'Fim', { obrigatorio: false }),
       req.body.ativo === undefined ? r.ativo : bool(req.body.ativo)])).rows[0];
   await auditar('fin_recorrencia', r.id, 'Recorrência alterada', { ...r, rotulo: r.descricao }, novo);
-  avisar('financeiro', r.id);
+  avisar('fin_teste', r.id);
   return { corpo: novo };
 }));
 
@@ -674,7 +737,7 @@ rotasFin.get('/fin/razao', async (req, res) => {
   res.json((await db.query(`select l.*, h.data, h.evento, h.historico, h.chave, h.estorno_de, k.codigo, k.nome as conta_nome,
       a.nome as area_nome, p.nome as projeto_nome
     from fin_lancamento_linhas l join fin_lancamentos h on h.id = l.lancamento_id join fin_contas k on k.id = l.conta_id
-    left join centros_custo a on a.id = l.area_id left join centros_custo p on p.id = l.projeto_id
+    left join fin_centros a on a.id = l.area_id left join fin_centros p on p.id = l.projeto_id
     where h.data between $1 and $2 ${filtro} order by h.data, h.id, l.id limit 5000`, valores)).rows);
 });
 

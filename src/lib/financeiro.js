@@ -41,7 +41,7 @@ export async function contaAnalitica(q, contaId, tipos = null) {
 }
 
 // ---------------- Razão ----------------
-// linhas: [{ conta_id, debito?, credito? (em centavos), area_id, projeto_id, conta_bancaria_id, fornecedor_id, cliente_id, usuario_id }]
+// linhas: [{ conta_id, debito?, credito? (em centavos), area_id, projeto_id, conta_bancaria_id, fornecedor_id, cliente_id, colaborador_id }]
 // Idempotente: a mesma chave devolve o lançamento que já existe.
 export async function lancar(q, user, { data, evento, origem, origemId = null, chave, historico = '', linhas, estornoDe = null }) {
   const existe = (await q.query('select id from fin_lancamentos where chave = $1', [chave])).rows[0];
@@ -57,10 +57,10 @@ export async function lancar(q, user, { data, evento, origem, origemId = null, c
   )).rows[0];
   for (const x of uteis) {
     await q.query(
-      `insert into fin_lancamento_linhas (lancamento_id, conta_id, debito, credito, area_id, projeto_id, conta_bancaria_id, fornecedor_id, cliente_id, usuario_id)
+      `insert into fin_lancamento_linhas (lancamento_id, conta_id, debito, credito, area_id, projeto_id, conta_bancaria_id, fornecedor_id, cliente_id, colaborador_id)
        values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
       [l.id, x.conta_id, reais(x.debito || 0), reais(x.credito || 0), x.area_id || null, x.projeto_id || null,
-        x.conta_bancaria_id || null, x.fornecedor_id || null, x.cliente_id || null, x.usuario_id || null],
+        x.conta_bancaria_id || null, x.fornecedor_id || null, x.cliente_id || null, x.colaborador_id || null],
     );
   }
   return l.id;
@@ -82,9 +82,9 @@ export async function estornarLancamento(q, user, chaveOriginal, { data, histori
 // Passivo (PAGAR) ou ativo (RECEBER) do título, conforme o favorecido.
 export async function contaDoFavorecido(q, t) {
   if (t.tipo === 'RECEBER') return contaPorCodigo(q, '1.2.01');
-  return contaPorCodigo(q, t.usuario_id ? '2.2.01' : '2.1.01');
+  return contaPorCodigo(q, t.colaborador_id ? '2.2.01' : '2.1.01');
 }
-export const favorecido = (t) => ({ fornecedor_id: t.fornecedor_id, cliente_id: t.cliente_id, usuario_id: t.usuario_id });
+export const favorecido = (t) => ({ fornecedor_id: t.fornecedor_id, cliente_id: t.cliente_id, colaborador_id: t.colaborador_id });
 
 // Lançamento por competência: PAGAR = D despesa (rateio) / C fornecedores; RECEBER = D clientes / C receita (rateio).
 export async function lancarTitulo(q, user, t) {

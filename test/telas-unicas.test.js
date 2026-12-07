@@ -62,15 +62,10 @@ test('Inspeções única: número de quem vê todas = todas as pendentes; dos ou
   assert.equal(sol.inspecoes_geral, sol.inspecoes);
 });
 
-test('Financeiro teste: o grupo TesteFinanceiro age como Financeiro nas rotas, sem receber os avisos do Financeiro', async () => {
-  const { publico, permissoesEfetivas } = await import('../src/lib/auth.js');
+test('Financeiro teste: o grupo TesteFinanceiro só ganha a simulação, nenhum acesso ao Financeiro de verdade', async () => {
+  const { publico } = await import('../src/lib/auth.js');
   const u = { id: 99, email: 'x@innomaker.test', nome: 'X', permissoes: [], grupos: ['funcionarios', 'TesteFinanceiro'], ativo: true };
   const p = publico(u);
   assert.ok(p.permissoes.includes('teste_financeiro'));
-  assert.ok(p.permissoes.includes('financeiro'));
-  assert.equal(p.financeiro_teste, true);
-  assert.ok(!permissoesEfetivas(u).includes('financeiro')); // avisos e e-mails do Financeiro não vão para ela
-  // Quem já é do Financeiro de verdade continua vendo o Financeiro normal.
-  const fin = publico({ ...u, grupos: ['funcionarios', 'Compras_Financeiro', 'TesteFinanceiro'] });
-  assert.equal(fin.financeiro_teste, false);
+  assert.ok(!p.permissoes.includes('financeiro'));
 });

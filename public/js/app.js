@@ -68,26 +68,22 @@ const MENU = [
   { rota: 'calendario', rotulo: 'Calendário', icone: 'calendario', ver: () => pode('suprimentos') && !estado.usuario.adm },
   { rota: 'estoque', rotulo: 'Inventário', icone: 'arquivo', ver: () => pode('suprimentos', 'estoque') },
   { rota: 'fornecedores', rotulo: 'Fornecedores', icone: 'pessoas', ver: () => pode('suprimentos') },
-  // Quem é só do Financeiro teste (grupo TesteFinanceiro) não vê o Financeiro de verdade no menu.
-  { grupo: 'Financeiro', ver: () => pode('financeiro') && !estado.usuario.financeiro_teste },
+  { grupo: 'Financeiro', ver: () => pode('financeiro') },
   { rota: 'pagamentos', rotulo: 'Contas a pagar', icone: 'cartao', ver: () => pode('financeiro'), n: ['a_pagar'] },
   { rota: 'reembolsos', rotulo: 'Reembolsos', icone: 'dinheiro', ver: () => pode('financeiro'), n: ['reembolsos_pagar', 'estornos'] },
   // Centros de custo do Financeiro: abre no acompanhamento (gasto x voucher x teto); o cadastro é a outra aba.
   // O Financeiro propõe mudanças no cadastro; quem decide é o ADM (a tela fica no grupo ADM para ele).
   { rota: 'centros-gastos', rotulo: 'Centros de custo', icone: 'pizza', ver: () => pode('financeiro') && !estado.usuario.adm },
-  // Financeiro teste: telas em validação antes de irem para o Financeiro (ADM e grupo TesteFinanceiro).
+  // Financeiro teste: simulação isolada do Financeiro novo (ADM e grupo TesteFinanceiro). Começa vazia,
+  // nada de fora entra e nada daqui sai para o Financeiro de verdade.
   { grupo: 'Financeiro teste', ver: () => estado.usuario.adm || pode('teste_financeiro') },
-  { rota: 'teste-pagamentos', rotulo: 'Contas a pagar', icone: 'cartao', n: ['a_pagar'] },
-  { rota: 'teste-reembolsos', rotulo: 'Reembolsos', icone: 'dinheiro', n: ['reembolsos_pagar', 'estornos'] },
-  { rota: 'teste-centros-gastos', rotulo: 'Centros de custo', icone: 'pizza' },
-  // Módulo novo (Financeiro ERP, fase 2A): laboratório até a virada.
-  { rota: 'fin-painel', rotulo: 'Painel (novo)', icone: 'barras' },
-  { rota: 'fin-pagar', rotulo: 'A pagar (novo)', icone: 'cartao' },
-  { rota: 'fin-receber', rotulo: 'A receber (novo)', icone: 'dinheiro' },
-  { rota: 'fin-baixas', rotulo: 'Baixas (novo)', icone: 'lista' },
-  { rota: 'fin-bancos', rotulo: 'Contas bancárias (novo)', icone: 'arquivo' },
-  { rota: 'fin-razao', rotulo: 'Razão e balancete (novo)', icone: 'grade' },
-  { rota: 'fin-cadastros', rotulo: 'Cadastros (novo)', icone: 'ajustes' },
+  { rota: 'fin-painel', rotulo: 'Painel', icone: 'barras' },
+  { rota: 'fin-pagar', rotulo: 'A pagar', icone: 'cartao' },
+  { rota: 'fin-receber', rotulo: 'A receber', icone: 'dinheiro' },
+  { rota: 'fin-baixas', rotulo: 'Baixas', icone: 'lista' },
+  { rota: 'fin-bancos', rotulo: 'Contas bancárias', icone: 'arquivo' },
+  { rota: 'fin-razao', rotulo: 'Razão e balancete', icone: 'grade' },
+  { rota: 'fin-cadastros', rotulo: 'Cadastros', icone: 'ajustes' },
   { grupo: 'ADM', ver: () => estado.usuario.adm },
   { rota: 'indicadores', rotulo: 'Indicadores', icone: 'barras', ver: () => estado.usuario.adm },
   { rota: 'vouchers', rotulo: 'Vouchers', icone: 'presente', ver: () => estado.usuario.adm },

@@ -232,17 +232,10 @@ export async function carregarUsuario(ident) {
   return u;
 }
 
-// Financeiro teste (grupo TesteFinanceiro): a pessoa valida as telas novas do Financeiro antes de
-// irem para o Financeiro de verdade. Nas rotas e no banco ela age como Financeiro (dados reais, grava
-// de verdade); no menu vê só a seção Financeiro teste (financeiro_teste). Avisos e e-mails do
-// Financeiro não vão para ela (idsComArea usa permissoesEfetivas, sem esta troca).
-export function comFinanceiroTeste(permissoes) {
-  if (!permissoes.includes('teste_financeiro') || permissoes.includes('financeiro')) return { permissoes, financeiro_teste: false };
-  return { permissoes: [...permissoes, 'financeiro'], financeiro_teste: true };
-}
-
+// Financeiro teste (grupo TesteFinanceiro): a área teste_financeiro só abre a simulação isolada
+// (rotas /fin e tabelas fin_*). Não dá nenhum acesso ao Financeiro de verdade.
 export function publico(u, aprova = false) {
-  const { permissoes, financeiro_teste } = comFinanceiroTeste(permissoesEfetivas(u, aprova));
+  const permissoes = permissoesEfetivas(u, aprova);
   return {
     id: u.id,
     email: u.email,
@@ -251,7 +244,6 @@ export function publico(u, aprova = false) {
     extras: u.permissoes,
     grupos: u.grupos || [],
     adm: permissoes.includes('adm'),
-    financeiro_teste,
     ativo: u.ativo,
   };
 }

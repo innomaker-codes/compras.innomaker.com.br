@@ -1,7 +1,9 @@
 -- Financeiro ERP, fase 2A (docs/financeiro-erp.md): razão em partidas dobradas, plano de contas
 -- hierárquico, contas bancárias com saldo inicial, clientes, títulos com rateio e parcelas, baixas
 -- (parciais, em lote e adiantamentos), movimentos, transferências e recorrências.
--- Laboratório até a virada: nada do Financeiro atual depende destas tabelas.
+-- Simulação isolada: só a seção Financeiro teste (ADM e grupo TesteFinanceiro) lê e grava aqui.
+-- Nada de fora entra (fornecedores, colaboradores, áreas e projetos são cadastros próprios: fin_pessoas
+-- e fin_centros) e nada daqui sai para o Financeiro real. Começa vazio; "Zerar simulação" limpa tudo.
 
 -- ---------------- Plano de contas ----------------
 create table fin_contas (
@@ -14,6 +16,7 @@ create table fin_contas (
   analitica   boolean not null default true,
   linha_dre   text not null default '',
   sistema     boolean not null default false,   -- usada pelas regras de lançamento: não pode ser desativada
+  semente     boolean not null default false,   -- veio no plano inicial: "Zerar simulação" mantém
   ativo       boolean not null default true,
   criado_em   timestamptz not null default now(),
   atualizado_em timestamptz not null default now(),
@@ -37,9 +40,10 @@ create table fin_contas_bancarias (
   versao            integer not null default 1
 );
 
--- ---------------- Clientes ----------------
-create table clientes (
+-- ---------------- Pessoas da simulação: fornecedores, clientes e colaboradores ----------------
+create table fin_pessoas (
   id            integer generated always as identity primary key,
+  tipo          text not null check (tipo in ('FORNECEDOR', 'CLIENTE', 'COLABORADOR')),
   nome          text not null,
   documento     text not null default '',   -- só dígitos: CPF (11) ou CNPJ (14)
   email         text not null default '',
@@ -53,17 +57,29 @@ create table clientes (
   versao        integer not null default 1
 );
 
+-- ---------------- Áreas e projetos da simulação (rateio) ----------------
+create table fin_centros (
+  id            integer generated always as identity primary key,
+  tipo          text not null check (tipo in ('AREA', 'PROJETO')),
+  nome          text not null,
+  ativo         boolean not null default true,
+  criado_em     timestamptz not null default now(),
+  atualizado_em timestamptz not null default now(),
+  versao        integer not null default 1,
+  unique (tipo, nome)
+);
+
 -- ---------------- Recorrências (aluguel, internet, licenças, contratos) ----------------
 create table fin_recorrencias (
   id             integer generated always as identity primary key,
   tipo           text not null check (tipo in ('PAGAR', 'RECEBER')),
   descricao      text not null,
-  fornecedor_id  integer references fornecedores (id),
-  cliente_id     integer references clientes (id),
+  fornecedor_id  integer references fin_pessoas (id),
+  cliente_id     integer references fin_pessoas (id),
   valor          numeric(14, 2) not null check (valor > 0),
   conta_id       integer not null references fin_contas (id),
-  area_id        integer references centros_custo (id),
-  projeto_id     integer references centros_custo (id),
+  area_id        integer references fin_centros (id),
+  projeto_id     integer references fin_centros (id),
   forma          text not null default '',
   meses          integer not null default 1 check (meses between 1 and 12),
   dia            integer not null check (dia between 1 and 31),
@@ -81,9 +97,9 @@ create table fin_titulos (
   id              integer generated always as identity primary key,
   codigo          text not null unique,
   tipo            text not null check (tipo in ('PAGAR', 'RECEBER')),
-  fornecedor_id   integer references fornecedores (id),
-  cliente_id      integer references clientes (id),
-  usuario_id      integer references usuarios (id),        -- reembolso a colaborador
+  fornecedor_id   integer references fin_pessoas (id),
+  cliente_id      integer references fin_pessoas (id),
+  colaborador_id  integer references fin_pessoas (id),        -- reembolso a colaborador
   descricao       text not null,
   documento       text not null default '',
   emissao         date not null,
@@ -108,16 +124,16 @@ create table fin_titulos (
   criado_em       timestamptz not null default now(),
   atualizado_em   timestamptz not null default now(),
   versao          integer not null default 1,
-  check ((fornecedor_id is not null)::int + (cliente_id is not null)::int + (usuario_id is not null)::int <= 1),
-  check (tipo = 'PAGAR' or cliente_id is not null or (fornecedor_id is null and usuario_id is null))
+  check ((fornecedor_id is not null)::int + (cliente_id is not null)::int + (colaborador_id is not null)::int <= 1),
+  check (tipo = 'PAGAR' or cliente_id is not null or (fornecedor_id is null and colaborador_id is null))
 );
 create index fin_titulos_venc on fin_titulos (tipo, vencimento) where cancelado_em is null;
 
 create table fin_titulo_rateios (
   id          integer generated always as identity primary key,
   titulo_id   integer not null references fin_titulos (id),
-  area_id     integer references centros_custo (id),
-  projeto_id  integer references centros_custo (id),
+  area_id     integer references fin_centros (id),
+  projeto_id  integer references fin_centros (id),
   valor       numeric(14, 2) not null check (valor > 0)
 );
 create index fin_titulo_rateios_titulo on fin_titulo_rateios (titulo_id);
@@ -156,9 +172,9 @@ create table fin_baixa_itens (
   id            integer generated always as identity primary key,
   baixa_id      integer not null references fin_baixas (id),
   titulo_id     integer references fin_titulos (id),   -- vazio = adiantamento (crédito em aberto)
-  fornecedor_id integer references fornecedores (id),
-  cliente_id    integer references clientes (id),
-  usuario_id    integer references usuarios (id),
+  fornecedor_id integer references fin_pessoas (id),
+  cliente_id    integer references fin_pessoas (id),
+  colaborador_id integer references fin_pessoas (id),
   principal     numeric(14, 2) not null check (principal >= 0),
   juros         numeric(14, 2) not null default 0 check (juros >= 0),
   multa         numeric(14, 2) not null default 0 check (multa >= 0),
@@ -190,8 +206,8 @@ create table fin_movimentos (
   baixa_id          integer references fin_baixas (id),
   transferencia_id  integer references fin_transferencias (id),
   conta_id          integer references fin_contas (id),          -- contrapartida do avulso
-  area_id           integer references centros_custo (id),
-  projeto_id        integer references centros_custo (id),
+  area_id           integer references fin_centros (id),
+  projeto_id        integer references fin_centros (id),
   estorno_de        integer unique references fin_movimentos (id),
   criado_por        integer references usuarios (id),
   criado_em         timestamptz not null default now()
@@ -218,12 +234,12 @@ create table fin_lancamento_linhas (
   conta_id          integer not null references fin_contas (id),
   debito            numeric(14, 2) not null default 0 check (debito >= 0),
   credito           numeric(14, 2) not null default 0 check (credito >= 0),
-  area_id           integer references centros_custo (id),
-  projeto_id        integer references centros_custo (id),
+  area_id           integer references fin_centros (id),
+  projeto_id        integer references fin_centros (id),
   conta_bancaria_id integer references fin_contas_bancarias (id),
-  fornecedor_id     integer references fornecedores (id),
-  cliente_id        integer references clientes (id),
-  usuario_id        integer references usuarios (id),
+  fornecedor_id     integer references fin_pessoas (id),
+  cliente_id        integer references fin_pessoas (id),
+  colaborador_id    integer references fin_pessoas (id),
   check ((debito > 0) <> (credito > 0))
 );
 create index fin_linhas_lanc on fin_lancamento_linhas (lancamento_id);
@@ -232,6 +248,7 @@ create index fin_linhas_conta on fin_lancamento_linhas (conta_id);
 -- Nada no razão é alterado ou apagado: correção só por estorno.
 create function fin_razao_imutavel() returns trigger language plpgsql as $$
 begin
+  if tg_op = 'DELETE' and current_setting('fin.zerando', true) = 'on' then return old; end if;
   raise exception 'O razão é imutável: corrija por estorno.';
 end $$;
 create trigger fin_lancamentos_imutavel before update or delete on fin_lancamentos
@@ -268,10 +285,11 @@ end $$;
 create constraint trigger fin_rateio_soma after insert on fin_titulo_rateios
   deferrable initially deferred for each row execute function fin_confere_rateio();
 
--- ---------------- Acesso: só Financeiro (e ADM) ----------------
+-- ---------------- Acesso: só Financeiro teste (e ADM) ----------------
 alter table fin_contas enable row level security;
 alter table fin_contas_bancarias enable row level security;
-alter table clientes enable row level security;
+alter table fin_pessoas enable row level security;
+alter table fin_centros enable row level security;
 alter table fin_recorrencias enable row level security;
 alter table fin_titulos enable row level security;
 alter table fin_titulo_rateios enable row level security;
@@ -282,19 +300,20 @@ alter table fin_alocacoes enable row level security;
 alter table fin_movimentos enable row level security;
 alter table fin_lancamentos enable row level security;
 alter table fin_lancamento_linhas enable row level security;
-create policy financeiro on fin_contas for all to compras_app using (app_tem_area('financeiro')) with check (app_tem_area('financeiro'));
-create policy financeiro on fin_contas_bancarias for all to compras_app using (app_tem_area('financeiro')) with check (app_tem_area('financeiro'));
-create policy financeiro on clientes for all to compras_app using (app_tem_area('financeiro')) with check (app_tem_area('financeiro'));
-create policy financeiro on fin_recorrencias for all to compras_app using (app_tem_area('financeiro')) with check (app_tem_area('financeiro'));
-create policy financeiro on fin_titulos for all to compras_app using (app_tem_area('financeiro')) with check (app_tem_area('financeiro'));
-create policy financeiro on fin_titulo_rateios for all to compras_app using (app_tem_area('financeiro')) with check (app_tem_area('financeiro'));
-create policy financeiro on fin_transferencias for all to compras_app using (app_tem_area('financeiro')) with check (app_tem_area('financeiro'));
-create policy financeiro on fin_baixas for all to compras_app using (app_tem_area('financeiro')) with check (app_tem_area('financeiro'));
-create policy financeiro on fin_baixa_itens for all to compras_app using (app_tem_area('financeiro')) with check (app_tem_area('financeiro'));
-create policy financeiro on fin_alocacoes for all to compras_app using (app_tem_area('financeiro')) with check (app_tem_area('financeiro'));
-create policy financeiro on fin_movimentos for all to compras_app using (app_tem_area('financeiro')) with check (app_tem_area('financeiro'));
-create policy financeiro on fin_lancamentos for all to compras_app using (app_tem_area('financeiro')) with check (app_tem_area('financeiro'));
-create policy financeiro on fin_lancamento_linhas for all to compras_app using (app_tem_area('financeiro')) with check (app_tem_area('financeiro'));
+create policy financeiro on fin_contas for all to compras_app using (app_tem_area('teste_financeiro')) with check (app_tem_area('teste_financeiro'));
+create policy financeiro on fin_contas_bancarias for all to compras_app using (app_tem_area('teste_financeiro')) with check (app_tem_area('teste_financeiro'));
+create policy financeiro on fin_pessoas for all to compras_app using (app_tem_area('teste_financeiro')) with check (app_tem_area('teste_financeiro'));
+create policy financeiro on fin_centros for all to compras_app using (app_tem_area('teste_financeiro')) with check (app_tem_area('teste_financeiro'));
+create policy financeiro on fin_recorrencias for all to compras_app using (app_tem_area('teste_financeiro')) with check (app_tem_area('teste_financeiro'));
+create policy financeiro on fin_titulos for all to compras_app using (app_tem_area('teste_financeiro')) with check (app_tem_area('teste_financeiro'));
+create policy financeiro on fin_titulo_rateios for all to compras_app using (app_tem_area('teste_financeiro')) with check (app_tem_area('teste_financeiro'));
+create policy financeiro on fin_transferencias for all to compras_app using (app_tem_area('teste_financeiro')) with check (app_tem_area('teste_financeiro'));
+create policy financeiro on fin_baixas for all to compras_app using (app_tem_area('teste_financeiro')) with check (app_tem_area('teste_financeiro'));
+create policy financeiro on fin_baixa_itens for all to compras_app using (app_tem_area('teste_financeiro')) with check (app_tem_area('teste_financeiro'));
+create policy financeiro on fin_alocacoes for all to compras_app using (app_tem_area('teste_financeiro')) with check (app_tem_area('teste_financeiro'));
+create policy financeiro on fin_movimentos for all to compras_app using (app_tem_area('teste_financeiro')) with check (app_tem_area('teste_financeiro'));
+create policy financeiro on fin_lancamentos for all to compras_app using (app_tem_area('teste_financeiro')) with check (app_tem_area('teste_financeiro'));
+create policy financeiro on fin_lancamento_linhas for all to compras_app using (app_tem_area('teste_financeiro')) with check (app_tem_area('teste_financeiro'));
 
 -- ---------------- Plano de contas inicial (docs/financeiro-erp.md, item 4) ----------------
 insert into fin_contas (codigo, nome, tipo, natureza, analitica, linha_dre, sistema) values
@@ -379,3 +398,4 @@ insert into fin_contas (codigo, nome, tipo, natureza, analitica, linha_dre, sist
 update fin_contas f set pai_id = p.id from fin_contas p
  where p.codigo = regexp_replace(f.codigo, '\.[^.]+$', '') and f.codigo like '%.%';
 update fin_contas f set pai_id = (select id from fin_contas where codigo = '6') where codigo = '6.1.01';
+update fin_contas set semente = true;

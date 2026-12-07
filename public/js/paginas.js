@@ -14,13 +14,11 @@ import * as manutencao from './telas/manutencao.js';
 import * as fin from './telas/fin.js';
 import { h, estado, pode } from './ui.js';
 
-// Financeiro teste: cópias das telas do Financeiro (e, depois, as telas novas) para validar antes de irem
-// para o Financeiro. Só o ADM e o grupo TesteFinanceiro. Os dados são os reais: o que se grava vale.
+// Financeiro teste: simulação isolada do Financeiro novo (docs/financeiro-erp.md). Só o ADM e o grupo
+// TesteFinanceiro. Tabelas próprias (fin_*), cadastros próprios; nada de fora entra, nada sai.
 const veFinanceiroTeste = () => Boolean(estado.usuario?.adm || pode('teste_financeiro'));
-const AVISO_TESTE = h`<div class="faixa-financeiro-teste" role="note"><strong>Financeiro teste</strong> · tela em validação. Os dados são os reais: o que você gravar aqui vale de verdade.</div>`;
-// Módulo novo (Financeiro ERP, docs/financeiro-erp.md): grava nas tabelas próprias (laboratório até a virada).
-const AVISO_ERP = h`<div class="faixa-financeiro-teste" role="note"><strong>Financeiro teste · módulo novo</strong> · em validação. Grava só no laboratório do módulo novo: não mexe em compras, reembolsos nem pagamentos reais.</div>`;
-const financeiroTeste = (tela, rota, aviso = AVISO_TESTE) => ({
+const AVISO_SIMULACAO = h`<div class="faixa-financeiro-teste" role="note"><strong>Financeiro teste · simulação</strong> · tudo aqui é fictício e separado: nada vem do sistema e nada do que você gravar afeta compras, reembolsos ou pagamentos reais. Fornecedores, clientes, colaboradores, áreas e projetos são cadastrados em Cadastros. Para recomeçar do zero, use "Zerar simulação" no Painel.</div>`;
+const financeiroTeste = (tela, rota, aviso = AVISO_SIMULACAO) => ({
   ...tela, menu: rota, ver: veFinanceiroTeste,
   async montar(el, params) {
     el.innerHTML = `${aviso}<div data-tela-teste></div>`;
@@ -38,16 +36,13 @@ export const PAGINAS = {
   'meus-reembolsos': minhas, vouchers, reembolso,
   estoque, 'estoque-item': estoqueItem, etiquetas, indicadores, emails, manual, faq,
   'emprestimos-lava': emprestimosLava,
-  'teste-pagamentos': financeiroTeste(pagamentos, 'teste-pagamentos'),
-  'teste-reembolsos': financeiroTeste(reembolsos, 'teste-reembolsos'),
-  'teste-centros-gastos': financeiroTeste(centrosGastos, 'teste-centros-gastos'),
-  'fin-painel': financeiroTeste(fin.finPainel, 'fin-painel', AVISO_ERP),
-  'fin-pagar': financeiroTeste(fin.finPagar, 'fin-pagar', AVISO_ERP),
-  'fin-receber': financeiroTeste(fin.finReceber, 'fin-receber', AVISO_ERP),
-  'fin-baixas': financeiroTeste(fin.finBaixas, 'fin-baixas', AVISO_ERP),
-  'fin-bancos': financeiroTeste(fin.finBancos, 'fin-bancos', AVISO_ERP),
-  'fin-cadastros': financeiroTeste(fin.finCadastros, 'fin-cadastros', AVISO_ERP),
-  'fin-razao': financeiroTeste(fin.finRazao, 'fin-razao', AVISO_ERP),
+  'fin-painel': financeiroTeste(fin.finPainel, 'fin-painel'),
+  'fin-pagar': financeiroTeste(fin.finPagar, 'fin-pagar'),
+  'fin-receber': financeiroTeste(fin.finReceber, 'fin-receber'),
+  'fin-baixas': financeiroTeste(fin.finBaixas, 'fin-baixas'),
+  'fin-bancos': financeiroTeste(fin.finBancos, 'fin-bancos'),
+  'fin-cadastros': financeiroTeste(fin.finCadastros, 'fin-cadastros'),
+  'fin-razao': financeiroTeste(fin.finRazao, 'fin-razao'),
   centros: cadastros.centros, 'centros-gastos': centrosGastos, fornecedores: cadastros.fornecedores, locais: cadastros.locais,
   listas: cadastros.listas, acessos: cadastros.acessos, configuracoes: cadastros.configuracoes,
   auditoria: cadastros.auditoria,
