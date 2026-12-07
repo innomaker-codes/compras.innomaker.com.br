@@ -91,7 +91,8 @@ async function fotoLivre(q, docId, userId, estoqueId) {
 }
 
 // Chegada avulsa (material antigo, doação, sobra): preenchimento manual e entrada direta.
-rotasEstoque.post('/estoque', exigir('estoque'), mutacao(async ({ q, user, auditar, avisar }, req) => {
+// Estoque e Suprimentos incluem itens no inventário.
+rotasEstoque.post('/estoque', exigir('estoque', 'suprimentos'), mutacao(async ({ q, user, auditar, avisar }, req) => {
   const prefixo = opcao(req.body.classificacao, ['ATI', 'TEC', 'CON'], 'Classificação');
   // Empréstimo LAVA não vem do formulário: ativo ou equipamento técnico guardado no LAVA entra no catálogo sozinho.
   const categoria = texto(req.body.categoria, 'Categoria', { max: 60, obrigatorio: true });

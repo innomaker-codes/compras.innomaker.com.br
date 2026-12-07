@@ -41,6 +41,13 @@ before(async () => {
 });
 after(() => new Promise((r) => server.close(r)));
 
+test('Suprimentos registra chegada avulsa no inventário; quem só pede não', async () => {
+  const r = ok(await chamar('sup', 'POST', '/api/estoque', { nome: 'Cabo de rede', classificacao: 'CON', quantidade: 10, categoria: 'Ferramentas', unidade: 'un', local_id: local.id }), 201);
+  assert.equal(r.criados[0].origem, 'AVULSA');
+  assert.equal((await chamar('sol', 'POST', '/api/estoque', { nome: 'Cabo', classificacao: 'CON', quantidade: 1, categoria: 'Ferramentas', unidade: 'un', local_id: local.id })).status, 403);
+  assert.equal((await chamar('sup', 'GET', '/api/exportar/estoque')).status, 200);
+});
+
 test('foto do item: entra na chegada, troca, remove e aparece para quem pede empréstimo', async () => {
   assert.ok(chave.imagem_id);
   // Quem só pede empréstimo vê a foto e a ficha do equipamento LAVA, sem o valor.

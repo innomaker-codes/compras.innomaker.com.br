@@ -3,17 +3,37 @@ import { api, h, tabela, numeros, moeda, dataBR, hojeISO, formulario, avisar, di
 import { contasPlano, centrosSim, analiticas } from './fin-comum.js';
 import { montarRelatorio, obterRelatorio, colunaMoeda, percentual, graficoSaldo } from './fin-visuais.js';
 
+const FASES = { REALIZADO: 'Realizado', HOJE: 'Hoje', PROJETADO: 'Projetado' };
+
 const anoAtual = () => hojeISO().slice(0, 4);
 const MESES = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
 const csvMoeda = (campo, titulo) => ({ titulo, valor: (r) => Number(r[campo]).toFixed(2).replace('.', ',') });
+
+// Colunas do fluxo: período e saldos sempre; as demais só quando têm algum valor no horizonte.
+function colunasFluxo(periodos) {
+  const tem = (f) => periodos.some((p) => Number(f(p)) !== 0);
+  const opcionais = [
+    [(p) => p.abertura, colunaMoeda('abertura', 'Aberturas / ajustes')],
+    [(p) => p.entradas, colunaMoeda('entradas', 'Entradas realizadas')],
+    [(p) => p.saidas, colunaMoeda('saidas', 'Saídas realizadas')],
+    [(p) => Number(p.receber) + Number(p.previsto_receber), { titulo: 'A receber', classe: 'num', valor: (p) => moeda(Number(p.receber) + Number(p.previsto_receber)) }],
+    [(p) => Number(p.pagar) + Number(p.previsto_pagar) + Number(p.comprometido), { titulo: 'A pagar', classe: 'num', valor: (p) => moeda(Number(p.pagar) + Number(p.previsto_pagar) + Number(p.comprometido)) }],
+  ];
+  return [
+    { titulo: 'Período', valor: (p) => h`${dataBR(p.inicio)}${p.inicio !== p.fim ? ` a ${dataBR(p.fim)}` : ''}<span class="sub">${FASES[p.fase]}</span>` },
+    colunaMoeda('saldo_inicial', 'Saldo inicial'),
+    ...opcionais.filter(([f]) => tem(f)).map(([, c]) => c),
+    colunaMoeda('saldo_final', 'Saldo final'),
+  ];
+}
 
 export const finFluxo = {
   titulo: 'Fluxo de caixa', entidades: ['fin_teste'],
   async montar(el) {
     const contas = await api('/api/fin/contas-bancarias');
     return montarRelatorio(el, {
-      titulo: 'Fluxo de caixa', descricao: 'Antecipe a necessidade de caixa. O realizado vem dos movimentos; a projeção considera títulos, recorrências e compromissos, sem duplicar o que já foi lançado.',
-      valores: { de: `${hojeISO().slice(0, 7)}-01`, ate: new Date(Date.parse(`${hojeISO()}T12:00:00Z`) + 30 * 86400000).toISOString().slice(0, 10), visao: 'diaria', cenario: 'realista', conta_bancaria_id: '' },
+      titulo: 'Fluxo de caixa', descricao: 'Realizado até hoje e projeção de títulos, recorrências e compromissos.',
+      valores: { de: `${hojeISO().slice(0, 7)}-01`, ate: new Date(Date.parse(`${hojeISO()}T12:00:00Z`) + 30 * 86400000).toISOString().slice(0, 10), visao: 'semanal', cenario: 'realista', conta_bancaria_id: '' },
       filtros: [['de', 'De', 'date'], ['ate', 'Até', 'date'],
         ['visao', 'Agrupar', 'select', [['diaria', 'Dia'], ['semanal', 'Semana'], ['mensal', 'Mês']]],
         ['cenario', 'Cenário', 'select', [['realista', 'Realista'], ['otimista', 'Otimista'], ['pessimista', 'Pessimista']]],
@@ -25,21 +45,13 @@ export const finFluxo = {
         ${r.alerta ? h`<p class="fin-alerta" role="status">Atenção ao caixa em ${dataBR(r.alerta.data)}: ${moeda(r.alerta.saldo)}, abaixo do limite de ${moeda(r.limite_alerta)}.</p>` : ''}
         ${!r.projecao_na_conta ? h`<p class="fin-nota">Esta conta mostra apenas movimentos registrados. Títulos sem conta definida entram na conta padrão ou na visão consolidada.</p>` : ''}
         ${graficoSaldo(r.periodos.map((p) => ({ data: p.fim, saldo: p.saldo_final })), 'Saldo realizado e projetado')}
-        <section class="bloco"><h2>Entradas, saídas e saldo por período</h2>
-        ${tabela({ linhas: r.periodos, vazio: 'Nenhum período.', colunas: [
-          { titulo: 'Período', valor: (p) => h`${dataBR(p.inicio)}${p.inicio !== p.fim ? ` a ${dataBR(p.fim)}` : ''}<span class="sub">${{ REALIZADO: 'Realizado', HOJE: 'Hoje · realizado e projetado', PROJETADO: 'Projetado' }[p.fase]}</span>` },
-          colunaMoeda('saldo_inicial', 'Saldo inicial'), colunaMoeda('abertura', 'Aberturas / ajustes'),
-          colunaMoeda('entradas', 'Entradas realizadas'), colunaMoeda('saidas', 'Saídas realizadas'),
-          { titulo: 'A receber / previsto', classe: 'num', valor: (p) => moeda(Number(p.receber) + Number(p.previsto_receber)) },
-          { titulo: 'A pagar / previsto / comprometido', classe: 'num', valor: (p) => moeda(Number(p.pagar) + Number(p.previsto_pagar) + Number(p.comprometido)) },
-          colunaMoeda('saldo_final', 'Saldo final'),
-        ] })}</section>
-        <section class="bloco"><h2>O que compõe a projeção</h2>${tabela({ linhas: r.itens, vazio: 'Nenhum título, recorrência ou compromisso neste horizonte.', colunas: [
+        <section class="bloco"><h2>Entradas, saídas e saldo</h2>${tabela({ linhas: r.periodos, vazio: 'Nenhum período.', colunas: colunasFluxo(r.periodos) })}</section>
+        ${r.itens.length ? h`<details class="bloco fin-recolhe"><summary>O que compõe a projeção (${r.itens.length})</summary>${tabela({ linhas: r.itens, colunas: [
           { titulo: 'Data projetada', valor: (p) => dataBR(p.data) },
           { titulo: 'Descrição', valor: (p) => p.titulo_id ? h`<a href="#/fin-${p.tipo === 'PAGAR' ? 'pagar' : 'receber'}?id=${p.titulo_id}">${p.descricao}</a>` : p.descricao },
           { titulo: 'Pessoa', valor: (p) => p.favorecido }, { titulo: 'Origem', valor: (p) => p.categoria },
           { titulo: 'Sentido', valor: (p) => p.tipo === 'PAGAR' ? 'Saída' : 'Entrada' }, colunaMoeda('valor', 'Valor'),
-        ] })}</section>`,
+        ] })}</details>` : ''}`,
       linhasCSV: (r) => r.periodos,
       colunasCSV: [{ titulo: 'De', valor: (r) => r.inicio }, { titulo: 'Até', valor: (r) => r.fim },
         ...['saldo_inicial', 'abertura', 'entradas', 'saidas', 'transferencias', 'receber', 'pagar', 'previsto_receber', 'previsto_pagar', 'comprometido', 'saldo_final'].map((n) => csvMoeda(n, n))],
@@ -71,7 +83,7 @@ export const finOrcamento = {
       },
     });
     return montarRelatorio(el, {
-      titulo: 'Orçamento', descricao: 'Planeje receitas e despesas por mês, conta, área e projeto. Compare depois com o que foi registrado por competência.',
+      titulo: 'Orçamento', descricao: 'Metas mensais por conta, área e projeto.',
       valores: { ano: anoAtual(), area_id: '', projeto_id: '' },
       filtros: [['ano', 'Ano', 'number'], ['area_id', 'Área', 'select', [['', 'Todas'], ...areas.map((a) => [a.valor, a.rotulo])]],
         ['projeto_id', 'Projeto', 'select', [['', 'Todos'], ['nenhum', 'Sem projeto'], ...projetos.map((p) => [p.valor, p.rotulo])]]],
@@ -102,7 +114,7 @@ export const finPrevisto = {
   titulo: 'Previsto x realizado', entidades: ['fin_teste'],
   async montar(el) {
     return montarRelatorio(el, {
-      titulo: 'Previsto x realizado', descricao: 'Orçamento comparado aos lançamentos por competência. Nas despesas, gastar acima da meta é desfavorável; nas receitas, realizar menos que a meta é desfavorável.',
+      titulo: 'Previsto x realizado', descricao: 'Orçamento comparado ao realizado por competência.',
       valores: { ano: anoAtual(), de: '1', ate: '12', agrupar: 'conta' },
       filtros: [['ano', 'Ano', 'number'], ['de', 'Mês inicial', 'select', MESES.map((m, i) => [i + 1, m])],
         ['ate', 'Mês final', 'select', MESES.map((m, i) => [i + 1, m])], ['agrupar', 'Agrupar por', 'select', [['conta', 'Conta'], ['area', 'Área'], ['projeto', 'Projeto']]]],
@@ -124,7 +136,7 @@ export const finProjetos = {
   titulo: 'Projetos', entidades: ['fin_teste'],
   async montar(el) {
     return montarRelatorio(el, {
-      titulo: 'Projetos', descricao: 'Acompanhe orçamento, custos, compromissos e resultado de cada projeto. O disponível desconta tanto o realizado quanto o comprometido.',
+      titulo: 'Projetos', descricao: 'Orçamento, custos, compromissos e resultado de cada projeto.',
       valores: {}, carregar: obterRelatorio('projetos'), acoes: h`<a class="btn" href="#/fin-cadastros">Cadastrar projeto</a>`,
       renderizar: (r) => tabela({ linhas: r, vazio: 'Cadastre projetos em Plano, áreas e recorrências.', colunas: [
         { titulo: 'Projeto', valor: (p) => h`<button class="link" data-acao="detalhe" data-id="${p.id}"><strong>${p.nome}</strong></button><span class="sub">${p.area_padrao_nome || ''} · ${p.situacao.replaceAll('_', ' ').toLowerCase()}</span>` },

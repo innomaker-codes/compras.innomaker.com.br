@@ -98,7 +98,7 @@ export const estoque = {
     let telaLocais = null;
     const f = { busca: params.get('q') || '', prefixo: '', local: '', centro: '', saldo: 'disponivel' };
     const [locais, centros] = await Promise.all([opcoesLocais(), opcoesCentros()]);
-    el.innerHTML = h`${cabecalho('Inventário', 'Ativos, equipamentos e consumíveis em estoque, com histórico de entradas e baixas.', h`${pode('estoque') ? h`<a class="btn" href="#/etiquetas">Etiquetas</a>` : ''}<a class="btn" href="/api/exportar/estoque">Excel</a>${pode('estoque') ? h`<button class="btn btn-principal" data-acao="chegada">Registrar chegada</button>` : ''}`)}
+    el.innerHTML = h`${cabecalho('Inventário', 'Ativos, equipamentos e consumíveis em estoque, com histórico de entradas e baixas.', h`${pode('estoque', 'suprimentos') ? h`<a class="btn" href="#/etiquetas">Etiquetas</a>` : ''}<a class="btn" href="/api/exportar/estoque">Excel</a>${pode('estoque', 'suprimentos') ? h`<button class="btn btn-principal" data-acao="chegada">Registrar chegada</button>` : ''}`)}
       ${pode('estoque') ? h`<div data-abas-inv></div>` : ''}<div data-locais hidden></div><div data-itens>
       <div data-kpis></div><div class="filtros">
       <label>Buscar<input type="search" data-filtro="busca" value="${f.busca}" placeholder="ID, produto ou série"></label>
@@ -244,7 +244,7 @@ export const estoqueItem = {
           <div class="acoes"><a class="btn" href="#/equipamento?id=${e.id}">Ficha de manutenção</a><button class="btn btn-principal" data-acao="manutencao">Solicitar manutenção</button></div></section>` : ''}
         ${e.emprestavel_lava ? h`<p class="nota">Guardado em ${e.local_nome}, por isso está no <a href="#/emprestimos-lava">catálogo de empréstimos LAVA</a>. Quantidade total: ${num(e.saldo_total)} ${e.unidade}. Os equipamentos em posse ou manutenção ficam fora do disponível.</p>` : ['ATI', 'TEC'].includes(e.prefixo) ? h`<p class="nota">Para emprestar este equipamento no LAVA, transfira-o para um local do LAVA (por exemplo, um armário).</p>` : ''}
         <section class="bloco"><h2>Dados do item</h2>
-        <button type="button" class="ficha-foto pequena" data-acao="foto" aria-label="Ver foto e dados">${e.imagem_id ? h`<img src="${urlFoto(e.imagem_id)}" alt="Foto de ${e.nome}">` : h`<span class="sem-foto">${pode('estoque') ? 'Adicionar foto' : 'Sem foto'}</span>`}</button>
+        <button type="button" class="ficha-foto pequena" data-acao="foto" aria-label="Ver foto e dados">${e.imagem_id ? h`<img src="${urlFoto(e.imagem_id)}" alt="Foto de ${e.nome}">` : h`<span class="sem-foto">${pode('estoque', 'suprimentos') ? 'Adicionar foto' : 'Sem foto'}</span>`}</button>
         <dl class="ficha"><dt>Classificação</dt><dd>${CLASSES[e.prefixo]}</dd>${e.codigo_antigo ? h`<dt>Código antigo</dt><dd>${e.codigo_antigo}</dd>` : ''}<dt>Categoria</dt><dd>${e.categoria}</dd><dt>Manutenção</dt><dd>${e.manutencao ? 'Controle individual por unidade' : 'Controle por quantidade'}</dd><dt>Série</dt><dd>${e.serie || (e.manutencao ? 'Unidade sem número de série' : 'Não se aplica')}</dd><dt>Descrição</dt><dd>${e.descricao || '—'}</dd><dt>Observações</dt><dd>${e.observacoes || '—'}</dd></dl>
         <dl class="ficha"><dt>Modelo / referência</dt><dd>${e.referencia || '—'}</dd><dt>Responsável</dt><dd>${e.responsavel || '—'}</dd><dt>Manual</dt><dd>${/^https?:\/\//i.test(e.manual) ? h`<a href="${e.manual}" target="_blank" rel="noopener noreferrer">Abrir manual</a>` : e.manual || '—'}</dd></dl>
         ${e.origem_compra ? h`<p>Origem: <a href="#/pedido?id=${e.origem_compra.pedido_id}">${e.origem_compra.pedido_codigo}</a>, ${e.origem_compra.fornecedor}. Inspeção por ${e.origem_compra.inspetor_nome || '—'} em ${dataCurta(e.origem_compra.concluida_em)}.</p>` : h`<p class="sub">Origem: chegada avulsa.</p>`}</section>
@@ -291,7 +291,7 @@ export function gradeEtiquetas(qtd, texto) {
 }
 
 export const etiquetas = {
-  titulo: 'Etiquetas', menu: 'estoque', ver: () => pode('estoque'), entidades: [],
+  titulo: 'Etiquetas', menu: 'estoque', ver: () => pode('estoque', 'suprimentos'), entidades: [],
   async montar(el, params) {
     const projetos = await opcoesCentros('PROJETO');
     el.innerHTML = h`${cabecalho('Etiquetas de projeto', 'Folha A4 com até 100 etiquetas. O texto impresso contém apenas o nome do projeto.')}

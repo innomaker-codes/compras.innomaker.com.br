@@ -20,7 +20,7 @@ export const finBancos = {
       if (!contaId && contas.length) contaId = String(contas[0].id);
       movs = contaId ? await api(`/api/fin/movimentos?conta_bancaria_id=${contaId}`) : [];
       const c = contas.find((x) => String(x.id) === contaId);
-      el.innerHTML = h`${cabecalho('Contas bancárias', 'Saldo = saldo inicial + entradas − saídas. Transferência entre contas próprias não é receita nem despesa.',
+      el.innerHTML = h`${cabecalho('Contas bancárias', 'Saldo de cada conta e caixa.',
         h`<button class="btn" data-acao="transferir">Transferência</button><button class="btn" data-acao="avulso">Lançamento avulso</button><button class="btn btn-principal" data-acao="nova">Nova conta</button>`)}
         ${tabela({ linhas: contas, vazio: 'Nenhuma conta ainda.', classeLinha: (x) => (String(x.id) === contaId ? 'selecionada' : ''), colunas: [
           { titulo: 'Conta', valor: (x) => h`<button type="button" class="link" data-acao="abrir" data-id="${x.id}"><strong>${x.nome}</strong></button><span class="sub">${TIPOS_CONTA[x.tipo]} · ${x.conta_codigo}${x.banco ? ` · ${x.banco} ${x.agencia} ${x.numero}` : ''}${x.ativo ? '' : ' · desativada'}</span>` },
@@ -100,7 +100,7 @@ export const finTransferencias = {
   async montar(el) {
     const contas = (await contasBancarias()).filter((c) => c.ativo).map((c) => ({ valor: c.id, rotulo: c.nome }));
     return montarRelatorio(el, {
-      titulo: 'Transferências', descricao: 'Movimentações entre contas próprias. O dinheiro muda de conta sem gerar receita ou despesa.', valores: {},
+      titulo: 'Transferências', descricao: 'Entre contas próprias: não é receita nem despesa.', valores: {},
       acoes: h`<button class="btn btn-principal" data-acao="nova">Nova transferência</button>`, carregar: obterRelatorio('transferencias'),
       renderizar: (r) => tabela({ linhas: r, vazio: 'Nenhuma transferência. Cadastre pelo menos duas contas para começar.', colunas: [
         { titulo: 'Data', valor: (t) => dataBR(t.data) }, { titulo: 'De', valor: (t) => t.origem_nome }, { titulo: 'Para', valor: (t) => t.destino_nome },
@@ -129,7 +129,7 @@ export const finExtrato = {
   async montar(el) {
     const [contas, modelos] = await Promise.all([contasBancarias(), api('/api/fin/extratos/modelos')]);
     return montarRelatorio(el, {
-      titulo: 'Importar extrato', descricao: 'Confira a prévia de um OFX ou CSV antes de importar. A importação não cria pagamentos: ela alimenta a conciliação. Reimportações são verificadas para evitar duplicidades.',
+      titulo: 'Importar extrato', descricao: 'OFX ou CSV, com prévia. O extrato alimenta a conciliação; não paga nada.',
       valores: { conta_bancaria_id: contas[0]?.id || '' }, filtros: [['conta_bancaria_id', 'Conta', 'select', [['', 'Todas as contas'], ...contas.map((c) => [c.id, c.nome])]]],
       acoes: h`<button class="btn btn-principal" data-acao="importar">Importar OFX / CSV</button><a class="btn" href="#/fin-conciliacao">Conciliar</a>`,
       carregar: obterRelatorio('extratos'),
@@ -172,7 +172,7 @@ export const finConciliacao = {
     const contas = await contasBancarias();
     const valores = { conta_bancaria_id: contas[0]?.id || '', status: 'PENDENTE', de: `${hojeISO().slice(0, 4)}-01-01`, ate: hojeISO() };
     return montarRelatorio(el, {
-      titulo: 'Conciliação bancária', descricao: 'Compare o extrato do banco com os movimentos já registrados. Conciliar vincula os registros e não movimenta dinheiro novamente. Sugestões usam mesmo valor e até três dias de diferença.',
+      titulo: 'Conciliação bancária', descricao: 'Extrato do banco comparado aos movimentos registrados.',
       valores, filtros: [['conta_bancaria_id', 'Conta', 'select', contas.map((c) => [c.id, c.nome])], ['de', 'De', 'date'], ['ate', 'Até', 'date'], ['status', 'Situação', 'select', [['PENDENTE', 'Pendentes'], ['CONCILIADO', 'Conciliados'], ['INVESTIGAR', 'Investigar'], ['IGNORADO', 'Ignorados'], ['', 'Todos']]]],
       acoes: h`<a class="btn" href="#/fin-extrato">Importar extrato</a><button class="btn" data-acao="fechar">Fechar período</button>`,
       carregar: async (p) => p.get('conta_bancaria_id') ? api(`/api/fin/conciliacao?${p}`) : { itens: [], movimentos: [], checkpoints: [], fechamentos: [], resumo: { pendentes: 0, conciliados: 0, investigar: 0 } },
@@ -184,14 +184,14 @@ export const finConciliacao = {
           { titulo: '', valor: (i) => i.status === 'CONCILIADO' ? h`<button class="btn btn-pequeno" data-acao="desfazer" data-id="${i.id}">Desfazer</button>` : h`
             <button class="btn btn-pequeno" data-acao="conciliar" data-id="${i.id}">Conciliar</button><button class="btn btn-pequeno" data-acao="situacao" data-id="${i.id}">Revisar situação</button>` },
         ] })}
-        <section class="bloco"><h2>Conferência de saldos informados pelo banco</h2>${tabela({ linhas: r.checkpoints, vazio: 'O arquivo não informou saldo. No fechamento você poderá informar o saldo do banco.', colunas: [
+        ${r.checkpoints.length ? h`<section class="bloco"><h2>Saldos informados pelo banco</h2>${tabela({ linhas: r.checkpoints, colunas: [
           { titulo: 'Data', valor: (c) => dataBR(c.data) }, colunaMoeda('saldo_banco', 'Banco'), colunaMoeda('saldo_erp', 'Sistema'),
           { titulo: 'Diferença', classe: 'num', valor: (c) => moeda(Number(c.saldo_banco) - Number(c.saldo_erp)) },
-        ] })}</section><section class="bloco"><h2>Fechamentos</h2>${tabela({ linhas: r.fechamentos, vazio: 'Nenhum período fechado.', colunas: [
+        ] })}</section>` : ''}${r.fechamentos.length ? h`<section class="bloco"><h2>Fechamentos</h2>${tabela({ linhas: r.fechamentos, colunas: [
           { titulo: 'Até', valor: (f) => dataBR(f.ate) }, colunaMoeda('saldo_erp', 'Saldo conferido'),
           { titulo: 'Situação', valor: (f) => f.reaberto_em ? 'Reaberto' : 'Fechado' },
           { titulo: '', valor: (f) => f.reaberto_em ? '' : h`<button class="btn btn-pequeno" data-acao="reabrir" data-id="${f.id}">Reabrir</button>` },
-        ] })}</section><p class="sub">São exibidos até 1.000 itens recentes e 2.000 movimentos disponíveis. Os contadores consideram todo o extrato da conta.</p>`,
+        ] })}</section>` : ''}`,
       linhasCSV: (r) => r.itens.filter((i) => !valores.status || i.status === valores.status), colunasCSV: [{ titulo: 'Data', valor: (i) => i.data }, { titulo: 'Descrição', valor: (i) => i.descricao }, { titulo: 'Valor', valor: (i) => i.valor }, { titulo: 'Situação', valor: (i) => i.status }],
       aoAcao: {
         conciliar: ({ dados, recarregar }, id) => {
@@ -226,7 +226,7 @@ export const finRegras = {
   async montar(el) {
     const [contas, plano] = await Promise.all([contasBancarias(), contasPlano()]);
     return montarRelatorio(el, {
-      titulo: 'Regras de identificação', descricao: 'Identifique descrições recorrentes no extrato e sugira uma categoria para revisão. As regras não criam pagamentos nem conciliam sem sua confirmação.',
+      titulo: 'Regras de identificação', descricao: 'Sugerem a categoria de lançamentos recorrentes do extrato.',
       valores: {}, carregar: obterRelatorio('regras'), acoes: h`<button class="btn btn-principal" data-acao="nova">Nova regra</button>`,
       renderizar: (r) => tabela({ linhas: r, vazio: 'Crie uma regra para reconhecer tarifas, rendimentos ou outras descrições recorrentes.', colunas: [
         { titulo: 'Regra', valor: (r) => h`<strong>${r.nome}</strong><span class="sub">Descrição contém: ${r.texto}</span>` },
@@ -249,7 +249,7 @@ export const finRegras = {
 export const finComprovantes = {
   titulo: 'Comprovantes', entidades: ['fin_teste'],
   async montar(el) {
-    return montarRelatorio(el, { titulo: 'Comprovantes de pagamentos e recebimentos', descricao: 'Arquivos anexados às baixas da simulação. Registre pagamentos e recebimentos em Movimento para manter o comprovante ligado ao valor e aos títulos.',
+    return montarRelatorio(el, { titulo: 'Comprovantes de pagamentos e recebimentos', descricao: 'Arquivos anexados aos pagamentos e recebimentos.',
       valores: {}, carregar: obterRelatorio('baixas'),
       renderizar: (r) => tabela({ linhas: r.filter((b) => b.comprovante_id), vazio: 'Nenhum comprovante anexado às baixas.', colunas: [
         { titulo: 'Baixa', valor: (b) => b.codigo }, { titulo: 'Data', valor: (b) => dataBR(b.data) }, { titulo: 'Conta', valor: (b) => b.conta_nome }, colunaMoeda('valor', 'Valor'),

@@ -125,7 +125,7 @@ const SECOES = [
     '"Passível de manutenção" marca o que é equipamento para o módulo Manutenção.',
     'Locais podem ter sublocais (ex.: LAVA › Armário 2, Almoxarifado › Prateleira 3): em Locais de estoque, use Novo sublocal. O local marcado como "Local dos empréstimos LAVA" faz tudo o que está nele e nos sublocais entrar no catálogo de empréstimos.',
   ]],
-  ['etiquetas', 'Suprimentos', 'Etiquetas de projeto', 'etiquetas', 'Estoque', [
+  ['etiquetas', 'Suprimentos', 'Etiquetas de projeto', 'etiquetas', 'Estoque e Suprimentos', [
     'Escolha o projeto (ou digite o nome) e a quantidade, de 1 a 100. A prévia ajusta a grade e a letra.',
     'Imprima em A4, escala 100%, sem cabeçalhos e rodapés do navegador.',
   ]],

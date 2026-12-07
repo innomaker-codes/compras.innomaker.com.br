@@ -220,6 +220,15 @@ test('perfis de solicitante não liberam financeiro, estoque ou administração'
   for (const rota of ['acessos', 'configuracoes', 'auditoria', 'indicadores', 'emails']) assert.equal(PAGINAS[rota].adm, true, rota);
 });
 
+test('Suprimentos vê Etiquetas, Excel e Registrar chegada no Inventário', async () => {
+  email = 'suprimentos.teste@innomaker.test'; limparCache();
+  estado.usuario = (await (await fetch('/api/me')).json()).usuario;
+  assert.equal(Boolean(PAGINAS.etiquetas.ver()), true);
+  const el = new Saida();
+  await PAGINAS.estoque.montar(el, new URLSearchParams());
+  for (const t of ['href="#/etiquetas"', '/api/exportar/estoque', 'data-acao="chegada"']) assert.ok(el.texto().includes(t), t);
+});
+
 test('etiquetas de 1 a 100 cabem na grade e mantêm fonte positiva', () => {
   for (let n = 1; n <= 100; n++) {
     const g = gradeEtiquetas(n, 'Adaptações da SABESP');

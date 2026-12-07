@@ -8,7 +8,7 @@ export const finAtivos = {
     const [plano, areas, projetos, titulos] = await Promise.all([contasPlano(), centrosSim('AREA'), centrosSim('PROJETO'), api('/api/fin/titulos?tipo=PAGAR')]);
     const opcoes = (f) => plano.filter((c) => c.ativo && c.analitica && f(c)).map((c) => ({ valor: c.id, rotulo: `${c.codigo} ${c.nome}` }));
     return montarRelatorio(el, {
-      titulo: 'Ativos e depreciação', descricao: 'Controle os bens e reconheça sua depreciação por competência. Registrar a depreciação não cria conta a pagar nem movimenta o banco.',
+      titulo: 'Ativos e depreciação', descricao: 'Bens e depreciação mensal. Não movimenta o banco.',
       valores: {}, carregar: obterRelatorio('ativos'), acoes: h`<button class="btn btn-principal" data-acao="novo">Cadastrar bem</button>`,
       renderizar: (r) => tabela({ linhas: r, vazio: 'Cadastre um bem já existente ou vincule uma compra de imobilizado registrada em Contas a pagar.', colunas: [
         { titulo: 'Bem', valor: (a) => h`<strong>${a.codigo} · ${a.nome}</strong><span class="sub">${a.conta_codigo} ${a.conta_nome} · ${a.projeto_nome || 'Sem projeto'}</span>` },

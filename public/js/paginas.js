@@ -14,9 +14,8 @@ import * as manutencao from './telas/manutencao.js';
 import * as fin from './telas/fin.js';
 import * as finBancos from './telas/fin-bancos.js';
 import * as finPlan from './telas/fin-planejamento.js';
-import * as finCob from './telas/fin-cobranca.js';
 import * as finRel from './telas/fin-relatorios.js';
-import * as finInt from './telas/fin-integracoes.js';
+import { finAtivos } from './telas/fin-ativos.js';
 import * as finCfg from './telas/fin-config.js';
 import * as finControles from './telas/fin-controles.js';
 import { h, estado, pode } from './ui.js';
@@ -25,11 +24,11 @@ import { navegacaoFinanceiroTeste } from './financeiro-teste-nav.js';
 // Financeiro teste: simulação isolada do Financeiro novo (docs/financeiro-erp.md). Só o ADM e o grupo
 // TesteFinanceiro. Tabelas próprias (fin_*), cadastros próprios; nada de fora entra, nada sai.
 const veFinanceiroTeste = () => Boolean(estado.usuario?.adm || pode('teste_financeiro'));
-const AVISO_SIMULACAO = h`<div class="faixa-financeiro-teste" role="note"><strong>Financeiro teste · simulação</strong> · tudo aqui é fictício e separado: nada vem do sistema e nada do que você gravar afeta compras, reembolsos ou pagamentos reais. Fornecedores, clientes, colaboradores, áreas e projetos são cadastrados em Cadastros. Para recomeçar do zero, use "Zerar simulação" no Painel.</div>`;
-const financeiroTeste = (tela, rota, aviso = AVISO_SIMULACAO) => ({
+const TOPO_SIMULACAO = h`<div class="fin-teste-topo" role="note"><span class="fin-teste-selo">Simulação</span><span class="sub">Dados fictícios, separados do sistema: nada aqui afeta compras, reembolsos ou pagamentos reais.</span><span data-perfil-fin></span></div>`;
+const financeiroTeste = (tela, rota) => ({
   ...tela, menu: 'financeiro-teste', ver: veFinanceiroTeste,
   async montar(el, params) {
-    el.innerHTML = `${aviso}${navegacaoFinanceiroTeste(rota)}<div data-perfil-fin></div><div data-tela-teste></div>`;
+    el.innerHTML = `${TOPO_SIMULACAO}${navegacaoFinanceiroTeste(rota)}<div data-tela-teste></div>`;
     finCfg.barraPerfil(el.querySelector('[data-perfil-fin]'));
     return tela.montar(el.querySelector("[data-tela-teste]"), params);
   },
@@ -65,18 +64,13 @@ export const PAGINAS = {
   'fin-despesas-fixas': financeiroTeste(finControles.finDespesasFixas, 'fin-despesas-fixas'),
   'fin-controle-projetos': financeiroTeste(finControles.finControleProjetos, 'fin-controle-projetos'),
   'fin-controle-receitas': financeiroTeste(finControles.finControleReceitas, 'fin-controle-receitas'),
-  'fin-contratos': financeiroTeste(finCob.finContratos, 'fin-contratos'),
-  'fin-cobranca': financeiroTeste(finCob.finCobranca, 'fin-cobranca'),
-  'fin-portal': financeiroTeste(finCob.finPortal, 'fin-portal'),
   'fin-dre': financeiroTeste(finRel.finDre, 'fin-dre'),
   'fin-aging': financeiroTeste(finRel.finAging, 'fin-aging'),
   'fin-resultado': financeiroTeste(finRel.finResultado, 'fin-resultado'),
   'fin-razao': financeiroTeste(finRel.finRazao, 'fin-razao'),
   'fin-pessoas': financeiroTeste(finCfg.finPessoas, 'fin-pessoas'),
   'fin-cadastros': financeiroTeste(fin.finCadastros, 'fin-cadastros'),
-  'fin-simulador': financeiroTeste(finInt.finSimulador, 'fin-simulador'),
-  'fin-ativos': financeiroTeste(finInt.finAtivos, 'fin-ativos'),
-  'fin-importar': financeiroTeste(finInt.finImportar, 'fin-importar'),
+  'fin-ativos': financeiroTeste(finAtivos, 'fin-ativos'),
   'fin-config': financeiroTeste(finCfg.finConfig, 'fin-config'),
   centros: cadastros.centros, 'centros-gastos': centrosGastos, fornecedores: cadastros.fornecedores, locais: cadastros.locais,
   listas: cadastros.listas, acessos: cadastros.acessos, configuracoes: cadastros.configuracoes,

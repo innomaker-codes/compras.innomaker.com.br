@@ -23,9 +23,8 @@ export async function barraPerfil(el) {
   if (!el) return;
   try {
     const p = await api('/api/fin/perfil');
-    el.innerHTML = h`<div class="barra-perfil-fin">
-      <label>Agindo como <select data-perfil>${p.perfis.map((x) => h`<option value="${x.valor}" ${x.valor === p.perfil ? h`selected` : ''}>${x.rotulo}</option>`)}</select></label>
-      <span class="sub">${PERFIS_TXT[p.perfil]}</span></div>`.toString();
+    el.innerHTML = h`<label class="barra-perfil-fin">Agindo como <select data-perfil title="${PERFIS_TXT[p.perfil]}">${p.perfis.map((x) => h`<option value="${x.valor}" ${x.valor === p.perfil ? h`selected` : ''}>${x.rotulo}</option>`)}</select></label>
+      ${p.perfil === 'ADMINISTRADOR' ? '' : h`<span class="sub">${PERFIS_TXT[p.perfil]}</span>`}`.toString();
     el.querySelector('[data-perfil]').addEventListener('change', async (ev) => {
       try {
         await api('/api/fin/perfil', { metodo: 'POST', dados: { perfil: ev.target.value } });
@@ -44,7 +43,7 @@ export const finAprovacoes = {
     let lista = [];
     const desenhar = async () => {
       lista = await api(`/api/fin/aprovacoes${filtro ? `?status=${filtro}` : ''}`);
-      el.innerHTML = h`${cabecalho('Aprovações', 'Caixa de entrada do aprovador: pagamentos acima da alçada, compras e reembolsos simulados. Recusar pede justificativa.')}
+      el.innerHTML = h`${cabecalho('Aprovações', 'Pagamentos, compras e reembolsos acima da alçada.')}
         ${abas([['PENDENTE', 'Aguardando'], ['APROVADO', 'Aprovadas'], ['RECUSADO', 'Recusadas'], ['', 'Todas']], filtro)}
         ${tabela({ linhas: lista, vazio: filtro === 'PENDENTE' ? 'Nada aguardando aprovação.' : 'Nenhuma aprovação.', colunas: [
           { titulo: 'O quê', valor: (a) => h`<strong>${TIPO_APROV[a.tipo]}</strong> · ${a.descricao}${a.titulo_vencimento ? h`<span class="sub">Vence ${dataBR(a.titulo_vencimento)}</span>` : ''}${a.aviso ? h`<span class="sub alerta">${a.aviso}</span>` : ''}` },
@@ -134,7 +133,7 @@ export const finPessoas = {
         if (aba === 'cobrancas') det.envios = await api(`/api/fin/cobranca/envios?cliente_id=${p.id}`).catch(() => []);
         if (aba === 'historico') det.hist = await api(`/api/fin/auditoria?tabela=fin_pessoas&registro_id=${p.id}`);
       }
-      el.innerHTML = h`${cabecalho('Clientes e fornecedores', 'Cadastros da simulação (não são os do sistema). Fornecedores e colaboradores recebem; clientes pagam.')}
+      el.innerHTML = h`${cabecalho('Clientes e fornecedores', 'Cadastros próprios da simulação.')}
         ${p ? h`<p><button class="btn" data-acao="voltar">← Voltar à lista</button></p>
           <section class="bloco"><h2>${p.nome} <span class="sub">${NOME_PESSOA[p.tipo]}${p.ativo ? '' : ' · inativo'}</span></h2>
           ${abas([['dados', 'Dados'], ['titulos', 'Títulos'], ['adiantamentos', 'Adiantamentos'], ...(p.tipo === 'CLIENTE' ? [['cobrancas', 'Cobranças enviadas']] : []), ['historico', 'Histórico']], aba)}
@@ -179,8 +178,8 @@ export const finPessoas = {
 };
 
 // ---------------- Configurações ----------------
-const ABAS_CFG = [['geral', 'Geral e fechamento'], ['usuarios', 'Usuários e permissões'], ['alcadas', 'Alçadas'], ['pagamento', 'Formas e condições'],
-  ['dimensoes', 'Dimensões'], ['fiscal', 'Parâmetros fiscais'], ['integracoes', 'Integrações'], ['historico', 'Histórico de alterações']];
+const ABAS_CFG = [['geral', 'Geral'], ['usuarios', 'Usuários'], ['alcadas', 'Alçadas'], ['pagamento', 'Formas e condições'],
+  ['dimensoes', 'Dimensões'], ['fiscal', 'Fiscal'], ['integracoes', 'Integrações'], ['historico', 'Histórico']];
 
 export const finConfig = {
   titulo: 'Configurações', entidades: ['fin_teste'],
@@ -197,10 +196,10 @@ export const finConfig = {
       if (aba === 'integracoes') d.integ = await api('/api/fin/integracoes');
       if (aba === 'historico') d.hist = await api('/api/fin/auditoria');
       const c = d.cfg || {};
-      el.innerHTML = h`${cabecalho('Configurações', 'Parâmetros da simulação. Plano de contas, áreas, projetos e recorrências ficam em "Plano, áreas e recorrências".')}
+      el.innerHTML = h`${cabecalho('Configurações', 'Parâmetros da simulação.')}
         ${abas(ABAS_CFG, aba)}
         ${aba === 'geral' ? h`<section class="bloco"><h2>Fechamento de período</h2>
-            <p>Duas datas de bloqueio: até a primeira, só o Administrador lança; até a segunda, ninguém lança (nem o Administrador). Correção depois do fechamento é por estorno com data posterior.</p>
+            <p class="sub">Até a 1ª data, só o Administrador lança; até a 2ª, ninguém. Depois do fechamento, corrija por estorno com data posterior.</p>
             <dl class="dados"><dt>Bloqueio para operadores</dt><dd>${c.bloqueio_operador ? dataBR(c.bloqueio_operador) : 'Aberto'}</dd>
               <dt>Bloqueio para todos</dt><dd>${c.bloqueio_todos ? dataBR(c.bloqueio_todos) : 'Aberto'}</dd>
               <dt>Tolerância da conciliação</dt><dd>${c.conciliacao_tolerancia_dias} dia(s)</dd>
@@ -208,7 +207,7 @@ export const finConfig = {
               <dt>Orçamento estourado (padrão)</dt><dd>${{ IGNORAR: 'Ignorar', AVISAR: 'Avisar', BLOQUEAR: 'Bloquear' }[c.orcamento_acao_padrao]}</dd>
               <dt>Alerta de saldo abaixo de</dt><dd>${moeda(c.saldo_minimo_alerta)}</dd></dl>
             <div class="acoes-lista"><button class="btn btn-principal" data-acao="editarGeral">Alterar</button></div></section>
-          <section class="bloco"><h2>Recomeçar a simulação</h2><p>Apaga tudo o que foi cadastrado e lançado no Financeiro teste e volta ao plano de contas inicial. As configurações desta tela ficam. Não mexe em nada do sistema de verdade.</p>
+          <section class="bloco"><h2>Recomeçar a simulação</h2><p class="sub">Apaga os dados da simulação e volta ao plano de contas inicial. As configurações ficam.</p>
             <button class="btn btn-perigo" data-acao="zerar">Zerar simulação</button></section>` : ''}
         ${aba === 'usuarios' ? h`<p>Na simulação, cada pessoa escolhe com que perfil age (na barra do topo) para testar o que cada um pode. O Administrador também pode definir o perfil de cada pessoa aqui.</p>
           ${tabela({ linhas: d.perfil.perfis, colunas: [{ titulo: 'Perfil', valor: (p) => h`<strong>${p.rotulo}</strong>` }, { titulo: 'Pode', valor: (p) => PERFIS_TXT[p.valor] }] })}

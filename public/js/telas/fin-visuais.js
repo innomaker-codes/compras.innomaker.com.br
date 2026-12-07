@@ -9,6 +9,9 @@ export const campoFiltro = (nome, rotulo, tipo, valor, opcoes = []) => h`<label>
   ? h`<select name="${nome}">${opcoes.map(([v, r]) => h`<option value="${v}" ${String(v) === String(valor) ? seguro('selected') : ''}>${r}</option>`)}</select>`
   : h`<input name="${nome}" type="${tipo}" value="${valor}" ${tipo === 'text' ? '' : seguro('required')}>`}</label>`;
 
+// Explicação recolhida: quem precisa abre; não ocupa a tela nem sai na impressão.
+export const ajuda = (conteudo, titulo = 'Como ler') => h`<details class="fin-ajuda"><summary>${titulo}</summary>${conteudo}</details>`;
+
 export function graficoSaldo(serie, titulo = 'Evolução do saldo') {
   if (!serie.length) return h`<p class="sub">Sem movimentação no período.</p>`;
   const valores = serie.map((p) => Number(p.saldo));
@@ -30,10 +33,16 @@ export function graficoSaldo(serie, titulo = 'Evolução do saldo') {
 
 // O recarregamento não refaz os campos nem perde o foco. Respostas antigas não
 // substituem um filtro mais recente; erros mantêm a navegação e os filtros úteis.
-export async function montarRelatorio(el, { titulo, descricao, filtros = [], valores, carregar, renderizar, linhasCSV, colunasCSV, acoes = '', aoAcao = {} }) {
+// avancados: nomes dos filtros que ficam em "Mais filtros" (fechado, com a contagem dos que estão em uso).
+export async function montarRelatorio(el, { titulo, descricao, filtros = [], avancados = [], valores, carregar, renderizar, linhasCSV, colunasCSV, acoes = '', aoAcao = {} }) {
   let dados, parametrosEmitidos, requisicao = 0;
-  el.innerHTML = h`${cabecalho(titulo, descricao, h`${acoes}<button class="btn" data-acao="exportarFin">Exportar CSV</button><button class="btn" data-acao="imprimirFin">Imprimir / PDF</button>`)}
-    <form class="filtros fin-filtros" data-fin-filtros>${filtros.map(([n, r, t, ops]) => campoFiltro(n, r, t, valores[n], ops))}<button class="btn btn-principal" type="submit">${filtros.length ? 'Aplicar filtros' : 'Atualizar'}</button></form>
+  const iniciais = { ...valores };
+  const extras = filtros.filter(([n]) => avancados.includes(n));
+  const resumoExtras = () => { const n = extras.filter(([c]) => String(valores[c] ?? '') !== String(iniciais[c] ?? '')).length; return `Mais filtros${n ? ` (${n} em uso)` : ''}`; };
+  const campo = ([n, r, t, ops]) => campoFiltro(n, r, t, valores[n], ops);
+  el.innerHTML = h`${cabecalho(titulo, descricao, h`${acoes}<button class="btn" data-acao="exportarFin">Excel</button><button class="btn" data-acao="imprimirFin">PDF</button>`)}
+    ${filtros.length ? h`<form class="filtros fin-filtros" data-fin-filtros>${filtros.filter(([n]) => !avancados.includes(n)).map(campo)}<button class="btn btn-principal" type="submit">Aplicar filtros</button>
+      ${extras.length ? h`<details class="fin-mais-filtros"><summary data-resumo-filtros>${resumoExtras()}</summary><div class="filtros">${extras.map(campo)}</div></details>` : ''}</form>` : ''}
     <div data-fin-relatorio aria-live="polite"></div>`.toString();
   const corpo = el.querySelector('[data-fin-relatorio]');
   const recarregar = async () => {
@@ -57,9 +66,11 @@ export async function montarRelatorio(el, { titulo, descricao, filtros = [], val
       if (visita === requisicao) corpo.setAttribute('aria-busy', 'false');
     }
   };
-  el.querySelector('[data-fin-filtros]').addEventListener('submit', (ev) => {
+  el.querySelector('[data-fin-filtros]')?.addEventListener('submit', (ev) => {
     ev.preventDefault();
     for (const [chave, valor] of new FormData(ev.currentTarget)) valores[chave] = valor;
+    const resumo = el.querySelector('[data-resumo-filtros]');
+    if (resumo) resumo.textContent = resumoExtras();
     recarregar();
   });
   aoClicar(el, {

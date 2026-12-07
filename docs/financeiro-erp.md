@@ -10,8 +10,8 @@ TesteFinanceiro) e só passam para o Financeiro depois de validadas.
 conciliação manual com sugestões, orçamento, projetos, DRE e fluxo de caixa com emissão de
 relatórios, controles mensais/semanais, comparação de receitas e ativos com depreciação.
 Contratos, cobrança, portal, documentos simulados e importação geral de
-planilhas ainda têm telas em construção; a existência de tabelas não significa que esses fluxos
-estejam entregues. As seções abaixo também contêm o escopo futuro.
+planilhas ainda não têm telas (saíram do menu até ficarem prontas); a existência de tabelas não
+significa que esses fluxos estejam entregues. As seções abaixo também contêm o escopo futuro.
 
 ---
 
@@ -417,19 +417,21 @@ item 8 (a pagar somando R$ 12.500 e a receber somando R$ 25.000, todos com venci
 ### 8.1 Mapa do menu (Financeiro teste)
 
 O menu lateral tem uma única entrada **Financeiro teste**. Dentro dela, os grupos
-abaixo são abas e cada tela é uma subaba do grupo. Os endereços `fin-*` continuam
-abrindo diretamente a tela correspondente, com o grupo e a subaba selecionados.
+abaixo são abas e cada tela é uma subaba do grupo (grupo de uma tela só não abre a segunda linha).
+Os endereços `fin-*` continuam abrindo diretamente a tela correspondente, com o grupo e a subaba
+selecionados. Acima das abas fica uma linha só com o selo "Simulação" e o seletor "Agindo como".
+Explicações longas ficam recolhidas em "Como ler" / "Como é calculado", e filtros pouco usados
+(como os da DRE) em "Mais filtros".
 
 | Grupo | Telas |
 |---|---|
-| Início | Visão geral |
+| Visão geral | Dashboard (sem subabas) |
 | Movimento | Contas a pagar · Contas a receber (detalhe: Dados, Parcelas, Baixas, Rateio, Anexos, Histórico) · Pagamentos e recebimentos · Transferências · Aprovações |
-| Bancos | Contas bancárias (Movimentos, Conciliação, Checkpoints) · Importar extrato · Conciliação · Regras automáticas · Comprovantes |
-| Planejamento | Fluxo de caixa · Projetos · Orçamento · Previsto x realizado |
-| Receitas e cobrança | Contratos · Cobrança (régua, boleto/PIX, CNAB, portal) |
-| Relatórios | DRE · Aging · Resultado por projeto e centro · Balancete e razão |
-| Cadastros | Clientes e fornecedores (Dados, Títulos, Adiantamentos, Cobranças enviadas, Histórico) · Simulador de documentos · Ativos e depreciação · Importar planilha |
-| Configurações | Geral e fechamento · Usuários e permissões · Alçadas · Formas e condições · Dimensões · Parâmetros fiscais · Integrações · Histórico de alterações · Plano, áreas e recorrências |
+| Bancos | Contas bancárias · Importar extrato · Conciliação · Regras de identificação · Comprovantes |
+| Planejamento | Fluxo de caixa (padrão: por semana) · Orçamento · Previsto x realizado · Projetos |
+| Controles | Controle de gastos · Despesas fixas anuais · Recursos por projeto · Receitas entre anos |
+| Relatórios | DRE · Atrasos e vencimentos · Resultado por projeto · Balancete e razão |
+| Cadastros | Clientes e fornecedores (Dados, Títulos, Adiantamentos, Cobranças enviadas, Histórico) · Plano, áreas e recorrências · Ativos · Configurações (Geral, Usuários, Alçadas, Formas e condições, Dimensões, Fiscal, Integrações, Histórico) |
 
 ### 8.2 Como configurar
 

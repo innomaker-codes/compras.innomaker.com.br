@@ -226,7 +226,7 @@ const telaTitulos = (tipo) => ({
           ],
         })}`.toString();
     };
-    el.innerHTML = h`${cabecalho(pagar ? 'Contas a pagar' : 'Contas a receber', 'Status e saldos calculados pelas baixas. Marque vários para baixar em lote.',
+    el.innerHTML = h`${cabecalho(pagar ? 'Contas a pagar' : 'Contas a receber', 'Marque vários títulos para baixar em lote.',
       h`<button class="btn" data-acao="lote">${pagar ? 'Pagar selecionados' : 'Receber selecionados'}</button><button class="btn btn-principal" data-acao="novo">Novo título</button>`)}
       <div class="filtros"><label class="busca-grande">Buscar<input type="search" data-filtro="busca" placeholder="Código, descrição, favorecido, documento"></label></div>
       <div data-corpo></div>`.toString();
@@ -277,7 +277,7 @@ export const finBaixas = {
     let aba = 'baixas';
     const desenhar = async () => {
       const [baixas, adiant] = await Promise.all([api('/api/fin/baixas'), api('/api/fin/adiantamentos')]);
-      el.innerHTML = h`${cabecalho('Baixas', 'Pagamentos e recebimentos registrados. O estorno devolve o caixa e reabre os títulos; nada é apagado.')}
+      el.innerHTML = h`${cabecalho('Baixas', 'Pagamentos e recebimentos registrados. O estorno reabre o título.')}
         ${abas([['baixas', 'Baixas'], ['adiantamentos', 'Adiantamentos em aberto', adiant.length]], aba)}
         ${aba === 'baixas' ? tabela({ linhas: baixas, vazio: 'Nenhuma baixa ainda.', colunas: [
           { titulo: 'Baixa', valor: (b) => h`<strong>${b.codigo}</strong>${b.estornada_em ? h`<span class="sub texto-perigo">estornada: ${b.motivo_estorno}</span>` : ''}` },
@@ -334,7 +334,7 @@ export const finCadastros = {
       if (aba === 'centros') dados.centros = await api('/api/fin/centros');
       if (aba === 'recorrencias') dados.rec = await api('/api/fin/recorrencias');
       const nivel = (k) => k.codigo.split('.').length - 1;
-      el.innerHTML = h`${cabecalho('Cadastros financeiros', 'Plano de contas hierárquico (só conta analítica recebe lançamento), pessoas, áreas e projetos da simulação e recorrências.')}
+      el.innerHTML = h`${cabecalho('Cadastros financeiros', 'Plano de contas, áreas, projetos e recorrências.')}
         ${abas([['plano', 'Plano de contas'], ['centros', 'Áreas e projetos'], ['recorrencias', 'Recorrências a pagar e a receber']], aba)}
         <p class="sub">Clientes, fornecedores e colaboradores ficam em <a href="#/fin-pessoas">Clientes e fornecedores</a>.</p>
         ${aba === 'plano' ? tabela({ linhas: dados.plano, colunas: [

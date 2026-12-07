@@ -309,9 +309,9 @@ select[size] option:checked { background: var(--verde-claro); color: var(--tinta
 .calendario .evento.atrasado { color: var(--vermelho); font-weight: 600; }
 .calendario .evento.finalizado { color: var(--tinta-2); text-decoration: line-through; }
 
-/* Financeiro teste: faixa no topo das telas em validação. */
-.faixa-financeiro-teste { margin: 0 0 14px; padding: 8px 12px; border-radius: 8px; border: 1px dashed var(--ambar); background: var(--ambar-fundo); color: var(--tinta); font-size: 13px; }
-/* Financeiro teste: barra "agindo como" (perfil simulado) */
-.barra-perfil-fin { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: -6px 0 14px; font-size: 13px; }
+/* Financeiro teste: uma linha com o selo da simulação e o perfil simulado ("agindo como"). */
+.fin-teste-topo { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 0 0 4px; font-size: 13px; }
+.fin-teste-topo [data-perfil-fin] { margin-left: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.fin-teste-selo { padding: 2px 9px; border-radius: 999px; border: 1px dashed var(--ambar); background: var(--ambar-fundo); color: var(--tinta); font-weight: 600; font-size: 12px; }
 .barra-perfil-fin select { margin-left: 6px; }
 [data-sub-abas] [data-sub] { margin-top: 12px; }

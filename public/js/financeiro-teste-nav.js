@@ -1,7 +1,8 @@
 import { h } from './ui.js';
 
+// Grupos do Financeiro teste. Grupo com uma tela só não abre a segunda linha de abas.
 const GRUPOS = [
-  ['Início', [['fin-painel', 'Visão geral']]],
+  ['Visão geral', [['fin-painel', 'Visão geral']]],
   ['Movimento', [
     ['fin-pagar', 'Contas a pagar'], ['fin-receber', 'Contas a receber'],
     ['fin-baixas', 'Pagamentos e recebimentos'], ['fin-transferencias', 'Transferências'],
@@ -13,25 +14,20 @@ const GRUPOS = [
     ['fin-comprovantes', 'Comprovantes'],
   ]],
   ['Planejamento', [
-    ['fin-fluxo', 'Fluxo de caixa'], ['fin-projetos', 'Projetos'],
-    ['fin-orcamento', 'Orçamento'], ['fin-previsto', 'Previsto x realizado'],
-    ['fin-controle-gastos', 'Controle de gastos'], ['fin-despesas-fixas', 'Despesas fixas anuais'],
-    ['fin-controle-projetos', 'Recursos por projeto'],
+    ['fin-fluxo', 'Fluxo de caixa'], ['fin-orcamento', 'Orçamento'],
+    ['fin-previsto', 'Previsto x realizado'], ['fin-projetos', 'Projetos'],
   ]],
-  ['Receitas e cobrança', [
-    ['fin-controle-receitas', 'Receitas entre anos'],
-    ['fin-contratos', 'Contratos'], ['fin-cobranca', 'Cobrança'], ['fin-portal', 'Portal do cliente'],
+  ['Controles', [
+    ['fin-controle-gastos', 'Controle de gastos'], ['fin-despesas-fixas', 'Despesas fixas anuais'],
+    ['fin-controle-projetos', 'Recursos por projeto'], ['fin-controle-receitas', 'Receitas entre anos'],
   ]],
   ['Relatórios', [
     ['fin-dre', 'DRE'], ['fin-aging', 'Atrasos e vencimentos'],
-    ['fin-resultado', 'Resultado por projeto e centro'], ['fin-razao', 'Balancete e razão'],
+    ['fin-resultado', 'Resultado por projeto'], ['fin-razao', 'Balancete e razão'],
   ]],
   ['Cadastros', [
-    ['fin-pessoas', 'Clientes e fornecedores'], ['fin-simulador', 'Simulador de documentos'],
-    ['fin-ativos', 'Ativos e depreciação'], ['fin-importar', 'Importar planilha'],
-  ]],
-  ['Configurações', [
-    ['fin-config', 'Configurações'], ['fin-cadastros', 'Plano, áreas e recorrências'],
+    ['fin-pessoas', 'Clientes e fornecedores'], ['fin-cadastros', 'Plano, áreas e recorrências'],
+    ['fin-ativos', 'Ativos'], ['fin-config', 'Configurações'],
   ]],
 ];
 
@@ -39,8 +35,9 @@ const GRUPOS = [
 // ao abrir favoritos, voltar no navegador ou seguir atalhos do dashboard.
 export function navegacaoFinanceiroTeste(rota) {
   const atual = GRUPOS.find(([, telas]) => telas.some(([destino]) => destino === rota)) || GRUPOS[0];
+  const unica = (grupo) => grupo[1].length === 1;
   return h`<div class="fin-teste-navegacao">
-    <nav class="abas" aria-label="Abas de Financeiro teste">${GRUPOS.map((grupo) => h`<a href="#/${grupo[1][0][0]}" aria-current="${grupo === atual ? 'location' : 'false'}">${grupo[0]}</a>`)}</nav>
-    <nav class="abas fin-teste-subabas" aria-label="Subabas de ${atual[0]}">${atual[1].map(([destino, nome]) => h`<a href="#/${destino}" aria-current="${destino === rota ? 'page' : 'false'}">${nome}</a>`)}</nav>
+    <nav class="abas" aria-label="Abas de Financeiro teste">${GRUPOS.map((grupo) => h`<a href="#/${grupo[1][0][0]}" aria-current="${grupo !== atual ? 'false' : unica(grupo) ? 'page' : 'location'}">${grupo[0]}</a>`)}</nav>
+    ${unica(atual) ? '' : h`<nav class="abas fin-teste-subabas" aria-label="Subabas de ${atual[0]}">${atual[1].map(([destino, nome]) => h`<a href="#/${destino}" aria-current="${destino === rota ? 'page' : 'false'}">${nome}</a>`)}</nav>`}
   </div>`;
 }
