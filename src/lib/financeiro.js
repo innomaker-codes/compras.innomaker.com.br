@@ -59,10 +59,10 @@ export async function lancar(q, user, { data, evento, origem, origemId = null, c
   )).rows[0];
   for (const x of uteis) {
     await q.query(
-      `insert into fin_lancamento_linhas (lancamento_id, conta_id, debito, credito, area_id, projeto_id, conta_bancaria_id, fornecedor_id, cliente_id, colaborador_id)
-       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+      `insert into fin_lancamento_linhas (lancamento_id, conta_id, debito, credito, area_id, projeto_id, conta_bancaria_id, fornecedor_id, cliente_id, colaborador_id, dimensoes)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
       [l.id, x.conta_id, reais(x.debito || 0), reais(x.credito || 0), x.area_id || null, x.projeto_id || null,
-        x.conta_bancaria_id || null, x.fornecedor_id || null, x.cliente_id || null, x.colaborador_id || null],
+        x.conta_bancaria_id || null, x.fornecedor_id || null, x.cliente_id || null, x.colaborador_id || null, JSON.stringify(x.dimensoes || {})],
     );
   }
   return l.id;
@@ -93,7 +93,7 @@ export async function lancarTitulo(q, user, t) {
   const rateios = (await q.query('select * from fin_titulo_rateios where titulo_id = $1 order by id', [t.id])).rows;
   const contra = await contaDoFavorecido(q, t);
   const total = cent(t.valor);
-  const resultado = rateios.map((r) => ({ conta_id: t.conta_id, area_id: r.area_id, projeto_id: r.projeto_id, v: cent(r.valor) }));
+  const resultado = rateios.map((r) => ({ conta_id: t.conta_id, area_id: r.area_id, projeto_id: r.projeto_id, dimensoes: r.dimensoes, v: cent(r.valor) }));
   const pagar = t.tipo === 'PAGAR';
   return lancar(q, user, {
     data: t.competencia, evento: pagar ? 'TITULO_PAGAR' : 'TITULO_RECEBER', origem: 'fin_titulos', origemId: t.id, chave: `titulo:${t.id}`,

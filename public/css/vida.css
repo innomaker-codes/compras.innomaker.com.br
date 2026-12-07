@@ -311,3 +311,7 @@ select[size] option:checked { background: var(--verde-claro); color: var(--tinta
 
 /* Financeiro teste: faixa no topo das telas em validação. */
 .faixa-financeiro-teste { margin: 0 0 14px; padding: 8px 12px; border-radius: 8px; border: 1px dashed var(--ambar); background: var(--ambar-fundo); color: var(--tinta); font-size: 13px; }
+/* Financeiro teste: barra "agindo como" (perfil simulado) */
+.barra-perfil-fin { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: -6px 0 14px; font-size: 13px; }
+.barra-perfil-fin select { margin-left: 6px; }
+[data-sub-abas] [data-sub] { margin-top: 12px; }

@@ -6,7 +6,7 @@
 // colaboradores, áreas e projetos são cadastros próprios (fin_pessoas, fin_centros): nada do sistema
 // real entra aqui e nada daqui vai para o Financeiro real.
 import { Router } from 'express';
-import { guardaFin, zerarSimulacao, exigirPerfil } from '../lib/fin-base.js';
+import { guardaFin, zerarSimulacao, exigirPerfil, pedirAprovacao, situacaoAprovacao } from '../lib/fin-base.js';
 import { mutacao, buscarOu404 } from '../lib/mutacao.js';
 import { obterBanco } from '../db/index.js';
 import { texto, textoLongo, id, idOpcional, bool, versao, opcao, decimal, dataISO, documento, erro, hojeISO, motivo } from '../lib/http.js';
@@ -142,19 +142,32 @@ rotasFin.get('/fin/pessoas', async (req, res) => {
   res.json((await db.query('select * from fin_pessoas where ($1::text is null or tipo = $1) order by ativo desc, nome', [tipo])).rows);
 });
 
-function lerPessoa(b) {
+// Dados fiscais, contato, dados bancários/PIX e padrões (condição, conta, área e projeto) do favorecido.
+async function lerPessoa(q, b) {
+  const condicao = idOpcional(b.condicao_id, 'Condição de pagamento');
+  if (condicao && !(await q.query('select 1 from fin_cfg_condicoes where id = $1', [condicao])).rows[0]) throw erro(400, 'Condição de pagamento não encontrada.');
+  const contaPadrao = idOpcional(b.conta_padrao_id, 'Conta padrão');
+  if (contaPadrao) await contaAnalitica(q, contaPadrao);
   return {
     nome: texto(b.nome, 'Nome', { max: 160, obrigatorio: true }), documento: documento(b.documento),
     email: texto(b.email, 'E-mail', { max: 160 }), telefone: texto(b.telefone, 'Telefone', { max: 40 }),
     endereco: texto(b.endereco, 'Endereço', { max: 300 }), pix: texto(b.pix, 'PIX', { max: 120 }), observacoes: textoLongo(b.observacoes, 'Observações', { max: 2000 }),
+    banco: texto(b.banco, 'Banco', { max: 60 }), agencia: texto(b.agencia, 'Agência', { max: 20 }), conta: texto(b.conta, 'Conta', { max: 30 }),
+    condicao_id: condicao, conta_padrao_id: contaPadrao,
+    centro_padrao_id: await centroDoTipo(q, b.centro_padrao_id, 'AREA', 'Área padrão'),
+    projeto_padrao_id: await centroDoTipo(q, b.projeto_padrao_id, 'PROJETO', 'Projeto padrão'),
   };
 }
+const CAMPOS_PESSOA = ['nome', 'documento', 'email', 'telefone', 'endereco', 'pix', 'observacoes', 'banco', 'agencia', 'conta', 'condicao_id', 'conta_padrao_id', 'centro_padrao_id', 'projeto_padrao_id'];
 
 rotasFin.post('/fin/pessoas', mutacao(async ({ q, avisar }, req) => {
   const tipo = opcao(req.body.tipo, TIPOS_PESSOA, 'Tipo');
-  const d = lerPessoa(req.body);
-  const c = (await q.query(`insert into fin_pessoas (tipo, nome, documento, email, telefone, endereco, pix, observacoes) values ($1, $2, $3, $4, $5, $6, $7, $8) returning *`,
-    [tipo, d.nome, d.documento, d.email, d.telefone, d.endereco, d.pix, d.observacoes])).rows[0];
+  const d = await lerPessoa(q, req.body);
+  if (d.documento && (await q.query('select 1 from fin_pessoas where tipo = $1 and documento = $2', [tipo, d.documento])).rows[0]) {
+    throw erro(409, 'Já existe um cadastro desse tipo com este CPF/CNPJ.');
+  }
+  const c = (await q.query(`insert into fin_pessoas (tipo, ${CAMPOS_PESSOA.join(', ')}) values ($1, ${CAMPOS_PESSOA.map((_, i) => `$${i + 2}`).join(', ')}) returning *`,
+    [tipo, ...CAMPOS_PESSOA.map((k) => d[k])])).rows[0];
   avisar('fin_teste', c.id);
   return { status: 201, corpo: c };
 }));
@@ -162,10 +175,10 @@ rotasFin.post('/fin/pessoas', mutacao(async ({ q, avisar }, req) => {
 rotasFin.put('/fin/pessoas/:id', mutacao(async ({ q, avisar }, req) => {
   const c = await buscarOu404(q, 'fin_pessoas', id(req.params.id));
   if (c.versao !== versao(req.body.versao)) throw erro(409, 'Outra pessoa alterou este cadastro. A tela foi atualizada.');
-  const d = lerPessoa({ ...c, ...req.body });
-  const novo = (await q.query(`update fin_pessoas set nome = $2, documento = $3, email = $4, telefone = $5, endereco = $6, pix = $7, observacoes = $8, ativo = $9,
+  const d = await lerPessoa(q, { ...c, ...req.body });
+  const novo = (await q.query(`update fin_pessoas set ${CAMPOS_PESSOA.map((k, i) => `${k} = $${i + 2}`).join(', ')}, ativo = $${CAMPOS_PESSOA.length + 2},
       atualizado_em = now(), versao = versao + 1 where id = $1 returning *`,
-  [c.id, d.nome, d.documento, d.email, d.telefone, d.endereco, d.pix, d.observacoes, req.body.ativo === undefined ? c.ativo : bool(req.body.ativo)])).rows[0];
+  [c.id, ...CAMPOS_PESSOA.map((k) => d[k]), req.body.ativo === undefined ? c.ativo : bool(req.body.ativo)])).rows[0];
   avisar('fin_teste', c.id);
   return { corpo: novo };
 }));
@@ -183,7 +196,8 @@ rotasFin.post('/fin/centros', mutacao(async ({ q, avisar }, req) => {
   if ((await q.query('select 1 from fin_centros where tipo = $1 and lower(nome) = lower($2)', [tipo, nome])).rows[0]) {
     throw erro(409, `Já existe ${tipo === 'AREA' ? 'uma área' : 'um projeto'} com esse nome.`);
   }
-  const c = (await q.query('insert into fin_centros (tipo, nome) values ($1, $2) returning *', [tipo, nome])).rows[0];
+  const areaPadrao = tipo === 'PROJETO' ? await centroDoTipo(q, req.body.area_padrao_id, 'AREA', 'Área padrão') : null;
+  const c = (await q.query('insert into fin_centros (tipo, nome, area_padrao_id) values ($1, $2, $3) returning *', [tipo, nome, areaPadrao])).rows[0];
   avisar('fin_teste', c.id);
   return { status: 201, corpo: c };
 }));
@@ -193,8 +207,9 @@ rotasFin.put('/fin/centros/:id', mutacao(async ({ q, avisar }, req) => {
   if (c.versao !== versao(req.body.versao)) throw erro(409, 'Outra pessoa alterou este cadastro. A tela foi atualizada.');
   const nome = texto(req.body.nome ?? c.nome, 'Nome', { max: 120, obrigatorio: true });
   if ((await q.query('select 1 from fin_centros where tipo = $1 and lower(nome) = lower($2) and id <> $3', [c.tipo, nome, c.id])).rows[0]) throw erro(409, 'Já existe outro com esse nome.');
-  const novo = (await q.query('update fin_centros set nome = $2, ativo = $3, atualizado_em = now(), versao = versao + 1 where id = $1 returning *',
-    [c.id, nome, req.body.ativo === undefined ? c.ativo : bool(req.body.ativo)])).rows[0];
+  const areaPadrao = c.tipo === 'PROJETO' && req.body.area_padrao_id !== undefined ? await centroDoTipo(q, req.body.area_padrao_id, 'AREA', 'Área padrão') : c.area_padrao_id;
+  const novo = (await q.query('update fin_centros set nome = $2, ativo = $3, area_padrao_id = $4, atualizado_em = now(), versao = versao + 1 where id = $1 returning *',
+    [c.id, nome, req.body.ativo === undefined ? c.ativo : bool(req.body.ativo), areaPadrao])).rows[0];
   avisar('fin_teste', c.id);
   return { corpo: novo };
 }));
@@ -212,6 +227,7 @@ rotasFin.post('/fin/zerar', exigirPerfil('ADMINISTRADOR'), mutacao(async ({ q, a
 // ---------------- Títulos ----------------
 const SELECT_TITULOS = `select t.*, ${STATUS_SQL('t')} as status, ${LIQUIDADO_SQL('t')} as liquidado,
     t.valor - ${LIQUIDADO_SQL('t')} as saldo,
+    (select ap.status from fin_aprovacoes ap where ap.entidade = 'fin_titulos' and ap.entidade_id = t.id) as aprovacao,
     coalesce(f.nome, cl.nome, u.nome, '') as favorecido_nome, k.codigo as conta_codigo, k.nome as conta_nome,
     (select json_agg(json_build_object('area_id', r.area_id, 'projeto_id', r.projeto_id, 'valor', r.valor,
         'area', a.nome, 'projeto', p.nome) order by r.id)
@@ -230,12 +246,21 @@ rotasFin.get('/fin/titulos/:id', async (req, res) => {
   const db = await obterBanco();
   const t = (await db.query(`${SELECT_TITULOS} where t.id = $1`, [id(req.params.id)])).rows[0];
   if (!t) throw erro(404, 'Título não encontrado.');
-  const [baixas, alocacoes] = await Promise.all([
+  const [baixas, alocacoes, parcelas, anexos, historico, aprovacao] = await Promise.all([
     db.query(`select bi.*, b.codigo, b.data, b.estornada_em, cb.nome as conta_nome from fin_baixa_itens bi join fin_baixas b on b.id = bi.baixa_id
       join fin_contas_bancarias cb on cb.id = b.conta_bancaria_id where bi.titulo_id = $1 order by b.data, b.id`, [t.id]),
     db.query('select * from fin_alocacoes where titulo_id = $1 order by id', [t.id]),
+    t.grupo ? db.query(`select * from (${SELECT_TITULOS} where t.grupo = $1) x order by x.parcela`, [t.grupo]) : { rows: [] },
+    db.query("select id, nome, mime, tamanho, criado_em from fin_arquivos where entidade = 'fin_titulos' and entidade_id = $1 order by id", [t.id]),
+    db.query(`select a.id, a.tabela, a.acao, a.em, a.antes, a.depois, u.nome as usuario_nome from fin_auditoria a left join usuarios u on u.id = a.usuario_id
+      where (a.tabela = 'fin_titulos' and a.registro_id = $1)
+         or (a.tabela = 'fin_baixa_itens' and (a.depois ->> 'titulo_id' = $2 or a.antes ->> 'titulo_id' = $2))
+         or (a.tabela = 'fin_alocacoes' and (a.depois ->> 'titulo_id' = $2))
+         or (a.tabela = 'fin_aprovacoes' and a.depois ->> 'entidade' = 'fin_titulos' and a.depois ->> 'entidade_id' = $2)
+      order by a.em, a.id`, [t.id, String(t.id)]),
+    db.query("select a.*, u.nome as decidido_por_nome from fin_aprovacoes a left join usuarios u on u.id = a.decidido_por where entidade = 'fin_titulos' and entidade_id = $1", [t.id]),
   ]);
-  res.json({ ...t, baixas: baixas.rows, alocacoes: alocacoes.rows });
+  res.json({ ...t, baixas: baixas.rows, alocacoes: alocacoes.rows, parcelas: parcelas.rows, anexos: anexos.rows, historico: historico.rows, aprovacao_detalhe: aprovacao.rows[0] || null });
 });
 
 // Favorecido conforme o tipo: PAGAR = fornecedor ou colaborador; RECEBER = cliente.
@@ -257,14 +282,32 @@ async function conferirPessoas(q, f) {
   }
 }
 
+// Dimensões extras: { codigo_da_dimensao: id_do_valor }. Confere que cada valor é da dimensão e está ativo.
+async function lerDimensoes(q, dims) {
+  if (!dims || typeof dims !== 'object') return {};
+  const saida = {};
+  for (const [codigo, valorId] of Object.entries(dims)) {
+    if (valorId === '' || valorId == null) continue;
+    const v = (await q.query(`select v.id from fin_cfg_dimensao_valores v join fin_cfg_dimensoes d on d.id = v.dimensao_id
+      where d.codigo = $1 and v.id = $2 and v.ativo and d.ativo`, [codigo, Number(valorId)])).rows[0];
+    if (!v) throw erro(400, `Dimensão ${codigo}: valor inválido.`);
+    saida[codigo] = v.id;
+  }
+  return saida;
+}
+
 // Rateio: [{ area_id, projeto_id, percentual | valor }]. Sem rateio: 100% numa linha (área e projeto do título).
 async function lerRateio(q, b, totalCent) {
   const lista = Array.isArray(b.rateio) && b.rateio.length ? b.rateio : [{ area_id: b.area_id, projeto_id: b.projeto_id, percentual: 100 }];
   const linhas = [];
   for (const r of lista) {
+    const projetoId = await centroDoTipo(q, r.projeto_id, 'PROJETO', 'Projeto');
+    let areaId = await centroDoTipo(q, r.area_id, 'AREA', 'Área');
+    if (!areaId && projetoId) areaId = (await q.query('select area_padrao_id from fin_centros where id = $1', [projetoId])).rows[0]?.area_padrao_id || null;
     linhas.push({
-      area_id: await centroDoTipo(q, r.area_id, 'AREA', 'Área'),
-      projeto_id: await centroDoTipo(q, r.projeto_id, 'PROJETO', 'Projeto'),
+      area_id: areaId,
+      projeto_id: projetoId,
+      dimensoes: await lerDimensoes(q, r.dimensoes ?? b.dimensoes),
       percentual: r.percentual != null && r.percentual !== '' ? decimal(r.percentual, 'Percentual', { min: 0.01, max: 100 }) : null,
       valor: r.valor != null && r.valor !== '' ? cent(decimal(r.valor, 'Valor do rateio', { min: 0.01 })) : null,
     });
@@ -282,6 +325,28 @@ async function lerRateio(q, b, totalCent) {
   throw erro(400, 'No rateio, use só percentuais ou só valores.');
 }
 
+async function formaValida(q, forma) {
+  if (!forma) return '';
+  const f = (await q.query('select codigo from fin_cfg_formas where codigo = $1 and ativo', [String(forma)])).rows[0];
+  if (!f) throw erro(400, 'Forma de pagamento inválida.');
+  return f.codigo;
+}
+
+const somarDias = (iso, dias) => {
+  const d = new Date(`${iso}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + Number(dias));
+  return d.toISOString().slice(0, 10);
+};
+
+// Título a pagar acima da alçada fica aguardando aprovação antes da baixa.
+async function pedirAprovacaoPagamento(q, user, t) {
+  if (t.tipo !== 'PAGAR') return null;
+  return pedirAprovacao(q, user, {
+    entidade: 'fin_titulos', entidadeId: t.id, tipo: 'PAGAMENTO', valor: t.valor, contaId: t.conta_id,
+    descricao: `${t.codigo} ${t.descricao}`,
+  });
+}
+
 // Cria o título (ou as parcelas). b.parcelas: [{ vencimento, valor }]; sem isso, uma parcela só.
 export async function criarTitulos({ q, user, avisar }, b, extra = {}) {
   const tipo = opcao(b.tipo, ['PAGAR', 'RECEBER'], 'Tipo');
@@ -289,6 +354,14 @@ export async function criarTitulos({ q, user, avisar }, b, extra = {}) {
   const conta = await contaAnalitica(q, id(b.conta_id, 'Conta'), tipo === 'PAGAR' ? CONTAS_RESULTADO_PAGAR : CONTAS_RESULTADO_RECEBER);
   const emissao = dataISO(b.emissao || hojeISO(), 'Emissão');
   const competencia = dataISO(b.competencia || emissao, 'Competência');
+  const condicao = idOpcional(b.condicao_id, 'Condição de pagamento');
+  if (condicao && !(Array.isArray(b.parcelas) && b.parcelas.length)) {
+    const c = (await q.query('select * from fin_cfg_condicoes where id = $1 and ativo', [condicao])).rows[0];
+    if (!c) throw erro(400, 'Condição de pagamento não encontrada.');
+    const totalC = cent(decimal(b.valor, 'Valor', { min: 0.01 }));
+    const partesC = dividir(totalC, c.dias.map(() => 1));
+    b = { ...b, parcelas: c.dias.map((d, i) => ({ vencimento: somarDias(emissao, d), valor: reais(partesC[i]) })) };
+  }
   const parcelas = Array.isArray(b.parcelas) && b.parcelas.length
     ? b.parcelas.map((p, i) => ({ vencimento: dataISO(p.vencimento, `Vencimento da parcela ${i + 1}`), valor: cent(decimal(p.valor, `Valor da parcela ${i + 1}`, { min: 0.01 })) }))
     : [{ vencimento: dataISO(b.vencimento, 'Vencimento'), valor: cent(decimal(b.valor, 'Valor', { min: 0.01 })) }];
@@ -312,15 +385,19 @@ export async function criarTitulos({ q, user, avisar }, b, extra = {}) {
        values ('?', $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22) returning *`,
       [tipo, fav.fornecedor_id, fav.cliente_id, fav.colaborador_id, texto(b.descricao, 'Descrição', { max: 200, obrigatorio: true }),
         texto(b.documento, 'Documento', { max: 60 }), emissao, competencia, p.vencimento, reais(p.valor), conta.id,
-        opcao(b.forma || '', FORMAS, 'Forma de pagamento'), previsto, extra.origem || 'MANUAL', extra.origemId || null, chave, grupo,
+        await formaValida(q, b.forma), previsto, extra.origem || 'MANUAL', extra.origemId || null, chave, grupo,
         i + 1, parcelas.length, extra.recorrenciaId || null, textoLongo(b.observacoes, 'Observações', { max: 2000 }), user.id],
     )).rows[0];
     t.codigo = await codificar(q, 'fin_titulos', t.id, tipo === 'PAGAR' ? 'PAG' : 'REC');
     const partes = dividir(p.valor, rateio.map((r) => r.peso));
     for (const [j, r] of rateio.entries()) {
-      await q.query('insert into fin_titulo_rateios (titulo_id, area_id, projeto_id, valor) values ($1, $2, $3, $4)', [t.id, r.area_id, r.projeto_id, reais(partes[j])]);
+      await q.query('insert into fin_titulo_rateios (titulo_id, area_id, projeto_id, valor, dimensoes) values ($1, $2, $3, $4, $5)',
+        [t.id, r.area_id, r.projeto_id, reais(partes[j]), JSON.stringify(r.dimensoes || {})]);
     }
-    if (!previsto) await lancarTitulo(q, user, t);
+    if (!previsto) {
+      await lancarTitulo(q, user, t);
+      await pedirAprovacaoPagamento(q, user, t);
+    }
     criados.push(t);
   }
   avisar('fin_teste', criados[0]?.id);
@@ -343,6 +420,7 @@ rotasFin.post('/fin/titulos/:id/confirmar', mutacao(async ({ q, user, avisar }, 
   if (!t.previsto) throw erro(400, `O ${t.codigo} já está confirmado.`);
   const novo = (await q.query('update fin_titulos set previsto = false, atualizado_em = now(), versao = versao + 1 where id = $1 returning *', [t.id])).rows[0];
   await lancarTitulo(q, user, novo);
+  await pedirAprovacaoPagamento(q, user, novo);
   avisar('fin_teste', t.id);
   return { corpo: novo };
 }));
@@ -366,6 +444,7 @@ rotasFin.post('/fin/titulos/:id/cancelar', mutacao(async ({ q, user, avisar }, r
 rotasFin.post('/fin/titulos/:id/renegociar', mutacao(async (ctx, req) => {
   const { q, user } = ctx;
   const t = await tituloParaMexer(q, id(req.params.id), req.body.versao);
+  if (t.origem !== 'MANUAL' && t.origem !== 'RECORRENCIA') throw erro(400, `O ${t.codigo} veio de ${t.origem.toLowerCase()}: o valor só muda pelo documento de origem.`);
   if (await saldoTitulo(q, t.id) !== cent(t.valor)) throw erro(400, `O ${t.codigo} tem baixa: renegocie só o saldo, com um título novo, depois de estornar ou liquidar.`);
   const mot = motivo(req.body.motivo);
   await q.query('update fin_titulos set cancelado_em = now(), motivo_cancelamento = $2, atualizado_em = now(), versao = versao + 1 where id = $1', [t.id, `Renegociado: ${mot}`]);
@@ -395,7 +474,7 @@ rotasFin.get('/fin/baixas', async (_req, res) => {
          left join fin_pessoas f on f.id = bi.fornecedor_id left join fin_pessoas cl on cl.id = bi.cliente_id left join fin_pessoas us on us.id = bi.colaborador_id
          left join fin_pessoas tf on tf.id = t.fornecedor_id left join fin_pessoas tc on tc.id = t.cliente_id left join fin_pessoas tu on tu.id = t.colaborador_id
         where bi.baixa_id = b.id) as itens
-    from fin_baixas b join fin_contas_bancarias cb on cb.id = b.conta_bancaria_id left join fin_pessoas u on u.id = b.criado_por
+    from fin_baixas b join fin_contas_bancarias cb on cb.id = b.conta_bancaria_id left join usuarios u on u.id = b.criado_por
     order by b.data desc, b.id desc limit 1000`)).rows);
 });
 
@@ -430,6 +509,9 @@ export async function registrarBaixa({ q, user, avisar }, b) {
       if (t.cancelado_em) throw erro(400, `O ${t.codigo} está cancelado.`);
       if (t.previsto) throw erro(400, `O ${t.codigo} ainda é previsto: confirme antes de baixar.`);
       if ((t.tipo === 'PAGAR') !== (sentido === 'PAGAMENTO')) throw erro(400, `O ${t.codigo} não é ${sentido === 'PAGAMENTO' ? 'a pagar' : 'a receber'}.`);
+      const aprov = await situacaoAprovacao(q, 'fin_titulos', t.id);
+      if (aprov === 'PENDENTE') throw erro(409, `O ${t.codigo} está acima da alçada e aguarda aprovação: só pode ser pago depois de aprovado.`);
+      if (aprov === 'RECUSADO') throw erro(409, `O pagamento do ${t.codigo} foi recusado pelo aprovador.`);
       const saldo = await saldoTitulo(q, t.id) - itens.filter((y) => y.titulo?.id === t.id).reduce((s, y) => s + y.principal, 0);
       if (saldo <= 0) throw erro(400, `O ${t.codigo} já está liquidado.`);
       if (v.principal > saldo) {

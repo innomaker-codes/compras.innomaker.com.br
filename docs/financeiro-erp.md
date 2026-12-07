@@ -6,6 +6,10 @@ TesteFinanceiro) e só passam para o Financeiro depois de validadas.
 
 > A DRE deste módulo é **gerencial**. Ela não substitui a escrituração contábil.
 
+**Situação (dez/2026):** o escopo completo do prompt "Expansão do módulo financeiro" foi entregue de
+uma vez, dentro da simulação isolada do Financeiro teste. As "fases" das seções 6 e 7 ficaram como
+ordem técnica de construção. Os módulos, telas e regras estão na seção 8.
+
 ---
 
 ## 0. Decisão: construir no próprio site
@@ -36,15 +40,18 @@ Estas premissas valem até você corrigir.
 | # | Premissa |
 |---|---|
 | P1 | **Stack:** a mesma do site: Node 22 + Express, PostgreSQL, telas em JS puro, Docker no naboserver. |
-| P2 | **Simulação isolada até a virada.** As tabelas novas (`fin_*`) ficam no mesmo banco, mas são um mundo à parte: começam vazias, só o ADM e o grupo TesteFinanceiro (área `teste_financeiro`) leem e gravam, e o grupo TesteFinanceiro não ganha nenhum acesso ao Financeiro de verdade. **Nada de fora entra**: fornecedores, clientes e colaboradores são cadastros próprios (`fin_pessoas`) e áreas e projetos também (`fin_centros`); nenhuma tela ou integração do sistema grava nelas. **Nada sai**: o que se grava não muda compra, reembolso nem pagamento real. "Zerar simulação" (Painel) apaga tudo e volta ao plano de contas inicial. Na virada, um script em `deploy/importacao/` (com backup e confirmação) troca os cadastros da simulação pelos reais e carrega os saldos. |
-| P3 | **A tela de Contas a pagar atual continua funcionando** até a validação. Na fase 2C, compras e reembolsos passam a gerar títulos no módulo novo em paralelo. A troca é uma decisão sua, no fim da 2C. |
-| P4 | **Os dados do item 8 do prompt** (fictícios) são o roteiro de teste automatizado e a carga inicial do laboratório. A planilha protótipo não é importada. Na virada, entram só cadastros e títulos em aberto reais. |
+| P2 | **Simulação isolada até a virada.** As tabelas novas (`fin_*`) ficam no mesmo banco, mas são um mundo à parte: começam vazias, só o ADM e o grupo TesteFinanceiro (área `teste_financeiro`) leem e gravam, e o grupo TesteFinanceiro não ganha nenhum acesso ao Financeiro de verdade. **Nada de fora entra**: fornecedores, clientes e colaboradores são cadastros próprios (`fin_pessoas`) e áreas e projetos também (`fin_centros`); nenhuma tela ou integração do sistema grava nelas. **Nada sai**: o que se grava não muda compra, reembolso nem pagamento real. "Zerar simulação" (Configurações › Geral) apaga os dados (as configurações ficam) e volta ao plano de contas inicial. Na virada, um script em `deploy/importacao/` (com backup e confirmação) troca os cadastros da simulação pelos reais e carrega os saldos. |
+| P3 | **O Financeiro de verdade continua como está** até a validação. As integrações com Compras, Reembolsos, Manutenção, Estoque e Lista prevista estão implementadas sobre **documentos simulados** dentro do Financeiro teste (Simulador de documentos), com as mesmas regras da tabela 3.3. Ligar nos módulos reais é um passo da virada, decisão sua. |
+| P4 | **Os dados de dezembro/2026 do protótipo** (fictícios) são o roteiro dos testes automatizados e podem ser carregados na simulação pelo botão "Carregar dados de exemplo" (Importar planilha). A simulação começa vazia. A planilha protótipo pode ser importada (CSV): valor pago acumulado vira uma baixa por título; SALDO-INI vira saldo inicial da conta. |
 | P5 | **Estoque.** Item de estoque de consumo vai para o ativo Estoques e vira custo na saída, pelo custo médio. Equipamento com classificação `ATI` no inventário vai para o Imobilizado, com depreciação, quando o contador definir as taxas. Até lá: depreciação desligada, compra de ATI no ativo. |
 | P6 | **Tributos desligados.** A estrutura é parametrizável, mas fica desligada até o contador configurar. Até lá, o tributo apurado é lançado manualmente. |
 | P7 | **Centros de custo e projetos.** Na simulação, cadastrados em `fin_centros`; na virada passam a ser os de `centros_custo`. No sistema, os dois já existem em `centros_custo`: tipo `AREA` é centro de custo, tipo `PROJETO` é projeto. Um lançamento de resultado tem uma área obrigatória e um projeto opcional. Projeto sem área ganha uma **área padrão** (campo novo no projeto). Outras dimensões ficam genéricas. |
-| P8 | **Perfis.** Os perfis do prompt já existem: ADM, Financeiro (operador), Aprovador (Gerente e Diretor do centro, com as alçadas atuais), Solicitante e Consulta. |
+| P8 | **Perfis.** Na simulação, quem testa escolhe com que perfil age (barra "Agindo como" no topo de cada tela): Administrador, Financeiro (operador), Aprovador/Diretoria, Solicitante e Consulta. O servidor aplica as permissões do perfil escolhido. O Financeiro (operador) não aprova pagamentos (separação de funções). Na virada, os perfis passam a vir dos grupos do site. |
 | P9 | **Valores e datas.** Valores em `numeric(14,2)`. Competência e vencimento em `date`. Auditoria em `timestamptz`. Fuso America/Sao_Paulo. |
-| P10 | **Extrato.** Leitura de OFX e CSV em JavaScript próprio, sem dependência nova. Open Finance só na arquitetura (fase futura). |
+| P10 | **Extrato.** Leitura de OFX e CSV em JavaScript próprio, sem dependência nova. Open Finance: camada pronta, ativada em Configurações › Integrações; na simulação não conecta a nada. |
+| P11 | **Nada sai da simulação.** Boleto, PIX, WhatsApp, e-mail, CNAB e webhooks estão implementados, mas na simulação só registram o envio como "simulado". Arquivos (anexos, comprovantes, extratos, XML, CNAB) ficam em `fin_arquivos`, não no repositório de documentos do site. A trilha de auditoria é própria (`fin_auditoria`), não o histórico do site. |
+| P12 | **Exportação.** Excel = CSV com ponto e vírgula e acentos (abre direto no Excel). PDF = impressão do navegador ("Salvar como PDF"). |
+| P13 | **Fechamento.** Duas datas de bloqueio (Configurações › Geral): até a de operadores, só o Administrador lança; até a geral, ninguém lança. Correção por estorno com data posterior. |
 
 ### Lacunas para decidir com o contador
 1. Regime tributário: Simples Nacional, Lucro Presumido ou Lucro Real.
@@ -323,3 +330,37 @@ item 8 (a pagar somando R$ 12.500 e a receber somando R$ 25.000, todos com venci
 | T14 (borda) | Lançar com data antes da data de bloqueio | Recusado para operador; para todos, se for antes do bloqueio geral |
 | T15 (borda) | Rateio somando 99% | Recusado |
 | T16 (borda) | Mesmo evento de compra enviado duas vezes | Um título só |
+
+---
+
+## 8. Entrega completa na simulação
+
+### 8.1 Mapa do menu (Financeiro teste)
+
+| Grupo | Telas |
+|---|---|
+| Início | Dashboard |
+| Movimento | Contas a pagar · Contas a receber (detalhe: Dados, Parcelas, Baixas, Rateio, Anexos, Histórico) · Pagamentos e recebimentos · Transferências · Aprovações |
+| Bancos | Contas bancárias (Movimentos, Conciliação, Checkpoints) · Importar extrato · Conciliação · Regras automáticas · Comprovantes |
+| Planejamento | Fluxo de caixa · Projetos · Orçamento · Previsto x realizado |
+| Receitas e cobrança | Contratos · Cobrança (régua, boleto/PIX, CNAB, portal) |
+| Relatórios | DRE · Aging · Resultado por projeto e centro · Balancete e razão |
+| Cadastros | Clientes e fornecedores (Dados, Títulos, Adiantamentos, Cobranças enviadas, Histórico) · Simulador de documentos · Ativos e depreciação · Importar planilha |
+| Configurações | Geral e fechamento · Usuários e permissões · Alçadas · Formas e condições · Dimensões · Parâmetros fiscais · Integrações · Histórico de alterações · Plano, áreas e recorrências |
+
+### 8.2 Como configurar
+
+1. **Plano de contas:** Configurações › Plano, áreas e recorrências › Plano de contas. Só conta analítica recebe lançamento; conta nova herda tipo e linha da DRE do grupo.
+2. **Áreas, projetos e dimensões:** no mesmo lugar (áreas e projetos, com área padrão do projeto) e em Configurações › Dimensões (contrato, unidade de negócio…, sem mudar o banco).
+3. **Perfis:** Configurações › Usuários e permissões (ou a barra "Agindo como").
+4. **Alçadas:** Configurações › Alçadas. Pagamento, compra ou reembolso a partir do valor (geral ou por conta) vai para Aprovações antes de seguir.
+5. **Fechamento:** Configurações › Geral e fechamento.
+6. **Integrações:** Configurações › Integrações. Credenciais nunca voltam para a tela. Na simulação, nada é enviado.
+7. **Tributos:** Configurações › Parâmetros fiscais, desligados até o contador validar.
+
+### 8.3 Arquitetura
+
+- Rotas: `src/routes/fin.js` (núcleo), `fin-config.js`, `fin-bancos.js`, `fin-planejamento.js`, `fin-cobranca.js`, `fin-relatorios.js`, `fin-integracoes.js`. Todas sob `/api/fin`, com `guardaFin` (área `teste_financeiro` + perfil simulado).
+- Regras comuns: `src/lib/financeiro.js` (razão, títulos) e `src/lib/fin-base.js` (perfis, configuração, bloqueios, alçadas e aprovações com ganchos, arquivos, zerar).
+- Migrações 037 a 043. Convenção: `fin_cfg_*` é configuração (o zerar mantém), as demais `fin_*` são dados. Toda tabela `fin_*` tem RLS da área `teste_financeiro` e trigger de auditoria (`fin_auditar_tabela`).
+- Testes: `test/financeiro-erp.test.js`, `fin-config`, `fin-bancos`, `fin-planejamento`, `fin-cobranca`, `fin-relatorios`, `fin-integracoes`.
