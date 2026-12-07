@@ -9,7 +9,7 @@ import {
 } from '../lib/http.js';
 import { proximo, pad } from '../lib/codigos.js';
 import { idsComArea } from '../lib/avisos.js';
-import { centroOu404, registrarDecisao, conferirQuantidade } from '../lib/regras.js';
+import { centroOu404, registrarDecisao, conferirQuantidade, ehServico } from '../lib/regras.js';
 import { criarItensEstoque, manutencaoDe } from '../lib/estoque.js';
 import { SELECT_ITENS, avisarItens, anexar } from './pedidos.js';
 import { quemAprovaReembolso } from './financeiro.js';
@@ -19,7 +19,7 @@ import path from 'node:path';
 import { config } from '../config.js';
 import { lerNfe, conferirNfe } from '../lib/nfe.js';
 import { valorEmpresaSql, valorDespesasSql } from '../lib/despesas.js';
-import { pecaEntregue } from '../lib/manutencao.js';
+import { pecaEntregue, papelManutencao } from '../lib/manutencao.js';
 
 export const rotasCompras = Router();
 
@@ -39,9 +39,14 @@ const SELECT_COMPRAS = `
          ${valorEmpresaSql('co')} as valor_empresa,
          (select json_agg(json_build_object('id', cd.id, 'tipo', cd.tipo, 'descricao', cd.descricao, 'valor', cd.valor, 'data', cd.data,
                   'quem_paga', cd.quem_paga, 'funcionario_nome', uf.nome, 'comprovante_id', cd.comprovante_id,
-                  'reembolso_id', cd.reembolso_id, 'reembolso_codigo', rd.codigo, 'reembolso_estado', rd.estado) order by cd.id)
+                  'funcionario_id', cd.funcionario_id, 'reembolso_id', cd.reembolso_id, 'reembolso_codigo', rd.codigo, 'reembolso_estado', rd.estado,
+                  'reembolso_pago', exists (select 1 from pagamentos pr where pr.reembolso_id = rd.id and not pr.anulado)) order by cd.id)
             from compra_despesas cd left join usuarios uf on uf.id = cd.funcionario_id left join reembolsos rd on rd.id = cd.reembolso_id
            where cd.compra_id = co.id) as despesas,
+         -- Reembolso do valor principal (compra paga por funcionário): para corrigir quem pagou.
+         (select json_build_object('id', r.id, 'codigo', r.codigo, 'estado', r.estado,
+                  'pago', exists (select 1 from pagamentos pr where pr.reembolso_id = r.id and not pr.anulado))
+            from reembolsos r where r.compra_id = co.id and not r.despesa_extra) as reembolso,
          (select array_agg(distinct d.tipo) from documentos d where d.entidade = 'compra' and d.entidade_id = co.id and d.ativo) as documentos,
          (select json_build_object('tipos', sd.tipos, 'em', sd.solicitado_em, 'observacao', sd.observacao, 'por', us.nome)
               from solicitacoes_documento sd left join usuarios us on us.id = sd.solicitado_por
@@ -372,6 +377,89 @@ async function gravarDespesa({ q, user, auditar, avisar, notificar }, co, it, pe
 }
 
 // Despesa lançada depois da compra (ex.: frete pago por quem foi buscar).
+// ---------------- Corrigir quem pagou ----------------
+// Suprimentos (quem registra a compra) corrige o funcionário que pagou, no valor da compra ou numa
+// despesa à parte, enquanto o reembolso dele não tem pagamento registrado pelo Financeiro. O reembolso
+// passa para a pessoa certa, com o motivo no histórico. Se já estava aprovado por quem agora vai
+// receber, volta para aprovação (ninguém aprova o próprio reembolso).
+rotasCompras.post('/compras/:id/quem-pagou', exigir('suprimentos'), mutacao(async ({ q, user, auditar, avisar, notificar }, req) => {
+  const co = (await q.query('select * from compras where id = $1 for update', [id(req.params.id)])).rows[0];
+  if (!co) throw erro(404, 'Compra não encontrada.');
+  if (req.body.versao != null && co.versao !== versao(req.body.versao)) throw erro(409, 'Esta compra foi alterada por outra pessoa. A tela foi atualizada.');
+  if (co.situacao === 'CANCELADO') throw erro(400, 'Compra cancelada.');
+  const despesaId = idOpcional(req.body.despesa_id, 'Despesa');
+  let despesa = null;
+  let atualId;
+  let reembolsoId;
+  if (despesaId) {
+    despesa = (await q.query('select * from compra_despesas where id = $1 and compra_id = $2 for update', [despesaId, co.id])).rows[0];
+    if (!despesa) throw erro(404, 'Despesa não encontrada nesta compra.');
+    if (despesa.quem_paga !== 'FUNCIONARIO') throw erro(400, 'Esta despesa foi paga pela Empresa: não há reembolso.');
+    atualId = despesa.funcionario_id;
+    reembolsoId = despesa.reembolso_id;
+  } else {
+    if (co.quem_paga !== 'FUNCIONARIO') throw erro(400, 'O valor desta compra foi pago pela Empresa: não há reembolso.');
+    atualId = co.funcionario_id;
+    reembolsoId = (await q.query('select id from reembolsos where compra_id = $1 and not despesa_extra', [co.id])).rows[0]?.id || null;
+  }
+  const novoId = id(req.body.funcionario_id, 'Funcionário que pagou');
+  if (novoId === atualId) throw erro(400, 'Essa já é a pessoa registrada.');
+  const novo = (await q.query('select id, nome, ativo from usuarios where id = $1', [novoId])).rows[0];
+  if (!novo?.ativo) throw erro(400, 'Funcionário não encontrado ou desativado.');
+  const antigo = atualId ? (await q.query('select id, nome from usuarios where id = $1', [atualId])).rows[0] : null;
+  const m = motivo(req.body.motivo);
+
+  let r = null;
+  if (reembolsoId) {
+    r = (await q.query('select * from reembolsos where id = $1 for update', [reembolsoId])).rows[0];
+    const pagos = Number((await q.query('select count(*)::int as n from pagamentos where reembolso_id = $1 and not anulado', [r.id])).rows[0].n);
+    if (pagos > 0 || r.estado === 'PAGO') {
+      throw erro(409, `O ${r.codigo} já tem pagamento registrado pelo Financeiro. Para corrigir, o Financeiro precisa anular o pagamento antes.`);
+    }
+    if (['CANCELADO', 'RECUSADO'].includes(r.estado)) throw erro(400, `O ${r.codigo} está ${r.estado === 'CANCELADO' ? 'cancelado' : 'recusado'}.`);
+  }
+
+  if (despesa) await q.query('update compra_despesas set funcionario_id = $2 where id = $1', [despesa.id, novoId]);
+  else await q.query('update compras set funcionario_id = $2, atualizado_em = now(), versao = versao + 1 where id = $1', [co.id, novoId]);
+  const it = await buscarOu404(q, 'pedido_itens', co.item_id);
+  const pedido = await buscarOu404(q, 'pedidos', it.pedido_id);
+  const oque = despesa ? `${despesa.descricao || { FRETE: 'Frete', PRODUTO: 'Produto', OUTRO: 'Despesa' }[despesa.tipo]} da compra` : 'Valor da compra';
+  await auditar('compra', co.id, 'Quem pagou corrigido', { rotulo: `${pedido.codigo} ${it.nome}`, pago_por: antigo?.nome || null, parte: oque },
+    { pago_por: novo.nome, parte: oque }, m);
+
+  if (r) {
+    let estado = r.estado;
+    // Aprovado por quem agora vai receber: volta para aprovação.
+    if (r.estado === 'APROVADO') {
+      const aprovou = (await q.query(
+        `select usuario_id from decisoes where entidade = 'reembolso' and entidade_id = $1 and resultado = 'APROVADO' order by id desc limit 1`, [r.id],
+      )).rows[0];
+      if (aprovou?.usuario_id === novoId) estado = 'AGUARDANDO_APROVACAO';
+    }
+    await q.query('update reembolsos set favorecido_id = $2, estado = $3, atualizado_em = now(), versao = versao + 1 where id = $1', [r.id, novoId, estado]);
+    await registrarDecisao(q, {
+      entidade: 'reembolso', entidadeId: r.id, etapa: 'FAVORECIDO', resultado: 'FAVORECIDO_CORRIGIDO',
+      motivo: `${antigo?.nome || 'Ninguém'} → ${novo.nome}. ${m}`, usuarioId: user.id,
+    });
+    await auditar('reembolso', r.id, 'Favorecido corrigido', { rotulo: r.codigo, favorecido: antigo?.nome || null, estado: r.estado },
+      { favorecido: novo.nome, estado }, m);
+    if (antigo) {
+      await notificar([antigo.id], { titulo: `${r.codigo}: o reembolso não é seu`, texto: `Suprimentos corrigiu quem pagou a compra de ${it.nome}: o reembolso passou para ${novo.nome}. Motivo: ${m}`, link: 'meus-reembolsos' });
+    }
+    await notificar([novo.id], { titulo: `${r.codigo}: reembolso de compra paga por você`, texto: `${it.nome} (${pedido.codigo}). Suprimentos corrigiu quem pagou: ${m}`, link: `meus-reembolsos?id=${r.id}` });
+    if (estado === 'AGUARDANDO_APROVACAO') {
+      await notificar(await quemAprovaReembolso(q, { ...r, favorecido_id: novoId }), {
+        titulo: `${r.codigo}: reembolso aguardando aprovação`, texto: `Agora para ${novo.nome}.${r.estado === 'APROVADO' ? ' Voltou para aprovação: quem aprovou é quem vai receber.' : ''}`,
+        link: 'aprovacoes?tipo=reembolsos',
+      });
+    }
+    avisar('reembolso', r.id);
+  }
+  avisar('compra', co.id);
+  avisar('pedido', pedido.id);
+  return { corpo: { ok: true, reembolso: r ? r.codigo : null } };
+}));
+
 rotasCompras.post('/compras/:id/despesas', exigir('suprimentos'), mutacao(async (ctx, req) => {
   const { q, user, avisar, notificar } = ctx;
   const co = await buscarOu404(q, 'compras', id(req.params.id));
@@ -503,6 +591,7 @@ rotasCompras.post('/compras/:id/recebimentos', exigir('suprimentos', 'estoque'),
   const co = await buscarOu404(q, 'compras', id(req.params.id));
   if (co.situacao === 'CANCELADO') throw erro(400, 'Compra cancelada.');
   const it = await buscarOu404(q, 'pedido_itens', co.item_id);
+  if (ehServico(it)) throw erro(400, 'É um serviço: não tem chegada nem entra no estoque. Quem pediu (ou o técnico da OM) confirma que o serviço foi prestado.');
   const quantidade = decimal(req.body.quantidade, 'Quantidade recebida', { min: 0.001, casas: 3 });
   await conferirQuantidade(q, it.unidade, quantidade);
   const r = (await q.query(
@@ -545,6 +634,78 @@ rotasCompras.post('/compras/:id/recebimentos', exigir('suprimentos', 'estoque'),
   avisar('inspecao', ins.id);
   avisar('pedido', pedido.id);
   return { status: 201, corpo: { recebimento: rec, inspecao: ins } };
+}));
+
+// ---------------- Serviço prestado ----------------
+// Serviço (categoria Serviços ou unidade Serviço) não tem chegada nem inspeção e não entra no estoque.
+// Quem confirma que foi prestado: o técnico da OM (ou o gestor de manutenção), quando o pedido é de
+// uma OM; senão, quem fez o pedido. O ADM sempre pode. A compra fica Entregue.
+rotasCompras.post('/compras/:id/servico-prestado', mutacao(async (ctx, req) => {
+  const { q, user, auditar, avisar, notificar } = ctx;
+  const co = (await q.query('select * from compras where id = $1 for update', [id(req.params.id)])).rows[0];
+  if (!co) throw erro(404, 'Compra não encontrada.');
+  if (req.body.versao != null && co.versao !== versao(req.body.versao)) throw erro(409, 'Esta compra foi alterada por outra pessoa. A tela foi atualizada.');
+  if (co.situacao === 'CANCELADO') throw erro(400, 'Compra cancelada.');
+  if (co.situacao === 'ENTREGUE') throw erro(400, 'O serviço já foi confirmado.');
+  const it = await buscarOu404(q, 'pedido_itens', co.item_id);
+  if (!ehServico(it)) throw erro(400, 'Esta compra é de material: a chegada é registrada por Suprimentos em Acompanhamento.');
+  const pedido = await buscarOu404(q, 'pedidos', it.pedido_id);
+  let om = null;
+  if (pedido.manutencao_id) {
+    om = (await q.query('select m.*, e.nome as equipamento_nome from manutencoes m join estoque_itens e on e.id = m.estoque_id where m.id = $1', [pedido.manutencao_id])).rows[0];
+    const papel = await papelManutencao(q, user);
+    if (!user.adm && !papel.gestor && om?.tecnico_id !== user.id) throw erro(403, `Quem confirma o serviço é o técnico da ${om?.codigo || 'OM'}.`);
+  } else if (!user.adm && pedido.solicitante_id !== user.id) {
+    throw erro(403, 'Quem confirma o serviço é quem fez o pedido.');
+  }
+  const data = dataISO(req.body.data || hojeISO(), 'Data em que o serviço terminou');
+  const descricao = textoLongo(req.body.descricao, 'O que foi feito', { max: 2000, obrigatorio: true });
+  const garantia = texto(req.body.garantia, 'Garantia', { max: 300 });
+  const r = (await q.query(
+    `select co.quantidade - co.quantidade_cancelada
+            - ((select coalesce(sum(quantidade), 0) from recebimentos where compra_id = co.id)
+               - (select coalesce(sum(ins.reprovada), 0) from inspecoes ins join recebimentos re on re.id = ins.recebimento_id
+                   where re.compra_id = co.id and ins.estado = 'CONCLUIDA')) as saldo
+       from compras co where co.id = $1`, [co.id],
+  )).rows[0];
+  const saldo = Number(r.saldo);
+  if (!(saldo > 0)) throw erro(400, 'Esta compra está sem quantidade a receber. Peça a Suprimentos para conferir a quantidade comprada.');
+  const rec = (await q.query(
+    `insert into recebimentos (compra_id, quantidade, data, observacoes, registrado_por, servico, garantia)
+     values ($1, $2, $3, $4, $5, true, $6) returning *`, [co.id, saldo, data, descricao, user.id, garantia],
+  )).rows[0];
+  // A "inspeção" do serviço já nasce concluída: tudo aceito, nada entra no estoque.
+  await q.query(
+    `insert into inspecoes (recebimento_id, inspetor_id, dispensada, estado, aprovada, reprovada, observacoes, concluida_por, concluida_em)
+     values ($1, $2, true, 'CONCLUIDA', $3, 0, 'Serviço confirmado (não entra no estoque).', $2, now())`, [rec.id, user.id, saldo],
+  );
+  const situacao = await atualizarSituacaoCompra(q, co.id);
+  const fornecedor = co.fornecedor_id
+    ? (await q.query('select nome from fornecedores where id = $1', [co.fornecedor_id])).rows[0]?.nome : co.fornecedor_nome;
+  await auditar('compra', co.id, 'Serviço prestado confirmado', { situacao: co.situacao, rotulo: `${pedido.codigo} ${it.nome}` },
+    { situacao, data, garantia, fornecedor }, descricao);
+  // Na OM, o serviço do terceiro entra como um registro de serviço (conta para finalizar).
+  if (om) {
+    await q.query(
+      `insert into manutencao_registros (manutencao_id, tecnico_id, auxiliares, data, horas, servico, referencia, criado_por)
+       values ($1, $2, $3, $4, 0, $5, $6, $7)`,
+      [om.id, om.tecnico_id || user.id, fornecedor ? `Terceiro: ${fornecedor}` : 'Terceiro contratado', data,
+        `Serviço contratado (${it.nome}, pedido ${pedido.codigo}): ${descricao}`, garantia ? `Garantia: ${garantia}` : '', user.id],
+    );
+    await q.query('update manutencoes set atualizado_em = now(), versao = versao + 1 where id = $1', [om.id]);
+    await auditar('manutencao', om.id, 'Serviço do terceiro confirmado', null, { rotulo: `${om.codigo} ${om.equipamento_nome}`, fornecedor, data }, descricao);
+  }
+  if (pedido.solicitante_id !== user.id) {
+    await notificar([pedido.solicitante_id], { titulo: `${pedido.codigo}: serviço confirmado`, texto: `${it.nome}. ${descricao.slice(0, 200)}`, link: `pedido?id=${pedido.id}` });
+  }
+  await notificar(await idsComArea(q, 'suprimentos'), {
+    titulo: `${pedido.codigo}: serviço prestado confirmado por ${user.nome}`, texto: `${it.nome}${fornecedor ? ` · ${fornecedor}` : ''}.`, link: 'acompanhamento', email: false,
+  });
+  if (situacao === 'ENTREGUE') await pecaEntregue(ctx, pedido.id);
+  avisar('compra', co.id);
+  avisar('pedido', pedido.id);
+  if (om) avisar('manutencao', om.id);
+  return { status: 201, corpo: { recebimento: rec, situacao } };
 }));
 
 // ---------------- Inspeção ----------------

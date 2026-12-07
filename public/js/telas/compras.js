@@ -5,6 +5,7 @@ import {
   cabecalho, abas, numeros, moeda, num, dataBR, dataHora, normal, selo, situacaoItem, selecionados, opcoesLista,
   opcoesCentros, opcoesPessoas, opcoesResponsaveis, opcoesLocais, opcoesFornecedores, confirmar, pode, hojeISO, mesISO, enviarArquivo,
   linkAnexo, dataCurta, ESTADOS_ITEM, COMPRA, TIPOS_ITEM, campoHtml, codigoPequeno, tituloPedido, ICONE_COPIAR, ICONE_LIXEIRA,
+  ehServico, CATEGORIA_SERVICO, UNIDADE_SERVICO,
 } from '../ui.js';
 import { resumoEstados } from './materiais.js';
 import { abrirFluxoCompra } from '../fluxo.js';
@@ -308,7 +309,9 @@ export const solicitar = {
     const [centros, cats, unids, pedidoAtual] = await Promise.all([api('/api/solicitacao/centros'), opcoesLista('CATEGORIA'), opcoesLista('UNIDADE'),
       pedidoId ? api(`/api/pedidos/${pedidoId}`) : null]);
     const adicionando = Boolean(pedidoAtual);
-    const chave = adicionando ? `solicitacao:${estado.usuario.id}:pedido:${pedidoAtual.id}` : omAtual ? `solicitacao:${estado.usuario.id}:om:${omAtual.id}` : `solicitacao:${estado.usuario.id}`;
+    // ?om=ID&servico=1: contratar um terceiro para a OM (o item já vem como serviço).
+    const servicoOm = Boolean(omAtual) && params?.get('servico') === '1';
+    const chave = adicionando ? `solicitacao:${estado.usuario.id}:pedido:${pedidoAtual.id}` : omAtual ? `solicitacao:${estado.usuario.id}:om:${omAtual.id}${servicoOm ? ':servico' : ''}` : `solicitacao:${estado.usuario.id}`;
     const ler = () => { try { return JSON.parse(localStorage.getItem(chave) || 'null'); } catch { return null; } };
     const esquecer = () => { try { localStorage.removeItem(chave); } catch { /* sem armazenamento */ } };
     const salvo = ler();
@@ -320,6 +323,12 @@ export const solicitar = {
     else if (omAtual) f.centro_id = String(omAtual.centro_id || '');
     else if (params?.get('centro')) f.centro_id = params.get('centro');
     if (f.centro_id && !centros.some((c) => String(c.id) === String(f.centro_id))) f.centro_id = '';
+    if (servicoOm && f.itens.length === 1 && !f.itens[0].nome) {
+      const temCat = cats.some((c) => c.valor === CATEGORIA_SERVICO);
+      const temUn = unids.some((u) => u.valor === UNIDADE_SERVICO);
+      f.itens = [{ ...itemVazio(), nome: `Serviço de manutenção: ${omAtual.equipamento_nome}`.slice(0, 160), descricao: omAtual.diagnostico ? omAtual.diagnostico.slice(0, 2000) : '',
+        categoria: temCat ? CATEGORIA_SERVICO : '', unidade: temUn ? UNIDADE_SERVICO : '', quantidade: '1' }];
+    }
     // ?nome=…&quantidade=…: item já preenchido (ex.: "Pedir reposição" no inventário). Entra como mais um item.
     if (!adicionando && params?.get('nome')) {
       const novo = { ...itemVazio(), nome: params.get('nome'), categoria: params.get('categoria') || '', unidade: params.get('unidade') || '',
@@ -377,7 +386,9 @@ export const solicitar = {
       ${adicionando
         ? cabecalho(`Adicionar itens ao pedido de ${pedidoAtual.centro_nome}`, h`Pedido ${pedidoAtual.codigo}. Os itens novos entram no mesmo pedido e seguem o fluxo normal. O Gestor de ${pedidoAtual.centro_nome} é avisado de que houve adição de itens. <a href="#/pedido?id=${pedidoAtual.id}">Voltar ao pedido</a>`)
         : omAtual
-          ? cabecalho(`Comprar peças para a ${omAtual.codigo}`, h`${omAtual.equipamento_nome}. O pedido fica no centro de custo Manutenção e ligado à OM, que passa para Aguardando peça. Segue o fluxo normal: o gestor aprova, Suprimentos cota e o Diretor aprova a compra. <a href="#/om?id=${omAtual.id}">Voltar à OM</a>`)
+          ? (servicoOm
+            ? cabecalho(`Contratar serviço para a ${omAtual.codigo}`, h`${omAtual.equipamento_nome}. Descreva o que o terceiro deve fazer (categoria Serviços, unidade Serviço). O pedido fica no centro Manutenção e ligado à OM, que passa para Aguardando terceiro. É uma compra como outra qualquer: o gestor aprova, Suprimentos cota com os prestadores e contrata. Quando o serviço terminar, o técnico confirma na OM. <a href="#/om?id=${omAtual.id}">Voltar à OM</a>`)
+            : cabecalho(`Comprar peças para a ${omAtual.codigo}`, h`${omAtual.equipamento_nome}. O pedido fica no centro de custo Manutenção e ligado à OM, que passa para Aguardando peça. Segue o fluxo normal: o gestor aprova, Suprimentos cota e o Diretor aprova a compra. <a href="#/om?id=${omAtual.id}">Voltar à OM</a>`))
           : cabecalho('Nova solicitação de compra', 'Preencha os itens e envie. O Gestor do centro de custo aprova a necessidade, Suprimentos faz a cotação e você acompanha tudo em Minhas solicitações.')}
       <form class="solicitacao" novalidate>
         <div class="erro-dlg" hidden role="alert"></div>
@@ -1034,13 +1045,16 @@ export const pedido = {
     const id = params.get('id');
     let p;
     const meu = () => p.solicitante_id === estado.usuario.id;
+    // Serviço contratado e ainda não confirmado. Pedido de uma OM: quem confirma é o técnico, na OM.
+    const confirmaServico = (i) => ehServico(i) && i.compra_id && ['COMPRADO', 'EM_TRANSPORTE', 'PARCIAL'].includes(i.compra_situacao)
+      && !p.manutencao_id && (meu() || estado.usuario.adm);
     const desenhar = () => {
       document.title = `${tituloPedido(p.itens[0]?.nome, p.itens.length)} · Innomaker`;
       const rascunhos = p.itens.filter((i) => i.estado === 'RASCUNHO');
       const total = p.itens.filter((i) => !['RECUSADO', 'CANCELADO'].includes(i.estado))
         .reduce((s, i) => s + Number(i.compra_valor ?? i.cotacao_total ?? i.preco_estimado * i.quantidade), 0);
       el.innerHTML = h`
-        ${cabecalho(tituloPedido(p.itens[0]?.nome, p.itens.length), h`${p.centro_nome} · ${p.solicitante_nome} · ${dataHora(p.criado_em)}${p.cancelado ? h` <span class="selo off">Cancelado</span>` : ''}${p.manutencao_id ? h` <a class="selo info" href="#/om?id=${p.manutencao_id}">Peças de uma manutenção</a>` : ''}${codigoPequeno(`Pedido ${p.codigo}`)}`,
+        ${cabecalho(tituloPedido(p.itens[0]?.nome, p.itens.length), h`${p.centro_nome} · ${p.solicitante_nome} · ${dataHora(p.criado_em)}${p.cancelado ? h` <span class="selo off">Cancelado</span>` : ''}${p.manutencao_id ? h` <a class="selo info" href="#/om?id=${p.manutencao_id}">${p.itens.some(ehServico) ? 'Compra de uma manutenção' : 'Peças de uma manutenção'}</a>` : ''}${codigoPequeno(`Pedido ${p.codigo}`)}`,
           h`${meu() && rascunhos.length ? h`<button class="btn btn-principal" data-acao="enviar">Enviar ${rascunhos.length} ${rascunhos.length === 1 ? 'item' : 'itens'}</button>` : ''}
             ${(meu() || estado.usuario.adm) && !p.cancelado ? h`<a class="btn" href="#/solicitar?pedido=${p.id}">Adicionar itens</a>` : ''}
             ${!p.cancelado && (pode('suprimentos') || (meu() && !p.itens.some((i) => i.compra_id && i.compra_situacao !== 'CANCELADO'))) ? h`<button class="btn btn-perigo" data-acao="cancelarPedido">${estado.usuario.adm ? 'Cancelar pedido (ADM)' : 'Cancelar pedido'}</button>` : ''}`)}
@@ -1063,7 +1077,8 @@ export const pedido = {
             { titulo: 'Valor', classe: 'num', valor: (i) => (i.compra_valor != null ? h`${moeda(i.compra_valor)}<span class="sub">${i.compra_fornecedor}</span>`
               : i.cotacao_total != null ? h`${moeda(i.cotacao_total)}<span class="sub">cotado · ${i.cotacao_fornecedor}</span>` : h`<span class="sub">${Number(i.preco_estimado) ? `${moeda(i.preco_estimado * i.quantidade)} estimado` : '—'}</span>`) },
             { titulo: '', valor: (i) => acoes(
-              [meu() && ['RASCUNHO', 'CORRECAO_SOLICITACAO'].includes(i.estado) && { acao: 'corrigir', id: i.id, rotulo: 'Corrigir', principal: i.estado === 'CORRECAO_SOLICITACAO' },
+              [confirmaServico(i) && { acao: 'servicoPrestado', id: i.id, rotulo: 'Confirmar serviço prestado', principal: true },
+                meu() && ['RASCUNHO', 'CORRECAO_SOLICITACAO'].includes(i.estado) && { acao: 'corrigir', id: i.id, rotulo: 'Corrigir', principal: i.estado === 'CORRECAO_SOLICITACAO' },
                 meu() && i.estado === 'CORRECAO_SOLICITACAO' && { acao: 'reenviar', id: i.id, rotulo: 'Reenviar' }],
               [{ acao: 'detalhe', id: i.id, rotulo: 'Detalhes e rastreio' },
                 !['RECUSADO', 'CANCELADO'].includes(i.estado) && (estado.usuario.adm || (!i.compra_id && (pode('suprimentos') || (meu() && ['RASCUNHO', 'CORRECAO_SOLICITACAO', 'AGUARDANDO_NECESSIDADE', 'AGUARDANDO_DIRETOR_NECESSIDADE', 'NAO_ENVIADO'].includes(i.estado)))))
@@ -1077,6 +1092,21 @@ export const pedido = {
     const item = (iid) => p.itens.find((i) => String(i.id) === iid);
     aoClicar(el, {
       detalhe: (iid) => detalheItem(iid),
+      servicoPrestado: (iid) => {
+        const i = item(iid);
+        return formulario({
+          titulo: `Confirmar serviço prestado · ${i.nome}`,
+          descricao: `${i.compra_fornecedor ? `${i.compra_fornecedor}. ` : ''}Confirme só depois que o serviço foi feito. A compra fica como entregue (serviço não entra no estoque) e Suprimentos é avisado.`,
+          campos: [
+            { nome: 'data', rotulo: 'Data em que o serviço terminou', tipo: 'data', obrigatorio: true },
+            { nome: 'descricao', rotulo: 'O que foi feito', tipo: 'textarea', obrigatorio: true, max: 2000 },
+            { nome: 'garantia', rotulo: 'Garantia (prazo e condições)', max: 300, largo: true },
+          ],
+          valores: { data: hojeISO() },
+          botao: 'Confirmar serviço',
+          aoEnviar: async (d, opId) => { const r = await api(`/api/compras/${i.compra_id}/servico-prestado`, { metodo: 'POST', opId, dados: d }); avisar('Serviço confirmado.'); await carregar(); return r; },
+        });
+      },
       enviar: () => confirmar({
         titulo: 'Enviar os itens do pedido', descricao: `Pedido ${p.codigo}. Os itens em rascunho seguem para aprovação ou cotação.`, botao: 'Enviar',
         aoEnviar: async (_m, opId) => { const r = await api(`/api/pedidos/${p.id}/enviar`, { metodo: 'POST', opId, dados: {} }); avisar('Pedido enviado.'); await carregar(); return r; },
@@ -1585,6 +1615,22 @@ export const comprar = {
 };
 
 // =====================================================================
+// Partes da compra pagas por funcionário cujo reembolso ainda não teve pagamento registrado:
+// Suprimentos pode corrigir quem pagou. Valor '' = valor da compra; número = despesa à parte.
+const REEMBOLSO_ABERTO = ['AGUARDANDO_APROVACAO', 'APROVADO', 'CORRECAO'];
+function partesCorrigiveis(c) {
+  const partes = [];
+  if (c.quem_paga === 'FUNCIONARIO' && (!c.reembolso || (!c.reembolso.pago && REEMBOLSO_ABERTO.includes(c.reembolso.estado)))) {
+    partes.push({ valor: '', rotulo: `Valor da compra · pago por ${c.funcionario_nome || 'ninguém informado'}${c.reembolso ? ` (${c.reembolso.codigo})` : ''}` });
+  }
+  for (const x of c.despesas || []) {
+    if (x.quem_paga === 'FUNCIONARIO' && (!x.reembolso_id || (!x.reembolso_pago && REEMBOLSO_ABERTO.includes(x.reembolso_estado)))) {
+      partes.push({ valor: String(x.id), rotulo: `${x.descricao || ({ FRETE: 'Frete', PRODUTO: 'Produto', OUTRO: 'Despesa' })[x.tipo]} · ${moeda(x.valor)} · pago por ${x.funcionario_nome}${x.reembolso_codigo ? ` (${x.reembolso_codigo})` : ''}` });
+    }
+  }
+  return c.situacao === 'CANCELADO' ? [] : partes;
+}
+
 export const acompanhamento = {
   titulo: 'Acompanhamento',
   ver: () => pode('suprimentos', 'consulta'),
@@ -1623,19 +1669,23 @@ export const acompanhamento = {
           { titulo: 'Valor', classe: 'num', ordem: (c) => Number(c.valor_total), valor: (c) => h`${moeda(c.valor_total)}<span class="sub">${c.quem_paga === 'FUNCIONARIO' ? `pago por ${c.funcionario_nome || 'funcionário não informado'}` : (c.pago_em ? `pago em ${dataBR(c.pago_em)}` : c.pago_legado ? 'pago no histórico · data não informada' : 'aguardando pagamento')}</span>${(c.despesas || []).length ? h`<details class="sub"><summary>+ ${c.despesas.length} ${c.despesas.length > 1 ? 'despesas à parte' : 'despesa à parte'}</summary>${linhasPagamento(c)}</details>` : ''}` },
           { titulo: 'Situação', ordem: (c) => c.situacao, valor: (c) => h`${selo(COMPRA, c.situacao)}${semQuantidade(c)
             ? h`<span class="sub"><span class="selo alerta">Quantidade não informada</span></span>`
+            : ehServico(c) ? h`<span class="sub">${c.situacao === 'ENTREGUE' ? 'serviço prestado' : 'serviço: quem pediu confirma quando terminar'}</span>`
             : h`<span class="sub">${num(Number(c.recebido) - Number(c.reprovado))} de ${num(Number(c.quantidade) - Number(c.quantidade_cancelada))} ${c.unidade} aceitos</span>`}` },
           { titulo: 'Previsão', ordem: (c) => c.previsao_entrega || '9999', valor: (c) => h`${dataBR(c.previsao_entrega) || '—'}${atrasada(c) ? h`<span class="sub texto-perigo">atrasada</span>` : ''}${c.rastreio ? h`<span class="sub">${c.transportadora} ${c.rastreio}</span>` : ''}` },
           { titulo: '', valor: (c) => {
             if (!edita || c.situacao === 'CANCELADO') return acoes([], [{ acao: 'historico', id: c.id, rotulo: 'Histórico' }]);
             // Entregue não tem mais chegada a registrar: anexar NFe ou boleto vira a ação principal.
             const docPrincipal = c.docs_pedidos || (!semQuantidade(c) && c.situacao === 'ENTREGUE');
+            // Serviço não tem chegada: quem pediu (ou o técnico da OM) confirma que foi prestado.
+            const servico = ehServico(c);
             return acoes(
-            [docPrincipal ? { acao: 'documento', id: c.id, rotulo: 'Anexar NFe ou boleto', principal: true }
+            [docPrincipal || (servico && !semQuantidade(c)) ? { acao: 'documento', id: c.id, rotulo: 'Anexar NFe ou boleto', principal: true }
               : semQuantidade(c) ? { acao: 'quantidade', id: c.id, rotulo: 'Informar quantidade', principal: true }
               : { acao: 'chegada', id: c.id, rotulo: 'Registrar chegada', principal: true }],
             [c.situacao !== 'ENTREGUE' && { acao: 'atualizar', id: c.id, rotulo: 'Atualizar previsão e rastreio' },
               !docPrincipal && { acao: 'documento', id: c.id, rotulo: 'Anexar NFe ou boleto' },
               { acao: 'despesa', id: c.id, rotulo: 'Lançar frete ou outra despesa' },
+              partesCorrigiveis(c).length && { acao: 'quemPagou', id: c.id, rotulo: 'Corrigir quem pagou' },
               { acao: 'devolucao', id: c.id, rotulo: 'Registrar devolução de valor' },
               Number(c.recebido) === 0 && { acao: 'recotar', id: c.id, rotulo: 'Comprar em outro fornecedor' },
               Number(c.recebido) === 0 && { acao: 'cancelar', id: c.id, rotulo: 'Cancelar compra', perigo: true },
@@ -1712,6 +1762,27 @@ export const acompanhamento = {
       },
       documento: (id) => anexarDocumentoCompra(compra(id), carregar),
       despesa: (id) => lancarDespesa(compra(id), carregar),
+      quemPagou: async (id) => {
+        const c = compra(id);
+        const partes = partesCorrigiveis(c);
+        const pessoas = await opcoesPessoas();
+        return formulario({
+          titulo: `Corrigir quem pagou: ${c.nome}`,
+          descricao: `${partes.length === 1 ? `${partes[0].rotulo}. ` : ''}Vale enquanto o Financeiro não registrou o pagamento do reembolso. O reembolso passa para a pessoa certa; as duas são avisadas e a troca fica no histórico.`,
+          campos: [
+            partes.length > 1 && { nome: 'parte', rotulo: 'O que foi pago', tipo: 'select', vazio: false, largo: true, opcoes: partes.map((p) => ({ valor: p.valor, rotulo: p.rotulo })) },
+            { nome: 'funcionario_id', rotulo: 'Quem pagou de verdade', tipo: 'select', obrigatorio: true, largo: true, opcoes: pessoas },
+            { nome: 'motivo', rotulo: 'Motivo da correção', tipo: 'textarea', obrigatorio: true, max: 500 },
+          ].filter(Boolean),
+          valores: { parte: partes[0].valor },
+          botao: 'Corrigir',
+          aoEnviar: async (d, opId) => {
+            const r = await api(`/api/compras/${c.id}/quem-pagou`, { metodo: 'POST', opId, dados: { despesa_id: (partes.length > 1 ? d.parte : partes[0].valor) || '', funcionario_id: d.funcionario_id, motivo: d.motivo, versao: c.versao } });
+            avisar(r.reembolso ? `Corrigido. O ${r.reembolso} passou para a pessoa certa.` : 'Corrigido.');
+            await carregar(); return r;
+          },
+        });
+      },
       devolucao: (id) => {
         const c = compra(id);
         return formulario({

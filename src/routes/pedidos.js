@@ -18,7 +18,7 @@ import { cancelarCompra, conferirCancelavel, efeitosCancelarCompra } from '../li
 import { CUSTOS_SQL } from '../lib/regras.js';
 import { vouchersDosProjetos, voucherCurto } from '../lib/voucher.js';
 import { valorEmpresaSql } from '../lib/despesas.js';
-import { omParaPecas, ligarPedidoNaOm } from '../lib/manutencao.js';
+import { omParaPecas, ligarPedidoNaOm, compraDaOmEncerrada, pedidoDaOmEnviado } from '../lib/manutencao.js';
 
 export const rotasPedidos = Router();
 
@@ -410,7 +410,7 @@ rotasPedidos.post('/pedidos', mutacao(async (ctx, req) => {
   const criados = await inserirItens(q, { pedido, centro, linhas, enviar, seqInicial: 0, dataPadrao: dataDoPedido, usuarioId: user.id, cuida: editaLista(user, centro) });
   await auditar('pedido', pedido.id, enviar ? 'Pedido enviado' : 'Pedido salvo como rascunho', null,
     { rotulo: `${codigo} ${centro.nome}`, itens: criados.map((i) => `${i.nome} (${i.quantidade} ${i.unidade})`) });
-  await ligarPedidoNaOm(ctx, om, pedido, enviar);
+  await ligarPedidoNaOm(ctx, om, pedido, enviar, criados);
   if (enviar) await avisarItens(ctx, criados);
   avisar('pedido', pedido.id);
   return { status: 201, corpo: { ...pedido, manutencao_id: om?.id || null, itens: criados } };
@@ -452,6 +452,7 @@ rotasPedidos.post('/pedidos/:id/itens', mutacao(async (ctx, req) => {
       texto: `${user.nome} adicionou: ${nomes.slice(0, 10).join(', ')}${nomes.length > 10 ? '…' : ''}.`,
       link: `pedido?id=${pedido.id}`,
     });
+    await pedidoDaOmEnviado(ctx, pedido, criados);
   }
   avisar('pedido', pedido.id);
   return { status: 201, corpo: { pedido_id: pedido.id, itens: criados } };
@@ -482,6 +483,7 @@ rotasPedidos.post('/pedidos/:id/enviar', mutacao(async (ctx, req) => {
   }
   await auditar('pedido', pedido.id, 'Pedido enviado', null, { rotulo: pedido.codigo, itens: enviados.length });
   await avisarItens(ctx, enviados);
+  await pedidoDaOmEnviado(ctx, pedido, enviados);
   avisar('pedido', pedido.id);
   return { corpo: { enviados: enviados.length } };
 }));
@@ -603,6 +605,7 @@ rotasPedidos.post('/pedidos/:id/cancelar', mutacao(async (ctx, req) => {
     { rotulo: pedido.codigo, cancelado: false },
     { cancelado: inteiro, itens_cancelados: itens.length, compras_canceladas: cancelaveis.length, compras_mantidas: mantidas.map((c) => `${c.nome}: ${c.porque}`) }, m);
   await avisarCancelamento(ctx, pedido, itensAntes, m);
+  if (pedido.manutencao_id && itens.length) await compraDaOmEncerrada(ctx, pedido.id, { nomes: itensAntes.map((x) => x.nome), motivo: m });
   avisar('pedido', pedido.id);
   return { corpo: { cancelados: itens.length, compras: cancelaveis.length, mantidas: mantidas.map((c) => ({ nome: c.nome, porque: c.porque })) } };
 }));
@@ -680,6 +683,7 @@ rotasPedidos.post('/itens/:id/cancelar', mutacao(async (ctx, req) => {
   await registrarDecisao(q, { entidade: 'item', entidadeId: it.id, etapa: 'CANCELAMENTO', resultado: 'CANCELADO', motivo: m, usuarioId: user.id });
   await auditar('item', it.id, 'Item cancelado', { estado: it.estado, rotulo: `${pedido.codigo} ${it.nome}` }, { estado: 'CANCELADO' }, m);
   await avisarCancelamento(ctx, pedido, [it], m);
+  if (pedido.manutencao_id) await compraDaOmEncerrada(ctx, pedido.id, { nomes: [it.nome], motivo: m });
   avisar('pedido', pedido.id);
   return { corpo: novo };
 }));
@@ -804,6 +808,7 @@ rotasPedidos.post('/itens/decisoes', mutacao(async (ctx, req) => {
   if (!Array.isArray(lista) || !lista.length) throw erro(400, 'Nenhuma decisão enviada.');
   if (lista.length > 200) throw erro(400, 'Decisões demais de uma vez.');
   const mudados = [];
+  const recusados = [];
   const pedidos = new Set();
   for (const d of lista) {
     const it = await buscarOu404(q, 'pedido_itens', id(d.item_id, 'Item'));
@@ -856,8 +861,11 @@ rotasPedidos.post('/itens/decisoes', mutacao(async (ctx, req) => {
       { estado: it.estado, rotulo: it.nome }, { estado }, m);
     mudados.push(novo);
     pedidos.add(it.pedido_id);
+    if (resultado === 'RECUSADO') recusados.push({ pedidoId: it.pedido_id, nome: it.nome, motivo: m });
   }
   await avisarItens(ctx, mudados);
+  // Compra de uma OM recusada: a OM é avisada (e volta para o técnico se nada mais estiver a caminho).
+  for (const r of recusados) await compraDaOmEncerrada(ctx, r.pedidoId, { nomes: [r.nome], recusado: true, motivo: r.motivo });
   pedidos.forEach((p) => avisar('pedido', p));
   return { corpo: { decididos: mudados.length } };
 }));

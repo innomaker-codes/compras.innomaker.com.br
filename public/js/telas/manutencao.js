@@ -16,7 +16,16 @@ export const TIPOS = {
 const PRIORIDADES = { BAIXA: ['Baixa', 'off'], MEDIA: ['Média', ''], ALTA: ['Alta', 'alerta'], CRITICA: ['Crítica', 'perigo pulsa'] };
 export const ESTADOS_OM = {
   EM_ANALISE: ['Em análise', 'alerta'], EM_ANDAMENTO: ['Em andamento', 'info'], AGUARDANDO_PECA: ['Aguardando peça', 'alerta'],
-  FINALIZADA: ['Finalizada', 'ok'], CANCELADA: ['Cancelada', 'off'],
+  AGUARDANDO_TERCEIRO: ['Aguardando terceiro', 'alerta'], FINALIZADA: ['Finalizada', 'ok'], CANCELADA: ['Cancelada', 'off'],
+};
+// OM aberta (inclusive em triagem) e em execução (depois da triagem, inclusive esperando peça ou terceiro).
+export const ABERTAS_OM = ['EM_ANALISE', 'EM_ANDAMENTO', 'AGUARDANDO_PECA', 'AGUARDANDO_TERCEIRO'];
+const EXECUCAO_OM = ['EM_ANDAMENTO', 'AGUARDANDO_PECA', 'AGUARDANDO_TERCEIRO'];
+// Os três caminhos do diagnóstico: [rótulo curto, cor, explicação].
+export const CAMINHOS = {
+  INTERNO: ['Resolve sem comprar', 'ok', 'Resolvo com o que temos: registro o serviço (posso usar peça do estoque) e finalizo.'],
+  COMPRA: ['Precisa comprar', 'info', 'Resolvo, mas preciso comprar peça ou material. Abre um pedido no centro Manutenção, ligado à OM; a OM espera a compra chegar.'],
+  TERCEIRO: ['Contratar terceiro', 'alerta', 'Não dá para resolver aqui: precisa contratar alguém. Abre um pedido de serviço no centro Manutenção; Suprimentos cota e o gestor aprova, como qualquer compra.'],
 };
 export const SITUACOES = {
   OPERACIONAL: ['Operacional', 'ok'], RESTRICAO: ['Operacional com restrição', 'alerta'], EM_MANUTENCAO: ['Em manutenção', 'info'],
@@ -136,11 +145,11 @@ function tabelaOms(linhas, { vazio, mostrarSolicitante = true, mostrarTecnico = 
   return tabela({
     linhas,
     vazio,
-    classeLinha: (o) => (o.prioridade === 'CRITICA' && ['EM_ANALISE', 'EM_ANDAMENTO', 'AGUARDANDO_PECA'].includes(o.estado) ? 'linha-critica' : ''),
+    classeLinha: (o) => (o.prioridade === 'CRITICA' && ABERTAS_OM.includes(o.estado) ? 'linha-critica' : ''),
     colunas: [
       { titulo: 'Equipamento', ordem: (o) => normal(o.equipamento_nome), valor: (o) => h`${linkOm(o)}${o.pai_nome ? h`<span class="sub">componente de ${o.pai_nome}</span>` : ''}` },
       { titulo: 'Tipo / prioridade', ordem: (o) => ({ CRITICA: 0, ALTA: 1, MEDIA: 2, BAIXA: 3 }[o.prioridade]), valor: (o) => h`${selo(TIPOS, o.tipo)} ${selo(PRIORIDADES, o.prioridade)}` },
-      { titulo: 'Situação', ordem: (o) => o.estado, valor: (o) => h`${selo(ESTADOS_OM, o.estado)}${o.estado === 'EM_ANDAMENTO' && !o.iniciada_em ? h`<span class="sub">aguardando início</span>` : ''}` },
+      { titulo: 'Situação', ordem: (o) => o.estado, valor: (o) => h`${selo(ESTADOS_OM, o.estado)}${o.caminho ? h`<span class="sub">${CAMINHOS[o.caminho][0]}</span>` : EXECUCAO_OM.includes(o.estado) ? h`<span class="sub">aguardando diagnóstico</span>` : ''}` },
       mostrarSolicitante && { titulo: 'Pedida por', valor: (o) => h`${o.solicitante_nome}<span class="sub">${dataHora(o.criado_em)}</span>` },
       mostrarTecnico && { titulo: 'Técnico', valor: (o) => o.tecnico_nome || h`<span class="sub">a definir</span>` },
       { titulo: 'Prevista', ordem: (o) => o.data_prevista || '', valor: (o) => (o.data_prevista ? dataBR(o.data_prevista) : h`<span class="sub">—</span>`) },
@@ -166,7 +175,7 @@ export const minhasManutencoes = {
       if (!mostraAtendo) aba = 'minhas';
       el.innerHTML = h`${cabecalho('Manutenção', 'Peça manutenção de um equipamento e acompanhe. Quem atende manutenções vê aqui as que estão com você.',
         h`<a class="btn" href="#/manutencao-faq">FAQ</a><a class="btn" href="#/manutencao-manual">Como funciona</a><button class="btn btn-principal" data-acao="solicitar">Solicitar manutenção</button>`)}
-        ${abas([['minhas', 'Que pedi', minhas.filter((o) => o.estado !== 'FINALIZADA' && o.estado !== 'CANCELADA').length], mostraAtendo && ['atendo', 'Que atendo', atendo.filter((o) => ['EM_ANDAMENTO', 'AGUARDANDO_PECA'].includes(o.estado)).length]].filter(Boolean), aba)}
+        ${abas([['minhas', 'Que pedi', minhas.filter((o) => o.estado !== 'FINALIZADA' && o.estado !== 'CANCELADA').length], mostraAtendo && ['atendo', 'Que atendo', atendo.filter((o) => EXECUCAO_OM.includes(o.estado)).length]].filter(Boolean), aba)}
         <div class="segmentos"><div role="group" aria-label="Situação">${[['abertas', 'Abertas'], ['encerradas', 'Encerradas'], ['todas', 'Todas']].map(([v, r]) => h`<button type="button" class="segmento" data-acao="filtro" data-id="${v}" aria-pressed="${String(filtro === v)}">${r}</button>`)}</div></div>
         ${aba === 'minhas'
           ? tabelaOms(minhas, { vazio: filtro === 'abertas' ? 'Nenhuma manutenção aberta pedida por você. Use "Solicitar manutenção".' : 'Nada por aqui.', mostrarSolicitante: false })
@@ -194,13 +203,13 @@ export const manutencaoOms = {
       <div data-kpis></div>
       <div class="filtros">
         <label>Buscar<input type="search" data-filtro="busca" placeholder="OM, equipamento, quem pediu"></label>
-        <label>Situação<select data-filtro="estado"><option value="abertas">Abertas</option><option value="EM_ANALISE">Em análise (triagem)</option><option value="EM_ANDAMENTO">Em andamento</option><option value="AGUARDANDO_PECA">Aguardando peça</option><option value="encerradas">Encerradas</option><option value="">Todas</option></select></label>
+        <label>Situação<select data-filtro="estado"><option value="abertas">Abertas</option><option value="EM_ANALISE">Em análise (triagem)</option><option value="EM_ANDAMENTO">Em andamento</option><option value="AGUARDANDO_PECA">Aguardando peça</option><option value="AGUARDANDO_TERCEIRO">Aguardando terceiro</option><option value="encerradas">Encerradas</option><option value="">Todas</option></select></label>
         <label>Tipo<select data-filtro="tipo"><option value="">Todos</option>${opcoes(TIPOS).map((o) => h`<option value="${o.valor}">${o.rotulo}</option>`)}</select></label>
         <label>Prioridade<select data-filtro="prioridade"><option value="">Todas</option>${opcoes(PRIORIDADES).map((o) => h`<option value="${o.valor}">${o.rotulo}</option>`)}</select></label>
         <label>Técnico<select data-filtro="tecnico"><option value="">Todos</option><option value="sem">Sem técnico</option>${p.tecnicos.map((t) => h`<option value="${t.id}">${t.nome}</option>`)}</select></label>
       </div><div data-lista></div>`.toString();
     const passa = (o) => {
-      const aberta = ['EM_ANALISE', 'EM_ANDAMENTO', 'AGUARDANDO_PECA'].includes(o.estado);
+      const aberta = ABERTAS_OM.includes(o.estado);
       if (f.estado === 'abertas' && !aberta) return false;
       if (f.estado === 'encerradas' && aberta) return false;
       if (f.estado && !['abertas', 'encerradas'].includes(f.estado) && o.estado !== f.estado) return false;
@@ -210,11 +219,12 @@ export const manutencaoOms = {
       return !f.busca || normal(`${o.codigo} ${o.equipamento_nome} ${o.equipamento_codigo} ${o.pai_nome || ''} ${o.solicitante_nome} ${o.tecnico_nome || ''}`).includes(normal(f.busca));
     };
     const desenhar = () => {
-      const abertas = dados.filter((o) => ['EM_ANALISE', 'EM_ANDAMENTO', 'AGUARDANDO_PECA'].includes(o.estado));
+      const abertas = dados.filter((o) => ABERTAS_OM.includes(o.estado));
       el.querySelector('[data-kpis]').innerHTML = numeros([
         ['Para triagem', String(abertas.filter((o) => o.estado === 'EM_ANALISE').length), 'em análise'],
         ['Em andamento', String(abertas.filter((o) => o.estado === 'EM_ANDAMENTO').length)],
-        ['Aguardando peça', String(abertas.filter((o) => o.estado === 'AGUARDANDO_PECA').length)],
+        ['Aguardando compra', String(abertas.filter((o) => ['AGUARDANDO_PECA', 'AGUARDANDO_TERCEIRO'].includes(o.estado)).length),
+          `${abertas.filter((o) => o.estado === 'AGUARDANDO_TERCEIRO').length} com terceiro`],
         ['Críticas abertas', String(abertas.filter((o) => o.prioridade === 'CRITICA').length)],
       ]).toString();
       el.querySelector('[data-lista]').innerHTML = tabelaOms(dados.filter(passa), { vazio: 'Nenhuma manutenção com esses filtros.' }).toString();
@@ -238,30 +248,39 @@ export const om = {
       o = await api(`/api/manutencao/oms/${params.get('id')}`);
       document.title = `${o.codigo} · Innomaker`;
       const pd = o.pode;
-      const aberta = ['EM_ANALISE', 'EM_ANDAMENTO', 'AGUARDANDO_PECA'].includes(o.estado);
-      const pecasAbertas = o.pecas_compra.filter((x) => !['RECUSADO', 'CANCELADO'].includes(x.estado) && x.compra_situacao !== 'ENTREGUE');
+      const aberta = ABERTAS_OM.includes(o.estado);
+      const aCaminho = o.pecas_compra.filter((x) => !['RECUSADO', 'CANCELADO', 'RASCUNHO'].includes(x.estado) && x.compra_situacao !== 'ENTREGUE');
+      const pecasAbertas = aCaminho.filter((x) => !x.servico);
+      const servicosAbertos = aCaminho.filter((x) => x.servico);
       const etapas = ['EM_ANALISE', 'EM_ANDAMENTO', 'FINALIZADA'];
-      const etapaAtual = o.estado === 'AGUARDANDO_PECA' ? 1 : etapas.indexOf(o.estado);
+      const etapaAtual = EXECUCAO_OM.includes(o.estado) ? 1 : etapas.indexOf(o.estado);
+      const semDiagnostico = pd.caminho && !o.caminho;
       el.innerHTML = h`<a class="voltar" href="#/${equipeManutencao() ? 'manutencao' : 'minhas-manutencoes'}">Voltar</a>
         ${cabecalho(h`${o.equipamento_nome}`, h`${o.codigo} · ${selo(TIPOS, o.tipo)} ${selo(PRIORIDADES, o.prioridade)} ${selo(ESTADOS_OM, o.estado)}`,
           h`${pd.triagem ? h`<button class="btn ${o.estado === 'EM_ANALISE' ? 'btn-principal' : ''}" data-acao="triagem">${o.estado === 'EM_ANALISE' ? 'Fazer triagem' : 'Trocar técnico / prioridade'}</button>` : ''}
-            ${pd.iniciar ? h`<button class="btn btn-principal" data-acao="iniciar">Iniciar serviço</button>` : ''}
+            ${semDiagnostico ? h`<button class="btn btn-principal" data-acao="caminho">Fazer diagnóstico</button>` : ''}
+            ${pd.iniciar ? h`<button class="btn ${semDiagnostico ? '' : 'btn-principal'}" data-acao="iniciar">Iniciar serviço</button>` : ''}
             ${pd.registrar ? h`<button class="btn ${pd.iniciar ? '' : 'btn-principal'}" data-acao="registrar">Registrar serviço</button>` : ''}
-            ${pd.pecas ? h`<button class="btn" data-acao="pecaEstoque">Peça do estoque</button><a class="btn" href="#/solicitar?om=${o.id}&centro=${o.centro_id || ''}">Comprar peça</a>` : ''}
+            ${pd.pecas ? h`<button class="btn" data-acao="pecaEstoque">Peça do estoque</button>` : ''}
+            ${pd.comprar ? h`<a class="btn" href="#/solicitar?om=${o.id}&centro=${o.centro_id || ''}">Comprar peça</a>` : ''}
+            ${pd.comprar && o.caminho === 'TERCEIRO' ? h`<a class="btn" href="#/solicitar?om=${o.id}&centro=${o.centro_id || ''}&servico=1">Contratar serviço</a>` : ''}
+            ${pd.caminho && o.caminho ? h`<button class="btn" data-acao="caminho">Trocar caminho</button>` : ''}
             ${pd.aguardar ? h`<button class="btn" data-acao="estado" data-id="AGUARDANDO_PECA">Aguardando peça</button>` : ''}
             ${pd.retomar ? h`<button class="btn" data-acao="estado" data-id="EM_ANDAMENTO">Retomar</button>` : ''}
             ${pd.finalizar ? h`<button class="btn btn-ok" data-acao="finalizar">Finalizar</button>` : ''}
             ${pd.faq ? h`<button class="btn" data-acao="faq">Transformar em FAQ</button>` : ''}
             <button class="btn" data-acao="historico">Histórico</button>
             ${pd.cancelar ? h`<button class="btn btn-perigo" data-acao="cancelar">Cancelar</button>` : ''}`)}
-        ${o.estado !== 'CANCELADA' ? h`<ol class="etapas-om">${['Triagem', 'Execução', 'Finalizada'].map((t, i) => h`<li class="${i < etapaAtual || o.estado === 'FINALIZADA' ? 'feita' : i === etapaAtual ? 'atual' : ''}">${t}${i === 1 && o.estado === 'AGUARDANDO_PECA' ? h`<small>aguardando peça</small>` : ''}</li>`)}</ol>` : ''}
+        ${o.estado !== 'CANCELADA' ? h`<ol class="etapas-om">${['Triagem', 'Execução', 'Finalizada'].map((t, i) => h`<li class="${i < etapaAtual || o.estado === 'FINALIZADA' ? 'feita' : i === etapaAtual ? 'atual' : ''}">${t}${i === 1 && o.estado === 'AGUARDANDO_PECA' ? h`<small>aguardando peça</small>` : i === 1 && o.estado === 'AGUARDANDO_TERCEIRO' ? h`<small>aguardando terceiro</small>` : ''}</li>`)}</ol>` : ''}
         ${o.estado === 'EM_ANALISE' ? h`<div class="nota">${p.gestor ? 'Esta solicitação espera a sua triagem: confirme o tipo e a prioridade e escolha o técnico.' : 'Esta solicitação espera a triagem do gestor de manutenção.'}</div>` : ''}
         ${o.estado === 'AGUARDANDO_PECA' && pecasAbertas.length ? h`<div class="nota nota-alerta">Aguardando ${pecasAbertas.length} ${pecasAbertas.length > 1 ? 'peças' : 'peça'} da compra. Quando tudo for entregue, a OM volta sozinha para Em andamento.</div>` : ''}
+        ${o.estado === 'AGUARDANDO_TERCEIRO' && servicosAbertos.length ? h`<div class="nota nota-alerta">Aguardando o serviço de terceiro (${servicosAbertos.map((x) => x.nome).join(', ')}). ${servicosAbertos.some((x) => x.compra_id) ? 'Quando o terceiro terminar, o técnico confirma em "Confirmar serviço prestado", na lista de compras abaixo.' : 'O pedido de serviço ainda está em aprovação ou cotação.'}</div>` : ''}
+        ${blocoCaminho(o, pd)}
         ${numeros([
           ['Equipamento', h`${selo(SITUACOES, o.equipamento_situacao)}`, o.pai_nome ? `componente de ${o.pai_nome}` : o.equipamento_codigo, `equipamento?id=${o.estoque_id}`],
           ['Técnico', h`<span class="kpi-texto">${o.tecnico_nome || 'A definir na triagem'}</span>`, o.iniciada_em ? `iniciou ${dataHora(o.iniciada_em)}` : aberta ? 'serviço não iniciado' : ''],
           ['Horas de serviço', num(o.horas), `${o.registros.length} ${o.registros.length === 1 ? 'registro' : 'registros'}`],
-          ['Custo', moeda(o.custo), 'peças compradas e do estoque'],
+          ['Custo', moeda(o.custo), 'compras (peças e serviços) e estoque'],
         ])}
         <div class="duas-colunas">
           <section class="bloco"><h2>Solicitação</h2>
@@ -290,13 +309,15 @@ export const om = {
           { titulo: 'Causa e serviço', valor: (r) => h`${r.causa ? h`<span class="sub">Causa: ${r.causa}</span>` : ''}<span class="texto-livre">${r.servico}</span>${r.componentes ? h`<span class="sub">Trocado: ${r.componentes}</span>` : ''}${r.referencia ? h`<span class="sub">Ref.: ${r.referencia}</span>` : ''}` },
           { titulo: 'Horas', classe: 'num', valor: (r) => num(r.horas) },
         ] })}</section>
-        <section class="bloco"><h2>Peças</h2>
-          ${o.pecas_compra.length || o.pecas_estoque.length ? '' : h`<p class="sub">Nenhuma peça usada. ${pd.pecas ? 'Use "Peça do estoque" ou "Comprar peça".' : ''}</p>`}
-          ${o.pecas_compra.length ? h`<h3>Compradas</h3>${tabela({ linhas: o.pecas_compra, colunas: [
-            { titulo: 'Peça', valor: (x) => h`<a href="#/pedido?id=${x.pedido_id}">${x.nome}</a>${codigoPequeno(x.pedido_codigo)}` },
+        <section class="bloco"><h2>Peças e serviços</h2>
+          ${o.pecas_compra.length || o.pecas_estoque.length ? '' : h`<p class="sub">Nenhuma peça ou serviço. ${pd.pecas ? 'Use "Peça do estoque"' : ''}${pd.comprar ? ', "Comprar peça" ou "Contratar serviço".' : pd.pecas ? '.' : ''}</p>`}
+          ${o.pecas_compra.length ? h`<h3>Compras</h3>${tabela({ linhas: o.pecas_compra, colunas: [
+            { titulo: 'Item', valor: (x) => h`<a href="#/pedido?id=${x.pedido_id}">${x.nome}</a>${x.servico ? h` <span class="selo alerta">Serviço</span>` : ''}${x.fornecedor ? h`<span class="sub">${x.fornecedor}</span>` : ''}${codigoPequeno(x.pedido_codigo)}` },
             { titulo: 'Qtd.', classe: 'num', valor: (x) => `${num(x.quantidade)} ${x.unidade}` },
-            { titulo: 'Situação', valor: (x) => (x.compra_situacao ? h`${x.compra_situacao === 'ENTREGUE' ? selo({ E: ['Entregue', 'ok'] }, 'E') : selo({ C: ['A caminho', 'info'] }, 'C')}${x.previsao_entrega ? h`<span class="sub">previsão ${dataBR(x.previsao_entrega)}</span>` : ''}` : h`<span class="selo alerta">${({ AGUARDANDO_NECESSIDADE: 'Aprovação do gestor', NAO_ENVIADO: 'Em cotação', NOVA_COTACAO: 'Em cotação', AGUARDANDO_GESTOR: 'Aprovação da cotação', AGUARDANDO_DIRETOR: 'Aprovação do Diretor', APROVADO: 'Aprovado para compra', RASCUNHO: 'Rascunho', RECUSADO: 'Recusado', CANCELADO: 'Cancelado', CORRECAO_SOLICITACAO: 'Devolvido para correção' })[x.estado] || x.estado}</span>`) },
+            { titulo: 'Situação', valor: (x) => (x.compra_situacao ? h`${x.compra_situacao === 'ENTREGUE' ? selo({ E: [x.servico ? 'Serviço prestado' : 'Entregue', 'ok'] }, 'E') : selo({ C: [x.servico ? 'Contratado' : 'A caminho', 'info'] }, 'C')}${x.previsao_entrega ? h`<span class="sub">previsão ${dataBR(x.previsao_entrega)}</span>` : ''}` : h`<span class="selo alerta">${({ AGUARDANDO_NECESSIDADE: 'Aprovação do gestor', NAO_ENVIADO: 'Em cotação', NOVA_COTACAO: 'Em cotação', AGUARDANDO_GESTOR: 'Aprovação da cotação', AGUARDANDO_DIRETOR: 'Aprovação do Diretor', APROVADO: 'Aprovado para compra', RASCUNHO: 'Rascunho', RECUSADO: 'Recusado', CANCELADO: 'Cancelado', CORRECAO_SOLICITACAO: 'Devolvido para correção' })[x.estado] || x.estado}</span>`) },
             { titulo: 'Valor', classe: 'num', valor: (x) => (x.compra_valor ? moeda(x.compra_valor) : '—') },
+            { titulo: '', valor: (x) => (pd.confirmar_servico && x.servico && x.compra_id && !['ENTREGUE', 'CANCELADO'].includes(x.compra_situacao)
+              ? h`<button class="btn btn-pequeno btn-principal" data-acao="servicoPrestado" data-id="${x.compra_id}">Confirmar serviço prestado</button>` : '') },
           ] })}` : ''}
           ${o.pecas_estoque.length ? h`<h3>Do estoque</h3>${tabela({ linhas: o.pecas_estoque, colunas: [
             { titulo: 'Peça', valor: (x) => h`${x.nome}${codigoPequeno(x.codigo)}${x.estornado ? h` <span class="selo off">Estornada</span>` : ''}` },
@@ -313,6 +334,8 @@ export const om = {
     const recarregar = async () => { await carregar(); };
     aoClicar(el, {
       historico: () => verHistorico('manutencao', o.id, o.codigo),
+      caminho: (k) => escolherCaminho(o, recarregar, k),
+      servicoPrestado: (compraId) => confirmarServicoPrestado(o.pecas_compra.find((x) => String(x.compra_id) === String(compraId)), o, recarregar),
       triagem: () => formulario({
         titulo: `Triagem: ${o.codigo}`,
         descricao: `${o.equipamento_nome}. O técnico escolhido é avisado e a OM passa para Em andamento.`,
@@ -373,14 +396,14 @@ export const om = {
       },
       estado: (novo) => formulario({
         titulo: novo === 'AGUARDANDO_PECA' ? 'Aguardando peça' : 'Retomar o serviço',
-        descricao: novo === 'AGUARDANDO_PECA' ? 'Use quando o serviço parou esperando uma peça (a compra pela OM já faz isso sozinha).' : 'A peça chegou ou o serviço pode continuar.',
+        descricao: novo === 'AGUARDANDO_PECA' ? 'Use quando o serviço parou esperando uma peça (a compra pela OM já faz isso sozinha).' : 'A peça chegou, o terceiro terminou ou o serviço pode continuar.',
         campos: [{ nome: 'motivo', rotulo: 'Comentário', max: 500, largo: true }],
         botao: 'Confirmar',
         aoEnviar: async (d, opId) => { const r = await api(`/api/manutencao/oms/${o.id}/estado`, { metodo: 'POST', opId, dados: { estado: novo, motivo: d.motivo, versao: o.versao } }); await recarregar(); return r; },
       }),
       finalizar: () => formulario({
         titulo: `Finalizar ${o.codigo}`,
-        descricao: `Como ${o.equipamento_nome} fica depois da manutenção? Quem pediu e o gestor são avisados.${o.pecas_compra.some((x) => !['RECUSADO', 'CANCELADO'].includes(x.estado) && x.compra_situacao !== 'ENTREGUE') ? ' Atenção: ainda há peça comprada a caminho.' : ''}`,
+        descricao: `Como ${o.equipamento_nome} fica depois da manutenção? Quem pediu e o gestor são avisados.${o.pecas_compra.some((x) => !['RECUSADO', 'CANCELADO', 'RASCUNHO'].includes(x.estado) && x.compra_situacao !== 'ENTREGUE') ? ' Atenção: ainda há compra (peça ou serviço) a caminho.' : ''}`,
         campos: [
           { nome: 'situacao_final', rotulo: 'Situação do equipamento', tipo: 'select', vazio: false, opcoes: opcoes(SITUACOES, (k) => k !== 'EM_MANUTENCAO') },
           { nome: 'conclusao', rotulo: 'Conclusão', tipo: 'textarea', max: 2000 },
@@ -418,11 +441,93 @@ const ROTULO_ETAPA = {
   ABERTURA: () => 'Solicitação aberta',
   TRIAGEM: (d) => (d.resultado === 'TECNICO_TROCADO' ? 'Técnico trocado' : 'Triagem: técnico definido'),
   INICIO: () => 'Serviço iniciado',
+  CAMINHO: (d) => `Caminho: ${CAMINHOS[d.resultado]?.[0].toLowerCase() || d.resultado}`,
   SITUACAO: (d) => (d.resultado === 'AGUARDANDO_PECA' ? 'Aguardando peça' : 'Serviço retomado'),
-  PECAS: (d) => (d.resultado === 'AGUARDANDO_PECA' ? 'Peças pedidas para compra' : 'Peças entregues'),
+  PECAS: (d) => ({ AGUARDANDO_PECA: 'Aguardando a compra de peças', AGUARDANDO_TERCEIRO: 'Aguardando o serviço do terceiro', EM_ANDAMENTO: 'Compras entregues: serviço continua' })[d.resultado] || 'Compras',
+  COMPRA_ENCERRADA: (d) => (d.resultado === 'EM_ANDAMENTO' ? 'Compra recusada ou cancelada: OM volta para o técnico' : 'Compra recusada ou cancelada'),
   FINALIZACAO: () => 'Finalizada',
   CANCELAMENTO: () => 'Cancelada',
 };
+
+// ---------------- Diagnóstico e caminho ----------------
+// Bloco da OM: sem diagnóstico, mostra os três caminhos; com diagnóstico, o caminho e o próximo passo.
+function blocoCaminho(o, pd) {
+  if (!EXECUCAO_OM.includes(o.estado) && !o.caminho) return '';
+  if (!o.caminho) {
+    return pd.caminho
+      ? h`<section class="bloco bloco-caminho"><h2>Diagnóstico</h2><p>Antes de começar, diga o que encontrou e escolha o caminho desta manutenção:</p>
+          <div class="escolhas escolhas-3">${Object.entries(CAMINHOS).map(([k, [r, , txt]]) => h`<button class="escolha" data-acao="caminho" data-id="${k}"><strong>${r}</strong><span>${txt}</span></button>`)}</div></section>`
+      : h`<div class="nota">O técnico ainda não fez o diagnóstico desta OM.</div>`;
+  }
+  const proximo = {
+    INTERNO: 'Registre o serviço e finalize. Se precisar, use peça do estoque.',
+    COMPRA: 'Peça o que falta em "Comprar peça". O gestor aprova, Suprimentos cota e compra; quando tudo for entregue, a OM volta para Em andamento.',
+    TERCEIRO: 'Peça o serviço em "Contratar serviço" (descreva o que o terceiro deve fazer). O gestor aprova, Suprimentos cota e contrata. Quando o terceiro terminar, use "Confirmar serviço prestado" e finalize.',
+  }[o.caminho];
+  return h`<section class="bloco bloco-caminho"><h2>Diagnóstico e caminho ${selo(CAMINHOS, o.caminho)}</h2>
+    ${o.diagnostico ? h`<p class="texto-livre">${o.diagnostico}</p>` : ''}
+    ${EXECUCAO_OM.includes(o.estado) ? h`<p class="sub">${proximo}</p>` : ''}</section>`;
+}
+
+// Diagnóstico (primeira vez) ou troca de caminho (com motivo). Peça e serviço seguem para a Nova solicitação.
+function escolherCaminho(o, aoConcluir, sugerido = '') {
+  const troca = Boolean(o.caminho);
+  const inicial = typeof sugerido === 'string' && CAMINHOS[sugerido] ? sugerido : o.caminho || '';
+  return dialogoEnvio({
+    titulo: troca ? `Trocar o caminho · ${o.codigo}` : `Diagnóstico · ${o.codigo}`,
+    descricao: troca
+      ? 'A troca fica na linha do tempo, com o motivo. Compras já pedidas continuam: se não forem mais necessárias, cancele-as no pedido.'
+      : `${o.equipamento_nome}. Diga o que encontrou e como a manutenção vai ser resolvida.`,
+    largo: true,
+    botao: troca ? 'Trocar caminho' : 'Salvar diagnóstico',
+    corpo: h`<div class="campos">
+      ${campoHtml({ nome: 'diagnostico', rotulo: troca ? 'Diagnóstico (atualize se mudou)' : 'O que você encontrou', tipo: 'textarea', obrigatorio: !troca, max: 4000, largo: true }, o.diagnostico || '')}
+      <fieldset class="campo largo"><legend>Caminho *</legend><div class="escolhas escolhas-3">
+        ${Object.entries(CAMINHOS).map(([k, [r, , txt]]) => h`<label class="escolha escolha-radio"><input type="radio" name="caminho" value="${k}" ${k === inicial ? 'checked' : ''}><strong>${r}</strong><span>${txt}</span></label>`)}
+      </div></fieldset>
+      ${troca ? campoHtml({ nome: 'motivo', rotulo: 'Por que trocar?', obrigatorio: true, max: 500, largo: true }) : ''}</div>`,
+    validar: (form) => {
+      if (!troca && !form.elements.diagnostico.value.trim()) return 'Descreva o que você encontrou.';
+      const c = form.elements.caminho.value;
+      if (!c) return 'Escolha o caminho.';
+      if (troca && c === o.caminho) return 'Escolha um caminho diferente do atual.';
+      if (troca && !form.elements.motivo.value.trim()) return 'Diga por que trocar o caminho.';
+      return null;
+    },
+    aoEnviar: async (form, opId) => {
+      const caminho = form.elements.caminho.value;
+      const r = await api(`/api/manutencao/oms/${o.id}/caminho`, { metodo: 'POST', opId, dados: { caminho, diagnostico: form.elements.diagnostico.value, motivo: form.elements.motivo?.value || '', versao: o.versao } });
+      if (caminho === 'COMPRA' || caminho === 'TERCEIRO') {
+        avisar(caminho === 'COMPRA' ? 'Caminho salvo. Agora peça o que precisa comprar.' : 'Caminho salvo. Agora descreva o serviço a contratar.');
+        location.hash = `#/solicitar?om=${o.id}&centro=${o.centro_id || ''}${caminho === 'TERCEIRO' ? '&servico=1' : ''}`;
+      } else {
+        avisar('Diagnóstico salvo.');
+        await aoConcluir();
+      }
+      return r;
+    },
+  });
+}
+
+// O terceiro terminou: o técnico confirma. A compra fica Entregue (sem estoque) e vira um registro de serviço.
+function confirmarServicoPrestado(x, o, aoConcluir) {
+  if (!x) return null;
+  return formulario({
+    titulo: `Confirmar serviço prestado · ${x.nome}`,
+    descricao: `${x.fornecedor ? `${x.fornecedor}. ` : ''}Confirme só depois que o serviço foi feito. O serviço entra nos registros da ${o.codigo} e a compra fica como entregue (serviço não entra no estoque). A nota fiscal é anexada por Suprimentos na compra; fotos e laudos, em "Adicionar fotos ou arquivos".`,
+    campos: [
+      { nome: 'data', rotulo: 'Data em que o serviço terminou', tipo: 'data', obrigatorio: true },
+      { nome: 'descricao', rotulo: 'O que o terceiro fez', tipo: 'textarea', obrigatorio: true, max: 2000 },
+      { nome: 'garantia', rotulo: 'Garantia (prazo e condições)', max: 300, largo: true, placeholder: 'Ex.: 90 dias para mão de obra' },
+    ],
+    valores: { data: hojeISO() },
+    botao: 'Confirmar serviço',
+    aoEnviar: async (d, opId) => {
+      const r = await api(`/api/compras/${x.compra_id}/servico-prestado`, { metodo: 'POST', opId, dados: { ...d, versao: x.compra_versao } });
+      avisar('Serviço confirmado.'); await aoConcluir(); return r;
+    },
+  });
+}
 
 // ---------------- Ficha do equipamento (QR) ----------------
 export const equipamento = {
@@ -432,7 +537,7 @@ export const equipamento = {
     const carregar = async () => {
       e = await api(`/api/manutencao/equipamentos/${params.get('id')}`);
       document.title = `${e.nome} · Innomaker`;
-      const abertas = e.oms.filter((x) => ['EM_ANALISE', 'EM_ANDAMENTO', 'AGUARDANDO_PECA'].includes(x.estado));
+      const abertas = e.oms.filter((x) => ABERTAS_OM.includes(x.estado));
       el.innerHTML = h`${cabecalho(e.nome, h`${e.codigo}${e.serie ? ` · série ${e.serie}` : ''} ${seloSituacao(e)}`,
         h`${e.situacao !== 'DESCARTADO' ? h`<button class="btn btn-principal" data-acao="solicitar">Solicitar manutenção</button>` : ''}
           ${e.pode_editar ? h`<button class="btn" data-acao="ligar">Equipamento principal</button>` : ''}
@@ -779,7 +884,8 @@ export const manutencaoIndicadores = {
           ['MTBF', v(d.mtbf_dias, ' dias'), 'tempo médio entre falhas'],
           ['Lead time', v(d.lead_time_dias, ' dias'), 'da solicitação à finalização'],
           ['OMs no período', String(d.oms), `${d.finalizadas} finalizadas`],
-          ['Custo no período', moeda(d.custo), 'peças compradas e do estoque'],
+          ['Custo no período', moeda(d.custo), 'compras (peças e serviços) e estoque'],
+          ['Com terceiros', moeda(d.custo_terceiros), 'serviços contratados pelas OMs'],
           ['Preventiva × corretiva', `${d.preventivas} × ${d.corretivas}`, d.preventivas + d.corretivas ? `${Math.round((d.preventivas / (d.preventivas + d.corretivas)) * 100)}% preventivas` : ''],
           ['Planos preventivos', `${d.planos.EM_DIA} em dia`, `${d.planos.VENCE} vencem em 7 dias · ${d.planos.ATRASADA} atrasados`],
         ])}
@@ -788,7 +894,19 @@ export const manutencaoIndicadores = {
           <section class="bloco"><h2>Abertas agora</h2>${barrasSimples(d.abertas_por_estado, (x) => String(x))}</section>
           <section class="bloco"><h2>Custo por equipamento</h2>${barrasSimples(d.custo_por_equipamento)}</section>
           <section class="bloco"><h2>Os que mais falham (corretivas)</h2>${barrasSimples(d.mais_falham, (x) => `${x} ${x === 1 ? 'falha' : 'falhas'}`)}</section>
-        </div>`.toString();
+        </div>
+        <section class="bloco"><h2>Por caminho</h2>${tabela({
+          linhas: d.por_caminho,
+          vazio: 'Nenhuma OM no período.',
+          colunas: [
+            { titulo: 'Caminho', valor: (x) => (CAMINHOS[x.caminho] ? selo(CAMINHOS, x.caminho) : h`<span class="selo off">${x.rotulo}</span>`) },
+            { titulo: 'OMs', classe: 'num', valor: (x) => h`${x.oms}<span class="sub">${d.oms ? `${Math.round((x.oms / d.oms) * 100)}%` : ''}</span>` },
+            { titulo: 'Finalizadas', classe: 'num', valor: (x) => String(x.finalizadas) },
+            { titulo: 'Tempo médio', classe: 'num', valor: (x) => v(x.lead_time_dias, ' dias') },
+            { titulo: 'Custo', classe: 'num', valor: (x) => moeda(x.custo) },
+          ],
+        })}</section>
+        ${d.terceiros_por_equipamento.length ? h`<section class="bloco"><h2>Gasto com terceiros por equipamento</h2>${barrasSimples(d.terceiros_por_equipamento)}</section>` : ''}`.toString();
       ajustarBarras(el);
     };
     el.addEventListener('change', async (ev) => { if (ev.target.dataset.filtro && ev.target.value) { f[ev.target.dataset.filtro] = ev.target.value; await desenhar(); } });
@@ -898,10 +1016,14 @@ export const GUIAS_MANUTENCAO = [
     'Dá para trocar o técnico ou a prioridade depois, pelo mesmo botão.',
   ]],
   ['execucao', 'Execução (técnico)', [
+    'Primeiro passo: "Fazer diagnóstico". Diga o que encontrou e escolha o caminho: resolve sem comprar, resolve mas precisa comprar, ou precisa contratar um terceiro. Dá para trocar o caminho depois ("Trocar caminho"), com o motivo; a troca fica na linha do tempo.',
     '"Iniciar serviço": o equipamento fica Em manutenção até a finalização.',
     '"Registrar serviço": data, horário, causa, o que foi feito e o que foi trocado. Pode haver vários registros (cada ida ao equipamento).',
     '"Peça do estoque": baixa a peça no inventário e lança o valor no custo da OM (centro Manutenção).',
-    '"Comprar peça": abre a Nova solicitação de compra já no centro Manutenção e ligada à OM. A compra segue o fluxo normal (gestor, cotação, gestor, diretor) e a OM fica Aguardando peça. Quando a peça é entregue (depois da inspeção), a OM volta sozinha para Em andamento.',
+    '"Comprar peça" (caminho "precisa comprar"): abre a Nova solicitação de compra já no centro Manutenção e ligada à OM. A compra segue o fluxo normal (gestor, cotação, gestor, diretor) e a OM fica Aguardando peça. Quando a peça é entregue (depois da inspeção), a OM volta sozinha para Em andamento.',
+    '"Contratar serviço" (caminho "contratar terceiro"): abre a Nova solicitação já como serviço, no centro Manutenção. É uma compra como outra qualquer: o gestor aprova (é a concordância com o caminho), Suprimentos cota com os prestadores e contrata. A OM fica Aguardando terceiro.',
+    'Quando o terceiro terminar, o técnico usa "Confirmar serviço prestado" na lista de compras da OM: data, o que foi feito e a garantia. O serviço entra nos registros da OM, a compra fica entregue (serviço não entra no estoque) e a OM volta para Em andamento para finalizar.',
+    'Se o gestor recusar a compra (ou ela for cancelada), o técnico é avisado e, se nada mais estiver a caminho, a OM volta para Em andamento para ele escolher outro caminho.',
     '"Finalizar": informe como o equipamento ficou (operacional, com restrição, inoperante ou descartado). Quem pediu e o gestor são avisados.',
     'Depois de finalizar, "Transformar em FAQ" guarda a causa e a solução para a próxima vez.',
   ]],
@@ -914,7 +1036,8 @@ export const GUIAS_MANUTENCAO = [
   ['indicadores', 'Indicadores', [
     'Disponibilidade: equipamentos liberados agora sobre o total.',
     'MTTR: horas médias de serviço nas corretivas finalizadas. MTBF: dias médios entre corretivas do mesmo equipamento. Lead time: dias da solicitação à finalização.',
-    'Custo: peças compradas (compras ligadas à OM) e peças tiradas do estoque.',
+    'Custo: compras ligadas à OM (peças e serviços de terceiros) e peças tiradas do estoque. "Com terceiros" soma só os serviços contratados.',
+    'Por caminho: quantas OMs foram resolvidas sem compra, com compra e com terceiro, o tempo médio até finalizar e o custo de cada caminho.',
     'Exporte para Excel ou imprima em PDF.',
   ]],
 ];
@@ -925,7 +1048,7 @@ export const manutencaoManual = {
     el.innerHTML = h`${cabecalho('Manual da manutenção', 'Como pedir, distribuir, executar e acompanhar as manutenções.', h`<a class="btn" href="#/manual">Manual do sistema inteiro</a><button class="btn" data-imprimir>Imprimir</button>`)}
       <div class="filtros"><label>Buscar no manual<input type="search" data-busca placeholder="Ex.: peça, preventiva, triagem"></label></div>
       <div class="manual-indice">${GUIAS_MANUTENCAO.map(([idG, t]) => h`<a href="#manual-${idG}" data-secao="${idG}">${t}</a>`)}</div>
-      <div class="fluxo-manutencao" aria-label="Fluxo da manutenção">${['Solicitação', 'Triagem do gestor', 'Execução do técnico', 'Peças (estoque ou compra)', 'Finalizada', 'FAQ'].map((t, i) => h`<span style="--i:${i}">${t}</span>`)}</div>
+      <div class="fluxo-manutencao" aria-label="Fluxo da manutenção">${['Solicitação', 'Triagem do gestor', 'Diagnóstico e caminho', 'Execução, compra ou terceiro', 'Finalizada', 'FAQ'].map((t, i) => h`<span style="--i:${i}">${t}</span>`)}</div>
       <div class="manual">${GUIAS_MANUTENCAO.map(([idG, t, textos]) => h`<section class="bloco" id="manual-${idG}"><h2>${t}</h2><ol>${textos.map((x) => h`<li>${x}</li>`)}</ol></section>`)}</div>
       <p data-vazio hidden>Nenhum tópico encontrado.</p>`.toString();
     el.querySelector('[data-busca]').addEventListener('input', (ev) => {

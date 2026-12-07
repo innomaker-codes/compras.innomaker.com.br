@@ -4,7 +4,7 @@ import { criarFiltros, ORIGENS_REEMBOLSO, origemReembolso } from '../filtros.js'
 const FORMAS = [['PIX', 'Pix'], ['BOLETO', 'Boleto'], ['CARTAO', 'Cartão'], ['TRANSFERENCIA', 'Transferência'], ['DINHEIRO', 'Dinheiro']].map(([valor, rotulo]) => ({ valor, rotulo }));
 const SIT = { AGUARDANDO_APROVACAO: 'Aguardando aprovação', APROVADO: 'A pagar', CORRECAO: 'Correção pedida', CORRIGIDO: 'Corrigido e reenviado', PAGO: 'Pago', RECUSADO: 'Recusado', CANCELADO: 'Cancelado' };
 // Nomes das decisões no histórico do reembolso.
-const DECISAO_REEMBOLSO = { ENVIADO: 'Enviado', APROVADO: 'Aprovado', RECUSADO: 'Recusado', PAGO: 'Pago', PAGO_PARCIAL: 'Pagamento parcial', ESTORNO_RECEBIDO: 'Estorno recebido', CANCELADO: 'Cancelado', CORRECAO: 'Correção pedida', CORRIGIDO: 'Corrigido e reenviado' };
+const DECISAO_REEMBOLSO = { ENVIADO: 'Enviado', APROVADO: 'Aprovado', RECUSADO: 'Recusado', PAGO: 'Pago', PAGO_PARCIAL: 'Pagamento parcial', ESTORNO_RECEBIDO: 'Estorno recebido', CANCELADO: 'Cancelado', CORRECAO: 'Correção pedida', CORRIGIDO: 'Corrigido e reenviado', FAVORECIDO_CORRIGIDO: 'Quem pagou corrigido por Suprimentos' };
 // O que o Financeiro pode pedir para corrigir num reembolso.
 const MOTIVOS_CORRECAO = [
   { valor: 'COMPROVANTE', rotulo: 'Comprovante errado ou ilegível' }, { valor: 'DUPLICADA', rotulo: 'Solicitação duplicada' },

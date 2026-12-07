@@ -4,7 +4,7 @@
 import { erro } from './http.js';
 import { idsComArea } from './auth.js';
 import { proximo, pad } from './codigos.js';
-import { podeAprovarPor, comSubstitutos, registrarDecisao } from './regras.js';
+import { podeAprovarPor, comSubstitutos, registrarDecisao, ehServico, SERVICO_SQL } from './regras.js';
 
 export const TIPOS = {
   PREVENTIVA: 'Preventiva', CORRETIVA_EMERGENCIAL: 'Corretiva emergencial', CORRETIVA_PROGRAMADA: 'Corretiva programada',
@@ -16,13 +16,23 @@ export const IDENTIFICACOES = {
   EMPRESTIMO: 'Devolução de empréstimo', OUTRO: 'Outro',
 };
 export const ESTADOS = {
-  EM_ANALISE: 'Em análise', EM_ANDAMENTO: 'Em andamento', AGUARDANDO_PECA: 'Aguardando peça', FINALIZADA: 'Finalizada', CANCELADA: 'Cancelada',
+  EM_ANALISE: 'Em análise', EM_ANDAMENTO: 'Em andamento', AGUARDANDO_PECA: 'Aguardando peça', AGUARDANDO_TERCEIRO: 'Aguardando terceiro',
+  FINALIZADA: 'Finalizada', CANCELADA: 'Cancelada',
 };
+// Caminho escolhido pelo técnico no diagnóstico (pode mudar; cada troca fica na linha do tempo).
+export const CAMINHOS = {
+  INTERNO: 'Resolvo sem comprar nada', COMPRA: 'Resolvo, mas preciso comprar', TERCEIRO: 'Preciso contratar um terceiro',
+};
+const PESO_CAMINHO = { INTERNO: 0, COMPRA: 1, TERCEIRO: 2 };
 export const SITUACOES = {
   OPERACIONAL: 'Operacional', RESTRICAO: 'Operacional com restrição', EM_MANUTENCAO: 'Em manutenção', INOPERANTE: 'Inoperante', DESCARTADO: 'Descartado',
 };
-export const ABERTAS = ['EM_ANALISE', 'EM_ANDAMENTO', 'AGUARDANDO_PECA'];
-export const ABERTAS_SQL = `('EM_ANALISE', 'EM_ANDAMENTO', 'AGUARDANDO_PECA')`;
+export const ABERTAS = ['EM_ANALISE', 'EM_ANDAMENTO', 'AGUARDANDO_PECA', 'AGUARDANDO_TERCEIRO'];
+export const ABERTAS_SQL = `('EM_ANALISE', 'EM_ANDAMENTO', 'AGUARDANDO_PECA', 'AGUARDANDO_TERCEIRO')`;
+// Em execução: depois da triagem e antes de finalizar (inclusive esperando peça ou terceiro).
+export const EXECUCAO = ['EM_ANDAMENTO', 'AGUARDANDO_PECA', 'AGUARDANDO_TERCEIRO'];
+export const EXECUCAO_SQL = `('EM_ANDAMENTO', 'AGUARDANDO_PECA', 'AGUARDANDO_TERCEIRO')`;
+const ESPERAS = ['AGUARDANDO_PECA', 'AGUARDANDO_TERCEIRO'];
 const CORRETIVAS = ['CORRETIVA_EMERGENCIAL', 'CORRETIVA_PROGRAMADA'];
 export const ehCorretiva = (tipo) => CORRETIVAS.includes(tipo);
 // Situações em que o equipamento não pode ser usado (nem emprestado).
@@ -109,7 +119,7 @@ export async function mudarSituacao(ctx, e, situacao, motivoTxt) {
 // Outra OM do mesmo equipamento ainda em execução (para não liberar o equipamento antes da hora).
 export async function outraEmExecucao(q, estoqueId, omId) {
   return Boolean((await q.query(
-    `select 1 from manutencoes where estoque_id = $1 and id <> $2 and estado in ('EM_ANDAMENTO', 'AGUARDANDO_PECA') limit 1`, [estoqueId, omId],
+    `select 1 from manutencoes where estoque_id = $1 and id <> $2 and estado in ${EXECUCAO_SQL} limit 1`, [estoqueId, omId],
   )).rows[0]);
 }
 
@@ -191,28 +201,95 @@ export async function abrirPreventivasVencendo(ctx, hojeISO) {
   return abertas;
 }
 
-// Peça de compra entregue: se a OM ligada ao pedido não tem mais peça a caminho, volta para Em andamento.
-export async function pecaEntregue(ctx, pedidoId) {
-  const { q } = ctx;
-  const p = (await q.query('select manutencao_id from pedidos where id = $1', [pedidoId])).rows[0];
-  if (!p?.manutencao_id) return;
-  const om = (await q.query('select m.*, e.nome as equipamento from manutencoes m join estoque_itens e on e.id = m.estoque_id where m.id = $1', [p.manutencao_id])).rows[0];
-  if (!om || om.estado !== 'AGUARDANDO_PECA') return;
-  const faltam = Number((await q.query(
-    `select count(*)::int as n from pedido_itens i join pedidos pd on pd.id = i.pedido_id
+// Compras da OM que ainda não terminaram (sem recusadas, canceladas e rascunhos), separadas em
+// peças e serviços. Terminou = compra entregue (peça aceita na inspeção ou serviço confirmado).
+export async function pendentesDaOm(q, omId) {
+  const r = (await q.query(
+    `select count(*) filter (where not ${SERVICO_SQL('i')})::int as pecas, count(*) filter (where ${SERVICO_SQL('i')})::int as servicos
+       from pedido_itens i join pedidos pd on pd.id = i.pedido_id
       where pd.manutencao_id = $1 and i.estado not in ('RECUSADO', 'CANCELADO', 'RASCUNHO')
-        and not exists (select 1 from compras co where co.item_id = i.id and co.situacao = 'ENTREGUE')`, [om.id],
-  )).rows[0].n);
-  const alvos = [om.tecnico_id, ...await idsGestores(q)];
-  if (faltam > 0) {
-    await ctx.notificar(alvos, { titulo: `${om.codigo}: chegou uma peça de ${om.equipamento}`, texto: `Ainda ${faltam > 1 ? `faltam ${faltam} peças` : 'falta 1 peça'}.`, link: `om?id=${om.id}` });
-    return;
+        and not exists (select 1 from compras co where co.item_id = i.id and co.situacao = 'ENTREGUE')`, [omId],
+  )).rows[0];
+  return { pecas: r.pecas, servicos: r.servicos, total: r.pecas + r.servicos };
+}
+// Serviço de terceiro a caminho tem precedência; a OM só volta para Em andamento quando nada falta.
+const estadoDeEspera = (p) => (p.servicos > 0 ? 'AGUARDANDO_TERCEIRO' : p.pecas > 0 ? 'AGUARDANDO_PECA' : 'EM_ANDAMENTO');
+const faltamTxt = (p) => [p.pecas && `${p.pecas} ${p.pecas > 1 ? 'peças' : 'peça'}`, p.servicos && `${p.servicos} ${p.servicos > 1 ? 'serviços' : 'serviço'}`]
+  .filter(Boolean).join(' e ');
+
+async function omDoPedido(q, pedidoId) {
+  const p = (await q.query('select manutencao_id from pedidos where id = $1', [pedidoId])).rows[0];
+  if (!p?.manutencao_id) return null;
+  return (await q.query(
+    'select m.*, e.nome as equipamento from manutencoes m join estoque_itens e on e.id = m.estoque_id where m.id = $1 for update of m', [p.manutencao_id],
+  )).rows[0] || null;
+}
+
+// Recalcula a espera da OM (Aguardando peça / Aguardando terceiro / Em andamento) pelo que ainda falta.
+// Só mexe em OM que está esperando. Devolve o que falta e o estado novo (null quando não mudou).
+async function revisarEspera(ctx, om, { etapa, motivo }) {
+  const { q } = ctx;
+  const p = await pendentesDaOm(q, om.id);
+  if (!ESPERAS.includes(om.estado)) return { pendentes: p, estado: null };
+  const novo = estadoDeEspera(p);
+  if (novo === om.estado) return { pendentes: p, estado: null };
+  await q.query('update manutencoes set estado = $2, aguardando_desde = now(), atualizado_em = now(), versao = versao + 1 where id = $1', [om.id, novo]);
+  await registrarDecisao(q, { entidade: 'manutencao', entidadeId: om.id, etapa, resultado: novo, motivo, usuarioId: ctx.user.id });
+  await ctx.auditar('manutencao', om.id, novo === 'EM_ANDAMENTO' ? 'OM volta para Em andamento' : `OM ${ESTADOS[novo].toLowerCase()}`,
+    { rotulo: `${om.codigo} ${om.equipamento}`, estado: ESTADOS[om.estado] }, { estado: ESTADOS[novo] }, motivo);
+  om.estado = novo;
+  return { pendentes: p, estado: novo };
+}
+
+// Compra da OM entregue (peça aceita na inspeção ou serviço confirmado): sem mais nada a caminho,
+// a OM volta para Em andamento para o técnico terminar.
+export async function pecaEntregue(ctx, pedidoId) {
+  const om = await omDoPedido(ctx.q, pedidoId);
+  if (!om || !ESPERAS.includes(om.estado)) return;
+  const { pendentes, estado } = await revisarEspera(ctx, om, { etapa: 'PECAS', motivo: 'Compras da OM entregues.' });
+  const alvos = [om.tecnico_id, ...await idsGestores(ctx.q)];
+  if (estado === 'EM_ANDAMENTO') {
+    await ctx.notificar(alvos, { titulo: `${om.codigo}: tudo entregue, pode continuar a manutenção de ${om.equipamento}`, link: `om?id=${om.id}` });
+  } else {
+    await ctx.notificar(alvos, { titulo: `${om.codigo}: chegou uma compra de ${om.equipamento}`, texto: `Ainda falta ${faltamTxt(pendentes)}.`, link: `om?id=${om.id}` });
   }
-  await q.query(`update manutencoes set estado = 'EM_ANDAMENTO', aguardando_desde = now(), atualizado_em = now(), versao = versao + 1 where id = $1`, [om.id]);
-  await registrarDecisao(q, { entidade: 'manutencao', entidadeId: om.id, etapa: 'PECAS', resultado: 'EM_ANDAMENTO', motivo: 'Todas as peças compradas foram entregues.', usuarioId: ctx.user.id });
-  await ctx.auditar('manutencao', om.id, 'Peças entregues: OM volta para Em andamento', { rotulo: `${om.codigo} ${om.equipamento}`, estado: ESTADOS.AGUARDANDO_PECA }, { estado: ESTADOS.EM_ANDAMENTO });
-  await ctx.notificar(alvos, { titulo: `${om.codigo}: peças entregues, pode continuar a manutenção de ${om.equipamento}`, link: `om?id=${om.id}` });
   ctx.avisar('manutencao', om.id);
+}
+
+// Pedido (ou item) ligado à OM recusado ou cancelado: o técnico e o gestor são avisados e, se nada mais
+// estiver a caminho, a OM sai da espera e volta para o técnico escolher de novo o caminho.
+export async function compraDaOmEncerrada(ctx, pedidoId, { nomes = [], recusado = false, motivo = '' } = {}) {
+  const om = await omDoPedido(ctx.q, pedidoId);
+  if (!om || !ABERTAS.includes(om.estado)) return;
+  const acao = recusado ? 'recusado' : 'cancelado';
+  const oque = nomes.length ? nomes.slice(0, 3).join(', ') + (nomes.length > 3 ? '…' : '') : 'Item da compra';
+  const { estado } = await revisarEspera(ctx, om, { etapa: 'COMPRA_ENCERRADA', motivo: `${oque}: ${acao}.${motivo ? ` ${motivo}` : ''}` });
+  await ctx.notificar([om.tecnico_id, ...await idsGestores(ctx.q)], {
+    titulo: `${om.codigo}: ${oque} ${acao}${estado === 'EM_ANDAMENTO' ? '. A OM voltou para Em andamento: escolha de novo o caminho' : ''}`,
+    texto: motivo ? `Motivo: ${motivo}` : '',
+    link: `om?id=${om.id}`,
+  });
+  ctx.avisar('manutencao', om.id);
+}
+
+// Define (ou troca) o caminho da OM e o diagnóstico, com registro na linha do tempo.
+export async function definirCaminho(ctx, om, caminho, { diagnostico = null, motivo = '' } = {}) {
+  const { q } = ctx;
+  const antes = om.caminho;
+  if (antes === caminho && diagnostico == null) return;
+  await q.query(
+    'update manutencoes set caminho = $2, diagnostico = coalesce($3, diagnostico), atualizado_em = now(), versao = versao + 1 where id = $1',
+    [om.id, caminho, diagnostico],
+  );
+  if (antes !== caminho) {
+    const txt = antes ? `Antes: ${CAMINHOS[antes].toLowerCase()}.${motivo ? ` ${motivo}` : ''}` : (motivo || diagnostico || '').slice(0, 500);
+    await registrarDecisao(q, { entidade: 'manutencao', entidadeId: om.id, etapa: 'CAMINHO', resultado: caminho, motivo: txt, usuarioId: ctx.user.id });
+  }
+  await ctx.auditar('manutencao', om.id, antes && antes !== caminho ? 'Caminho trocado' : 'Diagnóstico registrado',
+    { rotulo: `${om.codigo} ${om.equipamento_nome || om.equipamento || ''}`.trim(), caminho: antes ? CAMINHOS[antes] : null, diagnostico: om.diagnostico },
+    { caminho: CAMINHOS[caminho], diagnostico: diagnostico ?? om.diagnostico }, motivo);
+  om.caminho = caminho;
+  if (diagnostico != null) om.diagnostico = diagnostico;
 }
 
 // Rotina diária (fora de uma requisição): abre as preventivas e avisa as pessoas em tempo real.
@@ -232,8 +309,8 @@ export async function rodarPreventivas(db, hojeISO, { emitir, emitirPara, audita
   return abertas;
 }
 
-// Compra de peça pela OM: o pedido fica no centro Manutenção e ligado à OM. Só o técnico da OM ou
-// o gestor pedem, com a OM em execução.
+// Compra pela OM (peça ou serviço de terceiro): o pedido fica no centro Manutenção e ligado à OM.
+// Só o técnico da OM ou o gestor pedem, com a OM em execução.
 export async function omParaPecas(q, user, omIdBruto, centro) {
   if (omIdBruto == null || omIdBruto === '') return null;
   const omId = Number(omIdBruto);
@@ -241,24 +318,49 @@ export async function omParaPecas(q, user, omIdBruto, centro) {
   const om = (await q.query('select m.*, e.nome as equipamento_nome from manutencoes m join estoque_itens e on e.id = m.estoque_id where m.id = $1 for update of m', [omId])).rows[0];
   if (!om) throw erro(404, 'Ordem de manutenção não encontrada.');
   const papel = await papelManutencao(q, user);
-  if (!papel.gestor && om.tecnico_id !== user.id) throw erro(403, 'Só o técnico da OM (ou o gestor de manutenção) pede peças para ela.');
-  if (!['EM_ANDAMENTO', 'AGUARDANDO_PECA'].includes(om.estado)) throw erro(400, `A ${om.codigo} precisa estar em andamento para pedir peças.`);
+  if (!papel.gestor && om.tecnico_id !== user.id) throw erro(403, 'Só o técnico da OM (ou o gestor de manutenção) faz compras para ela.');
+  if (!EXECUCAO.includes(om.estado)) throw erro(400, `A ${om.codigo} precisa estar em andamento para comprar peça ou contratar serviço.`);
   const cm = await centroManutencao(q);
-  if (centro.id !== cm.id) throw erro(400, `Peças da manutenção são compradas no centro de custo ${cm.nome}.`);
+  if (centro.id !== cm.id) throw erro(400, `Compras da manutenção são feitas no centro de custo ${cm.nome}.`);
   return om;
 }
 
-// Depois de criar o pedido de peças: liga à OM e coloca a OM em Aguardando peça.
-export async function ligarPedidoNaOm(ctx, om, pedido, enviado) {
+// Depois de criar o pedido pela OM: liga à OM, ajusta o caminho (peça → "preciso comprar"; serviço →
+// "contratar terceiro") e, se o pedido foi enviado, coloca a OM em Aguardando peça ou Aguardando terceiro.
+export async function ligarPedidoNaOm(ctx, om, pedido, enviado, itens = []) {
   if (!om) return;
   const { q } = ctx;
   await q.query('update pedidos set manutencao_id = $2 where id = $1', [pedido.id, om.id]);
-  if (enviado && om.estado === 'EM_ANDAMENTO') {
-    await q.query(`update manutencoes set estado = 'AGUARDANDO_PECA', aguardando_desde = now(), atualizado_em = now(), versao = versao + 1 where id = $1`, [om.id]);
-    await registrarDecisao(q, { entidade: 'manutencao', entidadeId: om.id, etapa: 'PECAS', resultado: 'AGUARDANDO_PECA', motivo: `Peças pedidas no ${pedido.codigo}.`, usuarioId: ctx.user.id });
-  } else {
-    await q.query('update manutencoes set atualizado_em = now(), versao = versao + 1 where id = $1', [om.id]);
+  await ajustarOmPeloPedido(ctx, om, pedido, enviado, itens);
+}
+
+// Itens enviados depois (rascunho enviado ou itens adicionados ao pedido da OM): mesma regra.
+export async function pedidoDaOmEnviado(ctx, pedido, itens) {
+  if (!pedido.manutencao_id) return;
+  const om = (await ctx.q.query(
+    'select m.*, e.nome as equipamento_nome from manutencoes m join estoque_itens e on e.id = m.estoque_id where m.id = $1 for update of m', [pedido.manutencao_id],
+  )).rows[0];
+  if (!om || !ABERTAS.includes(om.estado)) return;
+  await ajustarOmPeloPedido(ctx, om, pedido, true, itens);
+}
+
+async function ajustarOmPeloPedido(ctx, om, pedido, enviado, itens) {
+  const { q } = ctx;
+  const temServico = itens.some(ehServico);
+  const oque = temServico ? 'Serviço de terceiro pedido' : 'Peças pedidas para compra';
+  const doPedido = temServico ? 'TERCEIRO' : 'COMPRA';
+  if (PESO_CAMINHO[doPedido] > (PESO_CAMINHO[om.caminho] ?? -1)) {
+    await definirCaminho(ctx, om, doPedido, { motivo: `${oque} no ${pedido.codigo}.` });
   }
-  await ctx.auditar('manutencao', om.id, 'Peças pedidas para compra', null, { rotulo: `${om.codigo} ${om.equipamento_nome}`, pedido: pedido.codigo });
+  if (enviado && EXECUCAO.includes(om.estado)) {
+    const novo = estadoDeEspera(await pendentesDaOm(q, om.id));
+    if (novo !== om.estado) {
+      await q.query('update manutencoes set estado = $2, aguardando_desde = now(), atualizado_em = now(), versao = versao + 1 where id = $1', [om.id, novo]);
+      await registrarDecisao(q, { entidade: 'manutencao', entidadeId: om.id, etapa: 'PECAS', resultado: novo, motivo: `${oque} no ${pedido.codigo}.`, usuarioId: ctx.user.id });
+      om.estado = novo;
+    }
+  }
+  await q.query('update manutencoes set atualizado_em = now(), versao = versao + 1 where id = $1', [om.id]);
+  await ctx.auditar('manutencao', om.id, oque, null, { rotulo: `${om.codigo} ${om.equipamento_nome}`, pedido: pedido.codigo });
   ctx.avisar('manutencao', om.id);
 }

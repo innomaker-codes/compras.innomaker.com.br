@@ -38,13 +38,30 @@ QR). Começa do zero, sem importar a planilha antiga.
 
 ## Ordem de manutenção (OM)
 - Triagem pelo gestor: a OM nasce **Em análise**; o gestor confirma tipo e prioridade e escolhe
-  o técnico (pode trocar depois). Depois: Em andamento → Aguardando peça → Finalizada (ou Cancelada).
+  o técnico (pode trocar depois). Depois: Em andamento → (Aguardando peça / Aguardando terceiro) →
+  Finalizada (ou Cancelada).
+- **Diagnóstico e caminho:** depois da triagem, o primeiro passo do técnico é dizer o que encontrou e
+  escolher um de três caminhos:
+  1. **Resolve sem comprar:** registra o serviço (pode usar peça do estoque) e finaliza.
+  2. **Resolve, mas precisa comprar:** "Comprar peça" abre um pedido de material no centro
+     Manutenção, ligado à OM. A OM fica **Aguardando peça** até a compra ser entregue.
+  3. **Precisa contratar um terceiro:** "Contratar serviço" abre um pedido de **serviço**
+     (categoria Serviços, unidade Serviço) no centro Manutenção, ligado à OM. É uma compra como
+     outra qualquer: a aprovação do gestor é a concordância com o caminho; Suprimentos cota e
+     contrata. A OM fica **Aguardando terceiro**. Quando o terceiro termina, o técnico usa
+     "Confirmar serviço prestado" (data, o que foi feito, garantia): o serviço vira um registro da
+     OM, a compra fica Entregue e a OM volta para Em andamento para finalizar.
+- O caminho pode ser trocado ("Trocar caminho"), com motivo; cada troca fica na linha do tempo.
+  Pedir peça ou serviço pela OM também ajusta o caminho sozinho. Sem caminho escolhido, não dá para
+  registrar serviço nem finalizar.
+- Compra da OM **recusada ou cancelada**: o técnico e o gestor são avisados; se nada mais estiver a
+  caminho, a OM sai da espera e volta para Em andamento, para o técnico escolher outro caminho.
 - Registros de serviço (um ou mais por OM): data, início, fim, técnico, auxiliares, causa,
   serviço feito, referência técnica, componentes trocados.
 - Peças: do estoque (baixa no inventário, centro Manutenção) ou compra — vira solicitação de
   compra no centro Manutenção, no fluxo normal (gestor aprova a necessidade → cotação → gestor →
   diretor, com a alçada de sempre). A OM fica "Aguardando peça" até a compra ser recebida.
-- Custo da OM = compras ligadas + peças tiradas do estoque.
+- Custo da OM = compras ligadas (peças e serviços de terceiros) + peças tiradas do estoque.
 - Finalizar: situação final do equipamento; preventiva recalcula a próxima data; "Transformar em
   FAQ" com um clique.
 - O solicitante é avisado a cada mudança.
@@ -61,11 +78,20 @@ QR). Começa do zero, sem importar a planilha antiga.
   filhos e situação), OMs, FAQ, Manual.
 - **Só gestor, diretor e ADM:** Calendário das manutenções (preventivas e OMs por dia/semana/mês),
   Planos preventivos, Indicadores (disponibilidade, MTTR, MTBF, lead time, preventiva × corretiva,
-  custo por equipamento, itens que mais falham; Excel e PDF).
+  custo por equipamento, itens que mais falham, divisão pelos três caminhos com tempo e custo de
+  cada um, gasto com terceiros; Excel e PDF).
 - **Ficha do item (QR):** situação, componentes, última e próxima manutenção, manual do
   fabricante, histórico, FAQ do equipamento, "Solicitar manutenção" (todos) e "Registrar serviço"
   (técnico da OM).
 - **Manual:** guia de uso do módulo (como solicitar, triagem, registro, peças, preventivas, FAQ).
+
+## Serviço comprado (qualquer área)
+- Item da categoria **Serviços** (ou unidade **Serviço**) é comprado no fluxo normal, mas **não tem
+  chegada nem inspeção e não entra no estoque**. Em Acompanhamento, Suprimentos não registra
+  chegada de serviço.
+- Quem confirma que o serviço foi prestado: o técnico da OM (ou o gestor de manutenção), quando o
+  pedido é de uma OM; nos outros pedidos, quem fez o pedido (Minhas solicitações › pedido ›
+  "Confirmar serviço prestado"). O ADM sempre pode. Suprimentos é avisado.
 
 ## FAQ (base de conhecimento)
 - Entradas por equipamento ou categoria: problema, causa, solução, anexos e fotos.
@@ -81,7 +107,9 @@ QR). Começa do zero, sem importar a planilha antiga.
 - "Reduzir movimento" do sistema desliga as animações.
 
 ## Implantação
-1. Deploy normal: as migrações `032` e `033` rodam sozinhas ao subir o servidor.
+1. Deploy normal: as migrações `032`, `033` e `035` (caminhos da OM e serviço prestado) rodam
+   sozinhas ao subir o servidor. OMs que já estavam em andamento precisam do diagnóstico antes de
+   registrar serviço ou finalizar.
 2. No login (lldap/Authelia), criar o grupo `Compras_Manutencao` e colocar nele quem deve ver o
    menu Manutenção (padrão; outro nome com `GRUPO_MANUTENCAO` no `.env`). Não precisa estar no
    grupo para ser escolhido como técnico de uma OM.

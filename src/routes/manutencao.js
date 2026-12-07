@@ -12,10 +12,11 @@ import { conferirQuantidade, registrarDecisao } from '../lib/regras.js';
 import { idsComArea } from '../lib/avisos.js';
 import { saldoItem, SALDO_SQL } from '../lib/estoque.js';
 import {
-  TIPOS, PRIORIDADES, IDENTIFICACOES, ESTADOS, SITUACOES, ABERTAS, ABERTAS_SQL, BLOQUEIO_SQL, ehCorretiva,
+  TIPOS, PRIORIDADES, IDENTIFICACOES, ESTADOS, SITUACOES, CAMINHOS, ABERTAS, ABERTAS_SQL, EXECUCAO, BLOQUEIO_SQL, ehCorretiva,
   centroManutencao, papelManutencao, exigirGestor, exigirGestao, exigirVeTudo, idsGestores, equipamentoOu404, mudarSituacao,
-  outraEmExecucao, abrirOm, somarPeriodo, statusPlano,
+  outraEmExecucao, abrirOm, somarPeriodo, statusPlano, definirCaminho,
 } from '../lib/manutencao.js';
+import { SERVICO_SQL } from '../lib/regras.js';
 import { csv } from './painel.js';
 
 export const rotasManutencao = Router();
@@ -42,7 +43,7 @@ rotasManutencao.get('/manutencao/papel', async (req, res) => {
     tecnicos,
     listas: {
       tipos: listaDe(TIPOS), prioridades: listaDe(PRIORIDADES), identificacoes: listaDe(IDENTIFICACOES),
-      estados: listaDe(ESTADOS), situacoes: listaDe(SITUACOES),
+      estados: listaDe(ESTADOS), situacoes: listaDe(SITUACOES), caminhos: listaDe(CAMINHOS),
     },
   });
 });
@@ -270,10 +271,13 @@ rotasManutencao.get('/manutencao/oms/:id', async (req, res) => {
   const [registros, pecasCompra, pecasEstoque, anexos, decisoes, faq, custo, plano] = await Promise.all([
     db.query(`select r.*, t.nome as tecnico_nome from manutencao_registros r join usuarios t on t.id = r.tecnico_id
                where r.manutencao_id = $1 order by r.data, r.id`, [om.id]),
-    db.query(`select i.id, i.nome, i.quantidade, i.unidade, i.estado, p.id as pedido_id, p.codigo as pedido_codigo,
-                     co.situacao as compra_situacao, co.valor_total as compra_valor, co.previsao_entrega
+    db.query(`select i.id, i.nome, i.quantidade, i.unidade, i.categoria, i.estado, p.id as pedido_id, p.codigo as pedido_codigo,
+                     ${SERVICO_SQL('i')} as servico, co.id as compra_id, co.versao as compra_versao,
+                     co.situacao as compra_situacao, co.valor_total as compra_valor, co.previsao_entrega,
+                     coalesce(f.nome, co.fornecedor_nome) as fornecedor
                 from pedido_itens i join pedidos p on p.id = i.pedido_id
                 left join compras co on co.item_id = i.id and co.situacao <> 'CANCELADO'
+                left join fornecedores f on f.id = co.fornecedor_id
                where p.manutencao_id = $1 order by p.id, i.seq`, [om.id]),
     db.query(`select mv.*, e.codigo, e.nome, e.unidade, e.unitario, u.nome as usuario_nome,
                      exists (select 1 from estoque_movimentos x where x.estorno_de = mv.id) as estornado
@@ -304,11 +308,14 @@ rotasManutencao.get('/manutencao/oms/:id', async (req, res) => {
     pode: {
       triagem: papel.gestor && aberta,
       iniciar: exec && om.estado === 'EM_ANDAMENTO' && !om.iniciada_em,
-      registrar: exec && ['EM_ANDAMENTO', 'AGUARDANDO_PECA'].includes(om.estado),
-      pecas: exec && ['EM_ANDAMENTO', 'AGUARDANDO_PECA'].includes(om.estado),
+      caminho: exec && EXECUCAO.includes(om.estado),
+      registrar: exec && EXECUCAO.includes(om.estado) && Boolean(om.caminho),
+      pecas: exec && EXECUCAO.includes(om.estado),
+      comprar: exec && EXECUCAO.includes(om.estado) && ['COMPRA', 'TERCEIRO'].includes(om.caminho),
+      confirmar_servico: exec,
       aguardar: exec && om.estado === 'EM_ANDAMENTO',
-      retomar: exec && om.estado === 'AGUARDANDO_PECA',
-      finalizar: exec && ['EM_ANDAMENTO', 'AGUARDANDO_PECA'].includes(om.estado),
+      retomar: exec && ['AGUARDANDO_PECA', 'AGUARDANDO_TERCEIRO'].includes(om.estado),
+      finalizar: exec && EXECUCAO.includes(om.estado) && Boolean(om.caminho),
       cancelar: aberta && (papel.gestor || (om.solicitante_id === req.user.id && om.estado === 'EM_ANALISE')),
       anexar: aberta,
       faq: om.estado === 'FINALIZADA' && (papel.gestor || papel.tecnico || om.tecnico_id === req.user.id),
@@ -357,6 +364,31 @@ rotasManutencao.post('/manutencao/oms/:id/triagem', mutacao(async (ctx, req) => 
   return { corpo: { ok: true } };
 }));
 
+// Diagnóstico e caminho (docs/manutencao.md): depois da triagem, o técnico diz o que encontrou e
+// escolhe o caminho: resolve sem comprar, resolve comprando peça ou contrata um terceiro. Pode trocar
+// depois, com o motivo (fica na linha do tempo). Comprar peça e contratar serviço são pedidos de compra
+// no centro Manutenção, no fluxo normal (a aprovação do gestor é a concordância com o caminho).
+rotasManutencao.post('/manutencao/oms/:id/caminho', mutacao(async (ctx, req) => {
+  const { q, user, avisar, notificar } = ctx;
+  const { om, papel } = await lerOmParaGravar(q, user, id(req.params.id), req.body.versao);
+  if (!executa(om, papel, user)) throw erro(403, 'Só o técnico da OM (ou o gestor) faz o diagnóstico e escolhe o caminho.');
+  if (!EXECUCAO.includes(om.estado)) throw erro(400, om.estado === 'EM_ANALISE' ? 'A OM precisa passar pela triagem do gestor.' : `A ${om.codigo} está ${ESTADOS[om.estado].toLowerCase()}.`);
+  const caminho = opcao(req.body.caminho, Object.keys(CAMINHOS), 'Caminho');
+  const troca = Boolean(om.caminho) && om.caminho !== caminho;
+  const diagnostico = textoLongo(req.body.diagnostico, 'Diagnóstico', { max: 4000, obrigatorio: !om.caminho });
+  const m = troca ? motivo(req.body.motivo) : texto(req.body.motivo, 'Comentário', { max: 500 });
+  await definirCaminho(ctx, om, caminho, { diagnostico: diagnostico || null, motivo: m });
+  if (troca || !papel.gestor) {
+    await notificar(await idsGestores(q), {
+      titulo: `${om.codigo}: ${troca ? 'caminho trocado' : 'diagnóstico feito'} (${om.equipamento_nome})`,
+      texto: `${CAMINHOS[caminho]}.${troca && m ? ` ${m}` : ''}`,
+      link: `om?id=${om.id}`, email: false,
+    });
+  }
+  avisar('manutencao', om.id);
+  return { corpo: { ok: true, caminho } };
+}));
+
 // Início do serviço: o equipamento fica Em manutenção.
 async function iniciarServico(ctx, om) {
   if (om.iniciada_em) return;
@@ -398,7 +430,8 @@ rotasManutencao.post('/manutencao/oms/:id/registros', mutacao(async (ctx, req) =
   const { q, user, auditar, avisar, notificar } = ctx;
   const { om, papel } = await lerOmParaGravar(q, user, id(req.params.id), null);
   if (!executa(om, papel, user)) throw erro(403, 'Só o técnico da OM (ou o gestor) registra o serviço.');
-  if (!['EM_ANDAMENTO', 'AGUARDANDO_PECA'].includes(om.estado)) throw erro(400, 'Registre o serviço depois da triagem e antes de finalizar.');
+  if (!EXECUCAO.includes(om.estado)) throw erro(400, 'Registre o serviço depois da triagem e antes de finalizar.');
+  if (!om.caminho) throw erro(400, 'Faça primeiro o diagnóstico e escolha o caminho da OM.');
   const b = req.body;
   const inicio = hora(b.inicio, 'Hora de início');
   const fim = hora(b.fim, 'Hora de término');
@@ -425,7 +458,8 @@ rotasManutencao.post('/manutencao/oms/:id/estado', mutacao(async (ctx, req) => {
   const { om, papel } = await lerOmParaGravar(q, user, id(req.params.id), req.body.versao);
   if (!executa(om, papel, user)) throw erro(403, 'Só o técnico da OM (ou o gestor) muda a situação.');
   const estado = opcao(req.body.estado, ['AGUARDANDO_PECA', 'EM_ANDAMENTO'], 'Situação');
-  const valido = (estado === 'AGUARDANDO_PECA' && om.estado === 'EM_ANDAMENTO') || (estado === 'EM_ANDAMENTO' && om.estado === 'AGUARDANDO_PECA');
+  const valido = (estado === 'AGUARDANDO_PECA' && om.estado === 'EM_ANDAMENTO')
+    || (estado === 'EM_ANDAMENTO' && ['AGUARDANDO_PECA', 'AGUARDANDO_TERCEIRO'].includes(om.estado));
   if (!valido) throw erro(400, `A ${om.codigo} está ${ESTADOS[om.estado].toLowerCase()}.`);
   const m = texto(req.body.motivo, 'Comentário', { max: 500 });
   await q.query('update manutencoes set estado = $2, aguardando_desde = now(), atualizado_em = now(), versao = versao + 1 where id = $1', [om.id, estado]);
@@ -454,7 +488,7 @@ rotasManutencao.post('/manutencao/oms/:id/pecas-estoque', mutacao(async (ctx, re
   const { q, user, auditar, avisar } = ctx;
   const { om, papel } = await lerOmParaGravar(q, user, id(req.params.id), null);
   if (!executa(om, papel, user)) throw erro(403, 'Só o técnico da OM (ou o gestor) usa peças do estoque.');
-  if (!['EM_ANDAMENTO', 'AGUARDANDO_PECA'].includes(om.estado)) throw erro(400, 'Use peças do estoque depois da triagem e antes de finalizar.');
+  if (!EXECUCAO.includes(om.estado)) throw erro(400, 'Use peças do estoque depois da triagem e antes de finalizar.');
   const centro = await centroManutencao(q);
   const p = (await q.query('select * from estoque_itens where id = $1 for update', [id(req.body.estoque_id, 'Peça')])).rows[0];
   if (!p) throw erro(404, 'Peça não encontrada no inventário.');
@@ -494,7 +528,8 @@ rotasManutencao.post('/manutencao/oms/:id/finalizar', mutacao(async (ctx, req) =
   const { q, user, auditar, avisar, notificar } = ctx;
   const { om, papel } = await lerOmParaGravar(q, user, id(req.params.id), req.body.versao);
   if (!executa(om, papel, user)) throw erro(403, 'Só o técnico da OM (ou o gestor) finaliza.');
-  if (!['EM_ANDAMENTO', 'AGUARDANDO_PECA'].includes(om.estado)) throw erro(400, `A ${om.codigo} está ${ESTADOS[om.estado].toLowerCase()}.`);
+  if (!EXECUCAO.includes(om.estado)) throw erro(400, `A ${om.codigo} está ${ESTADOS[om.estado].toLowerCase()}.`);
+  if (!om.caminho) throw erro(400, 'Faça primeiro o diagnóstico e escolha o caminho da OM.');
   if (!om.registros) throw erro(400, 'Registre o serviço feito antes de finalizar.');
   const final = opcao(req.body.situacao_final, ['OPERACIONAL', 'RESTRICAO', 'INOPERANTE', 'DESCARTADO'], 'Situação do equipamento depois da manutenção');
   const conclusao = textoLongo(req.body.conclusao, 'Conclusão', { max: 2000 });
@@ -659,7 +694,7 @@ rotasManutencao.get('/manutencao/indicadores', async (req, res) => {
   const de = dataISO(req.query.de || `${String(Number(hoje.slice(0, 4)) - 1)}${hoje.slice(4)}`, 'De');
   const ate = dataISO(req.query.ate || hoje, 'Até');
   const periodo = `(m.criado_em at time zone 'America/Sao_Paulo')::date between $1 and $2`;
-  const [equip, oms, porTipo, porEstado, custoEquip, falhas, mtbf, planos] = await Promise.all([
+  const [equip, oms, porTipo, porEstado, custoEquip, falhas, mtbf, planos, porCaminho, terceiros] = await Promise.all([
     db.query(`select e.id, e.situacao, ${BLOQUEIO_SQL('e')} as bloqueio from estoque_itens e where e.manutencao and e.ativo and e.situacao <> 'DESCARTADO'`),
     db.query(`select count(*)::int as total,
                 count(*) filter (where m.estado = 'FINALIZADA')::int as finalizadas,
@@ -682,6 +717,19 @@ rotasManutencao.get('/manutencao/indicadores', async (req, res) => {
                   from manutencoes m where m.tipo in ('CORRETIVA_EMERGENCIAL', 'CORRETIVA_PROGRAMADA') and m.estado <> 'CANCELADA') x
                where intervalo is not null`),
     db.query('select proxima from manutencao_planos where ativo'),
+    // Por caminho: quantas OMs, quantas finalizadas, tempo médio até finalizar e custo.
+    db.query(`select coalesce(m.caminho, 'SEM') as caminho, count(*)::int as oms,
+                count(*) filter (where m.estado = 'FINALIZADA')::int as finalizadas,
+                avg(extract(epoch from (m.finalizada_em - m.criado_em)) / 86400) filter (where m.estado = 'FINALIZADA') as lead_time_dias,
+                coalesce(sum(${CUSTO_SQL('m')}), 0) as custo
+               from manutencoes m where ${periodo} and m.estado <> 'CANCELADA' group by 1`, [de, ate]),
+    // Gasto com terceiros (serviços comprados pelas OMs), por equipamento.
+    db.query(`select e.nome || ' (' || e.codigo || ')' as rotulo, sum(co.valor_total) as valor
+                from manutencoes m join estoque_itens e on e.id = m.estoque_id
+                join pedidos pd on pd.manutencao_id = m.id join pedido_itens i on i.pedido_id = pd.id
+                join compras co on co.item_id = i.id and co.situacao <> 'CANCELADO'
+               where ${periodo} and m.estado <> 'CANCELADA' and ${SERVICO_SQL('i')}
+               group by 1 order by 2 desc`, [de, ate]),
   ]);
   const total = equip.rows.length;
   const livres = equip.rows.filter((e) => !e.bloqueio).length;
@@ -708,6 +756,15 @@ rotasManutencao.get('/manutencao/indicadores', async (req, res) => {
     custo_por_equipamento: custoEquip.rows.map((r) => ({ rotulo: r.rotulo, valor: Number(r.valor) })),
     mais_falham: falhas.rows,
     planos: statusPlanos,
+    por_caminho: ['INTERNO', 'COMPRA', 'TERCEIRO', 'SEM'].map((c) => {
+      const r = porCaminho.rows.find((x) => x.caminho === c);
+      return {
+        caminho: c, rotulo: CAMINHOS[c] || 'Sem diagnóstico', oms: r?.oms || 0, finalizadas: r?.finalizadas || 0,
+        lead_time_dias: r?.lead_time_dias == null ? null : Math.round(Number(r.lead_time_dias) * 10) / 10, custo: Number(r?.custo || 0),
+      };
+    }).filter((x) => x.caminho !== 'SEM' || x.oms > 0),
+    custo_terceiros: terceiros.rows.reduce((t, r) => t + Number(r.valor), 0),
+    terceiros_por_equipamento: terceiros.rows.slice(0, 8).map((r) => ({ rotulo: r.rotulo, valor: Number(r.valor) })),
   });
 });
 
@@ -722,6 +779,7 @@ rotasManutencao.get('/manutencao/exportar', async (req, res) => {
   res.send(csv([
     ['OM', 'codigo'], ['Equipamento', 'equipamento_nome'], ['ID do equipamento', 'equipamento_codigo'], ['Equipamento principal', 'pai_nome'],
     ['Tipo', (l) => TIPOS[l.tipo]], ['Prioridade', (l) => PRIORIDADES[l.prioridade]], ['Situação', (l) => ESTADOS[l.estado]],
+    ['Caminho', (l) => (l.caminho ? CAMINHOS[l.caminho] : '')], ['Diagnóstico', 'diagnostico'],
     ['Solicitante', 'solicitante_nome'], ['Técnico', 'tecnico_nome'], ['Aberta em', (l) => data(l.criado_em)], ['Data prevista', 'data_prevista'],
     ['Finalizada em', (l) => data(l.finalizada_em)], ['Horas de serviço', (l) => Number(l.horas)], ['Custo', (l) => Number(l.custo)],
     ['Situação final do equipamento', (l) => (l.situacao_final ? SITUACOES[l.situacao_final] : '')], ['Descrição', 'descricao'], ['Conclusão', 'conclusao'],

@@ -107,6 +107,7 @@ const SECOES = [
   ['comprar', 'Suprimentos', 'Comprar', 'comprar', 'Suprimentos', [
     'Em Comprar ficam os itens aprovados. Registre fornecedor, data, valor, forma de pagamento, quem paga (empresa ou funcionário) e os documentos.',
     'Compra paga por funcionário gera um reembolso para ele. Frete ou outras despesas pagas à parte entram como despesas da compra, cada uma com quem pagou e o comprovante.',
+    'Escolheu a pessoa errada? Em Acompanhamento › Corrigir quem pagou, troque a pessoa (do valor da compra ou de uma despesa à parte) com o motivo, enquanto o Financeiro não registrou o pagamento do reembolso. As duas pessoas são avisadas.',
     'Cancelar uma compra cancela junto o reembolso dela; se já foi pago, vira um estorno a receber. A tela mostra tudo o que muda antes de confirmar.',
   ]],
   ['acompanhamento', 'Suprimentos', 'Acompanhamento, recebimento e calendário', 'acompanhamento', 'Suprimentos e Estoque', [
@@ -141,6 +142,7 @@ const SECOES = [
   ['reembolsos', 'Financeiro', 'Reembolsos e estornos', 'reembolsos', 'Financeiro', [
     'Reembolsos aprovados aparecem para pagar. Registre o pagamento com o comprovante.',
     'Estornos a receber: reembolsos já pagos de compras que foram canceladas. Registre quando o valor voltar.',
+    'Reembolso de compra pago para a pessoa errada: anule o pagamento; depois Suprimentos corrige quem pagou na compra.',
   ]],
   ['centros-gastos', 'Financeiro', 'Centros de custo: gasto, voucher e teto', 'centros-gastos', 'Financeiro', [
     'Veja o gasto de cada centro ativo comparado com o voucher e o teto. Clique no centro para abrir o dashboard.',

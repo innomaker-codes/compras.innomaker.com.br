@@ -81,10 +81,10 @@ rotasPainel.get('/painel', async (req, res) => {
   )).rows[0];
   // Manutenção: OMs esperando a triagem (gestor), as que a pessoa atende (técnico) e as que pediu ainda abertas.
   const man = await papelManutencao(db, u);
-  p.om_atendo = await n(`select count(*)::int as n from manutencoes where tecnico_id = $1 and estado in ('EM_ANDAMENTO', 'AGUARDANDO_PECA')`, [u.id]);
-  p.om_minhas_abertas = await n(`select count(*)::int as n from manutencoes where solicitante_id = $1 and estado in ('EM_ANALISE', 'EM_ANDAMENTO', 'AGUARDANDO_PECA')`, [u.id]);
+  p.om_atendo = await n(`select count(*)::int as n from manutencoes where tecnico_id = $1 and estado in ('EM_ANDAMENTO', 'AGUARDANDO_PECA', 'AGUARDANDO_TERCEIRO')`, [u.id]);
+  p.om_minhas_abertas = await n(`select count(*)::int as n from manutencoes where solicitante_id = $1 and estado in ('EM_ANALISE', 'EM_ANDAMENTO', 'AGUARDANDO_PECA', 'AGUARDANDO_TERCEIRO')`, [u.id]);
   if (man.gestor) p.om_triagem = await n("select count(*)::int as n from manutencoes where estado = 'EM_ANALISE'");
-  if (man.ve_tudo) p.om_abertas = await n("select count(*)::int as n from manutencoes where estado in ('EM_ANALISE', 'EM_ANDAMENTO', 'AGUARDANDO_PECA')");
+  if (man.ve_tudo) p.om_abertas = await n("select count(*)::int as n from manutencoes where estado in ('EM_ANALISE', 'EM_ANDAMENTO', 'AGUARDANDO_PECA', 'AGUARDANDO_TERCEIRO')");
   // Último aviso ainda não lido (a tela toca o som certo quando ele muda: emergencial ou comum).
   const ultimo = (await db.query('select id, titulo from notificacoes where usuario_id = $1 and not lida order by id desc limit 1', [u.id])).rows[0] || null;
   res.json({

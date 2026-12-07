@@ -263,6 +263,66 @@ test('registro da compra Misto e Funcionário com frete de outra pessoa: um reem
   assert.ok(depois.every((r) => r.estado === 'CANCELADO'));
 });
 
+test('Suprimentos corrige quem pagou enquanto o reembolso não foi pago', async () => {
+  const pessoas = ok(await chamar(P.sup, 'GET', '/api/usuarios/opcoes'));
+  const idDe = (email) => pessoas.find((p) => p.email === email).id;
+  const sol = idDe(P.sol);
+  const gerente = idDe(P.gerente);
+  const est = idDe('estoque.teste@innomaker.test');
+  const fin = idDe(P.fin);
+  const { it } = await itemAprovado('Abraçadeira de nylon');
+  const [c1, c2] = [await anexo(P.sup, 'COMPROVANTE'), await anexo(P.sup, 'COMPROVANTE')];
+  const co = ok(await chamar(P.sup, 'POST', '/api/compras', {
+    item_id: it.id, quem_paga: 'FUNCIONARIO', funcionario_id: est, valor_total: 40, comprovante_id: c1.id, forma_pagamento: 'CARTAO',
+    despesas: [{ tipo: 'FRETE', valor: 9, quem_paga: 'FUNCIONARIO', funcionario_id: fin, comprovante_id: c2.id }],
+  }), 201);
+  const daCompra = async () => ok(await chamar(P.fin, 'GET', '/api/reembolsos?aba=todos')).filter((r) => r.compra_id === co.id);
+  const principal = async () => (await daCompra()).find((r) => !r.despesa_extra);
+  const linha = async () => ok(await chamar(P.sup, 'GET', '/api/compras?aba=andamento')).find((c) => c.id === co.id);
+  let c = await linha();
+  assert.equal(c.reembolso.pago, false);
+  assert.equal(c.despesas[0].reembolso_pago, false);
+
+  // Só Suprimentos; motivo obrigatório; pessoa diferente da atual.
+  assert.equal((await chamar(P.sol, 'POST', `/api/compras/${co.id}/quem-pagou`, { funcionario_id: sol, motivo: 'x' })).status, 403);
+  assert.equal((await chamar(P.sup, 'POST', `/api/compras/${co.id}/quem-pagou`, { funcionario_id: sol })).status, 400);
+  assert.equal((await chamar(P.sup, 'POST', `/api/compras/${co.id}/quem-pagou`, { funcionario_id: est, motivo: 'x' })).status, 400);
+
+  // Valor da compra: o reembolso passa para quem pediu; a pessoa certa é avisada; fica no histórico.
+  const r = ok(await chamar(P.sup, 'POST', `/api/compras/${co.id}/quem-pagou`, { funcionario_id: sol, motivo: 'Quem pagou no cartão foi a solicitante', versao: c.versao }));
+  assert.match(r.reembolso, /^REE-/);
+  let ree = await principal();
+  assert.equal(ree.favorecido_id, sol);
+  assert.equal(ree.estado, 'AGUARDANDO_APROVACAO');
+  assert.ok(ok(await chamar(P.sol, 'GET', '/api/notificacoes')).some((a) => a.titulo.includes(ree.codigo)));
+  const det = ok(await chamar(P.fin, 'GET', `/api/reembolsos/${ree.id}`));
+  assert.ok((det.decisoes || []).some((d) => d.resultado === 'FAVORECIDO_CORRIGIDO'));
+  c = await linha();
+  assert.equal(c.funcionario_id, sol);
+
+  // Despesa à parte (frete): o reembolso dela também muda de pessoa.
+  ok(await chamar(P.sup, 'POST', `/api/compras/${co.id}/quem-pagou`, { despesa_id: c.despesas[0].id, funcionario_id: est, motivo: 'O frete também foi pago pelo Estoque' }));
+  assert.equal((await daCompra()).find((x) => x.despesa_extra).favorecido_id, est);
+
+  // Aprovado pelo Gerente e corrigido para o próprio Gerente: volta para aprovação.
+  ok(await chamar(P.gerente, 'POST', `/api/reembolsos/${ree.id}/decisao`, { resultado: 'APROVADO', versao: ree.versao }));
+  assert.equal((await principal()).estado, 'APROVADO');
+  ok(await chamar(P.sup, 'POST', `/api/compras/${co.id}/quem-pagou`, { funcionario_id: gerente, motivo: 'Na verdade foi o Gerente' }));
+  ree = await principal();
+  assert.equal(ree.favorecido_id, gerente);
+  assert.equal(ree.estado, 'AGUARDANDO_APROVACAO');
+
+  // Com pagamento registrado pelo Financeiro, não corrige mais.
+  ok(await chamar(P.diretora, 'POST', `/api/reembolsos/${ree.id}/decisao`, { resultado: 'APROVADO', versao: ree.versao }));
+  ree = ok(await chamar(P.fin, 'GET', `/api/reembolsos/${ree.id}`));
+  const comp = await anexo(P.fin, 'COMPROVANTE');
+  ok(await chamar(P.fin, 'POST', `/api/reembolsos/${ree.id}/pagamentos`, { comprovante_id: comp.id, versao: ree.versao }), 201);
+  assert.equal((await linha()).reembolso.pago, true);
+  const bloqueado = await chamar(P.sup, 'POST', `/api/compras/${co.id}/quem-pagou`, { funcionario_id: sol, motivo: 'De novo' });
+  assert.equal(bloqueado.status, 409);
+  assert.match(bloqueado.corpo.erro, /pagamento registrado/);
+});
+
 test('excluir pessoa que aprova exige substituto e passa os centros e as aprovações pendentes para ele', async () => {
   const ADM = 'rebecacarvalho.innomaker@gmail.com';
   const { it } = await itemAprovado('Cola epóxi', 'AGUARDANDO_GESTOR');

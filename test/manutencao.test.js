@@ -114,10 +114,12 @@ test('triagem: só o gestor escolhe o técnico; o técnico inicia, registra e fi
   ok(await chamar(P.gestor, 'POST', `/api/manutencao/oms/${o.id}/triagem`, { tecnico_id: tec.id, prioridade: 'CRITICA', versao: o.versao, comentario: 'Prioridade máxima' }));
   o = await om(P.tec);
   assert.equal(o.estado, 'EM_ANDAMENTO'); assert.equal(o.prioridade, 'CRITICA');
-  assert.equal(o.pode.registrar, true); assert.equal(o.pode.triagem, false);
+  assert.equal(o.pode.registrar, false); assert.equal(o.pode.caminho, true); assert.equal(o.pode.triagem, false);
   assert.ok(ok(await chamar(P.tec, 'GET', '/api/notificacoes')).some((a) => a.titulo.includes('distribuída para você')));
   // Finalizar sem registro não dá.
   assert.equal((await chamar(P.tec, 'POST', `/api/manutencao/oms/${o.id}/finalizar`, { situacao_final: 'OPERACIONAL', versao: o.versao })).status, 400);
+  // Diagnóstico: resolve sem comprar (por enquanto).
+  ok(await chamar(P.tec, 'POST', `/api/manutencao/oms/${o.id}/caminho`, { caminho: 'INTERNO', diagnostico: 'Célula estufada; vou abrir a bateria.', versao: o.versao }));
   // Registro do serviço: inicia a OM (equipamento Em manutenção) e calcula as horas.
   assert.equal((await chamar(P.sol, 'POST', `/api/manutencao/oms/${o.id}/registros`, { servico: 'x' })).status, 403);
   const r = ok(await chamar(P.tec, 'POST', `/api/manutencao/oms/${o.id}/registros`, {
@@ -149,6 +151,8 @@ test('peças: do estoque (baixa no centro Manutenção) e compra ligada à OM (A
   assert.equal(ped.itens[0].estado, 'AGUARDANDO_NECESSIDADE');
   o = await om(P.tec);
   assert.equal(o.estado, 'AGUARDANDO_PECA');
+  assert.equal(o.caminho, 'COMPRA');
+  assert.ok(o.decisoes.some((d) => d.etapa === 'CAMINHO' && d.resultado === 'COMPRA'));
   assert.equal(o.pecas_compra.length, 1);
   // Peça resolvida (aqui: o item foi cancelado): a OM volta para Em andamento sozinha.
   const db = await obterBanco();
@@ -241,10 +245,104 @@ test('preventivas: plano gera OM 7 dias antes, uma por plano; finalizar recalcul
   const tec = ok(await chamar(P.gestor, 'GET', '/api/manutencao/papel')).tecnicos.find((t) => t.nome === 'Técnico de Manutenção');
   let o = ok(await chamar(P.gestor, 'GET', `/api/manutencao/oms/${prev.id}`));
   ok(await chamar(P.gestor, 'POST', `/api/manutencao/oms/${prev.id}/triagem`, { tecnico_id: tec.id, versao: o.versao }));
+  o = ok(await chamar(P.tec, 'GET', `/api/manutencao/oms/${prev.id}`));
+  ok(await chamar(P.tec, 'POST', `/api/manutencao/oms/${prev.id}/caminho`, { caminho: 'INTERNO', diagnostico: 'Preventiva de rotina.', versao: o.versao }));
   ok(await chamar(P.tec, 'POST', `/api/manutencao/oms/${prev.id}/registros`, { data: '2026-12-01', servico: 'Inspeção e calibração feitas' }), 201);
   o = ok(await chamar(P.tec, 'GET', `/api/manutencao/oms/${prev.id}`));
   const fim = ok(await chamar(P.tec, 'POST', `/api/manutencao/oms/${prev.id}/finalizar`, { situacao_final: 'OPERACIONAL', versao: o.versao }));
   assert.equal(fim.plano.proxima, '2027-03-01');
+});
+
+test('caminhos: terceiro contratado pela OM; recusa devolve a OM; serviço confirmado sem estoque', async () => {
+  const db = await obterBanco();
+  const tec = ok(await chamar(P.gestor, 'GET', '/api/manutencao/papel')).tecnicos.find((t) => t.nome === 'Técnico de Manutenção');
+  const nova = ok(await chamar(P.sol, 'POST', '/api/manutencao/oms', {
+    estoque_id: ctx.baterias[1].id, tipo: 'CORRETIVA_PROGRAMADA', prioridade: 'MEDIA', identificacao: 'FALHA', situacao_informada: 'RESTRICAO', descricao: 'Placa de controle queimada.',
+  }), 201);
+  let o = ok(await chamar(P.gestor, 'GET', `/api/manutencao/oms/${nova.id}`));
+  ok(await chamar(P.gestor, 'POST', `/api/manutencao/oms/${nova.id}/triagem`, { tecnico_id: tec.id, versao: o.versao }));
+  o = ok(await chamar(P.tec, 'GET', `/api/manutencao/oms/${nova.id}`));
+  // Sem diagnóstico, não registra serviço; o primeiro diagnóstico precisa de texto; só quem executa escolhe.
+  assert.equal(o.pode.registrar, false);
+  assert.equal(o.pode.caminho, true);
+  assert.equal((await chamar(P.tec, 'POST', `/api/manutencao/oms/${nova.id}/registros`, { servico: 'x' })).status, 400);
+  assert.equal((await chamar(P.tec, 'POST', `/api/manutencao/oms/${nova.id}/caminho`, { caminho: 'TERCEIRO', versao: o.versao })).status, 400);
+  assert.equal((await chamar(P.sol, 'POST', `/api/manutencao/oms/${nova.id}/caminho`, { caminho: 'TERCEIRO', diagnostico: 'x', versao: o.versao })).status, 403);
+  ok(await chamar(P.tec, 'POST', `/api/manutencao/oms/${nova.id}/caminho`, { caminho: 'TERCEIRO', diagnostico: 'Placa queimada: só a assistência técnica conserta.', versao: o.versao }));
+  o = ok(await chamar(P.tec, 'GET', `/api/manutencao/oms/${nova.id}`));
+  assert.equal(o.caminho, 'TERCEIRO');
+  assert.match(o.diagnostico, /assistência/);
+  assert.equal(o.pode.comprar, true);
+  assert.ok(o.decisoes.some((d) => d.etapa === 'CAMINHO' && d.resultado === 'TERCEIRO'));
+
+  // Pedido de serviço pela OM: compra normal no centro Manutenção; a OM fica Aguardando terceiro.
+  const manut = ok(await chamar(P.tec, 'GET', '/api/solicitacao/centros')).find((c) => c.nome === 'Manutenção');
+  const servico = { nome: 'Reparo da placa de controle', descricao: 'Assistência técnica autorizada', categoria: 'Serviços', quantidade: 1, unidade: 'Serviço', data_desejada: '2030-01-10', prioridade: 'MEDIA' };
+  let ped = ok(await chamar(P.tec, 'POST', '/api/pedidos', { centro_id: manut.id, manutencao_id: nova.id, itens: [servico] }), 201);
+  assert.equal(ped.itens[0].estado, 'AGUARDANDO_NECESSIDADE');
+  o = ok(await chamar(P.tec, 'GET', `/api/manutencao/oms/${nova.id}`));
+  assert.equal(o.estado, 'AGUARDANDO_TERCEIRO');
+  assert.equal(o.pecas_compra[0].servico, true);
+
+  // O gestor recusa (não concorda): a OM volta para Em andamento e o técnico é avisado.
+  const it = ped.itens[0];
+  ok(await chamar(P.gestor, 'POST', '/api/itens/decisoes', { decisoes: [{ item_id: it.id, resultado: 'RECUSADO', motivo: 'Acione primeiro a garantia do fabricante', versao: it.versao }] }));
+  o = ok(await chamar(P.tec, 'GET', `/api/manutencao/oms/${nova.id}`));
+  assert.equal(o.estado, 'EM_ANDAMENTO');
+  assert.ok(o.decisoes.some((d) => d.etapa === 'COMPRA_ENCERRADA' && d.resultado === 'EM_ANDAMENTO'));
+  assert.ok(ok(await chamar(P.tec, 'GET', '/api/notificacoes')).some((a) => a.titulo.includes(o.codigo) && a.titulo.includes('recusado')));
+
+  // Trocar o caminho exige motivo e fica na linha do tempo.
+  assert.equal((await chamar(P.tec, 'POST', `/api/manutencao/oms/${nova.id}/caminho`, { caminho: 'INTERNO', versao: o.versao })).status, 400);
+  ok(await chamar(P.tec, 'POST', `/api/manutencao/oms/${nova.id}/caminho`, { caminho: 'INTERNO', motivo: 'Vou tentar trocar o fusível', versao: o.versao }));
+  o = ok(await chamar(P.tec, 'GET', `/api/manutencao/oms/${nova.id}`));
+  assert.equal(o.caminho, 'INTERNO');
+  assert.equal(o.pode.comprar, false);
+  ok(await chamar(P.tec, 'POST', `/api/manutencao/oms/${nova.id}/caminho`, { caminho: 'TERCEIRO', motivo: 'Não era o fusível; a garantia venceu', versao: o.versao }));
+  assert.equal(ok(await chamar(P.tec, 'GET', `/api/manutencao/oms/${nova.id}`)).decisoes.filter((d) => d.etapa === 'CAMINHO').length, 3);
+
+  // Novo pedido de serviço, aprovado e contratado (atalho no banco).
+  ped = ok(await chamar(P.tec, 'POST', '/api/pedidos', { centro_id: manut.id, manutencao_id: nova.id, itens: [servico] }), 201);
+  await db.query(`update pedido_itens set estado = 'APROVADO' where id = $1`, [ped.itens[0].id]);
+  const co = (await db.query(
+    `insert into compras (item_id, fornecedor_nome, quem_paga, quantidade, valor_total, forma_pagamento, data_compra)
+     values ($1, 'Assistência Técnica XYZ', 'EMPRESA', 1, 850, 'PIX', current_date) returning *`, [ped.itens[0].id],
+  )).rows[0];
+  // Serviço não tem chegada nem inspeção.
+  const chegada = await chamar(P.sup, 'POST', `/api/compras/${co.id}/recebimentos`, { quantidade: 1, precisa_inspecao: false });
+  assert.equal(chegada.status, 400);
+  assert.match(chegada.corpo.erro, /serviço/);
+  // Quem confirma é o técnico da OM (ou o gestor), não quem pediu a manutenção.
+  assert.equal((await chamar(P.sol, 'POST', `/api/compras/${co.id}/servico-prestado`, { descricao: 'x' })).status, 403);
+  assert.equal((await chamar(P.tec, 'POST', `/api/compras/${co.id}/servico-prestado`, {})).status, 400);
+  const estoqueAntes = Number((await db.query('select count(*) as n from estoque_itens')).rows[0].n);
+  ok(await chamar(P.tec, 'POST', `/api/compras/${co.id}/servico-prestado`, { data: '2026-12-05', descricao: 'Placa trocada pela assistência', garantia: '90 dias' }), 201);
+  assert.equal((await db.query('select situacao from compras where id = $1', [co.id])).rows[0].situacao, 'ENTREGUE');
+  assert.equal(Number((await db.query('select count(*) as n from estoque_itens')).rows[0].n), estoqueAntes);
+  assert.equal((await chamar(P.tec, 'POST', `/api/compras/${co.id}/servico-prestado`, { descricao: 'de novo' })).status, 400);
+  o = ok(await chamar(P.tec, 'GET', `/api/manutencao/oms/${nova.id}`));
+  assert.equal(o.estado, 'EM_ANDAMENTO');
+  assert.ok(o.registros.some((r) => r.servico.includes('Serviço contratado') && r.referencia.includes('90 dias')));
+  assert.ok(o.custo >= 850);
+  ok(await chamar(P.tec, 'POST', `/api/manutencao/oms/${nova.id}/finalizar`, { situacao_final: 'OPERACIONAL', versao: o.versao }));
+  assert.equal(ok(await chamar(P.tec, 'GET', `/api/manutencao/oms/${nova.id}`)).estado, 'FINALIZADA');
+});
+
+test('serviço fora da manutenção: quem pediu confirma; não entra no estoque', async () => {
+  const db = await obterBanco();
+  const centro = ok(await chamar(P.sol, 'GET', '/api/solicitacao/centros')).find((c) => c.tipo !== 'PROJETO' && c.nome !== 'Manutenção');
+  const ped = ok(await chamar(P.sol, 'POST', '/api/pedidos', {
+    centro_id: centro.id, itens: [{ nome: 'Dedetização', descricao: 'Sala de reuniões', categoria: 'Serviços', quantidade: 1, unidade: 'Serviço', data_desejada: '2030-01-10', prioridade: 'BAIXA' }],
+  }), 201);
+  await db.query(`update pedido_itens set estado = 'APROVADO' where id = $1`, [ped.itens[0].id]);
+  const co = (await db.query(
+    `insert into compras (item_id, fornecedor_nome, quem_paga, quantidade, valor_total, forma_pagamento, data_compra)
+     values ($1, 'Dedetizadora', 'EMPRESA', 1, 300, 'BOLETO', current_date) returning *`, [ped.itens[0].id],
+  )).rows[0];
+  assert.equal((await chamar(P.tec, 'POST', `/api/compras/${co.id}/servico-prestado`, { descricao: 'x' })).status, 403);
+  ok(await chamar(P.sol, 'POST', `/api/compras/${co.id}/servico-prestado`, { descricao: 'Feita em 05/12' }), 201);
+  assert.equal((await db.query('select situacao from compras where id = $1', [co.id])).rows[0].situacao, 'ENTREGUE');
+  assert.equal(Number((await db.query('select count(*) as n from estoque_itens e join inspecoes i on i.id = e.inspecao_id join recebimentos r on r.id = i.recebimento_id where r.compra_id = $1', [co.id])).rows[0].n), 0);
 });
 
 test('calendário, planos e indicadores só para a gestão; exportação para a equipe', async () => {
@@ -260,6 +358,10 @@ test('calendário, planos e indicadores só para a gestão; exportação para a 
   assert.ok(ind.custo > 0);
   assert.ok(ind.equipamentos >= 3);
   assert.ok(ind.por_tipo.length > 0);
+  assert.ok(ind.por_caminho.some((x) => x.caminho === 'TERCEIRO' && x.oms >= 1));
+  assert.ok(ind.por_caminho.some((x) => x.caminho === 'COMPRA' && x.oms >= 1));
+  assert.ok(ind.custo_terceiros >= 850);
+  assert.ok(ind.terceiros_por_equipamento.length >= 1);
   const csv = await fetch(`${base}/api/manutencao/exportar`, { headers: { Cookie: `dev_email=${P.gestor}` } });
   assert.equal(csv.status, 200);
   assert.match(await csv.text(), /OM-0001/);
@@ -298,6 +400,8 @@ test('funcionário fora do grupo atende a OM que recebeu: peças do estoque, fin
   assert.equal(papel.ve_tudo, false);
   assert.equal(ok(await chamar(P.sup, 'GET', '/api/manutencao/oms?escopo=atendo')).length, 1);
   ok(await chamar(P.sup, 'GET', '/api/manutencao/pecas-estoque'));
+  o = ok(await chamar(P.sup, 'GET', `/api/manutencao/oms/${nova.id}`));
+  ok(await chamar(P.sup, 'POST', `/api/manutencao/oms/${nova.id}/caminho`, { caminho: 'INTERNO', diagnostico: 'Parafuso da hélice solto.', versao: o.versao }));
   ok(await chamar(P.sup, 'POST', `/api/manutencao/oms/${nova.id}/registros`, { servico: 'Hélice reapertada' }), 201);
   o = ok(await chamar(P.sup, 'GET', `/api/manutencao/oms/${nova.id}`));
   ok(await chamar(P.sup, 'POST', `/api/manutencao/oms/${nova.id}/finalizar`, { situacao_final: 'OPERACIONAL', versao: o.versao }));
