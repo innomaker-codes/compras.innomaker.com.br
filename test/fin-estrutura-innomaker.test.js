@@ -194,5 +194,72 @@ test('PIS/COFINS/ISS e IRPJ/CSLL ficam separados e o resumo de tributos não os 
   await titulo('PAGAR', '6.10.02', 1, '11');
   const r = await get('/api/fin/dre?modelo=innomaker&mes=2025-11');
   assert.equal(linha(r, 'DED', '2025-11'), 5); assert.equal(linha(r, 'IR', '2025-11'), 3);
-  assert.equal(linha(r, 'TRIBUTOS', '2025-11'), 8); assert.equal(linha(r, 'RLQ', '2025-11'), 92);
+  assert.equal(linha(r, 'RLQ', '2025-11'), 92);
+});
+
+const bruto = async (method, url, dados) => {
+  const r = await fetch(base + url, { method, headers: { Cookie: 'dev_email=rebecacarvalho.innomaker@gmail.com', 'Content-Type': 'application/json', 'X-Request-Id': crypto.randomUUID() }, body: dados ? JSON.stringify(dados) : undefined });
+  return { status: r.status, corpo: await r.json() };
+};
+const dreDez = () => get('/api/fin/dre?modelo=innomaker&mes=2025-12&detalhamento=completo');
+
+test('DRE sem linhas repetidas; conta fora do plano aparece para reclassificar e o Reclassificar move o valor', async () => {
+  const db = await obterBanco();
+  const codigos = (await dre()).linhas.map((l) => l.codigo);
+  for (const c of ['ADM_OUT', 'PES_OUT', 'TER_OUT', 'MAT_OUT', 'MKT_OUT', 'GASTOS', 'TRIBUTOS']) assert.ok(!codigos.includes(c), c);
+  assert.equal(plano.find((k) => k.codigo === '4.2.01').ativo, false);
+  assert.equal(plano.find((k) => k.codigo === '4.8.01').ativo, true);
+  // Título antigo numa conta genérica (anterior ao plano único).
+  await db.query("update fin_contas set ativo = true where codigo = '4.2.01'");
+  const antigo = await titulo('PAGAR', '4.2.01', 70, '12');
+  await db.query("update fin_contas set ativo = false where codigo = '4.2.01'");
+  let r = await dreDez();
+  assert.equal(linha(r, 'OUT_DO', '2025-12'), 70);
+  assert.deepEqual(r.contas_fora_do_plano.map((c) => [c.codigo, Number(c.valor)]), [['4.2.01', 70]]);
+  await post(`/api/fin/titulos/${antigo.id}/reclassificar`, { conta_id: cid('4.20.03'), versao: antigo.versao });
+  r = await dreDez();
+  assert.equal(linha(r, 'OUT_DO', '2025-12'), 0); assert.equal(linha(r, 'ADM_3', '2025-12'), 70);
+  assert.deepEqual(r.contas_fora_do_plano, []);
+  // Reclassificar de novo e cancelar depois: cada passo estorna o lançamento vigente.
+  await post(`/api/fin/titulos/${antigo.id}/reclassificar`, { conta_id: cid('4.20.01'), versao: (await get(`/api/fin/titulos/${antigo.id}`)).versao, motivo: 'era internet' });
+  r = await dreDez();
+  assert.equal(linha(r, 'ADM_3', '2025-12'), 0); assert.equal(linha(r, 'ADM_1', '2025-12'), 70);
+  assert.equal((await bruto('POST', `/api/fin/titulos/${antigo.id}/reclassificar`, { conta_id: cid('4.20.01'), versao: (await get(`/api/fin/titulos/${antigo.id}`)).versao })).status, 400);
+  await post(`/api/fin/titulos/${antigo.id}/cancelar`, { motivo: 'Cancelamento depois da reclassificação', versao: (await get(`/api/fin/titulos/${antigo.id}`)).versao });
+  // O cancelamento estorna na data dele; somando tudo, a despesa do título zera no razão.
+  const saldo = (await db.query(`select coalesce(sum(l.debito - l.credito), 0) as s from fin_lancamento_linhas l
+    join fin_lancamentos h on h.id = l.lancamento_id join fin_contas k on k.id = l.conta_id
+    where h.origem = 'fin_titulos' and h.origem_id = $1 and k.codigo like '4.%'`, [antigo.id])).rows[0].s;
+  assert.equal(Number(saldo), 0);
+  const n = (await db.query("select count(*)::int as n from fin_lancamentos where origem = 'fin_titulos' and origem_id = $1", [antigo.id])).rows[0].n;
+  assert.equal(n, 6); // três lançamentos e três estornos: nada apagado
+});
+
+test('receita e custo de projeto exigem projeto; o favorecido guarda a categoria padrão e a última usada', async () => {
+  const base = { emissao: '2025-12-01', competencia: '2025-12-01', vencimento: '2025-12-20', valor: 10 };
+  let r = await bruto('POST', '/api/fin/titulos', { ...base, tipo: 'RECEBER', descricao: 'Sem projeto', conta_id: cid('3.10.01'), cliente_id: cli.id });
+  assert.equal(r.status, 400); assert.match(r.corpo.erro, /projeto/);
+  r = await bruto('POST', '/api/fin/titulos', { ...base, tipo: 'PAGAR', descricao: 'Sem projeto', conta_id: cid('4.10.01'), fornecedor_id: forn.id });
+  assert.equal(r.status, 400);
+  r = await bruto('POST', '/api/fin/recorrencias', { tipo: 'RECEBER', descricao: 'Contrato sem projeto', cliente_id: cli.id, conta_id: cid('3.10.03'), valor: 10, dia: 5, meses: 1, inicio: '2025-12-01' });
+  assert.equal(r.status, 400);
+  await post('/api/fin/titulos', { ...base, tipo: 'PAGAR', descricao: 'Honorários', conta_id: cid('4.22.01'), fornecedor_id: forn.id, salvar_padrao: true });
+  const p = (await get('/api/fin/pessoas?tipo=FORNECEDOR')).find((x) => x.id === forn.id);
+  assert.equal(p.conta_padrao_id, cid('4.22.01')); assert.equal(p.ultima_conta_id, cid('4.22.01'));
+});
+
+test('recorrência com categoria fora do plano não gera título e é apontada para ajuste', async () => {
+  const db = await obterBanco();
+  const rec = await post('/api/fin/recorrencias', { tipo: 'PAGAR', descricao: 'Celular corporativo', fornecedor_id: forn.id, conta_id: cid('4.20.02'), valor: 40, dia: 15, meses: 1, inicio: '2025-03-01' });
+  await db.query("update fin_contas set ativo = false where codigo = '4.20.02'");
+  try {
+    const r = await post('/api/fin/recorrencias/gerar', { ate: '2025-03-31' });
+    assert.deepEqual(r.pendentes, ['Celular corporativo']);
+    const lista = await get('/api/fin/recorrencias');
+    assert.equal(lista.find((x) => x.id === rec.id).conta_ativa, false);
+    await req('PUT', `/api/fin/recorrencias/${rec.id}`, { versao: rec.versao, conta_id: cid('4.20.01') });
+    assert.deepEqual((await post('/api/fin/recorrencias/gerar', { ate: '2025-03-31' })).pendentes, []);
+  } finally {
+    await db.query("update fin_contas set ativo = true where codigo = '4.20.02'");
+  }
 });

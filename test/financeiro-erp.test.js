@@ -81,18 +81,20 @@ test('T2–T5: títulos de dezembro, baixas com movimento junto e saldos calcula
   const forn = ok(await chamar(P.tst, 'POST', '/api/fin/pessoas', { tipo: 'FORNECEDOR', nome: 'Fornecedor Simulado' }), 201).id;
   // Fornecedor real do sistema não serve na simulação.
   const real = ok(await chamar(P.adm, 'GET', '/api/fornecedores'))[0].id;
-  assert.equal((await chamar(P.tst, 'POST', '/api/fin/titulos', { tipo: 'PAGAR', fornecedor_id: real + 1000, descricao: 'x', valor: 1, conta_id: await conta('4.2.01'), vencimento: '2026-12-10' })).status, 400);
+  assert.equal((await chamar(P.tst, 'POST', '/api/fin/titulos', { tipo: 'PAGAR', fornecedor_id: real + 1000, descricao: 'x', valor: 1, conta_id: await conta('4.20.03'), vencimento: '2026-12-10' })).status, 400);
   ctx.forn = forn;
-  const pagar = [['Aluguel', 2000, '4.2.01'], ['Internet', 250, '4.2.03'], ['Licenças', 800, '4.3.01'], ['Serviços terceirizados', 3000, '4.5.01'],
-    ['Salários', 5000, '4.1.01'], ['Marketing', 1000, '4.4.01'], ['Energia', 450, '4.2.02']];
+  const pagar = [['Aluguel', 2000, '4.20.03'], ['Internet', 250, '4.20.01'], ['Licenças', 800, '4.23.02'], ['Serviços terceirizados', 3000, '4.22.06'],
+    ['Salários', 5000, '4.21.01'], ['Marketing', 1000, '4.24.03'], ['Energia', 450, '4.20.08']];
   ctx.pag = {};
   for (const [descricao, valor, codigo] of pagar) {
     ctx.pag[descricao] = await titulo({ tipo: 'PAGAR', fornecedor_id: forn, descricao, valor, conta_id: await conta(codigo), emissao: '2026-12-01', competencia: '2026-12-01', vencimento: '2026-12-10' });
   }
   ctx.rec = {};
+  // Receita operacional exige projeto.
+  const prj = ok(await chamar(P.tst, 'POST', '/api/fin/centros', { tipo: 'PROJETO', nome: 'Projeto Simulado' }), 201);
   for (const [nome, valor] of [['Cliente Alfa', 8000], ['Cliente Beta', 5000], ['Cliente Gama', 4000], ['Cliente Delta', 8000]]) {
     const c = ok(await chamar(P.tst, 'POST', '/api/fin/pessoas', { tipo: 'CLIENTE', nome }), 201);
-    ctx.rec[nome] = await titulo({ tipo: 'RECEBER', cliente_id: c.id, descricao: `Serviços ${nome}`, valor, conta_id: await conta('3.1.01'), emissao: '2026-12-01', competencia: '2026-12-01', vencimento: '2026-12-15' });
+    ctx.rec[nome] = await titulo({ tipo: 'RECEBER', cliente_id: c.id, descricao: `Serviços ${nome}`, valor, conta_id: await conta('3.10.03'), projeto_id: prj.id, emissao: '2026-12-01', competencia: '2026-12-01', vencimento: '2026-12-15' });
   }
   let r = await resumo();
   assert.equal(Number(r.a_pagar), 12500);
@@ -134,7 +136,7 @@ test('T2–T5: títulos de dezembro, baixas com movimento junto e saldos calcula
 });
 
 test('T6 e tarifa: resultado por competência, saldo inicial fora do resultado e tarifa avulsa', async () => {
-  assert.equal(await saldoConta('3.1'), 25000); // receita pelo faturado, não pelo recebido
+  assert.equal(await saldoConta('3.10'), 25000); // receita pelo faturado, não pelo recebido
   assert.equal(await saldoConta('4'), 12500); // despesas pelo lançado, não pelo pago
   ok(await chamar(P.tst, 'POST', '/api/fin/movimentos', { conta_bancaria_id: ctx.banco, sentido: 'SAIDA', valor: 50, data: '2026-12-07', conta_id: await conta('5.2.02'), descricao: 'TARIFA PACOTE' }), 201);
   assert.equal(Number((await resumo()).caixa), 23250);
@@ -151,7 +153,7 @@ test('T12: pagamento acima do título vira adiantamento, depois alocado em outro
   assert.equal(ad.length, 1);
   assert.equal(Number(ad[0].saldo), 500);
   assert.equal(await saldoConta('1.3.01'), 500);
-  const novo = await titulo({ tipo: 'PAGAR', fornecedor_id: ctx.forn, descricao: 'Material de escritório', valor: 300, conta_id: await conta('4.6.01'), emissao: '2026-12-08', vencimento: '2026-12-20' });
+  const novo = await titulo({ tipo: 'PAGAR', fornecedor_id: ctx.forn, descricao: 'Material de escritório', valor: 300, conta_id: await conta('4.23.03'), emissao: '2026-12-08', vencimento: '2026-12-20' });
   ok(await chamar(P.tst, 'POST', '/api/fin/alocacoes', { adiantamento_id: ad[0].id, titulo_id: novo.id, data: '2026-12-08' }), 201);
   assert.equal(ok(await chamar(P.tst, 'GET', `/api/fin/titulos/${novo.id}`)).status, 'LIQUIDADO');
   ad = ok(await chamar(P.tst, 'GET', '/api/fin/adiantamentos'));
@@ -174,7 +176,7 @@ test('T13: estorno da baixa reabre o título e devolve o caixa, sem apagar nada'
   assert.equal((await chamar(P.tst, 'POST', `/api/fin/titulos/${terc.id}/cancelar`, { motivo: 'Não vale mais', versao: terc.versao })).status, 400);
   const lic = ok(await chamar(P.tst, 'GET', `/api/fin/titulos/${ctx.pag['Licenças'].id}`));
   ok(await chamar(P.tst, 'POST', `/api/fin/titulos/${lic.id}/cancelar`, { motivo: 'Licença não renovada', versao: lic.versao }));
-  assert.equal(await saldoConta('4.3.01'), 0);
+  assert.equal(await saldoConta('4.23.02'), 0);
 });
 
 test('T9: o razão é imutável e todo lançamento fecha', async () => {
@@ -184,7 +186,7 @@ test('T9: o razão é imutável e todo lançamento fecha', async () => {
   await assert.rejects(db.query('update fin_lancamentos set historico = $1', ['mexido']), /imutável/);
   await assert.rejects(db.query('delete from fin_lancamento_linhas'), /imutável/);
   const pl = (await db.query("select id from fin_contas where codigo = '2.9.01'")).rows[0].id;
-  const aluguel = (await db.query("select id from fin_contas where codigo = '4.2.01'")).rows[0].id;
+  const aluguel = (await db.query("select id from fin_contas where codigo = '4.20.03'")).rows[0].id;
   await assert.rejects(db.tx((q) => lancar(q, null, {
     data: '2026-12-01', evento: 'X', origem: 'teste', chave: 'teste:desbalanceado', linhas: [{ conta_id: pl, debito: 100 }, { conta_id: aluguel, credito: 99 }],
   })), /não fecha/);
@@ -198,11 +200,11 @@ test('T9: o razão é imutável e todo lançamento fecha', async () => {
 
 test('T15 e T16: rateio precisa somar 100%; recorrência não gera duas vezes', async () => {
   const r = await chamar(P.tst, 'POST', '/api/fin/titulos', {
-    tipo: 'PAGAR', fornecedor_id: ctx.forn, descricao: 'x', valor: 100, conta_id: await conta('4.2.01'), vencimento: '2026-12-20', rateio: [{ percentual: 50 }, { percentual: 49 }],
+    tipo: 'PAGAR', fornecedor_id: ctx.forn, descricao: 'x', valor: 100, conta_id: await conta('4.20.03'), vencimento: '2026-12-20', rateio: [{ percentual: 50 }, { percentual: 49 }],
   });
   assert.equal(r.status, 400);
   assert.match(r.corpo.erro, /100%/);
-  ok(await chamar(P.tst, 'POST', '/api/fin/recorrencias', { tipo: 'PAGAR', fornecedor_id: ctx.forn, descricao: 'Internet mensal', valor: 250, conta_id: await conta('4.2.03'), dia: 10, inicio: '2027-01-01' }), 201);
+  ok(await chamar(P.tst, 'POST', '/api/fin/recorrencias', { tipo: 'PAGAR', fornecedor_id: ctx.forn, descricao: 'Internet mensal', valor: 250, conta_id: await conta('4.20.01'), dia: 10, inicio: '2027-01-01' }), 201);
   const g1 = ok(await chamar(P.tst, 'POST', '/api/fin/recorrencias/gerar', { ate: '2027-03-31' }));
   assert.equal(g1.criados, 3);
   const g2 = ok(await chamar(P.tst, 'POST', '/api/fin/recorrencias/gerar', { ate: '2027-03-31' }));
@@ -244,7 +246,10 @@ test('Zerar simulação: apaga tudo (inclusive o razão) e volta ao plano inicia
   assert.deepEqual(ok(await chamar(P.tst, 'GET', '/api/fin/centros')), []);
   assert.deepEqual(ok(await chamar(P.tst, 'GET', '/api/fin/razao?de=2000-01-01&ate=2100-01-01')), []);
   const plano = ok(await chamar(P.tst, 'GET', '/api/fin/contas'));
-  assert.ok(plano.every((k) => k.semente && k.ativo));
+  assert.ok(plano.every((k) => k.semente));
+  // Volta ao plano inicial, sem o plano genérico duplicado (fica inativo): só a estrutura Innomaker.
+  assert.ok(plano.filter((k) => !k.ativo).every((k) => /^(3.(1|2|9)|4.[0-7])(.|$)|^6.1.01$/.test(k.codigo)));
+  assert.ok(plano.find((k) => k.codigo === '4.20.03').ativo && !plano.find((k) => k.codigo === '4.2.01').ativo);
   // E dá para recomeçar.
   ok(await chamar(P.tst, 'POST', '/api/fin/contas-bancarias', { nome: 'Banco Novo', tipo: 'CORRENTE', abertura_data: '2026-12-01', saldo_inicial: 500 }), 201);
   assert.equal(Number((await resumo()).caixa), 500);

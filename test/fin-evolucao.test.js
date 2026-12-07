@@ -12,7 +12,7 @@ const { semear } = await import('../src/db/seed.js');
 const { obterBanco } = await import('../src/db/index.js');
 const { lerExtrato } = await import('../src/lib/fin-extratos.js');
 const email = 'rebecacarvalho.innomaker@gmail.com';
-let server, base, banco, outro, fornecedor, cliente, plano, pagamento;
+let server, base, banco, outro, fornecedor, cliente, plano, pagamento, projeto;
 const arquivo = (texto, nome = 'extrato.csv') => ({ nome, conteudo: Buffer.from(texto).toString('base64') });
 async function chamar(metodo, url, dados, perfilEmail = email) {
   const res = await fetch(base + url, { method: metodo, headers: { Cookie: `dev_email=${perfilEmail}`, Accept: 'application/json',
@@ -22,10 +22,12 @@ async function chamar(metodo, url, dados, perfilEmail = email) {
 const ok = (r, status = 200) => { assert.equal(r.status, status, JSON.stringify(r.corpo)); return r.corpo; };
 const get = async (u) => ok(await chamar('GET', u));
 const post = async (u, d, status = 201) => ok(await chamar('POST', u, d), status);
-const contaDre = (linha, natureza) => plano.find((c) => c.analitica && c.linha_dre === linha && (!natureza || c.natureza === natureza)).id;
+const contaDre = (linha, natureza) => plano.find((c) => c.analitica && c.ativo && c.linha_dre === linha && (!natureza || c.natureza === natureza)).id;
 const criarTitulo = async (tipo, linha, valor) => (await post('/api/fin/titulos', {
   tipo, descricao: `Cenário ${linha}`, conta_id: contaDre(linha), valor, emissao: '2026-01-05', competencia: '2026-01-01', vencimento: '2026-02-10',
   ...(tipo === 'RECEBER' ? { cliente_id: cliente.id } : { fornecedor_id: fornecedor.id }),
+  // Receita operacional e custo de projeto exigem projeto.
+  ...(['RB', 'CD'].includes(linha) ? { projeto_id: projeto.id } : {}),
 }))[0];
 
 before(async () => {
@@ -36,6 +38,7 @@ before(async () => {
   outro = await post('/api/fin/contas-bancarias', { nome: 'Caixa secundário', tipo: 'CAIXA', abertura_data: '2026-01-01', saldo_inicial: 0 });
   fornecedor = await post('/api/fin/pessoas', { tipo: 'FORNECEDOR', nome: 'Fornecedor de teste' });
   cliente = await post('/api/fin/pessoas', { tipo: 'CLIENTE', nome: 'Cliente de teste' });
+  projeto = await post('/api/fin/centros', { tipo: 'PROJETO', nome: 'Projeto de teste' });
   plano = await get('/api/fin/contas');
 });
 after(async () => { await new Promise((r) => server.close(r)); await (await obterBanco()).fechar(); });

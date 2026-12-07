@@ -96,7 +96,7 @@ export async function lancarOrcamentoLista(q, dados) {
   const valor = cent(dados.valor);
   if (!Number.isFinite(valor) || valor < 0) throw erro(400, 'Lista prevista: valor inválido.');
   let conta = dados.conta_id ? (await q.query('select id, tipo from fin_contas where id = $1', [dados.conta_id])).rows[0] : null;
-  if (!conta || conta.tipo === 'ATIVO') conta = (await q.query("select id, tipo from fin_contas where codigo = '4.0.01'")).rows[0];
+  if (!conta || conta.tipo === 'ATIVO') conta = (await q.query("select id, tipo from fin_contas where codigo = '4.10.01'")).rows[0];
   await contaOrcamento(q, conta.id, 'Lista prevista: conta');
   const { areaId, projetoId } = await areaComPadrao(q, dados.area_id || null, dados.projeto_id || null);
   const descricao = String(dados.descricao || '').slice(0, 200);

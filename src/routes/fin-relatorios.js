@@ -448,8 +448,12 @@ export async function montarDre(db, query = {}) {
   const semMapeamento = plano.contas.filter((c) => ['RECEITA', 'DEDUCAO', 'CUSTO', 'DESPESA', 'FINANCEIRA', 'IR'].includes(c.tipo)
     && !codigosDre.has(c.linha_dre) && movimentoTotal.has(c.codigo)
     && (movimentoTotal.get(c.codigo).d !== movimentoTotal.get(c.codigo).c));
+  // Contas que saíram do plano (ex.: plano genérico, migração 048) mas têm valor no período: reclassificar.
+  const foraDoPlano = plano.contas.filter((c) => !c.ativo && c.analitica && movimentoTotal.has(c.codigo)
+    && movimentoTotal.get(c.codigo).d !== movimentoTotal.get(c.codigo).c)
+    .map((c) => ({ codigo: c.codigo, nome: c.nome, valor: (Math.abs(movimentoTotal.get(c.codigo).d - movimentoTotal.get(c.codigo).c) / 100).toFixed(2) }));
   return {
-    visao, mes, de, ate, modelo, regime, detalhamento: query.detalhamento === 'completo' ? 'completo' : 'resumo',
+    visao, mes, de, ate, modelo, regime, ocultar_zeradas: query.zeradas !== 'mostrar', contas_fora_do_plano: foraDoPlano, detalhamento: query.detalhamento === 'completo' ? 'completo' : 'resumo',
     analise: opcao(query.analise || 'nenhuma', ['nenhuma', 'vertical', 'horizontal', 'ambas'], 'Análise'),
     aviso: `${AVISO_DRE}${regime === 'caixa' ? ' Visão de caixa: principal baixado e adiantamentos classificados pela data financeira; juros, tarifas e avulsos pelo movimento. Adiantamentos ainda não classificados não entram nas categorias.' : ''}`,
     responsavel: texto(query.responsavel || '', 'Responsável', { max: 120 }),

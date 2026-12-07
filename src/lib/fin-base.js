@@ -5,6 +5,7 @@
 import { exigir } from './auth.js';
 import { obterBanco } from '../db/index.js';
 import { erro } from './http.js';
+import { CONTAS_GENERICAS_SQL } from './fin-innomaker.js';
 
 export const PERFIS = ['ADMINISTRADOR', 'FINANCEIRO', 'APROVADOR', 'SOLICITANTE', 'CONSULTA'];
 export const NOME_PERFIL = {
@@ -159,6 +160,8 @@ export async function zerarSimulacao(q) {
   if (faltam.length) throw erro(500, `Não consegui zerar: ${faltam.join(', ')}.`);
   await q.query('delete from fin_contas where not semente');
   await q.query('update fin_contas set ativo = true where semente');
+  // O plano genérico duplicado continua fora (migração 048): a simulação usa só a estrutura Innomaker.
+  await q.query(`update fin_contas set ativo = false where semente and (${CONTAS_GENERICAS_SQL})`);
   await q.query("select set_config('fin.zerando', 'off', true)");
   return apagados;
 }

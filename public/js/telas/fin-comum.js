@@ -29,8 +29,14 @@ export const pessoasSim = async (tipo) => (await api(`/api/fin/pessoas?tipo=${ti
 export const TIPOS_PESSOA = [['FORNECEDOR', 'Fornecedores'], ['CLIENTE', 'Clientes'], ['COLABORADOR', 'Colaboradores']];
 export const NOME_PESSOA = { FORNECEDOR: 'fornecedor', CLIENTE: 'cliente', COLABORADOR: 'colaborador' };
 export const contasBancarias = () => api('/api/fin/contas-bancarias');
-export const analiticas = (lista, tipos) => lista.filter((k) => k.analitica && k.ativo && !k.bancaria && (!tipos || tipos.includes(k.tipo)))
-  .map((k) => ({ valor: k.id, rotulo: `${k.codigo} ${k.nome}` }));
+// Contas analíticas ativas para um seletor, agrupadas pelo grupo do plano (o mesmo da DRE).
+export const analiticas = (lista, tipos) => {
+  const porId = new Map(lista.map((k) => [k.id, k]));
+  return lista.filter((k) => k.analitica && k.ativo && !k.bancaria && (!tipos || tipos.includes(k.tipo)))
+    .map((k) => ({ valor: k.id, rotulo: k.nome, grupo: porId.get(k.pai_id)?.nome || TIPO_CONTA_NOME[k.tipo] || '', tipo: k.tipo }));
+};
+// Receitas operacionais e custos de projeto exigem projeto (mesma regra do servidor).
+export const TIPOS_COM_PROJETO = ['RECEITA', 'CUSTO'];
 
 // Exporta linhas para CSV (abre no Excel). colunas: [{ titulo, valor: (linha) => texto }]
 export function baixarCSV(nome, linhas, colunas) {

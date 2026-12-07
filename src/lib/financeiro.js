@@ -32,7 +32,8 @@ export async function contaPorCodigo(q, codigo) {
 
 export async function contaAnalitica(q, contaId, tipos = null) {
   const c = (await q.query('select * from fin_contas where id = $1', [contaId])).rows[0];
-  if (!c || !c.ativo) throw erro(400, 'Conta do plano não encontrada.');
+  if (!c) throw erro(400, 'Conta do plano não encontrada.');
+  if (!c.ativo) throw erro(400, `${c.codigo} ${c.nome} está fora do plano de contas: escolha outra categoria (ou reclassifique o título).`);
   if (!c.analitica) throw erro(400, `${c.codigo} ${c.nome} é um grupo: escolha uma conta analítica dentro dele.`);
   if (tipos && !tipos.includes(c.tipo)) throw erro(400, `${c.codigo} ${c.nome} não serve aqui.`);
   if ((await q.query('select 1 from fin_contas_bancarias where conta_contabil_id = $1', [c.id])).rows[0]) {
@@ -89,20 +90,29 @@ export async function contaDoFavorecido(q, t) {
 export const favorecido = (t) => ({ fornecedor_id: t.fornecedor_id, cliente_id: t.cliente_id, colaborador_id: t.colaborador_id });
 
 // Lançamento por competência: PAGAR = D despesa (rateio) / C fornecedores; RECEBER = D clientes / C receita (rateio).
-export async function lancarTitulo(q, user, t) {
+// A reclassificação estorna o vigente e lança de novo com outra chave (titulo:ID:rN).
+export async function lancarTitulo(q, user, t, chave = `titulo:${t.id}`) {
   const rateios = (await q.query('select * from fin_titulo_rateios where titulo_id = $1 order by id', [t.id])).rows;
   const contra = await contaDoFavorecido(q, t);
   const total = cent(t.valor);
   const resultado = rateios.map((r) => ({ conta_id: t.conta_id, area_id: r.area_id, projeto_id: r.projeto_id, dimensoes: r.dimensoes, v: cent(r.valor) }));
   const pagar = t.tipo === 'PAGAR';
   return lancar(q, user, {
-    data: t.competencia, evento: pagar ? 'TITULO_PAGAR' : 'TITULO_RECEBER', origem: 'fin_titulos', origemId: t.id, chave: `titulo:${t.id}`,
+    data: t.competencia, evento: pagar ? 'TITULO_PAGAR' : 'TITULO_RECEBER', origem: 'fin_titulos', origemId: t.id, chave,
     historico: `${t.codigo} ${t.descricao}`,
     linhas: [
       ...resultado.map((r) => (pagar ? { ...r, debito: r.v } : { ...r, credito: r.v })),
       { conta_id: contra.id, ...favorecido(t), ...(pagar ? { credito: total } : { debito: total }) },
     ],
   });
+}
+
+// Chave do lançamento por competência vigente do título (o último que não foi estornado).
+export async function chaveTitulo(q, tituloId) {
+  return (await q.query(`select h.chave from fin_lancamentos h
+    where h.origem = 'fin_titulos' and h.origem_id = $1 and h.evento in ('TITULO_PAGAR', 'TITULO_RECEBER')
+      and not exists (select 1 from fin_lancamentos e where e.estorno_de = h.id)
+    order by h.id desc limit 1`, [tituloId])).rows[0]?.chave || `titulo:${tituloId}`;
 }
 
 // Divide um valor em centavos em partes proporcionais aos pesos; a última leva a sobra do arredondamento.

@@ -75,19 +75,21 @@ export const finDre = {
     const [areas, projetos] = await Promise.all([centrosSim('AREA'), centrosSim('PROJETO')]);
     const tela = await montarRelatorio(el, {
       titulo: 'DRE gerencial', descricao: 'Receitas, custos e despesas até o resultado.',
-      valores: { mes: hojeISO().slice(0, 7), modelo: 'innomaker', regime: 'competencia', detalhamento: 'completo', analise: 'nenhuma', responsavel: '', visao: 'mensal', de: `${hojeISO().slice(0, 4)}-01-01`, ate: hojeISO(), area_id: '', projeto_id: '' },
+      valores: { mes: hojeISO().slice(0, 7), modelo: 'innomaker', regime: 'competencia', detalhamento: 'completo', zeradas: 'ocultar', analise: 'nenhuma', responsavel: '', visao: 'mensal', de: `${hojeISO().slice(0, 4)}-01-01`, ate: hojeISO(), area_id: '', projeto_id: '' },
       filtros: [['mes', 'Mês de referência / limite da média', 'month'], ['modelo', 'Estrutura', 'select', [['innomaker', 'DRE Innomaker'], ['padrao', 'DRE configurada']]],
         ['regime', 'Regime', 'select', [['competencia', 'Competência'], ['caixa', 'Caixa']]],
         ['visao', 'Visão', 'select', [['mensal', 'Mês'], ['acumulado', 'Mês e acumulado'], ['comparativo', 'Mensal · total e média'], ['trimestral', 'Trimestral · total e média'], ['semestral', 'Semestral · total e média'], ['anual', 'Anual · média mensal'], ['periodo', 'Período livre (De / Até)'], ['area', 'Por área'], ['projeto', 'Por projeto']]],
         ['detalhamento', 'Detalhamento', 'select', [['resumo', 'Grupos e resultados'], ['completo', 'Todas as categorias']]],
+        ['zeradas', 'Linhas sem valor', 'select', [['ocultar', 'Esconder'], ['mostrar', 'Mostrar']]],
         ['analise', 'Análises', 'select', [['nenhuma', 'Valores'], ['vertical', 'Vertical (AV)'], ['horizontal', 'Horizontal (AH)'], ['ambas', 'AV e AH']]],
         ['responsavel', 'Responsável pela emissão (opcional)', 'text'],
         ['de', 'De (período livre)', 'date'], ['ate', 'Até (período livre)', 'date'],
         ['area_id', 'Área', 'select', [['', 'Todas'], ...areas.map((p) => [p.valor, p.rotulo])]], ['projeto_id', 'Projeto', 'select', [['', 'Todos'], ...projetos.map((p) => [p.valor, p.rotulo])]]],
-      avancados: ['modelo', 'detalhamento', 'analise', 'responsavel', 'de', 'ate', 'area_id', 'projeto_id'],
+      avancados: ['modelo', 'detalhamento', 'zeradas', 'analise', 'responsavel', 'de', 'ate', 'area_id', 'projeto_id'],
       carregar: obterRelatorio('dre'),
       renderizar: (r) => h`<p class="sub">Período apurado: <strong>${dataBR(r.de)} a ${dataBR(r.ate)}</strong>${r.responsavel ? ` · Responsável: ${r.responsavel}` : ''}</p>
         ${(r.cadastro_avisos || []).map((a) => h`<p class="fin-alerta">${a}</p>`)}
+        ${r.contas_fora_do_plano?.length ? h`<p class="fin-alerta">Há valores em contas que saíram do plano: ${r.contas_fora_do_plano.map((c) => `${c.codigo} ${c.nome} (${moeda(c.valor)})`).join('; ')}. Reclassifique esses títulos em Contas a pagar ou a receber (menu ⋯ › Reclassificar).</p>` : ''}
         ${r.contas_sem_mapeamento?.length ? h`<p class="fin-alerta">Revise a classificação destas contas antes de usar o resultado: ${r.contas_sem_mapeamento.map((c) => `${c.codigo} ${c.nome}`).join('; ')}.</p>` : ''}
         ${quadroDre(r)}<p class="sub">${r.aviso}</p>
         ${ajuda(h`<p>${r.media_regra}</p><p>AV: participação sobre a receita líquida. AH: variação em relação ao período anterior; sem base comparável, fica em branco.</p><p>Aquisições de bens aparecem separadas do resultado.</p>`, 'Como ler a DRE')}`,

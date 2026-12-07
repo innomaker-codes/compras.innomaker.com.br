@@ -30,8 +30,32 @@ marketing, desenvolvimento empresarial e tributos separados (PIS/COFINS/ISS e IR
 O quadro visual segue a referência em PDF: títulos e subtotais em faixas verdes, categorias em
 linhas claras, espaçamento entre grupos e destaque para o lucro líquido. O detalhamento completo
 é o padrão; as colunas permanecem alinhadas também nos comparativos e na impressão/PDF.
-As contas anteriores do plano continuam somadas nos respectivos grupos; contas não previstas
-permanecem em linhas de outras receitas/custos/despesas, sem sumir da apuração.
+**Plano único (migração 048):** a simulação usa só a estrutura Innomaker. As contas genéricas
+do plano inicial que a duplicavam ficam inativas: 3.1, 3.2 e 3.9 (receitas e deduções), 4.0 a 4.7
+(custos e despesas) e 6.1.01. "Zerar simulação" mantém essas contas inativas. Nada é apagado.
+Continuam ativas a depreciação (4.8), o resultado financeiro (5), o ativo, o passivo e o patrimônio.
+
+Por isso a DRE não tem mais as linhas "Demais…" de cada grupo, nem as linhas finais
+"Custos, despesas e tributos do período" e "Tributos reconhecidos".
+
+Valor lançado antes numa conta que saiu do plano aparece em "… fora do plano · reclassificar",
+com um aviso acima do quadro que lista as contas. Essas linhas só aparecem quando há valor.
+Categorias sem valor ficam escondidas (Mais filtros › Linhas sem valor › Mostrar).
+
+**Classificação ao lançar:**
+- **Categoria na DRE:** o campo lista só contas ativas, agrupadas como na DRE
+  (ex.: Despesas administrativas › Aluguel e condomínio).
+- **Categoria sugerida:** ao escolher o favorecido, vem a categoria padrão do cadastro dele;
+  sem padrão, vem a última categoria usada com ele. "Usar esta categoria como padrão deste
+  favorecido" grava o padrão.
+- **Projeto obrigatório:** receitas operacionais (tipo RECEITA) e custos de projeto (tipo CUSTO)
+  exigem projeto, nos títulos e nas recorrências.
+- **Reclassificar** (menu ⋯ do título): troca a categoria. O lançamento por competência vigente
+  é estornado e lançado de novo na conta nova, na data da competência, de modo que a DRE do mês
+  muda de linha. Se a categoria nova exige projeto, o projeto pode ser informado ali, quando o
+  título não tem rateio. A visão de caixa segue a categoria do título.
+- **Recorrências:** categoria e projeto podem ser editados. Uma recorrência com categoria fora
+  do plano não gera títulos; "Gerar títulos previstos" avisa quais ajustar.
 Visões mensal, acumulada, mensal comparativa, trimestral, semestral, anual, período livre e centros.
 A média mensal divide pelo mesmo número de meses para todas as linhas, incluindo zeros e negativos;
 as margens são calculadas sobre as bases agregadas. AV usa receita líquida; AH usa o período
@@ -448,13 +472,14 @@ Nas tabelas, valor zero aparece como "—", e as grades de 12 meses mostram os m
 
 ### 8.2 Como configurar
 
-1. **Plano de contas:** Configurações › Plano, áreas e recorrências › Plano de contas. Só conta analítica recebe lançamento; conta nova herda tipo e linha da DRE do grupo.
-2. **Áreas, projetos e dimensões:** no mesmo lugar (áreas e projetos, com área padrão do projeto) e em Configurações › Dimensões (contrato, unidade de negócio…, sem mudar o banco).
-3. **Perfis:** Configurações › Usuários e permissões (ou a barra "Agindo como").
-4. **Alçadas:** Configurações › Alçadas. Pagamento, compra ou reembolso a partir do valor (geral ou por conta) vai para Aprovações antes de seguir.
-5. **Fechamento:** Configurações › Geral e fechamento.
-6. **Integrações:** Configurações › Integrações. Credenciais nunca voltam para a tela. Na simulação, nada é enviado.
-7. **Tributos:** Configurações › Parâmetros fiscais, desligados até o contador validar.
+1. **Plano de contas:** Cadastros › Plano, áreas e recorrências › Plano de contas. Só conta analítica recebe lançamento; conta nova herda tipo e linha da DRE do grupo. Uma categoria que faltar (ex.: Energia) entra como conta nova dentro do grupo Innomaker certo, e a DRE já a soma no grupo.
+2. **Categoria padrão de cada favorecido:** em Clientes e fornecedores › Dados, ou marcando "Usar esta categoria como padrão" ao lançar.
+3. **Áreas, projetos e dimensões:** no mesmo lugar (áreas e projetos, com área padrão do projeto) e em Configurações › Dimensões (contrato, unidade de negócio…, sem mudar o banco).
+4. **Perfis:** Configurações › Usuários e permissões (ou a barra "Agindo como").
+5. **Alçadas:** Configurações › Alçadas. Pagamento, compra ou reembolso a partir do valor (geral ou por conta) vai para Aprovações antes de seguir.
+6. **Fechamento:** Configurações › Geral e fechamento.
+7. **Integrações:** Configurações › Integrações. Credenciais nunca voltam para a tela. Na simulação, nada é enviado.
+8. **Tributos:** Configurações › Parâmetros fiscais, desligados até o contador validar.
 
 ### 8.3 Arquitetura
 

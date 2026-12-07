@@ -14,6 +14,11 @@ export const GRUPOS_INNOMAKER = [
   ['6.10', 'Tributos sobre o lucro', 'IR', 'D', 'IR', ['IRPJ', 'CSLL']],
 ];
 
+// Contas do plano genérico inicial que duplicam a estrutura Innomaker: ficam inativas (migração 048).
+export const CONTAS_GENERICAS_SQL = String.raw`codigo ~ '^3\.(1|2|9)(\.|$)' or codigo ~ '^4\.[0-7](\.|$)' or codigo = '6.1.01'`;
+// Receitas operacionais e custos de projeto só são lançados com projeto (DRE e resultado por projeto).
+export const TIPOS_COM_PROJETO = ['RECEITA', 'CUSTO'];
+
 const linha = (codigo, nome, formula, destaque = false, nivel = 0, formato = 'MOEDA') => ({
   codigo, nome, formula, destaque, nivel, formato, tipo: formato === 'MOEDA' ? 'LINHA' : 'INDICADOR',
   sentido: ['CD', 'DO', 'DED', 'DA', 'IR'].includes(codigo) ? 'D' : 'C', ativo: true,
@@ -26,36 +31,29 @@ export function linhasInnomaker() {
     for (const [i, nomeConta] of g[5].entries()) out.push(linha(`${codigo}_${i + 1}`, nomeConta, `S(${prefixo}.${String(i + 1).padStart(2, '0')})`, false, 1));
   };
   grupo('RB', '(+) Receitas operacionais', 'M(RB)', '3.10');
-  out.push(linha('OUT_REC', 'Outras receitas operacionais', 'M(RB) - S(3.10)', false, 1));
+  out.push(linha('OUT_REC', 'Receitas fora do plano · reclassificar', 'M(RB) - S(3.10)', false, 1));
   grupo('DED', '(−) Deduções e tributos sobre a receita', 'M(DED)', '3.90');
-  out.push(linha('DED_OUT', 'Demais deduções e tributos sobre a receita', 'M(DED) - S(3.90)', false, 1));
+  out.push(linha('DED_OUT', 'Deduções fora do plano · reclassificar', 'M(DED) - S(3.90)', false, 1));
   out.push(linha('RL', '(=) Receita líquida', 'L(RB) - L(DED)', true));
   grupo('CD', '(−) Despesas variáveis de projeto', 'M(CD)', '4.10');
-  out.push(linha('OUT_CUS', 'Outros custos diretos', 'M(CD) - S(4.10)', false, 1));
+  out.push(linha('OUT_CUS', 'Custos fora do plano · reclassificar', 'M(CD) - S(4.10)', false, 1));
   out.push(linha('MB', '(=) Lucro bruto', 'L(RL) - L(CD)', true));
-  grupo('ADM', '(−) Despesas administrativas', 'S(4.20) + S(4.2) + S(4.6)', '4.20');
-  out.push(linha('ADM_OUT', 'Demais contas administrativas', 'S(4.2) + S(4.6)', false, 1));
-  grupo('PES', '(−) Despesas com pessoal', 'S(4.21) + S(4.1)', '4.21');
-  out.push(linha('PES_OUT', 'Demais contas de pessoal', 'S(4.1)', false, 1));
-  grupo('TER', '(−) Serviços de terceiros', 'S(4.22) + S(4.5)', '4.22');
-  out.push(linha('TER_OUT', 'Demais serviços de terceiros', 'S(4.5)', false, 1));
-  grupo('MAT', '(−) Materiais e equipamentos', 'S(4.23) + S(4.3) + S(4.7)', '4.23');
-  out.push(linha('MAT_OUT', 'Demais materiais e manutenção', 'S(4.3) + S(4.7)', false, 1));
-  grupo('MKT', '(−) Marketing', 'S(4.24) + S(4.4)', '4.24');
-  out.push(linha('MKT_OUT', 'Demais contas de marketing', 'S(4.4)', false, 1));
+  grupo('ADM', '(−) Despesas administrativas', 'S(4.20)', '4.20');
+  grupo('PES', '(−) Despesas com pessoal', 'S(4.21)', '4.21');
+  grupo('TER', '(−) Serviços de terceiros', 'S(4.22)', '4.22');
+  grupo('MAT', '(−) Materiais e equipamentos', 'S(4.23)', '4.23');
+  grupo('MKT', '(−) Marketing', 'S(4.24)', '4.24');
   grupo('EMP', '(−) Desenvolvimento empresarial', 'S(4.25)', '4.25');
+  out.push(linha('OUT_DO', '(−) Despesas fora do plano · reclassificar', 'M(DO) - S(4.20) - S(4.21) - S(4.22) - S(4.23) - S(4.24) - S(4.25)'));
   out.push(linha('DO', '(−) Total das despesas operacionais', 'M(DO)', true));
-  out.push(linha('OUT_DO', 'Outras despesas operacionais a classificar', 'L(DO) - L(ADM) - L(PES) - L(TER) - L(MAT) - L(MKT) - L(EMP)'));
   out.push(linha('EBITDA', '(=) Lucro operacional (EBITDA)', 'L(MB) - L(DO)', true));
   out.push(linha('DA', '(−) Depreciação e amortização', 'M(DA)'));
   out.push(linha('EBIT', '(=) Resultado operacional (EBIT)', 'L(EBITDA) - L(DA)', true));
   out.push(linha('RF', '(+/−) Resultado financeiro', 'M(RF)'));
   out.push(linha('LAIR', '(=) Resultado antes de IRPJ e CSLL', 'L(EBIT) + L(RF)', true));
   grupo('IR', '(−) Tributos sobre o lucro (IRPJ e CSLL)', 'M(IR)', '6.10');
-  out.push(linha('IR_OUT', 'Demais tributos sobre o lucro', 'M(IR) - S(6.10)', false, 1));
+  out.push(linha('IR_OUT', 'Tributos fora do plano · reclassificar', 'M(IR) - S(6.10)', false, 1));
   out.push(linha('RLQ', '(=) Lucro líquido', 'L(LAIR) - L(IR)', true));
-  out.push(linha('GASTOS', 'Custos, despesas e tributos do período', 'L(DED) + L(CD) + L(DO) + L(DA) + L(IR) + D(5.2)', true));
-  out.push(linha('TRIBUTOS', 'Tributos reconhecidos · já incluídos nas linhas anteriores', 'S(3.90) + S(3.9.01) + M(IR)'));
   grupo('BENS', 'Aquisições de bens materiais · fora do resultado', 'D(1.50)', '1.50');
   out.push(linha('MBP', 'Margem bruta', 'L(MB) / L(RL) * 100', false, 0, 'PERCENTUAL'));
   out.push(linha('EBP', 'Margem EBITDA', 'L(EBITDA) / L(RL) * 100', false, 0, 'PERCENTUAL'));

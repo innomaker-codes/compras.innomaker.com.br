@@ -63,7 +63,7 @@ test('perfil simulado: começa Administrador; Consulta só lê; Aprovador não l
 
 test('alçada: pagamento acima do valor espera aprovação; Financeiro não aprova; recusa pede justificativa', async () => {
   ok(await T('POST', '/fin/alcadas', { tipo: 'PAGAMENTO', valor_min: 1000 }), 201);
-  const despesa = await conta('4.2.01');
+  const despesa = await conta('4.20.03');
   const pequeno = ok(await T('POST', '/fin/titulos', { tipo: 'PAGAR', fornecedor_id: ctx.forn, descricao: 'Pequeno', valor: 200, conta_id: despesa, vencimento: '2026-12-10' }), 201)[0];
   const grande = ok(await T('POST', '/fin/titulos', { tipo: 'PAGAR', fornecedor_id: ctx.forn, descricao: 'Grande', valor: 5000, conta_id: despesa, vencimento: '2026-12-10' }), 201)[0];
   const outro = ok(await T('POST', '/fin/titulos', { tipo: 'PAGAR', fornecedor_id: ctx.forn, descricao: 'Recusável', valor: 3000, conta_id: despesa, vencimento: '2026-12-10' }), 201)[0];
@@ -92,7 +92,7 @@ test('alçada: pagamento acima do valor espera aprovação; Financeiro não apro
 test('fechamento de período: operador não lança até a data dele; ninguém lança até o bloqueio geral', async () => {
   assert.equal((await T('PUT', '/fin/config', { bloqueio_operador: '2026-11-15', bloqueio_todos: '2026-11-20' })).status, 400);
   ok(await T('PUT', '/fin/config', { bloqueio_operador: '2026-11-30', bloqueio_todos: '2026-11-15' }));
-  const despesa = await conta('4.2.03');
+  const despesa = await conta('4.20.01');
   const novo = (competencia) => T('POST', '/fin/titulos', { tipo: 'PAGAR', fornecedor_id: ctx.forn, descricao: 'Período', valor: 10, conta_id: despesa, competencia, emissao: competencia, vencimento: '2026-12-20' });
   assert.equal((await novo('2026-11-10')).status, 409); // ninguém
   ok(await novo('2026-11-20'), 201); // Administrador passa no bloqueio de operador
@@ -110,7 +110,7 @@ test('condição de pagamento gera as parcelas; forma desativada é recusada; pr
   const area = ok(await T('POST', '/fin/centros', { tipo: 'AREA', nome: 'Tecnologia' }), 201);
   const proj = ok(await T('POST', '/fin/centros', { tipo: 'PROJETO', nome: 'Projeto X', area_padrao_id: area.id }), 201);
   const ts = ok(await T('POST', '/fin/titulos', {
-    tipo: 'PAGAR', fornecedor_id: ctx.forn, descricao: 'Parcelado', valor: 100, conta_id: await conta('4.3.01'),
+    tipo: 'PAGAR', fornecedor_id: ctx.forn, descricao: 'Parcelado', valor: 100, conta_id: await conta('4.23.02'),
     emissao: '2026-12-01', condicao_id: cond.id, projeto_id: proj.id, forma: 'BOLETO',
   }), 201);
   assert.deepEqual(ts.map((t) => [t.vencimento, Number(t.valor)]), [['2026-12-31', 50], ['2027-01-30', 50]]);
@@ -118,7 +118,7 @@ test('condição de pagamento gera as parcelas; forma desativada é recusada; pr
   assert.equal(det.rateio[0].area, 'Tecnologia');
   assert.equal(det.parcelas.length, 2);
   ok(await T('PUT', '/fin/formas/BOLETO', { ativo: false }));
-  assert.equal((await T('POST', '/fin/titulos', { tipo: 'PAGAR', fornecedor_id: ctx.forn, descricao: 'x', valor: 1, conta_id: await conta('4.3.01'), vencimento: '2026-12-10', forma: 'BOLETO' })).status, 400);
+  assert.equal((await T('POST', '/fin/titulos', { tipo: 'PAGAR', fornecedor_id: ctx.forn, descricao: 'x', valor: 1, conta_id: await conta('4.23.02'), vencimento: '2026-12-10', forma: 'BOLETO' })).status, 400);
   ok(await T('PUT', '/fin/formas/BOLETO', { ativo: true }));
 });
 
@@ -126,8 +126,8 @@ test('dimensão genérica vai do rateio ao razão', async () => {
   const dim = ok(await T('POST', '/fin/dimensoes', { nome: 'Contrato' }), 201);
   assert.equal(dim.codigo, 'contrato');
   const v = ok(await T('POST', `/fin/dimensoes/${dim.id}/valores`, { nome: 'Contrato 42' }), 201);
-  const [t] = ok(await T('POST', '/fin/titulos', { tipo: 'PAGAR', fornecedor_id: ctx.forn, descricao: 'Com dimensão', valor: 77, conta_id: await conta('4.3.01'), vencimento: '2026-12-10', dimensoes: { contrato: v.id } }), 201);
-  assert.equal((await T('POST', '/fin/titulos', { tipo: 'PAGAR', fornecedor_id: ctx.forn, descricao: 'x', valor: 1, conta_id: await conta('4.3.01'), vencimento: '2026-12-10', dimensoes: { contrato: 99999 } })).status, 400);
+  const [t] = ok(await T('POST', '/fin/titulos', { tipo: 'PAGAR', fornecedor_id: ctx.forn, descricao: 'Com dimensão', valor: 77, conta_id: await conta('4.23.02'), vencimento: '2026-12-10', dimensoes: { contrato: v.id } }), 201);
+  assert.equal((await T('POST', '/fin/titulos', { tipo: 'PAGAR', fornecedor_id: ctx.forn, descricao: 'x', valor: 1, conta_id: await conta('4.23.02'), vencimento: '2026-12-10', dimensoes: { contrato: 99999 } })).status, 400);
   const db = await obterBanco();
   const linhas = (await db.query(`select l.dimensoes from fin_lancamento_linhas l join fin_lancamentos x on x.id = l.lancamento_id where x.chave = $1 and l.debito > 0`, [`titulo:${t.id}`])).rows;
   assert.deepEqual(linhas[0].dimensoes, { contrato: v.id });

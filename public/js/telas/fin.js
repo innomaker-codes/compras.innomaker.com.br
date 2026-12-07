@@ -8,7 +8,7 @@ import {
   api, h, avisar, formulario, dialogoEnvio, tabela, acoes, aoClicar, aoDigitar, cabecalho, abas, numeros, moeda, dataBR, normal,
   selo, confirmar, campoHtml, selecionados, hojeISO,
 } from '../ui.js';
-import { TIPO_CONTA_NOME, nivelConta, STATUS, FORMAS, TIPOS_CONTA, opcoesDe, somaMeses, centavos, contasPlano, centrosSim, pessoasSim, TIPOS_PESSOA, NOME_PESSOA, contasBancarias, analiticas  } from './fin-comum.js';
+import { TIPO_CONTA_NOME, nivelConta, STATUS, FORMAS, TIPOS_CONTA, opcoesDe, somaMeses, centavos, contasPlano, centrosSim, pessoasSim, TIPOS_PESSOA, NOME_PESSOA, contasBancarias, analiticas, TIPOS_COM_PROJETO } from './fin-comum.js';
 import { lerArquivo, linkArquivo } from './fin-comum.js';
 import { tabelaHistorico } from './fin-config.js';
 
@@ -20,6 +20,7 @@ async function novoTitulo(tipo, aoConcluir) {
     api('/api/fin/condicoes'), api('/api/fin/formas'), api('/api/fin/dimensoes'), api('/api/fin/pessoas'),
   ]);
   const dimsAtivas = dims.filter((x) => x.ativo && x.valores.some((v) => v.ativo));
+  const categorias = analiticas(plano, pagar ? ['DESPESA', 'CUSTO', 'DEDUCAO', 'FINANCEIRA', 'IR', 'ATIVO'] : ['RECEITA', 'FINANCEIRA']);
   const favorecidos = pagar
     ? [...fornecedores.map((p) => ({ valor: `f:${p.valor}`, rotulo: p.rotulo })), ...colaboradores.map((p) => ({ valor: `u:${p.valor}`, rotulo: `Colaborador: ${p.rotulo}` }))]
     : clientes.map((p) => ({ valor: `c:${p.valor}`, rotulo: p.rotulo }));
@@ -31,8 +32,9 @@ async function novoTitulo(tipo, aoConcluir) {
       { nome: 'favorecido', rotulo: pagar ? 'Fornecedor ou colaborador' : 'Cliente', tipo: 'select', vazio: 'Nenhum', opcoes: favorecidos, largo: true,
         ajuda: 'Da simulação: cadastre em Cadastros › Pessoas.' },
       { nome: 'descricao', rotulo: 'Descrição', obrigatorio: true, max: 200, largo: true },
-      { nome: 'conta_id', rotulo: pagar ? 'Conta de despesa ou custo' : 'Conta de receita', tipo: 'select', obrigatorio: true, largo: true,
-        opcoes: analiticas(plano, pagar ? ['DESPESA', 'CUSTO', 'DEDUCAO', 'FINANCEIRA', 'IR', 'ATIVO'] : ['RECEITA', 'FINANCEIRA']) },
+      { nome: 'conta_id', rotulo: 'Categoria na DRE', tipo: 'select', obrigatorio: true, largo: true, vazio: 'Escolha a categoria',
+        opcoes: categorias, ajuda: 'Agrupada como a DRE. Ao escolher o favorecido, vem a categoria que ele costuma usar.' },
+      { nome: 'salvar_padrao', rotulo: 'Usar esta categoria como padrão deste favorecido', tipo: 'checkbox', largo: true },
       { nome: 'valor', rotulo: 'Valor total', tipo: 'moeda', obrigatorio: true },
       { nome: 'documento', rotulo: 'Documento / NF', max: 60 },
       { nome: 'emissao', rotulo: 'Emissão', tipo: 'data', obrigatorio: true },
@@ -42,7 +44,7 @@ async function novoTitulo(tipo, aoConcluir) {
         ajuda: 'Com condição, as parcelas vencem nos dias dela, contados da emissão.' },
       { nome: 'parcelas', rotulo: 'Parcelas mensais', tipo: 'numero', min: 1, ajuda: 'Sem condição: divide em parcelas iguais, uma por mês, a partir do vencimento.' },
       { nome: 'area_id', rotulo: 'Área (centro de custo)', tipo: 'select', vazio: 'Nenhuma', opcoes: areas },
-      { nome: 'projeto_id', rotulo: 'Projeto', tipo: 'select', vazio: 'Nenhum', opcoes: projetos },
+      { nome: 'projeto_id', rotulo: 'Projeto', tipo: 'select', vazio: 'Nenhum', opcoes: projetos, ajuda: 'Obrigatório em receitas operacionais e custos de projeto.' },
       ...dimsAtivas.map((x) => ({ nome: `dim_${x.codigo}`, rotulo: x.nome, tipo: 'select', vazio: 'Nenhum', opcoes: x.valores.filter((v) => v.ativo).map((v) => ({ valor: v.id, rotulo: v.nome })) })),
       { nome: 'forma', rotulo: 'Forma de pagamento', tipo: 'select', vazio: '—', opcoes: formas.filter((x) => x.ativo).map((x) => ({ valor: x.codigo, rotulo: x.nome })) },
       { nome: 'previsto', rotulo: 'Só previsto (ainda não confirmado: não lança nem entra no em aberto)', tipo: 'checkbox', largo: true },
@@ -50,15 +52,26 @@ async function novoTitulo(tipo, aoConcluir) {
     ],
     valores: { emissao: hojeISO(), competencia: hojeISO(), vencimento: hojeISO(), parcelas: 1 },
     botao: 'Lançar',
-    // Ao escolher o favorecido, puxa a conta, área, projeto e condição padrão do cadastro dele.
-    aoMontar: (_dlg, form) => form.elements.favorecido?.addEventListener('change', () => {
-      const [, fid] = String(form.elements.favorecido.value || ':').split(':');
-      const p = pessoasTodas.find((x) => String(x.id) === fid);
-      if (!p) return;
-      for (const [campo, valor] of [['conta_id', p.conta_padrao_id], ['area_id', p.centro_padrao_id], ['projeto_id', p.projeto_padrao_id], ['condicao_id', p.condicao_id]]) {
-        if (valor && form.elements[campo] && !form.elements[campo].value) form.elements[campo].value = String(valor);
-      }
-    }),
+    // Ao escolher o favorecido, puxa a categoria (padrão do cadastro ou a última usada), área, projeto e
+    // condição. Categoria de receita operacional ou custo de projeto torna o projeto obrigatório.
+    aoMontar: (_dlg, form) => {
+      const disponivel = (idConta) => categorias.some((c) => String(c.valor) === String(idConta));
+      const exigirProjeto = () => {
+        const cat = categorias.find((c) => String(c.valor) === String(form.elements.conta_id.value));
+        if (form.elements.projeto_id) form.elements.projeto_id.required = !!cat && TIPOS_COM_PROJETO.includes(cat.tipo);
+      };
+      form.elements.conta_id?.addEventListener('change', exigirProjeto);
+      form.elements.favorecido?.addEventListener('change', () => {
+        const [, fid] = String(form.elements.favorecido.value || ':').split(':');
+        const p = pessoasTodas.find((x) => String(x.id) === fid);
+        if (!p) return;
+        const categoria = [p.conta_padrao_id, p.ultima_conta_id].find((c) => c && disponivel(c));
+        for (const [campo, valor] of [['conta_id', categoria], ['area_id', p.centro_padrao_id], ['projeto_id', p.projeto_padrao_id], ['condicao_id', p.condicao_id]]) {
+          if (valor && form.elements[campo] && !form.elements[campo].value) form.elements[campo].value = String(valor);
+        }
+        exigirProjeto();
+      });
+    },
     aoEnviar: async (d, opId) => {
       const [k, fid] = String(d.favorecido || ':').split(':');
       const dimensoes = Object.fromEntries(dimsAtivas.map((x) => [x.codigo, d[`dim_${x.codigo}`]]).filter(([, v]) => v));
@@ -71,7 +84,7 @@ async function novoTitulo(tipo, aoConcluir) {
         dados: {
           tipo, fornecedor_id: k === 'f' ? fid : '', colaborador_id: k === 'u' ? fid : '', cliente_id: k === 'c' ? fid : '', descricao: d.descricao, documento: d.documento,
           conta_id: d.conta_id, valor: d.valor, emissao: d.emissao, competencia: d.competencia, vencimento: d.vencimento, parcelas,
-          area_id: d.area_id, projeto_id: d.projeto_id, forma: d.forma, previsto: d.previsto, observacoes: d.observacoes, condicao_id: d.condicao_id, dimensoes,
+          area_id: d.area_id, projeto_id: d.projeto_id, forma: d.forma, previsto: d.previsto, observacoes: d.observacoes, condicao_id: d.condicao_id, dimensoes, salvar_padrao: d.salvar_padrao,
         },
       });
       avisar(r.length > 1 ? `${r.length} parcelas lançadas (${r[0].codigo}…).` : `${r[0].codigo} lançado.`);
@@ -213,14 +226,15 @@ const telaTitulos = (tipo) => ({
           colunas: [
             { titulo: 'Título', valor: (x) => h`<button type="button" class="link" data-acao="ver" data-id="${x.id}"><strong>${x.codigo}</strong></button><span class="sub">${x.descricao}${x.parcelas > 1 ? ` · ${x.parcela}/${x.parcelas}` : ''}</span>` },
             { titulo: pagar ? 'Favorecido' : 'Cliente', valor: (x) => x.favorecido_nome || '—' },
-            { titulo: 'Conta', valor: (x) => h`<span class="sub">${x.conta_codigo} ${x.conta_nome}</span>` },
+            { titulo: 'Categoria', valor: (x) => h`<span class="sub">${x.conta_nome}</span>` },
             { titulo: 'Vencimento', valor: (x) => dataBR(x.vencimento) },
             { titulo: 'Valor', classe: 'num', valor: (x) => moeda(x.valor) },
             { titulo: 'Saldo', classe: 'num', valor: (x) => moeda(x.saldo) },
             { titulo: 'Situação', valor: (x) => h`${selo(STATUS, x.status)}${x.aprovacao && x.aprovacao !== 'APROVADO' ? h` ${selo(SIT_APROV, x.aprovacao)}` : ''}` },
             { titulo: '', valor: (x) => acoes(
               [abertos(x) && !['PENDENTE', 'RECUSADO'].includes(x.aprovacao) && { acao: 'baixar', id: x.id, rotulo: pagar ? 'Pagar' : 'Receber', principal: true }, x.status === 'PREVISTO' && { acao: 'confirmar', id: x.id, rotulo: 'Confirmar' }],
-              [{ acao: 'ver', id: x.id, rotulo: 'Detalhes e baixas' }, x.status !== 'CANCELADO' && { acao: 'renegociar', id: x.id, rotulo: 'Renegociar' },
+              [{ acao: 'ver', id: x.id, rotulo: 'Detalhes e baixas' }, x.status !== 'CANCELADO' && { acao: 'reclassificar', id: x.id, rotulo: 'Reclassificar' },
+                x.status !== 'CANCELADO' && { acao: 'renegociar', id: x.id, rotulo: 'Renegociar' },
                 x.status !== 'CANCELADO' && { acao: 'cancelar', id: x.id, rotulo: 'Cancelar', perigo: true }],
             ) },
           ],
@@ -247,6 +261,25 @@ const telaTitulos = (tipo) => ({
       },
       confirmar: (idT) => { const x = titulo(idT); return confirmar({ titulo: `Confirmar ${x.codigo}`, descricao: 'O título passa a valer: lança por competência e entra no em aberto.', aoEnviar: async (_m, opId) => { const r = await api(`/api/fin/titulos/${x.id}/confirmar`, { metodo: 'POST', opId, dados: { versao: x.versao } }); await carregar(); return r; } }); },
       cancelar: (idT) => { const x = titulo(idT); return confirmar({ titulo: `Cancelar ${x.codigo}`, descricao: 'Só sem baixa. O lançamento é estornado (nada é apagado).', perigo: true, motivo: true, botao: 'Cancelar título', aoEnviar: async (m, opId) => { const r = await api(`/api/fin/titulos/${x.id}/cancelar`, { metodo: 'POST', opId, dados: { motivo: m, versao: x.versao } }); avisar('Título cancelado.'); await carregar(); return r; } }); },
+      reclassificar: async (idT) => {
+        const x = titulo(idT);
+        const [plano, projetos] = await Promise.all([contasPlano(), centrosSim('PROJETO')]);
+        const categorias = analiticas(plano, pagar ? ['DESPESA', 'CUSTO', 'DEDUCAO', 'FINANCEIRA', 'IR', 'ATIVO'] : ['RECEITA', 'FINANCEIRA']);
+        return formulario({
+          titulo: `Reclassificar ${x.codigo}`, largo: true,
+          descricao: `Hoje em ${x.conta_nome}. A DRE passa a mostrar o título na categoria nova, no mesmo mês; o lançamento antigo é estornado (nada é apagado).`,
+          campos: [
+            { nome: 'conta_id', rotulo: 'Nova categoria na DRE', tipo: 'select', obrigatorio: true, largo: true, vazio: 'Escolha a categoria', opcoes: categorias },
+            { nome: 'projeto_id', rotulo: 'Projeto (se o título ainda não tem)', tipo: 'select', vazio: 'Manter', opcoes: projetos, ajuda: 'Obrigatório em receitas operacionais e custos de projeto.' },
+            { nome: 'motivo', rotulo: 'Observação (opcional)', max: 300, largo: true },
+          ],
+          botao: 'Reclassificar',
+          aoEnviar: async (d, opId) => {
+            const r = await api(`/api/fin/titulos/${x.id}/reclassificar`, { metodo: 'POST', opId, dados: { ...d, versao: x.versao } });
+            avisar(`${x.codigo} reclassificado.`); await carregar(); return r;
+          },
+        });
+      },
       renegociar: (idT) => {
         const x = titulo(idT);
         return formulario({
@@ -358,6 +391,7 @@ export const finCadastros = {
         ] })}` : ''}
         ${aba === 'recorrencias' ? h`<div class="acoes-lista"><button class="btn" data-acao="gerar">Gerar títulos previstos até…</button><button class="btn btn-principal" data-acao="novaRec">Nova recorrência</button></div>${tabela({ linhas: dados.rec, vazio: 'Nenhuma recorrência.', colunas: [
           { titulo: 'Descrição', valor: (r) => h`<strong>${r.descricao}</strong><span class="sub">${r.tipo === 'PAGAR' ? 'A pagar' : 'A receber (contrato)'} · ${r.favorecido_nome || '—'}</span>` },
+          { titulo: 'Categoria', valor: (r) => (r.conta_ativa ? r.conta_nome : h`<span class="texto-perigo">${r.conta_nome} · fora do plano: edite</span>`) },
           { titulo: 'Valor', classe: 'num', valor: (r) => moeda(r.valor) },
           { titulo: 'Quando', valor: (r) => `Dia ${r.dia}, a cada ${r.meses} mês(es)${r.fim ? ` até ${dataBR(r.fim)}` : ''}` },
           { titulo: 'Última gerada', valor: (r) => dataBR(r.ultima) || '—' },
@@ -411,7 +445,8 @@ export const finCadastros = {
             { nome: 'favorecido', rotulo: 'Fornecedor ou cliente', tipo: 'select', vazio: 'Nenhum', largo: true,
               opcoes: [...fornecedores.map((f) => ({ valor: `f:${f.valor}`, rotulo: `Fornecedor: ${f.rotulo}` })), ...clientes.map((c) => ({ valor: `c:${c.valor}`, rotulo: `Cliente: ${c.rotulo}` }))] },
             { nome: 'descricao', rotulo: 'Descrição', obrigatorio: true, max: 200, largo: true }, { nome: 'valor', rotulo: 'Valor', tipo: 'moeda', obrigatorio: true },
-            { nome: 'conta_id', rotulo: 'Conta', tipo: 'select', obrigatorio: true, largo: true, opcoes: analiticas(plano, ['DESPESA', 'CUSTO', 'RECEITA', 'FINANCEIRA']) },
+            { nome: 'conta_id', rotulo: 'Categoria na DRE', tipo: 'select', obrigatorio: true, largo: true, vazio: 'Escolha a categoria', opcoes: analiticas(plano, ['DESPESA', 'CUSTO', 'RECEITA', 'FINANCEIRA']),
+              ajuda: 'Receitas operacionais e custos de projeto exigem o projeto.' },
             { nome: 'dia', rotulo: 'Dia do vencimento', tipo: 'numero', obrigatorio: true, min: 1, maxNum: 31 }, { nome: 'meses', rotulo: 'A cada quantos meses', tipo: 'numero', min: 1, maxNum: 12 },
             { nome: 'inicio', rotulo: 'Início', tipo: 'data', obrigatorio: true }, { nome: 'fim', rotulo: 'Fim (opcional)', tipo: 'data' },
             { nome: 'area_id', rotulo: 'Área', tipo: 'select', vazio: 'Nenhuma', opcoes: areas }, { nome: 'projeto_id', rotulo: 'Projeto', tipo: 'select', vazio: 'Nenhum', opcoes: projetos },
@@ -424,15 +459,26 @@ export const finCadastros = {
           },
         });
       },
-      editarRec: (idR) => { const r = dados.rec.find((x) => String(x.id) === idR); return formulario({
-        titulo: r.descricao, descricao: 'O novo valor vale para os próximos títulos gerados.',
-        campos: [{ nome: 'valor', rotulo: 'Valor', tipo: 'moeda', obrigatorio: true }, { nome: 'fim', rotulo: 'Fim', tipo: 'data' }, { nome: 'ativo', rotulo: 'Ativa', tipo: 'checkbox' }],
-        valores: r, aoEnviar: async (d, opId) => { const x = await api(`/api/fin/recorrencias/${r.id}`, { metodo: 'PUT', opId, dados: { ...d, versao: r.versao } }); await desenhar(); return x; },
+      editarRec: async (idR) => {
+        const r = dados.rec.find((x) => String(x.id) === idR);
+        const [plano, projetos] = await Promise.all([contasPlano(), centrosSim('PROJETO')]);
+        return formulario({
+        titulo: r.descricao, descricao: 'Valor, categoria e projeto valem para os próximos títulos gerados.', largo: true,
+        campos: [{ nome: 'valor', rotulo: 'Valor', tipo: 'moeda', obrigatorio: true }, { nome: 'fim', rotulo: 'Fim', tipo: 'data' },
+          { nome: 'conta_id', rotulo: 'Categoria na DRE', tipo: 'select', obrigatorio: true, largo: true, vazio: 'Escolha a categoria',
+            opcoes: analiticas(plano, r.tipo === 'PAGAR' ? ['DESPESA', 'CUSTO', 'DEDUCAO', 'FINANCEIRA', 'IR', 'ATIVO'] : ['RECEITA', 'FINANCEIRA']) },
+          { nome: 'projeto_id', rotulo: 'Projeto', tipo: 'select', vazio: 'Nenhum', opcoes: projetos }, { nome: 'ativo', rotulo: 'Ativa', tipo: 'checkbox' }],
+        valores: { ...r, conta_id: r.conta_ativa ? r.conta_id : '' }, aoEnviar: async (d, opId) => { const x = await api(`/api/fin/recorrencias/${r.id}`, { metodo: 'PUT', opId, dados: { ...d, versao: r.versao } }); await desenhar(); return x; },
       }); },
       gerar: () => formulario({
         titulo: 'Gerar títulos previstos', descricao: 'Cria os títulos das recorrências até a data, como previstos. Não duplica os que já existem.',
         campos: [{ nome: 'ate', rotulo: 'Até', tipo: 'data', obrigatorio: true }], valores: { ate: hojeISO().slice(0, 8) + '28' },
-        aoEnviar: async (d, opId) => { const r = await api('/api/fin/recorrencias/gerar', { metodo: 'POST', opId, dados: d }); avisar(r.criados ? `${r.criados} título(s) previsto(s) criado(s).` : 'Nada novo para gerar.'); await desenhar(); return r; },
+        aoEnviar: async (d, opId) => {
+          const r = await api('/api/fin/recorrencias/gerar', { metodo: 'POST', opId, dados: d });
+          avisar(r.criados ? `${r.criados} título(s) previsto(s) criado(s).` : 'Nada novo para gerar.');
+          if (r.pendentes?.length) avisar(`Sem gerar (categoria fora do plano ou sem projeto): ${r.pendentes.join(', ')}. Ajuste em Editar.`, 'erro');
+          await desenhar(); return r;
+        },
       }),
     });
     await desenhar();

@@ -1,14 +1,18 @@
 import { h, moeda, tabela } from '../ui.js';
 import { percentual } from './fin-visuais.js';
 
-const RESULTADOS = new Set(['RL', 'MB', 'DO', 'EBITDA', 'EBIT', 'LAIR', 'RLQ', 'GASTOS']);
+const RESULTADOS = new Set(['RL', 'MB', 'DO', 'EBITDA', 'EBIT', 'LAIR', 'RLQ']);
+// Linhas que só aparecem com valor: categorias (nível 1) e as de conta fora do plano.
+const FORA_DO_PLANO = new Set(['OUT_REC', 'DED_OUT', 'OUT_CUS', 'OUT_DO', 'IR_OUT']);
+const zerada = (l) => l.formato === 'MOEDA' && Object.values(l.valores).every((v) => v == null || Number(v) === 0);
 
 // Um só quadro conserva o alinhamento das colunas nas visões mensal e anual.
 // Cada tbody corresponde a um bloco visual do demonstrativo de referência.
 export function quadroDre(r) {
   const grupos = [];
   for (const linha of r.linhas) {
-    if (linha.nivel && r.detalhamento !== 'completo') continue;
+    if (linha.nivel && r.detalhamento !== 'completo' && !FORA_DO_PLANO.has(linha.codigo)) continue;
+    if ((linha.nivel || FORA_DO_PLANO.has(linha.codigo)) && zerada(linha) && (r.ocultar_zeradas || FORA_DO_PLANO.has(linha.codigo))) continue;
     if (linha.tipo === 'INDICADOR') {
       let grupo = grupos.find((g) => g.indicadores);
       if (!grupo) { grupo = { indicadores: true, linhas: [] }; grupos.push(grupo); }

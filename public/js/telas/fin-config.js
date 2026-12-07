@@ -79,7 +79,7 @@ const camposPessoa = (condicoes, plano, areas, projetos, ativo) => [
   { nome: 'endereco', rotulo: 'Endereço', max: 300, largo: true },
   { nome: 'banco', rotulo: 'Banco', max: 60 }, { nome: 'agencia', rotulo: 'Agência', max: 20 }, { nome: 'conta', rotulo: 'Conta', max: 30 }, { nome: 'pix', rotulo: 'PIX', max: 120 },
   { nome: 'condicao_id', rotulo: 'Condição de pagamento padrão', tipo: 'select', vazio: 'Nenhuma', opcoes: condicoes.filter((c) => c.ativo).map((c) => ({ valor: c.id, rotulo: c.nome })) },
-  { nome: 'conta_padrao_id', rotulo: 'Conta padrão', tipo: 'select', vazio: 'Nenhuma', largo: true, opcoes: analiticas(plano, ['DESPESA', 'CUSTO', 'RECEITA', 'ATIVO', 'DEDUCAO', 'FINANCEIRA']) },
+  { nome: 'conta_padrao_id', rotulo: 'Categoria padrão na DRE', tipo: 'select', vazio: 'Nenhuma', largo: true, opcoes: analiticas(plano, ['DESPESA', 'CUSTO', 'RECEITA', 'ATIVO', 'DEDUCAO', 'FINANCEIRA']) },
   { nome: 'centro_padrao_id', rotulo: 'Área padrão', tipo: 'select', vazio: 'Nenhuma', opcoes: areas },
   { nome: 'projeto_padrao_id', rotulo: 'Projeto padrão', tipo: 'select', vazio: 'Nenhum', opcoes: projetos },
   { nome: 'observacoes', rotulo: 'Observações', tipo: 'textarea', max: 2000 },

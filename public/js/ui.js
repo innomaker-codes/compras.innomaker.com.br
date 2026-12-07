@@ -260,9 +260,16 @@ function campoHtml(c, valor) {
   if (c.tipo === 'html') return h`<div class="campo largo">${c.html}</div>`;
   let controle;
   if (c.tipo === 'select') {
+    const opcao = (o) => h`<option value="${o.valor}" ${String(o.valor) === String(valor ?? '') ? seguro('selected') : ''}>${o.rotulo}</option>`;
+    // Opções com "grupo" viram <optgroup>, na ordem em que vêm (ex.: categorias agrupadas como a DRE).
+    const blocos = [];
+    for (const o of c.opcoes) {
+      if (blocos.length && blocos.at(-1).grupo === (o.grupo || '')) blocos.at(-1).opcoes.push(o);
+      else blocos.push({ grupo: o.grupo || '', opcoes: [o] });
+    }
     controle = h`<select name="${c.nome}" id="${idc}"${req}${dis}>
       ${c.vazio !== false ? h`<option value="">${c.vazio || 'Selecione'}</option>` : ''}
-      ${c.opcoes.map((o) => h`<option value="${o.valor}" ${String(o.valor) === String(valor ?? '') ? seguro('selected') : ''}>${o.rotulo}</option>`)}
+      ${blocos.map((b) => (b.grupo ? h`<optgroup label="${b.grupo}">${b.opcoes.map(opcao)}</optgroup>` : b.opcoes.map(opcao)))}
     </select>`;
   } else if (c.tipo === 'textarea') {
     controle = h`<textarea name="${c.nome}" id="${idc}" maxlength="${c.max || 4000}"${req}${dis}>${valor ?? ''}</textarea>`;
