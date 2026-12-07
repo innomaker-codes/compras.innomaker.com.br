@@ -6,6 +6,7 @@ import {
 } from '../ui.js';
 import { STATUS, FORMAS, TIPOS_CONTA, opcoesDe, somaMeses, centavos, contasPlano, centrosSim, pessoasSim, TIPOS_PESSOA, NOME_PESSOA, contasBancarias, analiticas } from './fin-comum.js';
 import { montarRelatorio, obterRelatorio, colunaMoeda, percentual, graficoSaldo } from './fin-visuais.js';
+import { quadroDre } from './fin-dre-layout.js';
 
 // ---------------- Painel ----------------
 export const finPainel = {
@@ -84,19 +85,24 @@ export const finDre = {
     const [areas, projetos] = await Promise.all([centrosSim('AREA'), centrosSim('PROJETO')]);
     return montarRelatorio(el, {
       titulo: 'DRE gerencial', descricao: 'Entenda como receitas, custos e despesas formam o resultado. Regime de competência: a data do pagamento não muda o mês de reconhecimento do título.',
-      valores: { mes: hojeISO().slice(0, 7), visao: 'mensal', area_id: '', projeto_id: '' },
-      filtros: [['mes', 'Mês de referência', 'month'], ['visao', 'Visão', 'select', [['mensal', 'Mês'], ['acumulado', 'Mês e acumulado'], ['comparativo', 'Comparativo anual'], ['area', 'Por área'], ['projeto', 'Por projeto']]],
+      valores: { mes: hojeISO().slice(0, 7), modelo: 'innomaker', regime: 'competencia', detalhamento: 'completo', analise: 'nenhuma', responsavel: '', visao: 'mensal', de: `${hojeISO().slice(0, 4)}-01-01`, ate: hojeISO(), area_id: '', projeto_id: '' },
+      filtros: [['mes', 'Mês de referência / limite da média', 'month'], ['modelo', 'Estrutura', 'select', [['innomaker', 'DRE Innomaker'], ['padrao', 'DRE configurada']]],
+        ['regime', 'Regime', 'select', [['competencia', 'Competência'], ['caixa', 'Caixa']]],
+        ['visao', 'Visão', 'select', [['mensal', 'Mês'], ['acumulado', 'Mês e acumulado'], ['comparativo', 'Mensal · total e média'], ['trimestral', 'Trimestral · total e média'], ['semestral', 'Semestral · total e média'], ['anual', 'Anual · média mensal'], ['periodo', 'Período livre (De / Até)'], ['area', 'Por área'], ['projeto', 'Por projeto']]],
+        ['detalhamento', 'Detalhamento', 'select', [['resumo', 'Grupos e resultados'], ['completo', 'Todas as categorias']]],
+        ['analise', 'Análises', 'select', [['nenhuma', 'Valores'], ['vertical', 'Vertical (AV)'], ['horizontal', 'Horizontal (AH)'], ['ambas', 'AV e AH']]],
+        ['responsavel', 'Responsável pela emissão (opcional)', 'text'],
+        ['de', 'De (período livre)', 'date'], ['ate', 'Até (período livre)', 'date'],
         ['area_id', 'Área', 'select', [['', 'Todas'], ...areas.map((p) => [p.valor, p.rotulo])]], ['projeto_id', 'Projeto', 'select', [['', 'Todos'], ...projetos.map((p) => [p.valor, p.rotulo])]]],
       carregar: obterRelatorio('dre'),
-      renderizar: (r) => h`<p class="fin-nota">${r.aviso}</p>${tabela({ linhas: r.linhas, classeLinha: (l) => l.destaque ? 'fin-linha-total' : '', colunas: [
-        { titulo: 'Demonstrativo', valor: (l) => h`<strong>${l.nome}</strong>${l.erro ? h`<span class="sub texto-perigo">${l.erro}</span>` : ''}
-          ${(l.detalhe || []).length ? h`<details><summary>Composição</summary>${tabela({ linhas: l.detalhe, colunas: [
-            { titulo: 'Conta', valor: (d) => `${d.codigo} ${d.nome}` }, ...r.colunas.map((c) => ({ titulo: c.rotulo, classe: 'num', valor: (d) => moeda(d.valores[c.chave]) })),
-          ] })}</details>` : ''}` },
-        ...r.colunas.map((c) => ({ titulo: c.rotulo, classe: 'num', valor: (l) => l.valores[c.chave] == null ? '—' : l.formato === 'PERCENTUAL' ? percentual(l.valores[c.chave]) : moeda(l.valores[c.chave]) })),
-      ] })}`,
+      renderizar: (r) => h`<h2>${r.modelo === 'innomaker' ? 'DRE Innomaker' : 'DRE gerencial configurada'}</h2><p class="fin-nota">${r.aviso}</p><p>Período apurado: <strong>${dataBR(r.de)} a ${dataBR(r.ate)}</strong>. ${r.responsavel ? `Responsável: ${r.responsavel}.` : ''}</p>
+        <p class="sub">${r.media_regra} AV: participação sobre a receita líquida; AH: variação em relação ao período anterior. Sem base comparável, a análise fica em branco. Aquisições de bens são mostradas separadamente do resultado.</p>
+        ${(r.cadastro_avisos || []).map((a) => h`<p class="fin-alerta">${a}</p>`)}
+        ${r.contas_sem_mapeamento?.length ? h`<p class="fin-alerta">Revise a classificação destas contas antes de usar o resultado: ${r.contas_sem_mapeamento.map((c) => `${c.codigo} ${c.nome}`).join('; ')}.</p>` : ''}
+        ${quadroDre(r)}`,
       linhasCSV: (r) => r.linhas,
-      colunasCSV: (r) => [{ titulo: 'Linha', valor: (l) => l.nome }, { titulo: 'Formato', valor: (l) => l.formato }, ...r.colunas.map((c) => ({ titulo: c.rotulo, valor: (l) => l.valores[c.chave] }))],
+      colunasCSV: (r) => [{ titulo: 'Linha', valor: (l) => l.nome }, { titulo: 'Formato', valor: (l) => l.formato }, ...r.colunas.flatMap((c) => [
+        { titulo: c.rotulo, valor: (l) => l.valores[c.chave] }, { titulo: `${c.rotulo} AV (%)`, valor: (l) => l.analise_vertical[c.chave] }, { titulo: `${c.rotulo} AH (%)`, valor: (l) => l.analise_horizontal[c.chave] }])],
     });
   },
 };

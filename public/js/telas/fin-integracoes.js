@@ -7,5 +7,5 @@ const emConstrucao = (titulo) => ({
   async montar(el) { el.innerHTML = h`${cabecalho(titulo, 'Em construção.')}`.toString(); },
 });
 export const finSimulador = emConstrucao('Simulador de documentos');
-export const finAtivos = emConstrucao('Ativos e depreciação');
+export { finAtivos } from './fin-ativos.js';
 export const finImportar = emConstrucao('Importar planilha');

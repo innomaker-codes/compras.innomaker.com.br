@@ -28,7 +28,7 @@ function csv(t, separador) {
 
 function dataArquivo(v, formato = 'auto') {
   const s = String(v).trim();
-  if (/^\d{8}/.test(s) && !s.includes('-')) return dataISO(`${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}`, 'Data');
+  if (/^\d{8}(?:\d|$)/.test(s)) return dataISO(`${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}`, 'Data');
   if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return dataISO(s, 'Data');
   const partes = /^(\d{2})[/.\-](\d{2})[/.\-](\d{4})$/.exec(s);
   if (!partes) throw erro(400, `Data inválida: ${s}. Use DD/MM/AAAA ou AAAA-MM-DD.`);

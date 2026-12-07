@@ -9,6 +9,8 @@ import { mutacao, buscarOu404 } from '../lib/mutacao.js';
 import { obterBanco } from '../db/index.js';
 import { texto, id, idOpcional, inteiro, bool, versao, opcao, dataISO, erro, hojeISO } from '../lib/http.js';
 import { cent, reais, LIQUIDADO_SQL } from '../lib/financeiro.js';
+import { linhasInnomaker, GRUPOS_INNOMAKER } from '../lib/fin-innomaker.js';
+import { movimentos } from '../lib/fin-apuracao.js';
 
 export const rotasFinRelatorios = Router();
 guardaFin(rotasFinRelatorios);
@@ -21,10 +23,11 @@ export const DRE_PADRAO = [
   { ordem: 20, codigo: 'DED', nome: '(−) Deduções e tributos sobre a receita', formula: 'M(DED)', sentido: 'D', tipo: 'LINHA', formato: 'MOEDA', destaque: false },
   { ordem: 30, codigo: 'RL', nome: '= Receita líquida', formula: 'L(RB) - L(DED)', sentido: 'C', tipo: 'LINHA', formato: 'MOEDA', destaque: true },
   { ordem: 40, codigo: 'CD', nome: '(−) Custos diretos dos projetos', formula: 'M(CD)', sentido: 'D', tipo: 'LINHA', formato: 'MOEDA', destaque: false },
-  { ordem: 50, codigo: 'MB', nome: '= Margem bruta (de contribuição)', formula: 'L(RL) - L(CD)', sentido: 'C', tipo: 'LINHA', formato: 'MOEDA', destaque: true },
+  { ordem: 50, codigo: 'MB', nome: '= Lucro bruto', formula: 'L(RL) - L(CD)', sentido: 'C', tipo: 'LINHA', formato: 'MOEDA', destaque: true },
   { ordem: 60, codigo: 'DO', nome: '(−) Despesas operacionais', formula: 'M(DO)', sentido: 'D', tipo: 'LINHA', formato: 'MOEDA', destaque: false },
   { ordem: 70, codigo: 'EBITDA', nome: '= EBITDA', formula: 'L(MB) - L(DO)', sentido: 'C', tipo: 'LINHA', formato: 'MOEDA', destaque: true },
   { ordem: 80, codigo: 'DA', nome: '(−) Depreciação e amortização', formula: 'M(DA)', sentido: 'D', tipo: 'LINHA', formato: 'MOEDA', destaque: false },
+  { ordem: 85, codigo: 'EBIT', nome: '= Resultado operacional antes do financeiro', formula: 'L(EBITDA) - L(DA)', sentido: 'C', tipo: 'LINHA', formato: 'MOEDA', destaque: true },
   { ordem: 90, codigo: 'RF', nome: '(+/−) Resultado financeiro', formula: 'M(RF)', sentido: 'C', tipo: 'LINHA', formato: 'MOEDA', destaque: false },
   { ordem: 100, codigo: 'LAIR', nome: '= Resultado antes de IR/CSLL', formula: 'L(EBITDA) - L(DA) + L(RF)', sentido: 'C', tipo: 'LINHA', formato: 'MOEDA', destaque: true },
   { ordem: 110, codigo: 'IR', nome: '(−) IR/CSLL', formula: 'M(IR)', sentido: 'D', tipo: 'LINHA', formato: 'MOEDA', destaque: false },
@@ -344,35 +347,6 @@ async function lerFiltros(db, query) {
   }
   return f;
 }
-function sqlFiltros(f, valores) {
-  let w = '';
-  if (f.area_id) { valores.push(f.area_id); w += ` and l.area_id = $${valores.length}`; }
-  if (f.projeto_id) { valores.push(f.projeto_id); w += ` and l.projeto_id = $${valores.length}`; }
-  if (f.dimensao && f.dimensao_valor) {
-    valores.push(f.dimensao.codigo, f.dimensao_valor);
-    w += ` and l.dimensoes ->> $${valores.length - 1} = $${valores.length}`;
-  }
-  return w;
-}
-
-// Movimentos do razão no período, agrupados por coluna e conta: Map coluna → Map conta → { d, c } (centavos).
-// chaveSql pode usar $3 (chaveParam), que entra antes dos filtros.
-async function movimentos(db, { de, ate, chaveSql = "''", chaveParam = null, filtros = SEM_FILTROS }) {
-  const valores = [de, ate];
-  if (chaveParam != null) valores.push(chaveParam);
-  const w = sqlFiltros(filtros, valores);
-  const rows = (await db.query(`select ${chaveSql} as col, k.codigo, sum(l.debito) as d, sum(l.credito) as c
-      from fin_lancamento_linhas l join fin_lancamentos h on h.id = l.lancamento_id join fin_contas k on k.id = l.conta_id
-     where h.data between $1 and $2${w}
-     group by 1, 2`, valores)).rows;
-  const out = new Map();
-  for (const r of rows) {
-    const col = r.col ?? '';
-    if (!out.has(col)) out.set(col, new Map());
-    out.get(col).set(r.codigo, { d: cent(r.d), c: cent(r.c) });
-  }
-  return out;
-}
 function juntar(mapas) {
   const out = new Map();
   for (const m of mapas) {
@@ -387,28 +361,48 @@ function juntar(mapas) {
 }
 
 // ---------------- DRE ----------------
-const VISOES = ['mensal', 'acumulado', 'comparativo', 'area', 'projeto', 'dimensao'];
+const VISOES = ['mensal', 'acumulado', 'comparativo', 'trimestral', 'semestral', 'anual', 'area', 'projeto', 'dimensao', 'periodo'];
 
 export async function montarDre(db, query = {}) {
   const visao = opcao(String(query.visao || 'mensal'), VISOES, 'Visão');
   const mes = query.mes ? mesValido(query.mes) : hojeISO().slice(0, 7);
   const ano = mes.slice(0, 4);
   const filtros = await lerFiltros(db, query);
-  const [plano, linhas] = await Promise.all([carregarPlano(db), carregarLinhas(db)]);
+  const modelo = opcao(query.modelo || 'padrao', ['padrao', 'innomaker'], 'Modelo');
+  const regime = opcao(query.regime || 'competencia', ['competencia', 'caixa'], 'Regime');
+  const [plano, configuradas] = await Promise.all([carregarPlano(db), carregarLinhas(db)]);
+  const linhas = modelo === 'innomaker' ? linhasInnomaker() : configuradas;
   const prontas = prepararLinhas(linhas, plano, { estrito: false });
   const sentidos = sentidosDe(linhas);
   const movPorColuna = new Map();
   let colunas;
   let de;
   let ate = ultimoDia(mes);
-  if (['mensal', 'acumulado', 'comparativo'].includes(visao)) {
+  if (visao === 'periodo') {
+    de = dataISO(query.de || `${ano}-01-01`, 'De');
+    ate = dataISO(query.ate || ultimoDia(mes), 'Até');
+    if (de > ate) throw erro(400, 'A data inicial é depois da final.');
+    if (diasEntre(de, ate) > 3660) throw erro(400, 'Selecione um período de até dez anos.');
+    colunas = [{ chave: 'periodo', rotulo: `${de.split('-').reverse().join('/')} a ${ate.split('-').reverse().join('/')}` }];
+    const mov = await movimentos(db, { de, ate, filtros, regime });
+    movPorColuna.set('periodo', juntar([...mov.values()]));
+  } else if (['mensal', 'acumulado', 'comparativo', 'trimestral', 'semestral', 'anual'].includes(visao)) {
     const meses = visao === 'mensal' ? [mes] : visao === 'acumulado' ? mesesEntre(`${ano}-01`, mes) : mesesEntre(`${ano}-01`, `${ano}-12`);
     de = `${meses[0]}-01`;
     ate = ultimoDia(meses.at(-1));
-    const porMes = await movimentos(db, { de, ate, chaveSql: "to_char(h.data, 'YYYY-MM')", filtros });
+    const porMes = await movimentos(db, { de, ate, chaveSql: "to_char(h.data, 'YYYY-MM')", filtros, regime });
     if (visao === 'mensal') colunas = [{ chave: mes, rotulo: rotuloMes(mes), meses: [mes] }];
     else if (visao === 'acumulado') colunas = [{ chave: 'mes', rotulo: rotuloMes(mes), meses: [mes] }, { chave: 'ano', rotulo: `Acumulado jan a ${rotuloMes(mes)}`, meses }];
-    else colunas = [...meses.map((m) => ({ chave: m, rotulo: rotuloMes(m), meses: [m] })), { chave: 'total', rotulo: `Total ${ano}`, meses }];
+    else {
+      const intervalo = { comparativo: 1, trimestral: 3, semestral: 6, anual: 12 }[visao];
+      colunas = [];
+      for (let i = 0; i < 12; i += intervalo) colunas.push({ chave: intervalo === 1 ? meses[i] : `p${i / intervalo + 1}`,
+        rotulo: intervalo === 1 ? rotuloMes(meses[i]) : intervalo === 3 ? `${i / 3 + 1}º trimestre` : intervalo === 6 ? `${i / 6 + 1}º semestre` : `Ano ${ano}`,
+        meses: meses.slice(i, i + intervalo) });
+      if (visao !== 'anual') colunas.push({ chave: 'total', rotulo: `Total ${ano}`, meses, resumo: true });
+      const mesesMedia = inteiro(query.meses_media || Number(mes.slice(5, 7)), 'Meses da média', { min: 1, max: 12 });
+      colunas.push({ chave: 'media', rotulo: `Média mensal jan–${MESES[mesesMedia - 1]}`, meses: meses.slice(0, mesesMedia), divisor: mesesMedia, resumo: true });
+    }
     for (const c of colunas) movPorColuna.set(c.chave, juntar(c.meses.map((m) => porMes.get(m))));
   } else {
     const periodo = query.periodo === 'ano' ? 'ano' : 'mes';
@@ -428,7 +422,7 @@ export async function montarDre(db, query = {}) {
       nomes = (await db.query('select id::text as id, nome from fin_centros where tipo = $1', [visao === 'area' ? 'AREA' : 'PROJETO'])).rows;
       semNome = visao === 'area' ? 'Sem área' : 'Sem projeto';
     }
-    const porDim = await movimentos(db, { de, ate, chaveSql, chaveParam, filtros });
+    const porDim = await movimentos(db, { de, ate, chaveSql, chaveParam, filtros, regime });
     const nome = new Map(nomes.map((n) => [n.id, n.nome]));
     const chaves = [...porDim.keys()].filter((k) => k !== '').sort((a, b) => String(nome.get(a) || a).localeCompare(String(nome.get(b) || b), 'pt-BR'));
     if (porDim.has('')) chaves.push('');
@@ -437,14 +431,51 @@ export async function montarDre(db, query = {}) {
     for (const c of colunas) movPorColuna.set(c.chave, c.mapa);
   }
   const valores = new Map(colunas.map((c) => [c.chave, avaliarColuna(prontas, plano, sentidos, movPorColuna.get(c.chave))]));
+  let anteriorMensal;
+  if (visao === 'mensal') {
+    const anterior = somarDias(de, -1).slice(0, 7);
+    const m = await movimentos(db, { de: `${anterior}-01`, ate: ultimoDia(anterior), filtros, regime });
+    anteriorMensal = avaliarColuna(prontas, plano, sentidos, juntar([...m.values()]));
+  }
+  // Média mensal usa o mesmo denominador para todas as linhas, incluindo zeros
+  // e resultados negativos. Indicadores são razões dos totais, não médias de margens.
+  for (const c of colunas.filter((c) => c.divisor)) for (const l of prontas) {
+    const v = valores.get(c.chave).get(l.codigo);
+    if (l.formato === 'MOEDA' && v != null) valores.get(c.chave).set(l.codigo, v / c.divisor);
+  }
+  const movimentoTotal = juntar([...movPorColuna.values()]);
+  const codigosDre = new Set(linhas.filter((l) => l.ativo).map((l) => l.codigo));
+  const semMapeamento = plano.contas.filter((c) => ['RECEITA', 'DEDUCAO', 'CUSTO', 'DESPESA', 'FINANCEIRA', 'IR'].includes(c.tipo)
+    && !codigosDre.has(c.linha_dre) && movimentoTotal.has(c.codigo)
+    && (movimentoTotal.get(c.codigo).d !== movimentoTotal.get(c.codigo).c));
   return {
-    visao, mes, de, ate, aviso: AVISO_DRE,
+    visao, mes, de, ate, modelo, regime, detalhamento: query.detalhamento === 'completo' ? 'completo' : 'resumo',
+    analise: opcao(query.analise || 'nenhuma', ['nenhuma', 'vertical', 'horizontal', 'ambas'], 'Análise'),
+    aviso: `${AVISO_DRE}${regime === 'caixa' ? ' Visão de caixa: principal baixado e adiantamentos classificados pela data financeira; juros, tarifas e avulsos pelo movimento. Adiantamentos ainda não classificados não entram nas categorias.' : ''}`,
+    responsavel: texto(query.responsavel || '', 'Responsável', { max: 120 }),
+    media_regra: 'Média de janeiro até o mês de referência, incluindo meses zerados e negativos. Não usa apenas os meses positivos.',
+    cadastro_avisos: modelo !== 'innomaker' ? [] : GRUPOS_INNOMAKER.flatMap(([codigo, nome, tipo, natureza, mapeamento, filhos]) => [
+      { codigo, nome, analitica: false }, ...filhos.map((nome, i) => ({ codigo: `${codigo}.${String(i + 1).padStart(2, '0')}`, nome, analitica: true })),
+    ].filter((esperada) => {
+      const c = plano.porCodigo.get(esperada.codigo);
+      return !c || c.nome !== esperada.nome || c.tipo !== tipo || c.natureza !== natureza || c.analitica !== esperada.analitica || c.linha_dre !== mapeamento;
+    }).map((c) => `Confira a conta ${c.codigo} (${c.nome}): o cadastro diverge da estrutura Innomaker.`)),
+    contas_sem_mapeamento: semMapeamento.map((c) => ({ codigo: c.codigo, nome: c.nome })),
     filtros: { area_id: filtros.area_id, projeto_id: filtros.projeto_id, dimensao: filtros.dimensao?.codigo || null, dimensao_valor: filtros.dimensao_valor },
-    colunas: colunas.map(({ chave, rotulo }) => ({ chave, rotulo })),
+    colunas: colunas.map(({ chave, rotulo, resumo }) => ({ chave, rotulo, resumo: !!resumo })),
     linhas: prontas.map((l) => ({
-      codigo: l.codigo, nome: l.nome, tipo: l.tipo, formato: l.formato, destaque: l.destaque, erro: l.erro || null,
+      codigo: l.codigo, nome: l.nome, tipo: l.tipo, formato: l.formato, destaque: l.destaque, nivel: l.nivel || 0, erro: l.erro || null,
       valores: Object.fromEntries(colunas.map((c) => [c.chave, fmt(valores.get(c.chave).get(l.codigo) ?? null)])),
-      detalhe: detalharLinha(l, plano, sentidos, movPorColuna, colunas),
+      analise_vertical: Object.fromEntries(colunas.map((c) => {
+        const base = valores.get(c.chave).get('RL'), v = valores.get(c.chave).get(l.codigo);
+        return [c.chave, l.formato !== 'MOEDA' || v == null || !base ? null : arred(v / Math.abs(base) * 100)];
+      })),
+      analise_horizontal: Object.fromEntries(colunas.map((c, i) => {
+        const ant = colunas[i - 1];
+        const base = ant && !c.resumo && !ant.resumo ? valores.get(ant.chave).get(l.codigo) : i === 0 && anteriorMensal ? anteriorMensal.get(l.codigo) : null, v = valores.get(c.chave).get(l.codigo);
+        return [c.chave, l.formato !== 'MOEDA' || !base || v == null ? null : arred((v - base) / Math.abs(base) * 100)];
+      })),
+      detalhe: detalharLinha(l, plano, sentidos, movPorColuna, colunas).map((d) => ({ ...d, valores: Object.fromEntries(colunas.map((c) => [c.chave, c.divisor ? fmt(Number(d.valores[c.chave]) / c.divisor) : d.valores[c.chave]])) })),
     })),
   };
 }

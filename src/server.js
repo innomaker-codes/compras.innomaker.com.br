@@ -8,6 +8,7 @@ import { rateLimit } from 'express-rate-limit';
 import { config, producao, modoDev, modoAuthelia } from './config.js';
 import { obterBanco } from './db/index.js';
 import { migrar } from './db/migrate.js';
+import { rotasFinControles } from './routes/fin-controles.js';
 import { autenticar, urlSairAuthelia } from './lib/auth.js';
 import { HttpError } from './lib/http.js';
 import { iniciarTempoReal } from './lib/realtime.js';
@@ -153,6 +154,7 @@ export async function criarServidor() {
   api.use(rotasFinConfig);
   api.use(rotasFinBancos);
   api.use(rotasFinPlanejamento);
+  api.use(rotasFinControles);
   api.use(rotasFinCobranca);
   api.use(rotasFinRelatorios);
   api.use(rotasFinIntegracoes);
@@ -162,6 +164,9 @@ export async function criarServidor() {
   // eslint-disable-next-line no-unused-vars
   app.use((err, _req, res, _next) => {
     if (err instanceof HttpError) return res.status(err.status).json({ erro: err.message, ...err.extra });
+    if (err.code === 'P0001' && /^(A conciliação desta conta está fechada|Este movimento foi conciliado)/.test(err.message)) {
+      return res.status(409).json({ erro: err.message });
+    }
     if (err.type === 'entity.parse.failed') return res.status(400).json({ erro: 'Dados enviados em formato inválido.' });
     if (err.type === 'entity.too.large') return res.status(413).json({ erro: 'Dados grandes demais.' });
     if (err.code === '23505') return res.status(409).json({ erro: 'Já existe um registro com esses dados.' });

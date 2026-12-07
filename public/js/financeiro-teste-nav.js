@@ -1,7 +1,7 @@
 import { h } from './ui.js';
 
 const GRUPOS = [
-  ['Início', [['fin-painel', 'Dashboard']]],
+  ['Início', [['fin-painel', 'Visão geral']]],
   ['Movimento', [
     ['fin-pagar', 'Contas a pagar'], ['fin-receber', 'Contas a receber'],
     ['fin-baixas', 'Pagamentos e recebimentos'], ['fin-transferencias', 'Transferências'],
@@ -9,18 +9,21 @@ const GRUPOS = [
   ]],
   ['Bancos', [
     ['fin-bancos', 'Contas bancárias'], ['fin-extrato', 'Importar extrato'],
-    ['fin-conciliacao', 'Conciliação'], ['fin-regras', 'Regras automáticas'],
+    ['fin-conciliacao', 'Conciliação'], ['fin-regras', 'Regras de identificação'],
     ['fin-comprovantes', 'Comprovantes'],
   ]],
   ['Planejamento', [
     ['fin-fluxo', 'Fluxo de caixa'], ['fin-projetos', 'Projetos'],
     ['fin-orcamento', 'Orçamento'], ['fin-previsto', 'Previsto x realizado'],
+    ['fin-controle-gastos', 'Controle de gastos'], ['fin-despesas-fixas', 'Despesas fixas anuais'],
+    ['fin-controle-projetos', 'Recursos por projeto'],
   ]],
   ['Receitas e cobrança', [
+    ['fin-controle-receitas', 'Receitas entre anos'],
     ['fin-contratos', 'Contratos'], ['fin-cobranca', 'Cobrança'], ['fin-portal', 'Portal do cliente'],
   ]],
   ['Relatórios', [
-    ['fin-dre', 'DRE'], ['fin-aging', 'Aging'],
+    ['fin-dre', 'DRE'], ['fin-aging', 'Atrasos e vencimentos'],
     ['fin-resultado', 'Resultado por projeto e centro'], ['fin-razao', 'Balancete e razão'],
   ]],
   ['Cadastros', [

@@ -1,5 +1,5 @@
 // Financeiro teste (simulação): constantes e ajudas comuns às telas /fin (fin.js, fin-*.js).
-import { api, h } from '../ui.js';
+import { api, h, esc, avisar } from '../ui.js';
 
 export const STATUS = {
   PREVISTO: ['Previsto', 'off'], EM_ABERTO: ['Em aberto', 'info'], PARCIAL: ['Parcial', 'alerta'], LIQUIDADO: ['Liquidado', 'ok'],
@@ -31,8 +31,13 @@ export const analiticas = (lista, tipos) => lista.filter((k) => k.analitica && k
 
 // Exporta linhas para CSV (abre no Excel). colunas: [{ titulo, valor: (linha) => texto }]
 export function baixarCSV(nome, linhas, colunas) {
-  const esc = (v) => { const t = String(v ?? ''); return /[";\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
-  const corpo = [colunas.map((c) => esc(c.titulo)).join(';'), ...linhas.map((l) => colunas.map((c) => esc(c.valor(l))).join(';'))].join('\r\n');
+  const celula = (v) => {
+    let t = String(v ?? '');
+    // Preserve números negativos; textos que parecem fórmulas ficam como texto no Excel.
+    if (/^[\s]*[=+@-]/.test(t) && !/^-?\d+(?:[.,]\d+)?$/.test(t.trim())) t = `'${t}`;
+    return /[";\r\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
+  };
+  const corpo = [colunas.map((c) => celula(c.titulo)).join(';'), ...linhas.map((l) => colunas.map((c) => celula(c.valor(l))).join(';'))].join('\r\n');
   const url = URL.createObjectURL(new Blob(['\uFEFF' + corpo], { type: 'text/csv;charset=utf-8' }));
   const a = document.createElement('a');
   a.href = url; a.download = nome.endsWith('.csv') ? nome : `${nome}.csv`;
@@ -43,11 +48,12 @@ export function baixarCSV(nome, linhas, colunas) {
 // PDF: abre a impressão do navegador só com o conteúdo do elemento (o usuário salva como PDF).
 export function imprimirPDF(el, titulo) {
   const w = window.open('', '_blank');
-  if (!w) return;
+  if (!w) return avisar('Permita a abertura da janela de impressão neste site.', 'erro');
   const css = [...document.querySelectorAll('link[rel=stylesheet]')].map((l) => `<link rel="stylesheet" href="${l.href}">`).join('');
-  w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${titulo}</title>${css}</head><body class="impressao">${el.innerHTML}</body></html>`);
-  w.document.close();
   w.onload = () => { w.print(); };
+  const estiloImpressao = new URL('/css/financeiro-impressao.css', window.location.href).href;
+  w.document.write(`<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>${esc(titulo)}</title>${css}<link rel="stylesheet" href="${estiloImpressao}"></head><body class="impressao">${el.innerHTML}</body></html>`);
+  w.document.close();
 }
 
 // Lê um arquivo do <input type=file> e devolve { nome, conteudo (base64) }.

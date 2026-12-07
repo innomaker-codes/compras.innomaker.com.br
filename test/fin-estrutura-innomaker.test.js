@@ -1,0 +1,175 @@
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+
+process.env.AUTH_MODE = 'dev'; process.env.DB_DRIVER = 'pglite'; process.env.PGLITE_DIR = 'memory://';
+process.env.ROTINAS = 'off'; process.env.ADMIN_EMAILS = 'rebecacarvalho.innomaker@gmail.com';
+const { semear } = await import('../src/db/seed.js');
+const { criarServidor } = await import('../src/server.js');
+const { obterBanco } = await import('../src/db/index.js');
+const { GRUPOS_INNOMAKER } = await import('../src/lib/fin-innomaker.js');
+let server, base, banco, cli, forn, a, b, plano, baixaCusto;
+async function req(method, url, dados, email = 'rebecacarvalho.innomaker@gmail.com') {
+  const r = await fetch(base + url, { method, headers: { Cookie: `dev_email=${email}`, 'Content-Type': 'application/json', 'X-Request-Id': crypto.randomUUID() }, body: dados ? JSON.stringify(dados) : undefined });
+  const corpo = await r.json(); assert.ok(r.ok, `${url}: ${r.status} ${JSON.stringify(corpo)}`); return corpo;
+}
+const get = (u) => req('GET', u), post = (u, d) => req('POST', u, d);
+const cid = (cod) => plano.find((k) => k.codigo === cod).id;
+async function titulo(tipo, codigo, valor, mes = '01', projeto = a?.id) {
+  return (await post('/api/fin/titulos', { tipo, descricao: `Teste ${codigo}`, conta_id: cid(codigo), valor,
+    emissao: `2025-${mes}-01`, competencia: `2025-${mes}-01`, vencimento: `2025-${mes}-20`,
+    ...(tipo === 'PAGAR' ? { fornecedor_id: forn.id } : { cliente_id: cli.id }),
+    rateio: [{ projeto_id: projeto || '', valor }],
+  }))[0];
+}
+const baixar = (t, valor, data) => post('/api/fin/baixas', { sentido: t.tipo === 'PAGAR' ? 'PAGAMENTO' : 'RECEBIMENTO', conta_bancaria_id: banco.id, data, itens: [{ titulo_id: t.id, principal: valor }] });
+const dre = (extra = '') => get(`/api/fin/dre?modelo=innomaker&mes=2025-01${extra}`);
+const linha = (r, codigo, coluna) => Number(r.linhas.find((l) => l.codigo === codigo).valores[coluna]);
+
+before(async () => {
+  await semear(); ({ server } = await criarServidor());
+  await new Promise((r) => server.listen(0, '127.0.0.1', r)); base = `http://127.0.0.1:${server.address().port}`;
+  plano = await get('/api/fin/contas');
+  banco = await post('/api/fin/contas-bancarias', { nome: 'Conta de teste', tipo: 'CORRENTE', saldo_inicial: 2000, abertura_data: '2025-01-01' });
+  cli = await post('/api/fin/pessoas', { nome: 'Cliente sintético', tipo: 'CLIENTE' });
+  forn = await post('/api/fin/pessoas', { nome: 'Fornecedor sintético', tipo: 'FORNECEDOR' });
+  a = await post('/api/fin/centros', { nome: 'Projeto de teste A', tipo: 'PROJETO' });
+  b = await post('/api/fin/centros', { nome: 'Projeto de teste B', tipo: 'PROJETO' });
+});
+after(async () => { await new Promise((r) => server.close(r)); await (await obterBanco()).fechar(); });
+
+test('estrutura contém somente categorias e não importa valores, pessoas ou projetos dos exemplos', async () => {
+  assert.deepEqual(await get('/api/fin/titulos'), []);
+  for (const [codigo, nome, tipo, natureza, dre, categorias] of GRUPOS_INNOMAKER) {
+    const grupo = plano.find((c) => c.codigo === codigo);
+    assert.equal(grupo.nome, nome); assert.equal(grupo.analitica, false);
+    for (const [i, nomeConta] of categorias.entries()) {
+      const conta = plano.find((c) => c.codigo === `${codigo}.${String(i + 1).padStart(2, '0')}`);
+      assert.equal(conta.nome, nomeConta); assert.equal(conta.tipo, tipo); assert.equal(conta.natureza, natureza); assert.equal(conta.linha_dre, dre);
+    }
+  }
+  assert.equal((await dre()).responsavel, '');
+  assert.equal((await dre()).linhas.every((l) => l.valores['2025-01'] === null || Number(l.valores['2025-01']) === 0), true);
+});
+
+test('DRE detalhada agrupa as contas, separa ativos e mantém a diferença entre caixa e competência', async () => {
+  const rec = await titulo('RECEBER', '3.10.01', 300); await baixar(rec, 150, '2025-02-10');
+  const custo = await titulo('PAGAR', '4.10.01', 60); baixaCusto = await baixar(custo, 30, '2025-02-10');
+  const pes = await titulo('PAGAR', '4.21.01', 100); await baixar(pes, 100, '2025-02-10');
+  const adm = await titulo('PAGAR', '4.20.01', 20, '01', null); await baixar(adm, 20, '2025-01-03');
+  const mkt = await titulo('PAGAR', '4.24.01', 5, '01', null); await baixar(mkt, 5, '2025-01-17');
+  await titulo('PAGAR', '4.8.01', 10);
+  const ativo = await titulo('PAGAR', '1.50.01', 240); await baixar(ativo, 240, '2025-01-20');
+  const recFev = await titulo('RECEBER', '3.10.02', 50, '02', b.id); await baixar(recFev, 50, '2025-02-10');
+  const pesFev = await titulo('PAGAR', '4.21.02', 60, '02'); await baixar(pesFev, 60, '2025-02-10');
+  const r = await dre('&detalhamento=completo');
+  assert.equal(linha(r, 'RB', '2025-01'), 300); assert.equal(linha(r, 'RB_1', '2025-01'), 300);
+  assert.equal(linha(r, 'PES', '2025-01'), 100); assert.equal(linha(r, 'ADM', '2025-01'), 20);
+  assert.equal(linha(r, 'EBITDA', '2025-01'), 115); assert.equal(linha(r, 'EBIT', '2025-01'), 105);
+  assert.equal(linha(r, 'RLQ', '2025-01'), 105); assert.equal(linha(r, 'BENS', '2025-01'), 240);
+  assert.deepEqual(r.cadastro_avisos, []); assert.equal(r.linhas.some((l) => l.erro), false);
+  const caixa = await dre('&regime=caixa');
+  assert.equal(linha(caixa, 'RB', '2025-01'), 0); assert.equal(linha(caixa, 'RLQ', '2025-01'), -25);
+  const fevereiro = await get('/api/fin/dre?modelo=innomaker&regime=caixa&mes=2025-02');
+  assert.equal(linha(fevereiro, 'RB', '2025-02'), 200); assert.equal(linha(fevereiro, 'CD', '2025-02'), 30);
+  assert.equal(linha(fevereiro, 'RLQ', '2025-02'), 10);
+});
+
+test('trimestres, semestres e média usam todos os meses escolhidos, inclusive negativos e zeros', async () => {
+  const r = await get('/api/fin/dre?modelo=innomaker&visao=trimestral&mes=2025-02');
+  assert.equal(linha(r, 'RLQ', 'p1'), 95); assert.equal(linha(r, 'RLQ', 'p2'), 0);
+  assert.equal(linha(r, 'RLQ', 'total'), 95); assert.equal(linha(r, 'RLQ', 'media'), 47.5);
+  const sem = await dre('&visao=semestral'); assert.equal(linha(sem, 'RLQ', 'p1'), 95);
+  const ano = await dre('&visao=anual&meses_media=12'); assert.equal(linha(ano, 'RLQ', 'media'), 7.92);
+  const av = await get('/api/fin/dre?modelo=innomaker&visao=comparativo&mes=2025-02&analise=ambas');
+  const lucro = av.linhas.find((l) => l.codigo === 'RLQ');
+  assert.equal(lucro.analise_vertical['2025-01'], 35);
+  assert.equal(lucro.analise_horizontal['2025-02'], -109.52);
+  assert.equal(lucro.analise_horizontal.total, null);
+  assert.equal(linha(av, 'MLP', 'media'), 27.14);
+});
+
+test('gastos mensais e semanas fecham; meses não apurados permanecem sem valor', async () => {
+  await req('PUT', '/api/fin/orcamento/celulas', { ano: 2025, itens: [1, 2].map((mes) => ({ conta_id: cid('4.21.01'), valor: 200, mes })) });
+  const r = await get('/api/fin/controle-gastos?ano=2025&mes_final=2&regime=caixa');
+  assert.equal(r.meses[0].realizado, 25); assert.deepEqual(r.meses[0].semanas, [20, 0, 5, 0, 0]);
+  assert.equal(r.meses[1].realizado, 190); assert.equal(r.meses[1].semanas[1], 190);
+  assert.equal(r.meses[2].realizado, null); assert.equal(r.totais.planejado, 400);
+  assert.equal(r.totais.realizado, 215); assert.equal(r.totais.saldo_anual, 185);
+});
+
+test('controle de recursos não inclui abertura ou transferências e separa os rateios por projeto', async () => {
+  const r = await get('/api/fin/controle-projetos?ano=2025');
+  const ra = r.linhas.find((p) => p.id === a.id), rb = r.linhas.find((p) => p.id === b.id);
+  assert.equal(ra.recebido, 150); assert.equal(ra.gasto, 430); assert.equal(ra.saldo_recursos, -280);
+  assert.equal(rb.recebido, 50); assert.equal(rb.saldo_recursos, 50);
+  assert.equal(r.totais.gasto, 455);
+  const receitas = await get('/api/fin/controle-receitas?de=2024&ate=2025');
+  assert.equal(receitas.totais[2024], 0); assert.equal(receitas.totais[2025], 200); assert.equal(receitas.total, 200);
+});
+
+test('projeção de despesas fixas respeita início, fim e frequência sem gerar títulos', async () => {
+  const antes = (await get('/api/fin/titulos')).length;
+  await post('/api/fin/recorrencias', { tipo: 'PAGAR', descricao: 'Serviço mensal sintético', fornecedor_id: forn.id, conta_id: cid('4.20.01'), valor: 120, dia: 10, meses: 1, inicio: '2025-03-01', fim: '2025-08-31' });
+  await post('/api/fin/recorrencias', { tipo: 'PAGAR', descricao: 'Renovação anual sintética', fornecedor_id: forn.id, conta_id: cid('4.23.02'), valor: 50, dia: 10, meses: 12, inicio: '2025-01-01' });
+  const r = await get('/api/fin/despesas-fixas?ano=2025');
+  assert.equal(r.total, 770); assert.equal(r.media_mensal, 64.17); assert.equal(r.meses[0], 50); assert.equal(r.meses[2], 120); assert.equal(r.meses[8], 0);
+  assert.equal((await get('/api/fin/titulos')).length, antes);
+});
+
+test('rateios parciais em centavos não multiplicam ou perdem dinheiro na DRE de caixa', async () => {
+  const t = (await post('/api/fin/titulos', { tipo: 'RECEBER', descricao: 'Centavos rateados', conta_id: cid('3.10.03'), cliente_id: cli.id, valor: 0.02,
+    emissao: '2025-04-01', competencia: '2025-04-01', vencimento: '2025-04-01', rateio: [{ projeto_id: a.id, valor: 0.01 }, { projeto_id: b.id, valor: 0.01 }] }))[0];
+  await baixar(t, 0.01, '2025-04-01');
+  const r = await get('/api/fin/dre?modelo=innomaker&regime=caixa&visao=projeto&mes=2025-04');
+  assert.equal(linha(r, 'RB', 'total'), 0.01);
+  assert.equal(Object.entries(r.linhas.find((l) => l.codigo === 'RB').valores).filter(([k]) => k !== 'total').reduce((s, [, v]) => s + Math.round(Number(v) * 100), 0), 1);
+});
+
+test('estorno posterior reduz o mês do estorno, preservando o histórico da baixa na visão caixa', async () => {
+  await post(`/api/fin/baixas/${baixaCusto.id}/estornar`, { motivo: 'Reversão sintética para teste', data: '2025-03-02' });
+  const fev = await get('/api/fin/dre?modelo=innomaker&regime=caixa&mes=2025-02');
+  const mar = await get('/api/fin/dre?modelo=innomaker&regime=caixa&mes=2025-03');
+  assert.equal(linha(fev, 'CD', '2025-02'), 30); assert.equal(linha(mar, 'CD', '2025-03'), -30);
+  const r = await get('/api/fin/controle-projetos?ano=2025');
+  assert.equal(r.linhas.find((p) => p.id === a.id).meses[2], -30);
+});
+
+test('depreciação linear reconhece despesa sem caixa ou dívida e respeita valor residual em centavos', async () => {
+  const caixaAntes = Number((await get('/api/fin/resumo')).caixa), titulosAntes = (await get('/api/fin/titulos')).length;
+  const a = await post('/api/fin/ativos', { nome: 'Bem sintético já existente', origem_aquisicao: 'ABERTURA', data_aquisicao: '2025-06-01',
+    mes_inicio: '2025-06', valor_aquisicao: 120, valor_residual: 20, vida_util_meses: 3,
+    conta_ativo_id: cid('1.50.01'), conta_despesa_id: cid('4.8.01'), conta_acumulada_id: cid('1.5.09') });
+  const primeiro = await post(`/api/fin/ativos/${a.id}/depreciar`, { mes: '2025-06' });
+  assert.equal(Number(primeiro.valor), 33.34);
+  assert.equal((await post(`/api/fin/ativos/${a.id}/depreciar`, { mes: '2025-06' })).id, primeiro.id);
+  await post(`/api/fin/ativos/${a.id}/depreciar`, { mes: '2025-07' });
+  await post(`/api/fin/ativos/${a.id}/depreciar`, { mes: '2025-08' });
+  const ativo = (await get('/api/fin/ativos')).find((x) => x.id === a.id);
+  assert.equal(Number(ativo.depreciado), 100); assert.equal(Number(ativo.valor_contabil), 20);
+  assert.equal(Number((await get('/api/fin/resumo')).caixa), caixaAntes); assert.equal((await get('/api/fin/titulos')).length, titulosAntes);
+  const comp = await get('/api/fin/dre?modelo=innomaker&mes=2025-06');
+  const caixa = await get('/api/fin/dre?modelo=innomaker&mes=2025-06&regime=caixa');
+  assert.equal(linha(comp, 'DA', '2025-06'), 33.34); assert.equal(linha(caixa, 'DA', '2025-06'), 0);
+});
+
+test('ativo vinculado a compra confirmada não duplica aquisição nem permite alocar além do título', async () => {
+  const t = (await get('/api/fin/titulos?tipo=PAGAR')).find((t) => t.conta_id === cid('1.50.01'));
+  const dados = { nome: 'Compra sintética já reconhecida', origem_aquisicao: 'TITULO', titulo_id: t.id, data_aquisicao: '2025-01-20', mes_inicio: '2025-01',
+    valor_aquisicao: 240, valor_residual: 0, vida_util_meses: 12, conta_ativo_id: cid('1.50.01'), conta_despesa_id: cid('4.8.01'), conta_acumulada_id: cid('1.5.09') };
+  const antes = await dre();
+  await post('/api/fin/ativos', dados);
+  assert.equal(linha(await dre(), 'BENS', '2025-01'), linha(antes, 'BENS', '2025-01'));
+  const r = await fetch(base + '/api/fin/ativos', { method: 'POST', headers: { Cookie: 'dev_email=rebecacarvalho.innomaker@gmail.com', 'Content-Type': 'application/json', 'X-Request-Id': crypto.randomUUID() }, body: JSON.stringify({ ...dados, valor_aquisicao: 1 }) });
+  assert.equal(r.status, 400);
+});
+
+test('PIS/COFINS/ISS e IRPJ/CSLL ficam separados e o resumo de tributos não os desconta novamente', async () => {
+  await titulo('RECEBER', '3.10.03', 100, '11');
+  await titulo('PAGAR', '3.90.03', 5, '11');
+  await titulo('PAGAR', '6.10.01', 2, '11');
+  await titulo('PAGAR', '6.10.02', 1, '11');
+  const r = await get('/api/fin/dre?modelo=innomaker&mes=2025-11');
+  assert.equal(linha(r, 'DED', '2025-11'), 5); assert.equal(linha(r, 'IR', '2025-11'), 3);
+  assert.equal(linha(r, 'TRIBUTOS', '2025-11'), 8); assert.equal(linha(r, 'RLQ', '2025-11'), 92);
+});

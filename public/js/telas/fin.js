@@ -190,7 +190,7 @@ async function detalheTitulo(t, aoConcluir) {
 
 const telaTitulos = (tipo) => ({
   titulo: tipo === 'PAGAR' ? 'Contas a pagar' : 'Contas a receber', entidades: ['fin_teste'],
-  async montar(el) {
+  async montar(el, params) {
     const pagar = tipo === 'PAGAR';
     let dados = [];
     let filtro = 'abertos';
@@ -258,6 +258,12 @@ const telaTitulos = (tipo) => ({
       },
     });
     await carregar();
+    const idAbrir = params?.get('id');
+    if (idAbrir) {
+      const t = titulo(idAbrir);
+      if (t) detalheTitulo(t, carregar);
+      else avisar('Título não encontrado nesta carteira.', 'erro');
+    } else if (params?.get('novo') === '1') novoTitulo(tipo, carregar);
     return { recarregar: carregar };
   },
 });

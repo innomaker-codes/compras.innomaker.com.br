@@ -1,0 +1,39 @@
+/* Arquivo externo para respeitar a CSP: relatórios não precisam de estilo inline. */
+@page financeiro { size: A4 landscape; margin: 12mm; }
+@page dre-retrato { size: A4 portrait; margin: 12mm; }
+body.impressao {
+  page: financeiro; margin: 0; padding: 12px; background: white; color: black; color-scheme: light;
+  --tinta: #000; --tinta-2: #444; --papel: #f4f4f4; --superficie: #fff;
+  --linha: #ccc; --linha-forte: #999; --verde: #186012; --verde-forte: #186012;
+  --verde-claro: #edf4eb; --ambar: #8a3900; --ambar-fundo: #fff3e7;
+  --vermelho: #a21b12; --vermelho-fundo: #fff0ee;
+}
+.impressao table { width: 100%; font-size: 8pt; }
+.impressao td, .impressao th { padding: 4px; }
+.impressao thead { display: table-header-group; }
+.impressao tr { break-inside: avoid; }
+.impressao .tabela-caixa { overflow: visible; }
+.impressao .bloco { break-inside: auto; }
+.impressao .fin-grafico { break-inside: avoid; max-width: 850px; }
+.impressao a { color: black; text-decoration: none; }
+.impressao .fin-grafico-linha { stroke: #186012; }
+.impressao .fin-grafico-ponto { fill: #186012; }
+.impressao .fin-grafico-zero { stroke: #999; }
+.impressao .fin-grafico text { fill: #333; }
+.impressao .fin-emissao { border-bottom: 1px solid #555; }
+.impressao .fin-linha-total { background: #edf4eb; }
+.impressao .dre-rolagem { overflow: visible; }
+body.impressao:has(.dre-curta) { page: dre-retrato; }
+.impressao .dre-quadro caption { font-size: 14pt; padding: 6px; }
+.impressao .dre-quadro td { min-width: 0; }
+.impressao .dre-quadro .dre-colunas th:first-child { min-width: 0; }
+.impressao .dre-quadro .dre-categoria > * { padding: 3px 8px; }
+.impressao .dre-quadro .dre-faixa > * { padding: 5px 8px; }
+.impressao .dre-quadro .dre-bloco + .dre-bloco > tr:first-child > * { border-top-width: 8px; }
+@media print {
+  body.impressao { padding: 0; }
+  .impressao .fin-linha-total { print-color-adjust: exact; }
+  .impressao details > summary { display: none; }
+  .impressao .dre-quadro { print-color-adjust: exact; }
+  .impressao .dre-bloco { break-inside: avoid; }
+}

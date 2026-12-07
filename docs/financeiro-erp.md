@@ -6,13 +6,92 @@ TesteFinanceiro) e só passam para o Financeiro depois de validadas.
 
 > A DRE deste módulo é **gerencial**. Ela não substitui a escrituração contábil.
 
-**Situação (dez/2026):** o escopo completo do prompt "Expansão do módulo financeiro" foi entregue de
-uma vez, dentro da simulação isolada do Financeiro teste. As "fases" das seções 6 e 7 ficaram como
-ordem técnica de construção. Os módulos, telas e regras estão na seção 8.
+**Situação (dez/2026):** a simulação tem operação de títulos, baixas, bancos, importação OFX/CSV,
+conciliação manual com sugestões, orçamento, projetos, DRE e fluxo de caixa com emissão de
+relatórios, controles mensais/semanais, comparação de receitas e ativos com depreciação.
+Contratos, cobrança, portal, documentos simulados e importação geral de
+planilhas ainda têm telas em construção; a existência de tabelas não significa que esses fluxos
+estejam entregues. As seções abaixo também contêm o escopo futuro.
 
 ---
 
 ## 0. Decisão: construir no próprio site
+
+### Referências e critérios da evolução de 07/12/2026
+
+Os quadros de DRE, controle de gastos, projetos, receitas e despesas fixas enviados na conversa
+são **somente exemplos de estrutura**. Nenhum valor, ano, responsável, contato ou projeto desses
+quadros é importado. A migração 047 acrescenta apenas categorias ao plano da simulação e preserva
+os cadastros já existentes. Os testes usam valores sintéticos.
+
+**DRE Innomaker:** seleção entre estrutura Innomaker e DRE configurada, com grupos de receitas
+por projetos/editais/serviços, custos diretos, administrativo, pessoal, terceiros, materiais,
+marketing, desenvolvimento empresarial e tributos separados (PIS/COFINS/ISS e IRPJ/CSLL).
+O quadro visual segue a referência em PDF: títulos e subtotais em faixas verdes, categorias em
+linhas claras, espaçamento entre grupos e destaque para o lucro líquido. O detalhamento completo
+é o padrão; as colunas permanecem alinhadas também nos comparativos e na impressão/PDF.
+As contas anteriores do plano continuam somadas nos respectivos grupos; contas não previstas
+permanecem em linhas de outras receitas/custos/despesas, sem sumir da apuração.
+Visões mensal, acumulada, mensal comparativa, trimestral, semestral, anual, período livre e centros.
+A média mensal divide pelo mesmo número de meses para todas as linhas, incluindo zeros e negativos;
+as margens são calculadas sobre as bases agregadas. AV usa receita líquida; AH usa o período
+anterior e não é apresentada quando não há base. Em comparação mensal, o primeiro mês compara
+com o mês anterior ao intervalo; nos trimestres e semestres, compara as colunas do intervalo.
+
+**Regime de caixa da DRE:** principal das baixas, reversões nas respectivas datas, juros e avulsos;
+o rateio de recebimentos/pagamentos parciais distribui o resíduo em centavos sem criar diferenças.
+Adiantamentos classificados entram na data financeira do adiantamento; valores ainda não
+classificados não são atribuídos às categorias. A visão de competência continua baseada no razão.
+
+**Controles dos exemplos:** Controle de gastos compara o orçamento mensal ao realizado (caixa
+ou competência) e detalha semanas nos dias 1–7, 8–14, 15–21, 22–28 e 29–31. Meses após o limite
+selecionado ficam sem apuração. Despesas fixas anuais projeta recorrências ativas sem gerar
+títulos. Recursos por projeto soma recebimentos e gastos por caixa, incluindo bens; o saldo
+atribuído a um projeto não é apresentado como saldo bancário. Receitas entre anos compara os
+recebimentos operacionais por projeto e exercício. Todos em abas internas de Financeiro teste,
+com CSV e impressão/PDF.
+
+**Bens materiais:** aquisições ficam no imobilizado e fora do EBITDA. O cadastro vinculado à
+compra não repete o reconhecimento do ativo. A abertura de um bem existente não movimenta
+dinheiro. Depreciação linear reconhece despesa e depreciação acumulada, sem obrigação a pagar,
+respeitando vida útil e valor residual. A depreciação é mensal e explicitamente acionada pelo
+operador; não há cálculo automático de vida útil ou tributo. Referência de reconhecimento:
+[CPC 27 — Ativo Imobilizado](https://www.cpc.org.br/Arquivos/Documentos/316_CPC_27_rev%2006.pdf).
+
+Foram consultadas as páginas públicas do [Meu Dinheiro](https://docs.meudinheiroweb.com.br/),
+da [Visão geral](https://docs.meudinheiroweb.com.br/visao-geral) e do
+[Fluxo de caixa](https://docs.meudinheiroweb.com.br/movimentacoes-e-caixa/fluxo-de-caixa).
+As referências orientam os fluxos: posição de caixa, contas pendentes, projeção, orçamento,
+centros e relatórios com possibilidade de conferir sua composição. A implementação usa o
+modelo e a identidade Innomaker; não reproduz o código nem a interface do produto de referência.
+
+Para DRE e caixa, foi consultada a explicação do
+[Sebrae sobre gestão financeira e os regimes de competência e caixa](https://meuatendimento.sebrae.com.br/sites/PortalSebrae/artigos/como-fazer-a-gestao-financeira-do-pequeno-negocio%2Cd999a442d2e5a410VgnVCM1000003b74010aRCRD).
+Critérios implementados e testados:
+
+- A DRE reconhece os títulos confirmados na competência, independentemente do pagamento.
+  Receita líquida = receita bruta − deduções. Lucro bruto = receita líquida − custos.
+  EBITDA = lucro bruto − despesas operacionais; resultado operacional = EBITDA − depreciação
+  e amortização. O resultado antes dos tributos inclui o financeiro; o líquido desconta IR/CSLL.
+  Tributos e depreciação dependem de lançamentos classificados, sem alíquotas presumidas.
+- Saldo inicial e transferências entre contas próprias não são receita nem despesa na DRE.
+  Na baixa, juros e tarifas são reconhecidos uma vez e o principal não repete o custo.
+- O caixa usa as datas dos movimentos. O saldo final de cada período é o inicial mais aberturas,
+  entradas, transferências líquidas e projeções de entrada, menos saídas, projeções de saída e
+  compromissos. No consolidado, as duas pernas das transferências se anulam.
+- A DRE oferece mês, acumulado, comparativo anual, período livre, área e projeto. O fluxo
+  oferece datas livres, conta ou consolidado, agrupamento e cenários.
+- Ambos permitem **Exportar CSV** e **Imprimir / PDF**. Para PDF, o usuário seleciona
+  **Salvar como PDF** na impressão do navegador. A emissão contém Innomaker, identificação
+  da simulação, filtros, período apurado e horário de Brasília. O CSS de impressão é externo
+  para respeitar a política de segurança do site; o PDF não é gerado no servidor.
+- Importar extrato não baixa títulos nem movimenta caixa. A conciliação manual exige soma exata
+  e mesma conta, registra histórico e respeita fechamento. Regras apenas identificam descrições
+  e sugerem categorias; não executam pagamentos ou vínculos automaticamente.
+
+No desenho, mantêm-se Barlow/Barlow Semi Condensed, superfícies brancas, texto escuro,
+verde Innomaker para saldo e âmbar para atenção. O foco é a sequência posição → pendências →
+projeção → composição em tabela, com a mesma informação nos gráficos e relatórios.
 
 **Escolha: (a), um módulo próprio dentro deste site.** O razão em partidas dobradas fica no próprio
 PostgreSQL, no estilo Formance/TigerBeetle:
@@ -333,7 +412,7 @@ item 8 (a pagar somando R$ 12.500 e a receber somando R$ 25.000, todos com venci
 
 ---
 
-## 8. Entrega completa na simulação
+## 8. Mapa da simulação e escopo planejado
 
 ### 8.1 Mapa do menu (Financeiro teste)
 
@@ -343,7 +422,7 @@ abrindo diretamente a tela correspondente, com o grupo e a subaba selecionados.
 
 | Grupo | Telas |
 |---|---|
-| Início | Dashboard |
+| Início | Visão geral |
 | Movimento | Contas a pagar · Contas a receber (detalhe: Dados, Parcelas, Baixas, Rateio, Anexos, Histórico) · Pagamentos e recebimentos · Transferências · Aprovações |
 | Bancos | Contas bancárias (Movimentos, Conciliação, Checkpoints) · Importar extrato · Conciliação · Regras automáticas · Comprovantes |
 | Planejamento | Fluxo de caixa · Projetos · Orçamento · Previsto x realizado |

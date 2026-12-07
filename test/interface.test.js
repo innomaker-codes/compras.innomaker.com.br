@@ -98,6 +98,11 @@ test('todas as telas renderizam com os dados reais do servidor', async (t) => {
     await pagina.montar(el, parametros);
     assert.ok(el.texto().length > 100, `${rota}: tela vazia`);
     assert.ok(!el.texto().includes('[object Object]'), `${rota}: objeto impresso no HTML`);
+    if (['financeiro-teste', 'fin-painel', 'fin-transferencias', 'fin-extrato', 'fin-conciliacao', 'fin-regras', 'fin-comprovantes',
+      'fin-fluxo', 'fin-projetos', 'fin-orcamento', 'fin-previsto', 'fin-dre', 'fin-aging', 'fin-resultado',
+      'fin-controle-gastos', 'fin-despesas-fixas', 'fin-controle-projetos', 'fin-controle-receitas', 'fin-ativos'].includes(rota)) {
+      assert.doesNotMatch(el.texto(), /role="alert"|Em construção/, `${rota}: relatório não carregou`);
+    }
   });
 });
 

@@ -7,7 +7,7 @@ export const percentual = (v) => v == null ? '—' : `${Number(v).toLocaleString
 export const colunaMoeda = (campo, titulo) => ({ titulo, classe: 'num', valor: (r) => moeda(r[campo]) });
 export const campoFiltro = (nome, rotulo, tipo, valor, opcoes = []) => h`<label>${rotulo}${tipo === 'select'
   ? h`<select name="${nome}">${opcoes.map(([v, r]) => h`<option value="${v}" ${String(v) === String(valor) ? seguro('selected') : ''}>${r}</option>`)}</select>`
-  : h`<input name="${nome}" type="${tipo}" value="${valor}" required>`}</label>`;
+  : h`<input name="${nome}" type="${tipo}" value="${valor}" ${tipo === 'text' ? '' : seguro('required')}>`}</label>`;
 
 export function graficoSaldo(serie, titulo = 'Evolução do saldo') {
   if (!serie.length) return h`<p class="sub">Sem movimentação no período.</p>`;
@@ -31,21 +31,28 @@ export function graficoSaldo(serie, titulo = 'Evolução do saldo') {
 // O recarregamento não refaz os campos nem perde o foco. Respostas antigas não
 // substituem um filtro mais recente; erros mantêm a navegação e os filtros úteis.
 export async function montarRelatorio(el, { titulo, descricao, filtros = [], valores, carregar, renderizar, linhasCSV, colunasCSV, acoes = '', aoAcao = {} }) {
-  let dados, requisicao = 0;
+  let dados, parametrosEmitidos, requisicao = 0;
   el.innerHTML = h`${cabecalho(titulo, descricao, h`${acoes}<button class="btn" data-acao="exportarFin">Exportar CSV</button><button class="btn" data-acao="imprimirFin">Imprimir / PDF</button>`)}
-    <form class="filtros fin-filtros" data-fin-filtros>${filtros.map(([n, r, t, ops]) => campoFiltro(n, r, t, valores[n], ops))}<button class="btn btn-principal" type="submit">Aplicar filtros</button></form>
+    <form class="filtros fin-filtros" data-fin-filtros>${filtros.map(([n, r, t, ops]) => campoFiltro(n, r, t, valores[n], ops))}<button class="btn btn-principal" type="submit">${filtros.length ? 'Aplicar filtros' : 'Atualizar'}</button></form>
     <div data-fin-relatorio aria-live="polite"></div>`.toString();
   const corpo = el.querySelector('[data-fin-relatorio]');
   const recarregar = async () => {
     const visita = ++requisicao;
+    dados = null;
     corpo.setAttribute('aria-busy', 'true');
+    corpo.innerHTML = '<p class="sub">Carregando relatório…</p>';
     try {
-      const resposta = await carregar(new URLSearchParams(valores));
+      const parametros = { ...valores };
+      const resposta = await carregar(new URLSearchParams(parametros));
       if (visita !== requisicao) return;
       dados = resposta;
+      parametrosEmitidos = parametros;
       corpo.innerHTML = renderizar(resposta).toString();
     } catch (e) {
-      if (visita === requisicao) corpo.innerHTML = h`<p class="fin-alerta" role="alert">${e.message} Confira os filtros e tente novamente.</p>`.toString();
+      if (visita === requisicao) {
+        dados = null;
+        corpo.innerHTML = h`<p class="fin-alerta" role="alert">${e.message} Confira os filtros e tente novamente.</p>`.toString();
+      }
     } finally {
       if (visita === requisicao) corpo.setAttribute('aria-busy', 'false');
     }
@@ -59,9 +66,17 @@ export async function montarRelatorio(el, { titulo, descricao, filtros = [], val
     exportarFin: () => {
       if (!dados) return avisar('Aplique os filtros para carregar o relatório.', 'erro');
       const colunas = typeof colunasCSV === 'function' ? colunasCSV(dados) : colunasCSV;
-      baixarCSV(titulo, linhasCSV(dados), colunas);
+      baixarCSV(titulo, linhasCSV(dados), [
+        ...filtros.map(([n, rotulo, tipo, opcoes]) => ({ titulo: `Filtro: ${rotulo}`, valor: () => tipo === 'select' ? opcoes.find(([v]) => String(v) === String(parametrosEmitidos[n]))?.[1] ?? parametrosEmitidos[n] : parametrosEmitidos[n] })),
+        ...colunas,
+      ]);
     },
-    imprimirFin: () => imprimirPDF(corpo, titulo),
+    imprimirFin: () => {
+      if (!dados) return avisar('Carregue o relatório antes de emitir.', 'erro');
+      const carimbo = new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' });
+      const filtrosTexto = filtros.map(([n, rotulo, tipo, opcoes]) => `${rotulo}: ${tipo === 'select' ? opcoes.find(([v]) => String(v) === String(parametrosEmitidos[n]))?.[1] ?? parametrosEmitidos[n] : parametrosEmitidos[n]}`).join(' · ');
+      imprimirPDF({ innerHTML: h`<header class="fin-emissao"><h1>Innomaker · ${titulo}</h1><p>Financeiro teste · simulação</p><p>${filtrosTexto}</p><p>Emitido em ${carimbo} (horário de Brasília)</p></header>${seguro(corpo.innerHTML)}`.toString() }, titulo);
+    },
     ...Object.fromEntries(Object.entries(aoAcao).map(([nome, fn]) => [nome, (...args) => fn({ dados, recarregar, valores }, ...args)])),
   });
   await recarregar();

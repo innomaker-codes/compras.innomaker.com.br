@@ -18,6 +18,7 @@ import * as finCob from './telas/fin-cobranca.js';
 import * as finRel from './telas/fin-relatorios.js';
 import * as finInt from './telas/fin-integracoes.js';
 import * as finCfg from './telas/fin-config.js';
+import * as finControles from './telas/fin-controles.js';
 import { h, estado, pode } from './ui.js';
 import { navegacaoFinanceiroTeste } from './financeiro-teste-nav.js';
 
@@ -60,6 +61,10 @@ export const PAGINAS = {
   'fin-projetos': financeiroTeste(finPlan.finProjetos, 'fin-projetos'),
   'fin-orcamento': financeiroTeste(finPlan.finOrcamento, 'fin-orcamento'),
   'fin-previsto': financeiroTeste(finPlan.finPrevisto, 'fin-previsto'),
+  'fin-controle-gastos': financeiroTeste(finControles.finControleGastos, 'fin-controle-gastos'),
+  'fin-despesas-fixas': financeiroTeste(finControles.finDespesasFixas, 'fin-despesas-fixas'),
+  'fin-controle-projetos': financeiroTeste(finControles.finControleProjetos, 'fin-controle-projetos'),
+  'fin-controle-receitas': financeiroTeste(finControles.finControleReceitas, 'fin-controle-receitas'),
   'fin-contratos': financeiroTeste(finCob.finContratos, 'fin-contratos'),
   'fin-cobranca': financeiroTeste(finCob.finCobranca, 'fin-cobranca'),
   'fin-portal': financeiroTeste(finCob.finPortal, 'fin-portal'),

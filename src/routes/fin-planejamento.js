@@ -176,8 +176,10 @@ rotasFinPlanejamento.get('/fin/fluxo', async (req, res) => {
   const visao = opcao(req.query.visao || 'diaria', ['diaria', 'semanal', 'mensal'], 'Visão');
   const cenario = opcao(req.query.cenario || 'realista', CENARIOS, 'Cenário');
   const contaId = idOpcional(req.query.conta_bancaria_id, 'Conta bancária');
-  const inicio = somaDias(hoje, -horizonte);
-  const fim = somaDias(hoje, horizonte);
+  const inicio = dataISO(req.query.de || somaDias(hoje, -horizonte), 'De');
+  const fim = dataISO(req.query.ate || somaDias(hoje, horizonte), 'Até');
+  if (inicio > fim) throw erro(400, 'A data inicial é depois da final.');
+  if (difDias(fim, inicio) > 730) throw erro(400, 'Selecione um período de até dois anos.');
 
   const contas = (await db.query(`select b.id, b.nome, b.tipo, b.ativo,
       coalesce((select sum(m.valor) from fin_movimentos m where m.conta_bancaria_id = b.id and m.data <= $1), 0) as saldo
@@ -188,7 +190,7 @@ rotasFinPlanejamento.get('/fin/fluxo', async (req, res) => {
 
   const filtroConta = contaId ? 'and m.conta_bancaria_id = $3' : '';
   const params = contaId ? [inicio, fim, contaId] : [inicio, fim];
-  const antes = cent((await db.query(`select coalesce(sum(m.valor), 0) as v from fin_movimentos m where m.data < $1 ${contaId ? 'and m.conta_bancaria_id = $2' : ''}`,
+  let antes = cent((await db.query(`select coalesce(sum(m.valor), 0) as v from fin_movimentos m where m.data < $1 ${contaId ? 'and m.conta_bancaria_id = $2' : ''}`,
     contaId ? [inicio, contaId] : [inicio])).rows[0].v);
   const movimentos = (await db.query(`select m.data, m.valor, m.transferencia_id is not null as transferencia,
       (m.tipo = 'ABERTURA' or (m.tipo = 'ESTORNO' and exists (select 1 from fin_movimentos o where o.id = m.estorno_de and o.tipo = 'ABERTURA'))) as abertura
@@ -213,6 +215,7 @@ rotasFinPlanejamento.get('/fin/fluxo', async (req, res) => {
   const atrasos = await atrasosPorCliente(db);
   const { itens, fora } = projetar ? await itensProjetados(db, { hoje, fim, cenario, atrasos }) : { itens: [], fora: { risco: 0, apos: { receber: 0, pagar: 0 } } };
   for (const it of itens) {
+    if (it.data < inicio) { antes += it.tipo === 'RECEBER' ? it.valor : -it.valor; continue; }
     const p = periodos[indice.get(it.data)];
     const receber = it.tipo === 'RECEBER';
     if (it.categoria === 'COMPROMETIDO') p.comprometido += it.valor;
@@ -223,6 +226,7 @@ rotasFinPlanejamento.get('/fin/fluxo', async (req, res) => {
 
   let saldo = antes;
   for (const p of periodos) {
+    p.saldo_inicial = saldo;
     saldo += p.abertura + p.entradas - p.saidas + p.transferencias + p.receber - p.pagar + p.previsto_receber - p.previsto_pagar - p.comprometido;
     p.saldo_final = saldo;
   }
@@ -261,7 +265,7 @@ rotasFinPlanejamento.get('/fin/fluxo', async (req, res) => {
       fora_risco: real(fora.risco), apos_horizonte_receber: real(fora.apos.receber), apos_horizonte_pagar: real(fora.apos.pagar),
     },
     periodos: periodos.map(emReais),
-    itens: itens.slice(0, 1000).map((it) => ({ ...it, valor: real(it.valor) })),
+    itens: itens.filter((it) => it.data >= inicio).slice(0, 1000).map((it) => ({ ...it, valor: real(it.valor) })),
     atrasos,
   });
 });

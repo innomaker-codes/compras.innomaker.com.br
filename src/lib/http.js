@@ -133,7 +133,8 @@ export function dataISO(valor, campo, { obrigatorio = true } = {}) {
     if (!obrigatorio) return null;
     throw erro(400, `Preencha o campo "${campo}".`);
   }
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(s) || Number.isNaN(Date.parse(`${s}T00:00:00Z`))) {
+  const instante = Date.parse(`${s}T00:00:00Z`);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s) || Number.isNaN(instante) || new Date(instante).toISOString().slice(0, 10) !== s || s.startsWith('0000-')) {
     throw erro(400, `"${campo}" deve ser uma data válida.`);
   }
   return s;

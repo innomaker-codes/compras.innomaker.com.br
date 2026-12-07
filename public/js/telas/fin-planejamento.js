@@ -13,20 +13,22 @@ export const finFluxo = {
     const contas = await api('/api/fin/contas-bancarias');
     return montarRelatorio(el, {
       titulo: 'Fluxo de caixa', descricao: 'Antecipe a necessidade de caixa. O realizado vem dos movimentos; a projeção considera títulos, recorrências e compromissos, sem duplicar o que já foi lançado.',
-      valores: { horizonte: '30', visao: 'diaria', cenario: 'realista', conta_bancaria_id: '' },
-      filtros: [['horizonte', 'Horizonte', 'select', [7, 15, 30, 60, 90].map((d) => [d, `${d} dias`])],
+      valores: { de: `${hojeISO().slice(0, 7)}-01`, ate: new Date(Date.parse(`${hojeISO()}T12:00:00Z`) + 30 * 86400000).toISOString().slice(0, 10), visao: 'diaria', cenario: 'realista', conta_bancaria_id: '' },
+      filtros: [['de', 'De', 'date'], ['ate', 'Até', 'date'],
         ['visao', 'Agrupar', 'select', [['diaria', 'Dia'], ['semanal', 'Semana'], ['mensal', 'Mês']]],
         ['cenario', 'Cenário', 'select', [['realista', 'Realista'], ['otimista', 'Otimista'], ['pessimista', 'Pessimista']]],
         ['conta_bancaria_id', 'Conta', 'select', [['', 'Todas as contas'], ...contas.map((c) => [c.id, c.nome])]]],
       carregar: obterRelatorio('fluxo'),
       renderizar: (r) => h`${numeros([['Saldo atual', moeda(r.saldo_atual)], ['Saldo no fim do horizonte', moeda(r.saldo_final)],
-        ['Menor saldo projetado', moeda(r.minimo?.saldo ?? r.saldo_atual), r.minimo ? dataBR(r.minimo.data) : '']])}
+        ['Menor saldo projetado', r.minimo ? moeda(r.minimo.saldo) : '—', r.minimo ? dataBR(r.minimo.data) : 'Período sem projeção futura']])}
+        ${r.inicio > r.hoje ? h`<p class="fin-nota">O saldo inicial deste período futuro já considera os compromissos e títulos projetados até a véspera.</p>` : ''}
         ${r.alerta ? h`<p class="fin-alerta" role="status">Atenção ao caixa em ${dataBR(r.alerta.data)}: ${moeda(r.alerta.saldo)}, abaixo do limite de ${moeda(r.limite_alerta)}.</p>` : ''}
         ${!r.projecao_na_conta ? h`<p class="fin-nota">Esta conta mostra apenas movimentos registrados. Títulos sem conta definida entram na conta padrão ou na visão consolidada.</p>` : ''}
         ${graficoSaldo(r.periodos.map((p) => ({ data: p.fim, saldo: p.saldo_final })), 'Saldo realizado e projetado')}
         <section class="bloco"><h2>Entradas, saídas e saldo por período</h2>
         ${tabela({ linhas: r.periodos, vazio: 'Nenhum período.', colunas: [
           { titulo: 'Período', valor: (p) => h`${dataBR(p.inicio)}${p.inicio !== p.fim ? ` a ${dataBR(p.fim)}` : ''}<span class="sub">${{ REALIZADO: 'Realizado', HOJE: 'Hoje · realizado e projetado', PROJETADO: 'Projetado' }[p.fase]}</span>` },
+          colunaMoeda('saldo_inicial', 'Saldo inicial'), colunaMoeda('abertura', 'Aberturas / ajustes'),
           colunaMoeda('entradas', 'Entradas realizadas'), colunaMoeda('saidas', 'Saídas realizadas'),
           { titulo: 'A receber / previsto', classe: 'num', valor: (p) => moeda(Number(p.receber) + Number(p.previsto_receber)) },
           { titulo: 'A pagar / previsto / comprometido', classe: 'num', valor: (p) => moeda(Number(p.pagar) + Number(p.previsto_pagar) + Number(p.comprometido)) },
@@ -40,7 +42,7 @@ export const finFluxo = {
         ] })}</section>`,
       linhasCSV: (r) => r.periodos,
       colunasCSV: [{ titulo: 'De', valor: (r) => r.inicio }, { titulo: 'Até', valor: (r) => r.fim },
-        ...['entradas', 'saidas', 'receber', 'pagar', 'previsto_receber', 'previsto_pagar', 'comprometido', 'saldo_final'].map((n) => csvMoeda(n, n))],
+        ...['saldo_inicial', 'abertura', 'entradas', 'saidas', 'transferencias', 'receber', 'pagar', 'previsto_receber', 'previsto_pagar', 'comprometido', 'saldo_final'].map((n) => csvMoeda(n, n))],
     });
   },
 };
@@ -134,7 +136,7 @@ export const finProjetos = {
       aoAcao: { detalhe: async (_, id) => {
         const p = await api(`/api/fin/projetos/${id}`);
         return dialogoEnvio({ titulo: p.nome, botao: 'Fechar', aoEnviar: async () => true,
-          conteudo: h`${numeros([['Orçado', moeda(p.orcado)], ['Realizado + comprometido', moeda(Number(p.realizado) + Number(p.comprometido))], ['Resultado', moeda(p.resultado)]])}
+          corpo: h`${numeros([['Orçado', moeda(p.orcado)], ['Realizado + comprometido', moeda(Number(p.realizado) + Number(p.comprometido))], ['Resultado', moeda(p.resultado)]])}
             <h3>Evolução mensal por competência</h3>${tabela({ linhas: p.meses, vazio: 'Sem lançamentos.', colunas: [{ titulo: 'Mês', valor: (r) => r.mes },
               colunaMoeda('orcado_custos', 'Custos orçados'), colunaMoeda('custos', 'Custos realizados'), colunaMoeda('receitas', 'Receitas')] })}
             <h3>A receber no projeto</h3>${tabela({ linhas: p.a_receber, vazio: 'Nada a receber.', colunas: [{ titulo: 'Título', valor: (r) => h`<a href="#/fin-receber?id=${r.id}">${r.codigo}</a>` },

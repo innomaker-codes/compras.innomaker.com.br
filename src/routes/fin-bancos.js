@@ -1,6 +1,6 @@
 // Financeiro teste · Bancos: extratos (OFX/CSV), conciliação, regras, checkpoints, comprovantes, transferências.
 import { Router } from 'express';
-import { guardaFin, conferirBloqueio, exigirPerfil, gravarArquivo, MAX_ARQUIVO } from '../lib/fin-base.js';
+import { guardaFin, conferirBloqueio, exigirPerfil, gravarArquivo } from '../lib/fin-base.js';
 import { obterBanco } from '../db/index.js';
 import { mutacao, buscarOu404 } from '../lib/mutacao.js';
 import { id, idOpcional, texto, motivo, dataISO, hojeISO, versao, erro, opcao, decimal, bool, inteiro } from '../lib/http.js';
@@ -51,6 +51,10 @@ rotasFinBancos.post('/fin/extratos/importar', mutacao(async ({ q, user, avisar }
       values ($1,$2,$3,$4,$5,$6,$7,$8) on conflict (conta_bancaria_id, chave_dup) do nothing`,
     [e.id, b.id, it.data, it.valor, it.descricao, it.documento, it.fitid, it.chave_dup]);
     importadas += novo.rowCount;
+    if (!novo.rowCount) {
+      const anterior = (await q.query('select data, valor from fin_extrato_itens where conta_bancaria_id = $1 and chave_dup = $2', [b.id, it.chave_dup])).rows[0];
+      if (anterior.data !== it.data || cent(anterior.valor) !== cent(it.valor)) throw erro(409, 'O banco reutilizou um identificador com data ou valor diferente. Confira o arquivo antes de importar.');
+    }
   }
   await q.query('update fin_extratos set importadas = $2, duplicadas = $3 where id = $1', [e.id, importadas, r.itens.length - importadas]);
   await q.query('update fin_arquivos set entidade_id = $2 where id = $1', [arquivo.id, e.id]);
@@ -62,10 +66,15 @@ rotasFinBancos.post('/fin/extratos/importar', mutacao(async ({ q, user, avisar }
 
 rotasFinBancos.get('/fin/conciliacao', async (req, res) => {
   const db = await obterBanco(), cid = id(req.query.conta_bancaria_id, 'Conta bancária');
-  const itens = (await db.query('select * from fin_extrato_itens where conta_bancaria_id = $1 order by data desc, id desc limit 1000', [cid])).rows;
+  const status = opcao(req.query.status || '', ['', 'PENDENTE', 'CONCILIADO', 'INVESTIGAR', 'IGNORADO'], 'Situação');
+  const de = dataISO(req.query.de, 'De', { obrigatorio: false }), ate = dataISO(req.query.ate, 'Até', { obrigatorio: false });
+  if (de && ate && de > ate) throw erro(400, 'A data inicial é depois da final.');
+  const itens = (await db.query(`select * from fin_extrato_itens where conta_bancaria_id = $1 and ($2 = '' or status = $2)
+    and ($3::date is null or data >= $3) and ($4::date is null or data <= $4) order by data desc, id desc limit 1000`, [cid, status, de, ate])).rows;
   const movimentos = (await db.query(`select m.* from fin_movimentos m where m.conta_bancaria_id = $1
     and not exists (select 1 from fin_conciliacoes c where c.movimento_id = m.id and c.desfeita_em is null)
-    and not exists (select 1 from fin_movimentos e where e.estorno_de = m.id) order by m.data desc, m.id desc limit 2000`, [cid])).rows;
+    and ($2::date is null or m.data >= $2) and ($3::date is null or m.data <= $3)
+    and not exists (select 1 from fin_movimentos e where e.estorno_de = m.id) order by m.data desc, m.id desc limit 2000`, [cid, de, ate])).rows;
   const regras = (await db.query('select * from fin_regras where ativo and (conta_bancaria_id is null or conta_bancaria_id = $1) order by prioridade, id', [cid])).rows;
   const checkpoints = (await db.query(`select c.*, coalesce((select sum(m.valor) from fin_movimentos m where m.conta_bancaria_id = c.conta_bancaria_id and m.data <= c.data), 0) as saldo_erp
     from fin_checkpoints c where c.conta_bancaria_id = $1 order by c.data desc, c.id desc limit 20`, [cid])).rows;
