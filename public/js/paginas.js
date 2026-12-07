@@ -12,6 +12,12 @@ import { importacoes } from './telas/importacoes.js';
 import { reembolso } from './telas/reembolso.js';
 import * as manutencao from './telas/manutencao.js';
 import * as fin from './telas/fin.js';
+import * as finBancos from './telas/fin-bancos.js';
+import * as finPlan from './telas/fin-planejamento.js';
+import * as finCob from './telas/fin-cobranca.js';
+import * as finRel from './telas/fin-relatorios.js';
+import * as finInt from './telas/fin-integracoes.js';
+import * as finCfg from './telas/fin-config.js';
 import { h, estado, pode } from './ui.js';
 
 // Financeiro teste: simulação isolada do Financeiro novo (docs/financeiro-erp.md). Só o ADM e o grupo
@@ -21,7 +27,8 @@ const AVISO_SIMULACAO = h`<div class="faixa-financeiro-teste" role="note"><stron
 const financeiroTeste = (tela, rota, aviso = AVISO_SIMULACAO) => ({
   ...tela, menu: rota, ver: veFinanceiroTeste,
   async montar(el, params) {
-    el.innerHTML = `${aviso}<div data-tela-teste></div>`;
+    el.innerHTML = `${aviso}<div data-perfil-fin></div><div data-tela-teste></div>`;
+    finCfg.barraPerfil(el.querySelector('[data-perfil-fin]'));
     return tela.montar(el.querySelector("[data-tela-teste]"), params);
   },
 });
@@ -36,13 +43,34 @@ export const PAGINAS = {
   'meus-reembolsos': minhas, vouchers, reembolso,
   estoque, 'estoque-item': estoqueItem, etiquetas, indicadores, emails, manual, faq,
   'emprestimos-lava': emprestimosLava,
-  'fin-painel': financeiroTeste(fin.finPainel, 'fin-painel'),
+  'fin-painel': financeiroTeste(finRel.finPainel, 'fin-painel'),
   'fin-pagar': financeiroTeste(fin.finPagar, 'fin-pagar'),
   'fin-receber': financeiroTeste(fin.finReceber, 'fin-receber'),
   'fin-baixas': financeiroTeste(fin.finBaixas, 'fin-baixas'),
-  'fin-bancos': financeiroTeste(fin.finBancos, 'fin-bancos'),
+  'fin-transferencias': financeiroTeste(finBancos.finTransferencias, 'fin-transferencias'),
+  'fin-aprovacoes': financeiroTeste(finCfg.finAprovacoes, 'fin-aprovacoes'),
+  'fin-bancos': financeiroTeste(finBancos.finBancos, 'fin-bancos'),
+  'fin-extrato': financeiroTeste(finBancos.finExtrato, 'fin-extrato'),
+  'fin-conciliacao': financeiroTeste(finBancos.finConciliacao, 'fin-conciliacao'),
+  'fin-regras': financeiroTeste(finBancos.finRegras, 'fin-regras'),
+  'fin-comprovantes': financeiroTeste(finBancos.finComprovantes, 'fin-comprovantes'),
+  'fin-fluxo': financeiroTeste(finPlan.finFluxo, 'fin-fluxo'),
+  'fin-projetos': financeiroTeste(finPlan.finProjetos, 'fin-projetos'),
+  'fin-orcamento': financeiroTeste(finPlan.finOrcamento, 'fin-orcamento'),
+  'fin-previsto': financeiroTeste(finPlan.finPrevisto, 'fin-previsto'),
+  'fin-contratos': financeiroTeste(finCob.finContratos, 'fin-contratos'),
+  'fin-cobranca': financeiroTeste(finCob.finCobranca, 'fin-cobranca'),
+  'fin-portal': financeiroTeste(finCob.finPortal, 'fin-portal'),
+  'fin-dre': financeiroTeste(finRel.finDre, 'fin-dre'),
+  'fin-aging': financeiroTeste(finRel.finAging, 'fin-aging'),
+  'fin-resultado': financeiroTeste(finRel.finResultado, 'fin-resultado'),
+  'fin-razao': financeiroTeste(finRel.finRazao, 'fin-razao'),
+  'fin-pessoas': financeiroTeste(finCfg.finPessoas, 'fin-pessoas'),
   'fin-cadastros': financeiroTeste(fin.finCadastros, 'fin-cadastros'),
-  'fin-razao': financeiroTeste(fin.finRazao, 'fin-razao'),
+  'fin-simulador': financeiroTeste(finInt.finSimulador, 'fin-simulador'),
+  'fin-ativos': financeiroTeste(finInt.finAtivos, 'fin-ativos'),
+  'fin-importar': financeiroTeste(finInt.finImportar, 'fin-importar'),
+  'fin-config': financeiroTeste(finCfg.finConfig, 'fin-config'),
   centros: cadastros.centros, 'centros-gastos': centrosGastos, fornecedores: cadastros.fornecedores, locais: cadastros.locais,
   listas: cadastros.listas, acessos: cadastros.acessos, configuracoes: cadastros.configuracoes,
   auditoria: cadastros.auditoria,

@@ -8,63 +8,7 @@ import {
   api, h, avisar, formulario, dialogoEnvio, tabela, acoes, aoClicar, aoDigitar, cabecalho, abas, numeros, moeda, dataBR, normal,
   selo, confirmar, campoHtml, selecionados, hojeISO,
 } from '../ui.js';
-
-const STATUS = {
-  PREVISTO: ['Previsto', 'off'], EM_ABERTO: ['Em aberto', 'info'], PARCIAL: ['Parcial', 'alerta'], LIQUIDADO: ['Liquidado', 'ok'],
-  VENCIDO: ['Vencido', 'perigo'], CANCELADO: ['Cancelado', 'off'], EXCEDENTE: ['Excedente – revisar', 'perigo'],
-};
-const FORMAS = [['', '—'], ['BOLETO', 'Boleto'], ['PIX', 'PIX'], ['TED', 'TED'], ['CARTAO', 'Cartão'], ['DEBITO_AUTOMATICO', 'Débito automático'], ['DINHEIRO', 'Dinheiro']];
-const TIPOS_CONTA = { CORRENTE: 'Conta corrente', POUPANCA: 'Poupança', APLICACAO: 'Aplicação', CAIXA: 'Caixa', CARTAO: 'Cartão' };
-const opcoesDe = (lista) => lista.map(([valor, rotulo]) => ({ valor, rotulo }));
-const somaMeses = (iso, n) => {
-  const [a, m, d] = iso.split('-').map(Number);
-  const alvo = new Date(Date.UTC(a, m - 1 + n, 1));
-  const ultimo = new Date(Date.UTC(alvo.getUTCFullYear(), alvo.getUTCMonth() + 1, 0)).getUTCDate();
-  alvo.setUTCDate(Math.min(d, ultimo));
-  return alvo.toISOString().slice(0, 10);
-};
-const centavos = (v) => {
-  const t = String(v ?? '').trim().replace(/\s|R\$/g, '');
-  return Math.round(Number((t.includes(',') ? t.replace(/\./g, '').replace(',', '.') : t) || 0) * 100);
-};
-
-const contasPlano = () => api('/api/fin/contas');
-const centrosSim = async (tipo) => (await api(`/api/fin/centros?tipo=${tipo}`)).filter((c) => c.ativo).map((c) => ({ valor: c.id, rotulo: c.nome }));
-const pessoasSim = async (tipo) => (await api(`/api/fin/pessoas?tipo=${tipo}`)).filter((p) => p.ativo).map((p) => ({ valor: p.id, rotulo: p.nome }));
-const TIPOS_PESSOA = [['FORNECEDOR', 'Fornecedores'], ['CLIENTE', 'Clientes'], ['COLABORADOR', 'Colaboradores']];
-const NOME_PESSOA = { FORNECEDOR: 'fornecedor', CLIENTE: 'cliente', COLABORADOR: 'colaborador' };
-const contasBancarias = () => api('/api/fin/contas-bancarias');
-const analiticas = (lista, tipos) => lista.filter((k) => k.analitica && k.ativo && !k.bancaria && (!tipos || tipos.includes(k.tipo)))
-  .map((k) => ({ valor: k.id, rotulo: `${k.codigo} ${k.nome}` }));
-
-// ---------------- Painel ----------------
-export const finPainel = {
-  titulo: 'Painel financeiro', entidades: ['fin_teste'],
-  async montar(el) {
-    const desenhar = async () => {
-      const r = await api('/api/fin/resumo');
-      el.innerHTML = h`${cabecalho('Painel financeiro', 'Saldos das contas e o que está em aberto. Tudo calculado a partir das baixas e dos movimentos.')}
-        <div class="acoes-lista"><button class="btn btn-perigo" data-acao="zerar">Zerar simulação</button></div>
-        ${numeros([['Caixa (todas as contas)', moeda(r.caixa), '', 'fin-bancos'], ['A pagar em aberto', moeda(r.a_pagar), r.vencidos_pagar ? `${r.vencidos_pagar} vencido(s)` : '', 'fin-pagar'],
-          ['A receber em aberto', moeda(r.a_receber), r.vencidos_receber ? `${r.vencidos_receber} vencido(s)` : '', 'fin-receber']])}
-        <section class="bloco"><h2>Saldo por conta</h2>${tabela({ linhas: r.contas, vazio: 'Cadastre a primeira conta bancária em Contas bancárias.', colunas: [
-          { titulo: 'Conta', valor: (c) => h`<a href="#/fin-bancos?id=${c.id}">${c.nome}</a>` },
-          { titulo: 'Saldo', classe: 'num', valor: (c) => moeda(c.saldo) },
-        ] })}</section>`.toString();
-    };
-    aoClicar(el, {
-      zerar: () => formulario({
-        titulo: 'Zerar simulação',
-        descricao: 'Apaga tudo o que foi cadastrado e lançado no Financeiro teste (contas bancárias, pessoas, áreas, projetos, títulos, baixas, razão) e volta ao plano de contas inicial. Não mexe em nada do sistema de verdade.',
-        campos: [{ nome: 'confirmacao', rotulo: 'Digite ZERAR para confirmar', obrigatorio: true, max: 10 }],
-        botao: 'Zerar',
-        aoEnviar: async (d, opId) => { const r = await api('/api/fin/zerar', { metodo: 'POST', opId, dados: d }); avisar('Simulação zerada.'); await desenhar(); return r; },
-      }),
-    });
-    await desenhar();
-    return { recarregar: desenhar };
-  },
-};
+import { STATUS, FORMAS, TIPOS_CONTA, opcoesDe, somaMeses, centavos, contasPlano, centrosSim, pessoasSim, TIPOS_PESSOA, NOME_PESSOA, contasBancarias, analiticas } from './fin-comum.js';
 
 // ---------------- Títulos ----------------
 async function novoTitulo(tipo, aoConcluir) {
@@ -305,93 +249,6 @@ export const finBaixas = {
   },
 };
 
-// ---------------- Contas bancárias e movimentos ----------------
-export const finBancos = {
-  titulo: 'Contas bancárias', entidades: ['fin_teste'],
-  async montar(el, params) {
-    let contaId = params?.get('id') || '';
-    let contas = [];
-    let movs = [];
-    const desenhar = async () => {
-      contas = await contasBancarias();
-      if (!contaId && contas.length) contaId = String(contas[0].id);
-      movs = contaId ? await api(`/api/fin/movimentos?conta_bancaria_id=${contaId}`) : [];
-      const c = contas.find((x) => String(x.id) === contaId);
-      el.innerHTML = h`${cabecalho('Contas bancárias', 'Saldo = saldo inicial + entradas − saídas. Transferência entre contas próprias não é receita nem despesa.',
-        h`<button class="btn" data-acao="transferir">Transferência</button><button class="btn" data-acao="avulso">Lançamento avulso</button><button class="btn btn-principal" data-acao="nova">Nova conta</button>`)}
-        ${tabela({ linhas: contas, vazio: 'Nenhuma conta ainda.', classeLinha: (x) => (String(x.id) === contaId ? 'selecionada' : ''), colunas: [
-          { titulo: 'Conta', valor: (x) => h`<button type="button" class="link" data-acao="abrir" data-id="${x.id}"><strong>${x.nome}</strong></button><span class="sub">${TIPOS_CONTA[x.tipo]} · ${x.conta_codigo}${x.banco ? ` · ${x.banco} ${x.agencia} ${x.numero}` : ''}${x.ativo ? '' : ' · desativada'}</span>` },
-          { titulo: 'Saldo inicial', classe: 'num', valor: (x) => h`${moeda(x.saldo_inicial)}<span class="sub">${dataBR(x.abertura_data)}</span>` },
-          { titulo: 'Saldo atual', classe: 'num', valor: (x) => moeda(x.saldo) },
-          { titulo: '', valor: (x) => acoes([], [{ acao: 'editar', id: x.id, rotulo: 'Editar / corrigir saldo inicial' }]) },
-        ] })}
-        ${c ? h`<section class="bloco"><h2>Movimentos: ${c.nome}</h2>${tabela({ linhas: movs, vazio: 'Sem movimentos.', colunas: [
-          { titulo: 'Data', valor: (m) => dataBR(m.data) },
-          { titulo: 'Descrição', valor: (m) => h`${m.descricao}<span class="sub">${{ ABERTURA: 'Saldo inicial', BAIXA: 'Baixa', AVULSO: `Avulso · ${m.conta_codigo} ${m.conta_nome}`, TRANSFERENCIA: 'Transferência', ESTORNO: 'Estorno' }[m.tipo]}${m.estornado ? ' · estornado' : ''}</span>` },
-          { titulo: 'Valor', classe: 'num', valor: (m) => h`<span class="${Number(m.valor) < 0 ? 'texto-perigo' : ''}">${moeda(m.valor)}</span>` },
-          { titulo: 'Saldo', classe: 'num', valor: (m) => moeda(m.saldo) },
-          { titulo: '', valor: (m) => (m.tipo === 'AVULSO' && !m.estornado ? acoes([], [{ acao: 'estornarMov', id: m.id, rotulo: 'Estornar', perigo: true }]) : '') },
-        ] })}</section>` : ''}`.toString();
-    };
-    const opcoesContas = () => contas.filter((x) => x.ativo).map((x) => ({ valor: x.id, rotulo: x.nome }));
-    aoClicar(el, {
-      abrir: async (idC) => { contaId = idC; await desenhar(); },
-      nova: () => formulario({
-        titulo: 'Nova conta bancária ou caixa', descricao: 'O saldo inicial entra uma vez, na data de abertura no sistema, e não é receita.',
-        campos: [
-          { nome: 'nome', rotulo: 'Nome', obrigatorio: true, max: 120, largo: true }, { nome: 'tipo', rotulo: 'Tipo', tipo: 'select', vazio: false, opcoes: opcoesDe(Object.entries(TIPOS_CONTA)) },
-          { nome: 'banco', rotulo: 'Banco', max: 80 }, { nome: 'agencia', rotulo: 'Agência', max: 20 }, { nome: 'numero', rotulo: 'Conta', max: 30 },
-          { nome: 'abertura_data', rotulo: 'Data de abertura no sistema', tipo: 'data', obrigatorio: true }, { nome: 'saldo_inicial', rotulo: 'Saldo inicial nessa data', tipo: 'moeda' },
-        ],
-        valores: { abertura_data: hojeISO(), tipo: 'CORRENTE' },
-        aoEnviar: async (d, opId) => { const r = await api('/api/fin/contas-bancarias', { metodo: 'POST', opId, dados: { ...d, saldo_inicial: d.saldo_inicial || 0 } }); contaId = String(r.id); avisar('Conta criada.'); await desenhar(); return r; },
-      }),
-      editar: (idC) => {
-        const x = contas.find((c) => String(c.id) === idC);
-        return formulario({
-          titulo: `Editar ${x.nome}`, descricao: 'Mudar o saldo inicial ou a data estorna a abertura anterior e lança a nova (pede motivo).',
-          campos: [
-            { nome: 'nome', rotulo: 'Nome', obrigatorio: true, max: 120, largo: true }, { nome: 'banco', rotulo: 'Banco', max: 80 }, { nome: 'agencia', rotulo: 'Agência', max: 20 }, { nome: 'numero', rotulo: 'Conta', max: 30 },
-            { nome: 'abertura_data', rotulo: 'Data de abertura', tipo: 'data', obrigatorio: true }, { nome: 'saldo_inicial', rotulo: 'Saldo inicial', tipo: 'moeda' },
-            { nome: 'ativo', rotulo: 'Conta ativa', tipo: 'checkbox' }, { nome: 'motivo', rotulo: 'Motivo (obrigatório se mudar saldo ou data)', max: 500, largo: true },
-          ],
-          valores: x,
-          aoEnviar: async (d, opId) => { const r = await api(`/api/fin/contas-bancarias/${x.id}`, { metodo: 'PUT', opId, dados: { ...d, saldo_inicial: d.saldo_inicial || 0, versao: x.versao } }); avisar('Conta alterada.'); await desenhar(); return r; },
-        });
-      },
-      avulso: async () => {
-        const [plano, areas, projetos] = await Promise.all([contasPlano(), centrosSim('AREA'), centrosSim('PROJETO')]);
-        return formulario({
-          titulo: 'Lançamento avulso', descricao: 'Tarifa, rendimento, IOF… que não têm título. Sai ou entra no caixa e vai para a conta escolhida.',
-          campos: [
-            { nome: 'conta_bancaria_id', rotulo: 'Conta bancária', tipo: 'select', vazio: false, opcoes: opcoesContas() },
-            { nome: 'sentido', rotulo: 'Sentido', tipo: 'select', vazio: false, opcoes: opcoesDe([['SAIDA', 'Saída'], ['ENTRADA', 'Entrada']]) },
-            { nome: 'data', rotulo: 'Data', tipo: 'data', obrigatorio: true }, { nome: 'valor', rotulo: 'Valor', tipo: 'moeda', obrigatorio: true },
-            { nome: 'conta_id', rotulo: 'Conta do plano', tipo: 'select', obrigatorio: true, largo: true, opcoes: analiticas(plano) },
-            { nome: 'area_id', rotulo: 'Área', tipo: 'select', vazio: 'Nenhuma', opcoes: areas }, { nome: 'projeto_id', rotulo: 'Projeto', tipo: 'select', vazio: 'Nenhum', opcoes: projetos },
-            { nome: 'descricao', rotulo: 'Descrição', obrigatorio: true, max: 200, largo: true },
-          ],
-          valores: { conta_bancaria_id: contaId, data: hojeISO() },
-          aoEnviar: async (d, opId) => { const r = await api('/api/fin/movimentos', { metodo: 'POST', opId, dados: d }); avisar('Lançado.'); await desenhar(); return r; },
-        });
-      },
-      transferir: () => formulario({
-        titulo: 'Transferência entre contas próprias', descricao: 'Sai de uma conta e entra na outra. Não é receita nem despesa.',
-        campos: [
-          { nome: 'origem_id', rotulo: 'De', tipo: 'select', vazio: false, opcoes: opcoesContas() }, { nome: 'destino_id', rotulo: 'Para', tipo: 'select', vazio: false, opcoes: opcoesContas() },
-          { nome: 'data', rotulo: 'Data', tipo: 'data', obrigatorio: true }, { nome: 'valor', rotulo: 'Valor', tipo: 'moeda', obrigatorio: true }, { nome: 'descricao', rotulo: 'Descrição', max: 200, largo: true },
-        ],
-        valores: { origem_id: contaId, data: hojeISO() },
-        aoEnviar: async (d, opId) => { const r = await api('/api/fin/transferencias', { metodo: 'POST', opId, dados: d }); avisar('Transferência registrada.'); await desenhar(); return r; },
-      }),
-      estornarMov: (idM) => confirmar({ titulo: 'Estornar movimento', descricao: 'Lança o movimento inverso; o original fica no histórico.', perigo: true, motivo: true, botao: 'Estornar',
-        aoEnviar: async (m, opId) => { const r = await api(`/api/fin/movimentos/${idM}/estornar`, { metodo: 'POST', opId, dados: { motivo: m } }); avisar('Estornado.'); await desenhar(); return r; } }),
-    });
-    await desenhar();
-    return { recarregar: desenhar };
-  },
-};
-
 // ---------------- Cadastros: plano de contas, pessoas, áreas e projetos, recorrências ----------------
 export const finCadastros = {
   titulo: 'Cadastros financeiros', entidades: ['fin_teste'],
@@ -499,36 +356,6 @@ export const finCadastros = {
         aoEnviar: async (d, opId) => { const r = await api('/api/fin/recorrencias/gerar', { metodo: 'POST', opId, dados: d }); avisar(r.criados ? `${r.criados} título(s) previsto(s) criado(s).` : 'Nada novo para gerar.'); await desenhar(); return r; },
       }),
     });
-    await desenhar();
-    return { recarregar: desenhar };
-  },
-};
-
-// ---------------- Razão e balancete ----------------
-export const finRazao = {
-  titulo: 'Razão e balancete', entidades: ['fin_teste'],
-  async montar(el) {
-    const f = { de: `${hojeISO().slice(0, 7)}-01`, ate: hojeISO() };
-    let aba = 'balancete';
-    const desenhar = async () => {
-      const [bal, razao] = await Promise.all([api(`/api/fin/balancete?de=${f.de}&ate=${f.ate}`), aba === 'razao' ? api(`/api/fin/razao?de=${f.de}&ate=${f.ate}`) : []]);
-      el.innerHTML = h`${cabecalho('Razão e balancete', 'Partidas dobradas por baixo: cada evento lança débito e crédito que se igualam. Nada é apagado; correção só por estorno.')}
-        <div class="filtros"><label>De<input type="date" data-filtro="de" value="${f.de}"></label><label>Até<input type="date" data-filtro="ate" value="${f.ate}"></label></div>
-        <p>${bal.fecha ? h`<span class="selo ok">Fecha</span>` : h`<span class="selo perigo">Não fecha</span>`} Débitos ${moeda(bal.total_debito)} · Créditos ${moeda(bal.total_credito)}</p>
-        ${abas([['balancete', 'Balancete'], ['razao', 'Lançamentos']], aba)}
-        ${aba === 'balancete' ? tabela({ linhas: bal.contas, vazio: 'Nada lançado no período.', colunas: [
-          { titulo: 'Conta', valor: (k) => h`<span style="padding-left:${(k.codigo.split('.').length - 1) * 16}px" class="${k.analitica ? '' : 'forte'}">${k.codigo} ${k.nome}</span>` },
-          { titulo: 'Débito', classe: 'num', valor: (k) => moeda(k.debito) }, { titulo: 'Crédito', classe: 'num', valor: (k) => moeda(k.credito) },
-          { titulo: 'Saldo', classe: 'num', valor: (k) => moeda(k.saldo) },
-        ] }) : tabela({ linhas: razao, vazio: 'Nada lançado no período.', colunas: [
-          { titulo: 'Data', valor: (l) => dataBR(l.data) },
-          { titulo: 'Histórico', valor: (l) => h`${l.historico}<span class="sub">${l.evento}${l.estorno_de ? ' · estorno' : ''}</span>` },
-          { titulo: 'Conta', valor: (l) => h`${l.codigo} ${l.conta_nome}${l.area_nome || l.projeto_nome ? h`<span class="sub">${[l.area_nome, l.projeto_nome].filter(Boolean).join(' · ')}</span>` : ''}` },
-          { titulo: 'Débito', classe: 'num', valor: (l) => (Number(l.debito) ? moeda(l.debito) : '') }, { titulo: 'Crédito', classe: 'num', valor: (l) => (Number(l.credito) ? moeda(l.credito) : '') },
-        ] })}`.toString();
-    };
-    aoDigitar(el, async (campo, v) => { if (v) { f[campo] = v; await desenhar(); } });
-    aoClicar(el, { aba: async (a) => { aba = a; await desenhar(); } });
     await desenhar();
     return { recarregar: desenhar };
   },

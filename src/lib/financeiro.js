@@ -3,6 +3,7 @@
 // (débito = crédito, conferido também pelo banco) e tem chave de idempotência única.
 // Baixa, movimento de caixa e lançamento nascem juntos, na mesma transação.
 import { erro, hojeISO } from './http.js';
+import { conferirBloqueio } from './fin-base.js';
 
 // ---------------- Dinheiro em centavos (nunca float acumulado) ----------------
 export const cent = (v) => Math.round(Number(v || 0) * 100);
@@ -46,6 +47,7 @@ export async function contaAnalitica(q, contaId, tipos = null) {
 export async function lancar(q, user, { data, evento, origem, origemId = null, chave, historico = '', linhas, estornoDe = null }) {
   const existe = (await q.query('select id from fin_lancamentos where chave = $1', [chave])).rows[0];
   if (existe) return existe.id;
+  await conferirBloqueio(q, user, data);
   const uteis = linhas.filter((l) => (l.debito || 0) > 0 || (l.credito || 0) > 0);
   const d = uteis.reduce((s, l) => s + (l.debito || 0), 0);
   const c = uteis.reduce((s, l) => s + (l.credito || 0), 0);

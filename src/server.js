@@ -30,6 +30,12 @@ import { rotasManutencao } from './routes/manutencao.js';
 import { rotasFaq } from './routes/faq.js';
 import { rotasCalendario } from './routes/calendario.js';
 import { rotasFin } from './routes/fin.js';
+import { rotasFinConfig } from './routes/fin-config.js';
+import { rotasFinBancos } from './routes/fin-bancos.js';
+import { rotasFinPlanejamento } from './routes/fin-planejamento.js';
+import { rotasFinCobranca } from './routes/fin-cobranca.js';
+import { rotasFinRelatorios } from './routes/fin-relatorios.js';
+import { rotasFinIntegracoes } from './routes/fin-integracoes.js';
 import { iniciarRotinas } from './lib/rotinas.js';
 
 const raiz = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -143,6 +149,12 @@ export async function criarServidor() {
   api.use(rotasFaq);
   api.use(rotasCalendario);
   api.use(rotasFin);
+  api.use(rotasFinConfig);
+  api.use(rotasFinBancos);
+  api.use(rotasFinPlanejamento);
+  api.use(rotasFinCobranca);
+  api.use(rotasFinRelatorios);
+  api.use(rotasFinIntegracoes);
   api.use((_req, res) => res.status(404).json({ erro: 'Rota não encontrada.' }));
   app.use('/api', api);
 

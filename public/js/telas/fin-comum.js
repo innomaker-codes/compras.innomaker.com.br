@@ -1,0 +1,64 @@
+// Financeiro teste (simulação): constantes e ajudas comuns às telas /fin (fin.js, fin-*.js).
+import { api, h } from '../ui.js';
+
+export const STATUS = {
+  PREVISTO: ['Previsto', 'off'], EM_ABERTO: ['Em aberto', 'info'], PARCIAL: ['Parcial', 'alerta'], LIQUIDADO: ['Liquidado', 'ok'],
+  VENCIDO: ['Vencido', 'perigo'], CANCELADO: ['Cancelado', 'off'], EXCEDENTE: ['Excedente – revisar', 'perigo'],
+};
+export const FORMAS = [['', '—'], ['BOLETO', 'Boleto'], ['PIX', 'PIX'], ['TED', 'TED'], ['CARTAO', 'Cartão'], ['DEBITO_AUTOMATICO', 'Débito automático'], ['DINHEIRO', 'Dinheiro']];
+export const TIPOS_CONTA = { CORRENTE: 'Conta corrente', POUPANCA: 'Poupança', APLICACAO: 'Aplicação', CAIXA: 'Caixa', CARTAO: 'Cartão' };
+export const opcoesDe = (lista) => lista.map(([valor, rotulo]) => ({ valor, rotulo }));
+export const somaMeses = (iso, n) => {
+  const [a, m, d] = iso.split('-').map(Number);
+  const alvo = new Date(Date.UTC(a, m - 1 + n, 1));
+  const ultimo = new Date(Date.UTC(alvo.getUTCFullYear(), alvo.getUTCMonth() + 1, 0)).getUTCDate();
+  alvo.setUTCDate(Math.min(d, ultimo));
+  return alvo.toISOString().slice(0, 10);
+};
+export const centavos = (v) => {
+  const t = String(v ?? '').trim().replace(/\s|R\$/g, '');
+  return Math.round(Number((t.includes(',') ? t.replace(/\./g, '').replace(',', '.') : t) || 0) * 100);
+};
+
+export const contasPlano = () => api('/api/fin/contas');
+export const centrosSim = async (tipo) => (await api(`/api/fin/centros?tipo=${tipo}`)).filter((c) => c.ativo).map((c) => ({ valor: c.id, rotulo: c.nome }));
+export const pessoasSim = async (tipo) => (await api(`/api/fin/pessoas?tipo=${tipo}`)).filter((p) => p.ativo).map((p) => ({ valor: p.id, rotulo: p.nome }));
+export const TIPOS_PESSOA = [['FORNECEDOR', 'Fornecedores'], ['CLIENTE', 'Clientes'], ['COLABORADOR', 'Colaboradores']];
+export const NOME_PESSOA = { FORNECEDOR: 'fornecedor', CLIENTE: 'cliente', COLABORADOR: 'colaborador' };
+export const contasBancarias = () => api('/api/fin/contas-bancarias');
+export const analiticas = (lista, tipos) => lista.filter((k) => k.analitica && k.ativo && !k.bancaria && (!tipos || tipos.includes(k.tipo)))
+  .map((k) => ({ valor: k.id, rotulo: `${k.codigo} ${k.nome}` }));
+
+// Exporta linhas para CSV (abre no Excel). colunas: [{ titulo, valor: (linha) => texto }]
+export function baixarCSV(nome, linhas, colunas) {
+  const esc = (v) => { const t = String(v ?? ''); return /[";\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
+  const corpo = [colunas.map((c) => esc(c.titulo)).join(';'), ...linhas.map((l) => colunas.map((c) => esc(c.valor(l))).join(';'))].join('\r\n');
+  const url = URL.createObjectURL(new Blob(['\uFEFF' + corpo], { type: 'text/csv;charset=utf-8' }));
+  const a = document.createElement('a');
+  a.href = url; a.download = nome.endsWith('.csv') ? nome : `${nome}.csv`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+// PDF: abre a impressão do navegador só com o conteúdo do elemento (o usuário salva como PDF).
+export function imprimirPDF(el, titulo) {
+  const w = window.open('', '_blank');
+  if (!w) return;
+  const css = [...document.querySelectorAll('link[rel=stylesheet]')].map((l) => `<link rel="stylesheet" href="${l.href}">`).join('');
+  w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${titulo}</title>${css}</head><body class="impressao">${el.innerHTML}</body></html>`);
+  w.document.close();
+  w.onload = () => { w.print(); };
+}
+
+// Lê um arquivo do <input type=file> e devolve { nome, conteudo (base64) }.
+export function lerArquivo(arquivo) {
+  return new Promise((ok, falha) => {
+    const r = new FileReader();
+    r.onload = () => ok({ nome: arquivo.name, conteudo: String(r.result).split(',')[1] || '' });
+    r.onerror = () => falha(new Error('Não consegui ler o arquivo.'));
+    r.readAsDataURL(arquivo);
+  });
+}
+
+export const linkArquivo = (id, nome) => h`<a href="/api/fin/arquivos/${id}" target="_blank" rel="noopener">${nome || 'arquivo'}</a>`;
+void api;
