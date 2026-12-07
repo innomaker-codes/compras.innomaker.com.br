@@ -1,0 +1,716 @@
+// Financeiro ERP, fase 2A (docs/financeiro-erp.md): plano de contas, contas bancárias, clientes,
+// títulos (rateio, parcelas, previsto, cancelamento), baixas (parcial, lote, adiantamento, estorno),
+// alocação de adiantamentos, movimentos avulsos, transferências, recorrências, razão e balancete.
+// Telas na seção Financeiro teste. Regras de lançamento em src/lib/financeiro.js.
+import { Router } from 'express';
+import { exigir } from '../lib/auth.js';
+import { mutacao, buscarOu404 } from '../lib/mutacao.js';
+import { obterBanco } from '../db/index.js';
+import { texto, textoLongo, id, idOpcional, bool, versao, opcao, decimal, dataISO, documento, erro, hojeISO, motivo } from '../lib/http.js';
+import {
+  cent, reais, LIQUIDADO_SQL, STATUS_SQL, contaPorCodigo, contaAnalitica, lancar, estornarLancamento, lancarTitulo,
+  contaDoFavorecido, favorecido, dividir, saldoTitulo, saldoAdiantamento, codificar, somarMeses,
+} from '../lib/financeiro.js';
+
+export const rotasFin = Router();
+rotasFin.use('/fin', exigir('financeiro'));
+
+const TIPOS_BANCARIA = ['CORRENTE', 'POUPANCA', 'APLICACAO', 'CAIXA', 'CARTAO'];
+const FORMAS = ['', 'BOLETO', 'PIX', 'TED', 'CARTAO', 'DEBITO_AUTOMATICO', 'DINHEIRO'];
+const CONTAS_RESULTADO_PAGAR = ['DESPESA', 'CUSTO', 'DEDUCAO', 'FINANCEIRA', 'IR', 'ATIVO'];
+const CONTAS_RESULTADO_RECEBER = ['RECEITA', 'FINANCEIRA'];
+
+async function centroDoTipo(q, valor, tipo, campo) {
+  const cid = idOpcional(valor, campo);
+  if (!cid) return null;
+  const c = (await q.query('select id, tipo from centros_custo where id = $1', [cid])).rows[0];
+  if (!c || c.tipo !== tipo) throw erro(400, `${campo}: escolha ${tipo === 'AREA' ? 'uma área' : 'um projeto'}.`);
+  return c.id;
+}
+
+// ---------------- Plano de contas ----------------
+rotasFin.get('/fin/contas', async (_req, res) => {
+  const db = await obterBanco();
+  res.json((await db.query(`select k.*, exists (select 1 from fin_contas_bancarias b where b.conta_contabil_id = k.id) as bancaria
+    from fin_contas k order by string_to_array(k.codigo, '.')::text[]`)).rows);
+});
+
+rotasFin.post('/fin/contas', mutacao(async ({ q, auditar }, req) => {
+  const pai = await buscarOu404(q, 'fin_contas', id(req.body.pai_id, 'Grupo'));
+  if (pai.analitica) throw erro(400, 'Escolha um grupo (conta sintética) para a conta nova.');
+  const irmas = (await q.query('select codigo from fin_contas where pai_id = $1', [pai.id])).rows.map((r) => Number(r.codigo.split('.').pop()) || 0);
+  const codigo = `${pai.codigo}.${String(Math.max(0, ...irmas) + 1).padStart(2, '0')}`;
+  const k = (await q.query(
+    `insert into fin_contas (codigo, nome, pai_id, tipo, natureza, analitica, linha_dre) values ($1, $2, $3, $4, $5, $6, $7) returning *`,
+    [codigo, texto(req.body.nome, 'Nome', { max: 120, obrigatorio: true }), pai.id, pai.tipo, pai.natureza, !bool(req.body.grupo), pai.linha_dre],
+  )).rows[0];
+  await auditar('fin_conta', k.id, 'Conta incluída no plano', null, { rotulo: `${k.codigo} ${k.nome}` });
+  return { status: 201, corpo: k };
+}));
+
+rotasFin.put('/fin/contas/:id', mutacao(async ({ q, auditar }, req) => {
+  const k = await buscarOu404(q, 'fin_contas', id(req.params.id));
+  if (k.versao !== versao(req.body.versao)) throw erro(409, 'Outra pessoa alterou esta conta. A tela foi atualizada.');
+  const ativo = req.body.ativo === undefined ? k.ativo : bool(req.body.ativo);
+  if (!ativo && k.sistema) throw erro(400, 'Esta conta é usada pelas regras de lançamento e não pode ser desativada.');
+  const novo = (await q.query('update fin_contas set nome = $2, ativo = $3, atualizado_em = now(), versao = versao + 1 where id = $1 returning *',
+    [k.id, texto(req.body.nome ?? k.nome, 'Nome', { max: 120, obrigatorio: true }), ativo])).rows[0];
+  await auditar('fin_conta', k.id, 'Conta do plano alterada', { ...k, rotulo: `${k.codigo} ${k.nome}` }, novo);
+  return { corpo: novo };
+}));
+
+// ---------------- Contas bancárias ----------------
+const SALDO_BANCARIA = (b, ate = null) => `coalesce((select sum(m.valor) from fin_movimentos m where m.conta_bancaria_id = ${b}.id${ate ? ` and m.data <= ${ate}` : ''}), 0)`;
+
+rotasFin.get('/fin/contas-bancarias', async (req, res) => {
+  const db = await obterBanco();
+  const ate = req.query.data ? dataISO(req.query.data, 'Data') : null;
+  res.json((await db.query(`select b.*, k.codigo as conta_codigo, ${SALDO_BANCARIA('b', ate ? '$1' : null)} as saldo
+    from fin_contas_bancarias b join fin_contas k on k.id = b.conta_contabil_id order by b.ativo desc, b.nome`, ate ? [ate] : [])).rows);
+});
+
+async function lancarAbertura(q, user, b, sufixo) {
+  const v = cent(b.saldo_inicial);
+  if (!v) return;
+  await q.query(`insert into fin_movimentos (conta_bancaria_id, data, valor, tipo, descricao, criado_por) values ($1, $2, $3, 'ABERTURA', 'Saldo inicial', $4)`,
+    [b.id, b.abertura_data, reais(v), user.id]);
+  const pl = await contaPorCodigo(q, '2.9.01');
+  const banco = { conta_id: b.conta_contabil_id, conta_bancaria_id: b.id };
+  await lancar(q, user, {
+    data: b.abertura_data, evento: 'SALDO_INICIAL', origem: 'fin_contas_bancarias', origemId: b.id, chave: `abertura:${b.id}:${sufixo}`,
+    historico: `Saldo inicial de ${b.nome}`,
+    linhas: v > 0 ? [{ ...banco, debito: v }, { conta_id: pl.id, credito: v }] : [{ ...banco, credito: -v }, { conta_id: pl.id, debito: -v }],
+  });
+}
+
+rotasFin.post('/fin/contas-bancarias', mutacao(async ({ q, user, auditar, avisar }, req) => {
+  const b = req.body;
+  const tipo = opcao(b.tipo || 'CORRENTE', TIPOS_BANCARIA, 'Tipo');
+  const grupo = await contaPorCodigo(q, { CAIXA: '1.1.01', APLICACAO: '1.1.03' }[tipo] || '1.1.02');
+  const irmas = (await q.query('select codigo from fin_contas where pai_id = $1', [grupo.id])).rows.map((r) => Number(r.codigo.split('.').pop()) || 0);
+  const nome = texto(b.nome, 'Nome', { max: 120, obrigatorio: true });
+  const k = (await q.query(`insert into fin_contas (codigo, nome, pai_id, tipo, natureza, analitica, sistema) values ($1, $2, $3, 'ATIVO', 'D', true, true) returning id`,
+    [`${grupo.codigo}.${String(Math.max(0, ...irmas) + 1).padStart(2, '0')}`, nome, grupo.id])).rows[0];
+  const nova = (await q.query(
+    `insert into fin_contas_bancarias (nome, tipo, banco, agencia, numero, conta_contabil_id, abertura_data, saldo_inicial)
+     values ($1, $2, $3, $4, $5, $6, $7, $8) returning *`,
+    [nome, tipo, texto(b.banco, 'Banco', { max: 80 }), texto(b.agencia, 'Agência', { max: 20 }), texto(b.numero, 'Conta', { max: 30 }), k.id,
+      dataISO(b.abertura_data, 'Data de abertura no sistema'), decimal(b.saldo_inicial ?? 0, 'Saldo inicial', { min: -999999999, obrigatorio: false }) ?? 0],
+  )).rows[0];
+  await lancarAbertura(q, user, nova, 'v1');
+  await auditar('fin_conta_bancaria', nova.id, 'Conta bancária incluída', null, { rotulo: nome, saldo_inicial: nova.saldo_inicial, abertura_data: nova.abertura_data });
+  avisar('financeiro', nova.id);
+  return { status: 201, corpo: nova };
+}));
+
+// Saldo inicial e data de abertura: a correção estorna a abertura anterior e lança a nova.
+rotasFin.put('/fin/contas-bancarias/:id', mutacao(async ({ q, user, auditar, avisar }, req) => {
+  const b = await buscarOu404(q, 'fin_contas_bancarias', id(req.params.id));
+  if (b.versao !== versao(req.body.versao)) throw erro(409, 'Outra pessoa alterou esta conta. A tela foi atualizada.');
+  const d = req.body;
+  const saldo = d.saldo_inicial === undefined ? Number(b.saldo_inicial) : decimal(d.saldo_inicial, 'Saldo inicial', { min: -999999999 });
+  const abertura = d.abertura_data === undefined ? String(b.abertura_data).slice(0, 10) : dataISO(d.abertura_data, 'Data de abertura');
+  const novo = (await q.query(
+    `update fin_contas_bancarias set nome = $2, banco = $3, agencia = $4, numero = $5, ativo = $6, saldo_inicial = $7, abertura_data = $8,
+       atualizado_em = now(), versao = versao + 1 where id = $1 returning *`,
+    [b.id, texto(d.nome ?? b.nome, 'Nome', { max: 120, obrigatorio: true }), texto(d.banco ?? b.banco, 'Banco', { max: 80 }),
+      texto(d.agencia ?? b.agencia, 'Agência', { max: 20 }), texto(d.numero ?? b.numero, 'Conta', { max: 30 }),
+      d.ativo === undefined ? b.ativo : bool(d.ativo), reais(cent(saldo)), abertura],
+  )).rows[0];
+  if (cent(saldo) !== cent(b.saldo_inicial) || abertura !== String(b.abertura_data).slice(0, 10)) {
+    const mot = motivo(d.motivo);
+    const antiga = (await q.query(`select * from fin_movimentos where conta_bancaria_id = $1 and tipo = 'ABERTURA' and estorno_de is null
+      and not exists (select 1 from fin_movimentos e where e.estorno_de = fin_movimentos.id) order by id desc limit 1`, [b.id])).rows[0];
+    if (antiga) {
+      await q.query(`insert into fin_movimentos (conta_bancaria_id, data, valor, tipo, descricao, estorno_de, criado_por) values ($1, $2, $3, 'ESTORNO', $4, $5, $6)`,
+        [b.id, antiga.data, reais(-cent(antiga.valor)), `Estorno do saldo inicial: ${mot}`, antiga.id, user.id]);
+    }
+    const ultima = (await q.query(`select chave from fin_lancamentos where origem = 'fin_contas_bancarias' and origem_id = $1 and evento = 'SALDO_INICIAL'
+      and not exists (select 1 from fin_lancamentos e where e.estorno_de = fin_lancamentos.id) order by id desc limit 1`, [b.id])).rows[0];
+    if (ultima) await estornarLancamento(q, user, ultima.chave, { data: String(b.abertura_data).slice(0, 10), historico: `Correção do saldo inicial: ${mot}` });
+    await lancarAbertura(q, user, novo, `v${novo.versao}`);
+  }
+  await auditar('fin_conta_bancaria', b.id, 'Conta bancária alterada', { ...b, rotulo: b.nome }, novo, d.motivo || '');
+  avisar('financeiro', b.id);
+  return { corpo: novo };
+}));
+
+// ---------------- Clientes ----------------
+rotasFin.get('/fin/clientes', async (_req, res) => {
+  const db = await obterBanco();
+  res.json((await db.query('select * from clientes order by ativo desc, nome')).rows);
+});
+
+function lerCliente(b) {
+  return {
+    nome: texto(b.nome, 'Nome', { max: 160, obrigatorio: true }), documento: documento(b.documento),
+    email: texto(b.email, 'E-mail', { max: 160 }), telefone: texto(b.telefone, 'Telefone', { max: 40 }),
+    endereco: texto(b.endereco, 'Endereço', { max: 300 }), pix: texto(b.pix, 'PIX', { max: 120 }), observacoes: textoLongo(b.observacoes, 'Observações', { max: 2000 }),
+  };
+}
+
+rotasFin.post('/fin/clientes', mutacao(async ({ q, auditar, avisar }, req) => {
+  const d = lerCliente(req.body);
+  const c = (await q.query(`insert into clientes (nome, documento, email, telefone, endereco, pix, observacoes) values ($1, $2, $3, $4, $5, $6, $7) returning *`,
+    [d.nome, d.documento, d.email, d.telefone, d.endereco, d.pix, d.observacoes])).rows[0];
+  await auditar('cliente', c.id, 'Cliente incluído', null, { rotulo: c.nome, ...d });
+  avisar('financeiro', c.id);
+  return { status: 201, corpo: c };
+}));
+
+rotasFin.put('/fin/clientes/:id', mutacao(async ({ q, auditar, avisar }, req) => {
+  const c = await buscarOu404(q, 'clientes', id(req.params.id));
+  if (c.versao !== versao(req.body.versao)) throw erro(409, 'Outra pessoa alterou este cliente. A tela foi atualizada.');
+  const d = lerCliente({ ...c, ...req.body });
+  const novo = (await q.query(`update clientes set nome = $2, documento = $3, email = $4, telefone = $5, endereco = $6, pix = $7, observacoes = $8, ativo = $9,
+      atualizado_em = now(), versao = versao + 1 where id = $1 returning *`,
+  [c.id, d.nome, d.documento, d.email, d.telefone, d.endereco, d.pix, d.observacoes, req.body.ativo === undefined ? c.ativo : bool(req.body.ativo)])).rows[0];
+  await auditar('cliente', c.id, 'Cliente alterado', { ...c, rotulo: c.nome }, novo);
+  avisar('financeiro', c.id);
+  return { corpo: novo };
+}));
+
+// ---------------- Títulos ----------------
+const SELECT_TITULOS = `select t.*, ${STATUS_SQL('t')} as status, ${LIQUIDADO_SQL('t')} as liquidado,
+    t.valor - ${LIQUIDADO_SQL('t')} as saldo,
+    coalesce(f.nome, cl.nome, u.nome, '') as favorecido_nome, k.codigo as conta_codigo, k.nome as conta_nome,
+    (select json_agg(json_build_object('area_id', r.area_id, 'projeto_id', r.projeto_id, 'valor', r.valor,
+        'area', a.nome, 'projeto', p.nome) order by r.id)
+       from fin_titulo_rateios r left join centros_custo a on a.id = r.area_id left join centros_custo p on p.id = r.projeto_id
+      where r.titulo_id = t.id) as rateio
+  from fin_titulos t join fin_contas k on k.id = t.conta_id
+  left join fornecedores f on f.id = t.fornecedor_id left join clientes cl on cl.id = t.cliente_id left join usuarios u on u.id = t.usuario_id`;
+
+rotasFin.get('/fin/titulos', async (req, res) => {
+  const db = await obterBanco();
+  const tipo = opcao(req.query.tipo || 'PAGAR', ['PAGAR', 'RECEBER'], 'Tipo');
+  res.json((await db.query(`select * from (${SELECT_TITULOS} where t.tipo = $1) x order by x.vencimento, x.id limit 2000`, [tipo])).rows);
+});
+
+rotasFin.get('/fin/titulos/:id', async (req, res) => {
+  const db = await obterBanco();
+  const t = (await db.query(`${SELECT_TITULOS} where t.id = $1`, [id(req.params.id)])).rows[0];
+  if (!t) throw erro(404, 'Título não encontrado.');
+  const [baixas, alocacoes] = await Promise.all([
+    db.query(`select bi.*, b.codigo, b.data, b.estornada_em, cb.nome as conta_nome from fin_baixa_itens bi join fin_baixas b on b.id = bi.baixa_id
+      join fin_contas_bancarias cb on cb.id = b.conta_bancaria_id where bi.titulo_id = $1 order by b.data, b.id`, [t.id]),
+    db.query('select * from fin_alocacoes where titulo_id = $1 order by id', [t.id]),
+  ]);
+  res.json({ ...t, baixas: baixas.rows, alocacoes: alocacoes.rows });
+});
+
+// Favorecido conforme o tipo: PAGAR = fornecedor ou colaborador; RECEBER = cliente.
+async function lerFavorecido(q, b, tipo) {
+  const f = { fornecedor_id: idOpcional(b.fornecedor_id, 'Fornecedor'), cliente_id: idOpcional(b.cliente_id, 'Cliente'), usuario_id: idOpcional(b.usuario_id, 'Colaborador') };
+  if (tipo === 'RECEBER' && (f.fornecedor_id || f.usuario_id)) throw erro(400, 'Título a receber é de um cliente.');
+  if (tipo === 'PAGAR' && f.cliente_id) throw erro(400, 'Título a pagar é de um fornecedor ou colaborador.');
+  if ([f.fornecedor_id, f.cliente_id, f.usuario_id].filter(Boolean).length > 1) throw erro(400, 'Escolha um favorecido só.');
+  if (f.fornecedor_id) await buscarOu404(q, 'fornecedores', f.fornecedor_id);
+  if (f.cliente_id) await buscarOu404(q, 'clientes', f.cliente_id);
+  if (f.usuario_id) await buscarOu404(q, 'usuarios', f.usuario_id);
+  return f;
+}
+
+// Rateio: [{ area_id, projeto_id, percentual | valor }]. Sem rateio: 100% numa linha (área e projeto do título).
+async function lerRateio(q, b, totalCent) {
+  const lista = Array.isArray(b.rateio) && b.rateio.length ? b.rateio : [{ area_id: b.area_id, projeto_id: b.projeto_id, percentual: 100 }];
+  const linhas = [];
+  for (const r of lista) {
+    linhas.push({
+      area_id: await centroDoTipo(q, r.area_id, 'AREA', 'Área'),
+      projeto_id: await centroDoTipo(q, r.projeto_id, 'PROJETO', 'Projeto'),
+      percentual: r.percentual != null && r.percentual !== '' ? decimal(r.percentual, 'Percentual', { min: 0.01, max: 100 }) : null,
+      valor: r.valor != null && r.valor !== '' ? cent(decimal(r.valor, 'Valor do rateio', { min: 0.01 })) : null,
+    });
+  }
+  if (linhas.every((r) => r.percentual != null)) {
+    const soma = Math.round(linhas.reduce((s, r) => s + r.percentual, 0) * 100);
+    if (soma !== 10000) throw erro(400, `O rateio precisa somar 100% (está em ${(soma / 100).toLocaleString('pt-BR')}%).`);
+    return linhas.map((r) => ({ ...r, peso: r.percentual }));
+  }
+  if (linhas.every((r) => r.valor != null)) {
+    const soma = linhas.reduce((s, r) => s + r.valor, 0);
+    if (soma !== totalCent) throw erro(400, `O rateio precisa somar o valor do título (${reais(soma)} ≠ ${reais(totalCent)}).`);
+    return linhas.map((r) => ({ ...r, peso: r.valor }));
+  }
+  throw erro(400, 'No rateio, use só percentuais ou só valores.');
+}
+
+// Cria o título (ou as parcelas). b.parcelas: [{ vencimento, valor }]; sem isso, uma parcela só.
+export async function criarTitulos({ q, user, auditar, avisar }, b, extra = {}) {
+  const tipo = opcao(b.tipo, ['PAGAR', 'RECEBER'], 'Tipo');
+  const fav = await lerFavorecido(q, b, tipo);
+  const conta = await contaAnalitica(q, id(b.conta_id, 'Conta'), tipo === 'PAGAR' ? CONTAS_RESULTADO_PAGAR : CONTAS_RESULTADO_RECEBER);
+  const emissao = dataISO(b.emissao || hojeISO(), 'Emissão');
+  const competencia = dataISO(b.competencia || emissao, 'Competência');
+  const parcelas = Array.isArray(b.parcelas) && b.parcelas.length
+    ? b.parcelas.map((p, i) => ({ vencimento: dataISO(p.vencimento, `Vencimento da parcela ${i + 1}`), valor: cent(decimal(p.valor, `Valor da parcela ${i + 1}`, { min: 0.01 })) }))
+    : [{ vencimento: dataISO(b.vencimento, 'Vencimento'), valor: cent(decimal(b.valor, 'Valor', { min: 0.01 })) }];
+  const total = parcelas.reduce((s, p) => s + p.valor, 0);
+  if (b.valor != null && b.valor !== '' && Array.isArray(b.parcelas) && b.parcelas.length && cent(decimal(b.valor, 'Valor')) !== total) {
+    throw erro(400, `As parcelas somam ${reais(total)}, diferente do valor do documento (${reais(cent(b.valor))}).`);
+  }
+  const rateio = await lerRateio(q, b, total);
+  const previsto = bool(b.previsto);
+  const grupo = parcelas.length > 1 ? `G${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}` : null;
+  const criados = [];
+  for (const [i, p] of parcelas.entries()) {
+    const chave = extra.chave ? (parcelas.length > 1 ? `${extra.chave}:parc:${i + 1}` : extra.chave) : null;
+    if (chave) {
+      const ja = (await q.query('select * from fin_titulos where chave = $1', [chave])).rows[0];
+      if (ja) { criados.push(ja); continue; } // idempotência: o mesmo evento não cria de novo
+    }
+    const t = (await q.query(
+      `insert into fin_titulos (codigo, tipo, fornecedor_id, cliente_id, usuario_id, descricao, documento, emissao, competencia, vencimento, valor,
+         conta_id, forma, previsto, origem, origem_id, chave, grupo, parcela, parcelas, recorrencia_id, observacoes, criado_por)
+       values ('?', $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22) returning *`,
+      [tipo, fav.fornecedor_id, fav.cliente_id, fav.usuario_id, texto(b.descricao, 'Descrição', { max: 200, obrigatorio: true }),
+        texto(b.documento, 'Documento', { max: 60 }), emissao, competencia, p.vencimento, reais(p.valor), conta.id,
+        opcao(b.forma || '', FORMAS, 'Forma de pagamento'), previsto, extra.origem || 'MANUAL', extra.origemId || null, chave, grupo,
+        i + 1, parcelas.length, extra.recorrenciaId || null, textoLongo(b.observacoes, 'Observações', { max: 2000 }), user.id],
+    )).rows[0];
+    t.codigo = await codificar(q, 'fin_titulos', t.id, tipo === 'PAGAR' ? 'PAG' : 'REC');
+    const partes = dividir(p.valor, rateio.map((r) => r.peso));
+    for (const [j, r] of rateio.entries()) {
+      await q.query('insert into fin_titulo_rateios (titulo_id, area_id, projeto_id, valor) values ($1, $2, $3, $4)', [t.id, r.area_id, r.projeto_id, reais(partes[j])]);
+    }
+    if (!previsto) await lancarTitulo(q, user, t);
+    await auditar('fin_titulo', t.id, 'Título incluído', null, { rotulo: `${t.codigo} ${t.descricao}`, valor: t.valor, vencimento: t.vencimento });
+    criados.push(t);
+  }
+  avisar('financeiro', criados[0]?.id);
+  return criados;
+}
+
+rotasFin.post('/fin/titulos', mutacao(async (ctx, req) => ({ status: 201, corpo: await criarTitulos(ctx, req.body) })));
+
+async function tituloParaMexer(q, tituloId, versaoLida) {
+  const t = (await q.query('select * from fin_titulos where id = $1 for update', [tituloId])).rows[0];
+  if (!t) throw erro(404, 'Título não encontrado.');
+  if (versaoLida != null && t.versao !== versao(versaoLida)) throw erro(409, 'Outra pessoa alterou este título. A tela foi atualizada.');
+  if (t.cancelado_em) throw erro(400, `O ${t.codigo} está cancelado.`);
+  return t;
+}
+
+// Previsto (recorrência) → em aberto: passa a valer e lança por competência.
+rotasFin.post('/fin/titulos/:id/confirmar', mutacao(async ({ q, user, auditar, avisar }, req) => {
+  const t = await tituloParaMexer(q, id(req.params.id), req.body.versao);
+  if (!t.previsto) throw erro(400, `O ${t.codigo} já está confirmado.`);
+  const novo = (await q.query('update fin_titulos set previsto = false, atualizado_em = now(), versao = versao + 1 where id = $1 returning *', [t.id])).rows[0];
+  await lancarTitulo(q, user, novo);
+  await auditar('fin_titulo', t.id, 'Título previsto confirmado', { ...t, rotulo: t.codigo }, novo);
+  avisar('financeiro', t.id);
+  return { corpo: novo };
+}));
+
+// Cancelar: só sem baixa nem alocação. O lançamento por competência é estornado.
+rotasFin.post('/fin/titulos/:id/cancelar', mutacao(async ({ q, user, auditar, avisar }, req) => {
+  const t = await tituloParaMexer(q, id(req.params.id), req.body.versao);
+  if (t.origem !== 'MANUAL' && t.origem !== 'RECORRENCIA' && !bool(req.body.forcar_origem)) {
+    throw erro(400, `O ${t.codigo} veio de ${t.origem.toLowerCase()}: cancele pelo documento de origem.`);
+  }
+  if (await saldoTitulo(q, t.id) !== cent(t.valor)) throw erro(400, `O ${t.codigo} tem baixa: estorne as baixas antes de cancelar.`);
+  const mot = motivo(req.body.motivo);
+  const novo = (await q.query(`update fin_titulos set cancelado_em = now(), motivo_cancelamento = $2, atualizado_em = now(), versao = versao + 1
+    where id = $1 returning *`, [t.id, mot])).rows[0];
+  if (!t.previsto) await estornarLancamento(q, user, `titulo:${t.id}`, { historico: `Cancelamento do ${t.codigo}: ${mot}` });
+  await auditar('fin_titulo', t.id, 'Título cancelado', { ...t, rotulo: t.codigo }, novo, mot);
+  avisar('financeiro', t.id);
+  return { corpo: novo };
+}));
+
+// Renegociar: cancela o título (sem baixa) e cria o novo ligado a ele.
+rotasFin.post('/fin/titulos/:id/renegociar', mutacao(async (ctx, req) => {
+  const { q, user, auditar } = ctx;
+  const t = await tituloParaMexer(q, id(req.params.id), req.body.versao);
+  if (await saldoTitulo(q, t.id) !== cent(t.valor)) throw erro(400, `O ${t.codigo} tem baixa: renegocie só o saldo, com um título novo, depois de estornar ou liquidar.`);
+  const mot = motivo(req.body.motivo);
+  await q.query('update fin_titulos set cancelado_em = now(), motivo_cancelamento = $2, atualizado_em = now(), versao = versao + 1 where id = $1', [t.id, `Renegociado: ${mot}`]);
+  if (!t.previsto) await estornarLancamento(q, user, `titulo:${t.id}`, { historico: `Renegociação do ${t.codigo}: ${mot}` });
+  const rateio = (await q.query('select area_id, projeto_id, valor from fin_titulo_rateios where titulo_id = $1', [t.id])).rows;
+  const novos = await criarTitulos(ctx, {
+    tipo: t.tipo, fornecedor_id: t.fornecedor_id, cliente_id: t.cliente_id, usuario_id: t.usuario_id, descricao: t.descricao, documento: t.documento,
+    conta_id: t.conta_id, forma: t.forma, observacoes: t.observacoes, emissao: hojeISO(), competencia: t.competencia, vencimento: t.vencimento, valor: t.valor,
+    rateio: rateio.map((r) => ({ area_id: r.area_id, projeto_id: r.projeto_id, valor: r.valor })),
+    ...req.body.novo,
+  });
+  for (const n of novos) await q.query('update fin_titulos set renegociado_de = $2 where id = $1', [n.id, t.id]);
+  await auditar('fin_titulo', t.id, 'Título renegociado', { ...t, rotulo: t.codigo }, { novos: novos.map((n) => n.codigo) }, mot);
+  return { status: 201, corpo: novos };
+}));
+
+// ---------------- Baixas ----------------
+// itens: [{ titulo_id, principal, juros, multa, desconto, tarifa }] ou adiantamento: [{ fornecedor_id|cliente_id|usuario_id, principal }].
+// Principal acima do saldo do título: a sobra vira adiantamento do mesmo favorecido.
+// Baixa, movimento e lançamento nascem juntos.
+rotasFin.get('/fin/baixas', async (_req, res) => {
+  const db = await obterBanco();
+  res.json((await db.query(`select b.*, cb.nome as conta_nome, u.nome as criado_por_nome,
+      (select json_agg(json_build_object('id', bi.id, 'titulo_id', bi.titulo_id, 'titulo', t.codigo, 'descricao', t.descricao, 'principal', bi.principal,
+          'juros', bi.juros, 'multa', bi.multa, 'desconto', bi.desconto, 'tarifa', bi.tarifa,
+          'favorecido', coalesce(f.nome, cl.nome, us.nome, tf.nome, tc.nome, tu.nome)) order by bi.id)
+         from fin_baixa_itens bi left join fin_titulos t on t.id = bi.titulo_id
+         left join fornecedores f on f.id = bi.fornecedor_id left join clientes cl on cl.id = bi.cliente_id left join usuarios us on us.id = bi.usuario_id
+         left join fornecedores tf on tf.id = t.fornecedor_id left join clientes tc on tc.id = t.cliente_id left join usuarios tu on tu.id = t.usuario_id
+        where bi.baixa_id = b.id) as itens
+    from fin_baixas b join fin_contas_bancarias cb on cb.id = b.conta_bancaria_id left join usuarios u on u.id = b.criado_por
+    order by b.data desc, b.id desc limit 1000`)).rows);
+});
+
+// Adiantamentos com saldo (crédito em aberto de fornecedor, cliente ou colaborador).
+rotasFin.get('/fin/adiantamentos', async (_req, res) => {
+  const db = await obterBanco();
+  res.json((await db.query(`select * from (select bi.id, b.codigo, b.sentido, b.data, bi.principal, bi.fornecedor_id, bi.cliente_id, bi.usuario_id,
+      coalesce(f.nome, cl.nome, u.nome) as favorecido_nome,
+      bi.principal - coalesce((select sum(a.valor) from fin_alocacoes a where a.baixa_item_id = bi.id and a.estornada_em is null), 0) as saldo
+    from fin_baixa_itens bi join fin_baixas b on b.id = bi.baixa_id
+    left join fornecedores f on f.id = bi.fornecedor_id left join clientes cl on cl.id = bi.cliente_id left join usuarios u on u.id = bi.usuario_id
+    where bi.titulo_id is null and b.estornada_em is null) x where x.saldo > 0 order by x.data`)).rows);
+});
+
+export async function registrarBaixa({ q, user, auditar, avisar }, b) {
+  const sentido = opcao(b.sentido, ['PAGAMENTO', 'RECEBIMENTO'], 'Sentido');
+  const data = dataISO(b.data, 'Data');
+  const conta = await buscarOu404(q, 'fin_contas_bancarias', id(b.conta_bancaria_id, 'Conta bancária'));
+  if (!conta.ativo) throw erro(400, `${conta.nome} está desativada.`);
+  if (!Array.isArray(b.itens) || !b.itens.length) throw erro(400, 'Escolha ao menos um título (ou informe o adiantamento).');
+  const itens = [];
+  for (const [i, x] of b.itens.entries()) {
+    const n = `Item ${i + 1}`;
+    const v = {
+      principal: cent(decimal(x.principal, `${n}: valor`, { min: 0 })), juros: cent(decimal(x.juros ?? 0, `${n}: juros`)),
+      multa: cent(decimal(x.multa ?? 0, `${n}: multa`)), desconto: cent(decimal(x.desconto ?? 0, `${n}: desconto`)), tarifa: cent(decimal(x.tarifa ?? 0, `${n}: tarifa`)),
+    };
+    const tituloId = idOpcional(x.titulo_id, 'Título');
+    if (tituloId) {
+      const t = (await q.query('select * from fin_titulos where id = $1 for update', [tituloId])).rows[0];
+      if (!t) throw erro(404, `${n}: título não encontrado.`);
+      if (t.cancelado_em) throw erro(400, `O ${t.codigo} está cancelado.`);
+      if (t.previsto) throw erro(400, `O ${t.codigo} ainda é previsto: confirme antes de baixar.`);
+      if ((t.tipo === 'PAGAR') !== (sentido === 'PAGAMENTO')) throw erro(400, `O ${t.codigo} não é ${sentido === 'PAGAMENTO' ? 'a pagar' : 'a receber'}.`);
+      const saldo = await saldoTitulo(q, t.id) - itens.filter((y) => y.titulo?.id === t.id).reduce((s, y) => s + y.principal, 0);
+      if (saldo <= 0) throw erro(400, `O ${t.codigo} já está liquidado.`);
+      if (v.principal > saldo) {
+        itens.push({ ...v, principal: saldo, titulo: t });
+        itens.push({ principal: v.principal - saldo, juros: 0, multa: 0, desconto: 0, tarifa: 0, fav: favorecido(t) });
+      } else itens.push({ ...v, titulo: t });
+    } else {
+      const fav = { fornecedor_id: idOpcional(x.fornecedor_id, 'Fornecedor'), cliente_id: idOpcional(x.cliente_id, 'Cliente'), usuario_id: idOpcional(x.usuario_id, 'Colaborador') };
+      if ([fav.fornecedor_id, fav.cliente_id, fav.usuario_id].filter(Boolean).length !== 1) throw erro(400, `${n}: adiantamento precisa de um favorecido.`);
+      if (sentido === 'RECEBIMENTO' && !fav.cliente_id) throw erro(400, `${n}: adiantamento recebido é de um cliente.`);
+      if (sentido === 'PAGAMENTO' && fav.cliente_id) throw erro(400, `${n}: adiantamento pago é a fornecedor ou colaborador.`);
+      if (!v.principal) throw erro(400, `${n}: informe o valor do adiantamento.`);
+      itens.push({ ...v, fav });
+    }
+  }
+  const pag = sentido === 'PAGAMENTO';
+  // Valor no banco: pagamento = principal + juros + multa − desconto + tarifa; recebimento = … − tarifa.
+  const banco = itens.reduce((s, x) => s + x.principal + x.juros + x.multa - x.desconto + (pag ? x.tarifa : -x.tarifa), 0);
+  if (banco <= 0) throw erro(400, 'O valor que passa pelo banco precisa ser maior que zero.');
+  const baixa = (await q.query(
+    `insert into fin_baixas (codigo, sentido, data, conta_bancaria_id, valor, comprovante_id, observacao, criado_por)
+     values ('?', $1, $2, $3, $4, $5, $6, $7) returning *`,
+    [sentido, data, conta.id, reais(banco), idOpcional(b.comprovante_id, 'Comprovante'), textoLongo(b.observacao, 'Observação', { max: 1000 }), user.id],
+  )).rows[0];
+  baixa.codigo = await codificar(q, 'fin_baixas', baixa.id, pag ? 'BXP' : 'BXR');
+  const [jurosPag, tarifa, descObtido, jurosRec, descConcedido, adiantForn, adiantCli] = await Promise.all(
+    ['5.2.01', '5.2.02', '5.1.03', '5.1.02', '5.2.04', '1.3.01', '2.5.01'].map((c) => contaPorCodigo(q, c)),
+  );
+  const linhas = [];
+  for (const x of itens) {
+    const fav = x.titulo ? favorecido(x.titulo) : x.fav;
+    await q.query(
+      `insert into fin_baixa_itens (baixa_id, titulo_id, fornecedor_id, cliente_id, usuario_id, principal, juros, multa, desconto, tarifa)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+      [baixa.id, x.titulo?.id || null, x.titulo ? null : fav.fornecedor_id, x.titulo ? null : fav.cliente_id, x.titulo ? null : fav.usuario_id,
+        reais(x.principal), reais(x.juros), reais(x.multa), reais(x.desconto), reais(x.tarifa)],
+    );
+    const contraPrincipal = x.titulo ? (await contaDoFavorecido(q, x.titulo)).id : (pag ? adiantForn.id : adiantCli.id);
+    if (pag) {
+      linhas.push({ conta_id: contraPrincipal, debito: x.principal, ...fav });
+      linhas.push({ conta_id: jurosPag.id, debito: x.juros + x.multa });
+      linhas.push({ conta_id: tarifa.id, debito: x.tarifa });
+      linhas.push({ conta_id: descObtido.id, credito: x.desconto });
+    } else {
+      linhas.push({ conta_id: contraPrincipal, credito: x.principal, ...fav });
+      linhas.push({ conta_id: jurosRec.id, credito: x.juros + x.multa });
+      linhas.push({ conta_id: tarifa.id, debito: x.tarifa });
+      linhas.push({ conta_id: descConcedido.id, debito: x.desconto });
+    }
+  }
+  linhas.push({ conta_id: conta.conta_contabil_id, conta_bancaria_id: conta.id, ...(pag ? { credito: banco } : { debito: banco }) });
+  await q.query(`insert into fin_movimentos (conta_bancaria_id, data, valor, tipo, descricao, baixa_id, criado_por) values ($1, $2, $3, 'BAIXA', $4, $5, $6)`,
+    [conta.id, data, reais(pag ? -banco : banco), `${baixa.codigo} ${itens.map((x) => x.titulo?.codigo || 'adiantamento').join(', ')}`, baixa.id, user.id]);
+  await lancar(q, user, { data, evento: pag ? 'BAIXA_PAGAMENTO' : 'BAIXA_RECEBIMENTO', origem: 'fin_baixas', origemId: baixa.id, chave: `baixa:${baixa.id}`, historico: baixa.codigo, linhas });
+  await auditar('fin_baixa', baixa.id, pag ? 'Pagamento registrado' : 'Recebimento registrado', null, { rotulo: baixa.codigo, valor: baixa.valor, data });
+  avisar('financeiro', baixa.id);
+  return baixa;
+}
+
+rotasFin.post('/fin/baixas', mutacao(async (ctx, req) => ({ status: 201, corpo: await registrarBaixa(ctx, req.body) })));
+
+// Estorno da baixa: movimento inverso, lançamento de estorno; o título reabre (status calculado).
+rotasFin.post('/fin/baixas/:id/estornar', mutacao(async ({ q, user, auditar, avisar }, req) => {
+  const b = (await q.query('select * from fin_baixas where id = $1 for update', [id(req.params.id)])).rows[0];
+  if (!b) throw erro(404, 'Baixa não encontrada.');
+  if (b.estornada_em) throw erro(400, `A ${b.codigo} já foi estornada.`);
+  const usados = (await q.query(`select 1 from fin_alocacoes a join fin_baixa_itens bi on bi.id = a.baixa_item_id
+    where bi.baixa_id = $1 and a.estornada_em is null limit 1`, [b.id])).rows[0];
+  if (usados) throw erro(400, `O adiantamento da ${b.codigo} já foi usado num título: estorne a alocação antes.`);
+  const mot = motivo(req.body.motivo);
+  const data = dataISO(req.body.data || hojeISO(), 'Data do estorno');
+  await q.query('update fin_baixas set estornada_em = now(), motivo_estorno = $2 where id = $1', [b.id, mot]);
+  const mov = (await q.query("select * from fin_movimentos where baixa_id = $1 and tipo = 'BAIXA'", [b.id])).rows[0];
+  await q.query(`insert into fin_movimentos (conta_bancaria_id, data, valor, tipo, descricao, baixa_id, estorno_de, criado_por) values ($1, $2, $3, 'ESTORNO', $4, $5, $6, $7)`,
+    [b.conta_bancaria_id, data, reais(-cent(mov.valor)), `Estorno da ${b.codigo}: ${mot}`, b.id, mov.id, user.id]);
+  await estornarLancamento(q, user, `baixa:${b.id}`, { data, historico: `Estorno da ${b.codigo}: ${mot}` });
+  await auditar('fin_baixa', b.id, 'Baixa estornada', { ...b, rotulo: b.codigo }, { estornada: true }, mot);
+  avisar('financeiro', b.id);
+  return { corpo: { ok: true } };
+}));
+
+// Alocar adiantamento num título do mesmo favorecido.
+rotasFin.post('/fin/alocacoes', mutacao(async ({ q, user, auditar, avisar }, req) => {
+  const bi = (await q.query(`select bi.*, b.sentido, b.estornada_em from fin_baixa_itens bi join fin_baixas b on b.id = bi.baixa_id where bi.id = $1 for update`,
+    [id(req.body.adiantamento_id, 'Adiantamento')])).rows[0];
+  if (!bi || bi.titulo_id || bi.estornada_em) throw erro(404, 'Adiantamento não encontrado.');
+  const t = (await q.query('select * from fin_titulos where id = $1 for update', [id(req.body.titulo_id, 'Título')])).rows[0];
+  if (!t || t.cancelado_em || t.previsto) throw erro(400, 'Escolha um título em aberto.');
+  if ((t.tipo === 'PAGAR') !== (bi.sentido === 'PAGAMENTO')) throw erro(400, 'O adiantamento e o título são de lados diferentes.');
+  if ((t.fornecedor_id || null) !== (bi.fornecedor_id || null) || (t.cliente_id || null) !== (bi.cliente_id || null) || (t.usuario_id || null) !== (bi.usuario_id || null)) {
+    throw erro(400, 'O adiantamento é de outro favorecido.');
+  }
+  const disponivel = await saldoAdiantamento(q, bi.id);
+  const saldo = await saldoTitulo(q, t.id);
+  const valor = req.body.valor ? cent(decimal(req.body.valor, 'Valor', { min: 0.01 })) : Math.min(disponivel, saldo);
+  if (valor > disponivel) throw erro(400, `O adiantamento tem só ${reais(disponivel)} disponível.`);
+  if (valor > saldo) throw erro(400, `O ${t.codigo} tem só ${reais(saldo)} em aberto.`);
+  const data = dataISO(req.body.data || hojeISO(), 'Data');
+  const a = (await q.query('insert into fin_alocacoes (baixa_item_id, titulo_id, valor, data, criado_por) values ($1, $2, $3, $4, $5) returning *',
+    [bi.id, t.id, reais(valor), data, user.id])).rows[0];
+  const contraTitulo = await contaDoFavorecido(q, t);
+  const contaAdiant = await contaPorCodigo(q, t.tipo === 'PAGAR' ? '1.3.01' : '2.5.01');
+  await lancar(q, user, {
+    data, evento: 'ALOCACAO', origem: 'fin_alocacoes', origemId: a.id, chave: `alocacao:${a.id}`, historico: `Adiantamento usado no ${t.codigo}`,
+    linhas: t.tipo === 'PAGAR'
+      ? [{ conta_id: contraTitulo.id, debito: valor, ...favorecido(t) }, { conta_id: contaAdiant.id, credito: valor, ...favorecido(t) }]
+      : [{ conta_id: contaAdiant.id, debito: valor, ...favorecido(t) }, { conta_id: contraTitulo.id, credito: valor, ...favorecido(t) }],
+  });
+  await auditar('fin_titulo', t.id, 'Adiantamento alocado', null, { rotulo: t.codigo, valor: reais(valor) });
+  avisar('financeiro', t.id);
+  return { status: 201, corpo: a };
+}));
+
+rotasFin.post('/fin/alocacoes/:id/estornar', mutacao(async ({ q, user, auditar, avisar }, req) => {
+  const a = (await q.query('select * from fin_alocacoes where id = $1 for update', [id(req.params.id)])).rows[0];
+  if (!a || a.estornada_em) throw erro(404, 'Alocação não encontrada.');
+  const mot = motivo(req.body.motivo);
+  await q.query('update fin_alocacoes set estornada_em = now() where id = $1', [a.id]);
+  await estornarLancamento(q, user, `alocacao:${a.id}`, { historico: `Estorno de alocação: ${mot}` });
+  await auditar('fin_titulo', a.titulo_id, 'Alocação de adiantamento estornada', null, { valor: a.valor }, mot);
+  avisar('financeiro', a.titulo_id);
+  return { corpo: { ok: true } };
+}));
+
+// ---------------- Movimentos avulsos e transferências ----------------
+rotasFin.get('/fin/movimentos', async (req, res) => {
+  const db = await obterBanco();
+  const conta = id(req.query.conta_bancaria_id, 'Conta bancária');
+  res.json((await db.query(`select m.*, k.codigo as conta_codigo, k.nome as conta_nome, b.codigo as baixa_codigo,
+      sum(m.valor) over (order by m.data, m.id) as saldo,
+      exists (select 1 from fin_movimentos e where e.estorno_de = m.id) as estornado
+    from fin_movimentos m left join fin_contas k on k.id = m.conta_id left join fin_baixas b on b.id = m.baixa_id
+    where m.conta_bancaria_id = $1 order by m.data, m.id`, [conta])).rows);
+});
+
+// Tarifa, rendimento, IOF…: entrada (D banco / C conta) ou saída (D conta / C banco).
+rotasFin.post('/fin/movimentos', mutacao(async ({ q, user, auditar, avisar }, req) => {
+  const b = req.body;
+  const banco = await buscarOu404(q, 'fin_contas_bancarias', id(b.conta_bancaria_id, 'Conta bancária'));
+  const entrada = opcao(b.sentido, ['ENTRADA', 'SAIDA'], 'Sentido') === 'ENTRADA';
+  const conta = await contaAnalitica(q, id(b.conta_id, 'Conta'));
+  const v = cent(decimal(b.valor, 'Valor', { min: 0.01 }));
+  const data = dataISO(b.data, 'Data');
+  const area = await centroDoTipo(q, b.area_id, 'AREA', 'Área');
+  const projeto = await centroDoTipo(q, b.projeto_id, 'PROJETO', 'Projeto');
+  const descricao = texto(b.descricao, 'Descrição', { max: 200, obrigatorio: true });
+  const m = (await q.query(`insert into fin_movimentos (conta_bancaria_id, data, valor, tipo, descricao, conta_id, area_id, projeto_id, criado_por)
+    values ($1, $2, $3, 'AVULSO', $4, $5, $6, $7, $8) returning *`, [banco.id, data, reais(entrada ? v : -v), descricao, conta.id, area, projeto, user.id])).rows[0];
+  const lb = { conta_id: banco.conta_contabil_id, conta_bancaria_id: banco.id };
+  const lc = { conta_id: conta.id, area_id: area, projeto_id: projeto };
+  await lancar(q, user, {
+    data, evento: 'AVULSO', origem: 'fin_movimentos', origemId: m.id, chave: `movimento:${m.id}`, historico: descricao,
+    linhas: entrada ? [{ ...lb, debito: v }, { ...lc, credito: v }] : [{ ...lc, debito: v }, { ...lb, credito: v }],
+  });
+  await auditar('fin_movimento', m.id, 'Movimento avulso lançado', null, { rotulo: descricao, valor: m.valor, data });
+  avisar('financeiro', m.id);
+  return { status: 201, corpo: m };
+}));
+
+rotasFin.post('/fin/movimentos/:id/estornar', mutacao(async ({ q, user, auditar, avisar }, req) => {
+  const m = (await q.query('select * from fin_movimentos where id = $1 for update', [id(req.params.id)])).rows[0];
+  if (!m) throw erro(404, 'Movimento não encontrado.');
+  if (m.tipo !== 'AVULSO') throw erro(400, 'Só movimento avulso é estornado aqui. Baixa: estorne a baixa; transferência: estorne a transferência.');
+  if ((await q.query('select 1 from fin_movimentos where estorno_de = $1', [m.id])).rows[0]) throw erro(400, 'Este movimento já foi estornado.');
+  const mot = motivo(req.body.motivo);
+  const data = dataISO(req.body.data || hojeISO(), 'Data do estorno');
+  await q.query(`insert into fin_movimentos (conta_bancaria_id, data, valor, tipo, descricao, conta_id, estorno_de, criado_por) values ($1, $2, $3, 'ESTORNO', $4, $5, $6, $7)`,
+    [m.conta_bancaria_id, data, reais(-cent(m.valor)), `Estorno: ${m.descricao} (${mot})`, m.conta_id, m.id, user.id]);
+  await estornarLancamento(q, user, `movimento:${m.id}`, { data, historico: `Estorno: ${m.descricao} (${mot})` });
+  await auditar('fin_movimento', m.id, 'Movimento estornado', { ...m, rotulo: m.descricao }, null, mot);
+  avisar('financeiro', m.id);
+  return { corpo: { ok: true } };
+}));
+
+// Transferência entre contas próprias: não é receita nem despesa.
+rotasFin.post('/fin/transferencias', mutacao(async ({ q, user, auditar, avisar }, req) => {
+  const b = req.body;
+  const origem = await buscarOu404(q, 'fin_contas_bancarias', id(b.origem_id, 'Conta de origem'));
+  const destino = await buscarOu404(q, 'fin_contas_bancarias', id(b.destino_id, 'Conta de destino'));
+  if (origem.id === destino.id) throw erro(400, 'Escolha contas diferentes.');
+  const v = cent(decimal(b.valor, 'Valor', { min: 0.01 }));
+  const data = dataISO(b.data, 'Data');
+  const descricao = texto(b.descricao, 'Descrição', { max: 200 }) || `Transferência ${origem.nome} → ${destino.nome}`;
+  const t = (await q.query('insert into fin_transferencias (origem_id, destino_id, data, valor, descricao, criado_por) values ($1, $2, $3, $4, $5, $6) returning *',
+    [origem.id, destino.id, data, reais(v), descricao, user.id])).rows[0];
+  await q.query(`insert into fin_movimentos (conta_bancaria_id, data, valor, tipo, descricao, transferencia_id, criado_por) values
+    ($1, $3, $4, 'TRANSFERENCIA', $6, $5, $7), ($2, $3, $8, 'TRANSFERENCIA', $6, $5, $7)`,
+  [origem.id, destino.id, data, reais(-v), t.id, descricao, user.id, reais(v)]);
+  await lancar(q, user, {
+    data, evento: 'TRANSFERENCIA', origem: 'fin_transferencias', origemId: t.id, chave: `transferencia:${t.id}`, historico: descricao,
+    linhas: [{ conta_id: destino.conta_contabil_id, conta_bancaria_id: destino.id, debito: v }, { conta_id: origem.conta_contabil_id, conta_bancaria_id: origem.id, credito: v }],
+  });
+  await auditar('fin_transferencia', t.id, 'Transferência entre contas', null, { rotulo: descricao, valor: t.valor });
+  avisar('financeiro', t.id);
+  return { status: 201, corpo: t };
+}));
+
+rotasFin.post('/fin/transferencias/:id/estornar', mutacao(async ({ q, user, auditar, avisar }, req) => {
+  const t = (await q.query('select * from fin_transferencias where id = $1 for update', [id(req.params.id)])).rows[0];
+  if (!t || t.estornada_em) throw erro(404, 'Transferência não encontrada ou já estornada.');
+  const mot = motivo(req.body.motivo);
+  const data = dataISO(req.body.data || hojeISO(), 'Data do estorno');
+  await q.query('update fin_transferencias set estornada_em = now() where id = $1', [t.id]);
+  for (const m of (await q.query("select * from fin_movimentos where transferencia_id = $1 and tipo = 'TRANSFERENCIA'", [t.id])).rows) {
+    await q.query(`insert into fin_movimentos (conta_bancaria_id, data, valor, tipo, descricao, transferencia_id, estorno_de, criado_por) values ($1, $2, $3, 'ESTORNO', $4, $5, $6, $7)`,
+      [m.conta_bancaria_id, data, reais(-cent(m.valor)), `Estorno: ${t.descricao} (${mot})`, t.id, m.id, user.id]);
+  }
+  await estornarLancamento(q, user, `transferencia:${t.id}`, { data, historico: `Estorno: ${t.descricao} (${mot})` });
+  await auditar('fin_transferencia', t.id, 'Transferência estornada', { ...t, rotulo: t.descricao }, null, mot);
+  avisar('financeiro', t.id);
+  return { corpo: { ok: true } };
+}));
+
+// ---------------- Recorrências ----------------
+rotasFin.get('/fin/recorrencias', async (_req, res) => {
+  const db = await obterBanco();
+  res.json((await db.query(`select r.*, coalesce(f.nome, c.nome, '') as favorecido_nome, k.codigo as conta_codigo, k.nome as conta_nome,
+      (select max(t.vencimento) from fin_titulos t where t.recorrencia_id = r.id) as ultima
+    from fin_recorrencias r join fin_contas k on k.id = r.conta_id left join fornecedores f on f.id = r.fornecedor_id left join clientes c on c.id = r.cliente_id
+    order by r.ativo desc, r.descricao`)).rows);
+});
+
+rotasFin.post('/fin/recorrencias', mutacao(async ({ q, user, auditar, avisar }, req) => {
+  const b = req.body;
+  const tipo = opcao(b.tipo, ['PAGAR', 'RECEBER'], 'Tipo');
+  const fav = await lerFavorecido(q, b, tipo);
+  if (fav.usuario_id) throw erro(400, 'Recorrência é de fornecedor ou cliente.');
+  const conta = await contaAnalitica(q, id(b.conta_id, 'Conta'), tipo === 'PAGAR' ? CONTAS_RESULTADO_PAGAR : CONTAS_RESULTADO_RECEBER);
+  const r = (await q.query(
+    `insert into fin_recorrencias (tipo, descricao, fornecedor_id, cliente_id, valor, conta_id, area_id, projeto_id, forma, meses, dia, inicio, fim, criado_por)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) returning *`,
+    [tipo, texto(b.descricao, 'Descrição', { max: 200, obrigatorio: true }), fav.fornecedor_id, fav.cliente_id, reais(cent(decimal(b.valor, 'Valor', { min: 0.01 }))),
+      conta.id, await centroDoTipo(q, b.area_id, 'AREA', 'Área'), await centroDoTipo(q, b.projeto_id, 'PROJETO', 'Projeto'),
+      opcao(b.forma || '', FORMAS, 'Forma'), Number(b.meses || 1), Number(b.dia), dataISO(b.inicio, 'Início'), dataISO(b.fim, 'Fim', { obrigatorio: false }), user.id],
+  )).rows[0];
+  await auditar('fin_recorrencia', r.id, 'Recorrência criada', null, { rotulo: r.descricao, valor: r.valor });
+  avisar('financeiro', r.id);
+  return { status: 201, corpo: r };
+}));
+
+rotasFin.put('/fin/recorrencias/:id', mutacao(async ({ q, auditar, avisar }, req) => {
+  const r = await buscarOu404(q, 'fin_recorrencias', id(req.params.id));
+  if (r.versao !== versao(req.body.versao)) throw erro(409, 'Outra pessoa alterou esta recorrência. A tela foi atualizada.');
+  const novo = (await q.query(`update fin_recorrencias set valor = $2, fim = $3, ativo = $4, atualizado_em = now(), versao = versao + 1 where id = $1 returning *`,
+    [r.id, reais(cent(decimal(req.body.valor ?? r.valor, 'Valor', { min: 0.01 }))), req.body.fim === undefined ? r.fim : dataISO(req.body.fim, 'Fim', { obrigatorio: false }),
+      req.body.ativo === undefined ? r.ativo : bool(req.body.ativo)])).rows[0];
+  await auditar('fin_recorrencia', r.id, 'Recorrência alterada', { ...r, rotulo: r.descricao }, novo);
+  avisar('financeiro', r.id);
+  return { corpo: novo };
+}));
+
+// Gera os títulos previstos das recorrências até a data (idempotente: chave rec:{id}:{vencimento}).
+export async function gerarRecorrencias(ctx, ate) {
+  const { q } = ctx;
+  const criados = [];
+  for (const r of (await q.query('select * from fin_recorrencias where ativo')).rows) {
+    const inicio = String(r.inicio).slice(0, 10);
+    const fim = r.fim ? String(r.fim).slice(0, 10) : null;
+    for (let n = 0, d = somarMeses(inicio, 0, r.dia); d <= ate && (!fim || d <= fim) && n < 240; n++, d = somarMeses(inicio, n * r.meses, r.dia)) {
+      if (d < inicio) continue;
+      const chave = `rec:${r.id}:${d}`;
+      if ((await q.query('select 1 from fin_titulos where chave = $1', [chave])).rows[0]) continue;
+      const [t] = await criarTitulos(ctx, {
+        tipo: r.tipo, fornecedor_id: r.fornecedor_id, cliente_id: r.cliente_id, descricao: r.descricao, emissao: d, competencia: d, vencimento: d,
+        valor: r.valor, conta_id: r.conta_id, area_id: r.area_id, projeto_id: r.projeto_id, forma: r.forma, previsto: true,
+      }, { origem: r.tipo === 'RECEBER' ? 'CONTRATO' : 'RECORRENCIA', origemId: r.id, chave, recorrenciaId: r.id });
+      criados.push(t);
+    }
+  }
+  return criados;
+}
+
+rotasFin.post('/fin/recorrencias/gerar', mutacao(async (ctx, req) => {
+  const criados = await gerarRecorrencias(ctx, dataISO(req.body.ate, 'Gerar até'));
+  return { corpo: { criados: criados.length, titulos: criados.map((t) => t.codigo) } };
+}));
+
+// ---------------- Razão, balancete e resumo ----------------
+rotasFin.get('/fin/razao', async (req, res) => {
+  const db = await obterBanco();
+  const valores = [dataISO(req.query.de || '1900-01-01', 'De'), dataISO(req.query.ate || '2999-12-31', 'Até')];
+  let filtro = '';
+  if (req.query.conta_id) { valores.push(id(req.query.conta_id, 'Conta')); filtro = `and l.conta_id = $${valores.length}`; }
+  res.json((await db.query(`select l.*, h.data, h.evento, h.historico, h.chave, h.estorno_de, k.codigo, k.nome as conta_nome,
+      a.nome as area_nome, p.nome as projeto_nome
+    from fin_lancamento_linhas l join fin_lancamentos h on h.id = l.lancamento_id join fin_contas k on k.id = l.conta_id
+    left join centros_custo a on a.id = l.area_id left join centros_custo p on p.id = l.projeto_id
+    where h.data between $1 and $2 ${filtro} order by h.data, h.id, l.id limit 5000`, valores)).rows);
+});
+
+// Balancete: saldo de cada conta até a data (analíticas) somado nos grupos.
+rotasFin.get('/fin/balancete', async (req, res) => {
+  const db = await obterBanco();
+  const de = dataISO(req.query.de || '1900-01-01', 'De');
+  const ate = dataISO(req.query.ate || hojeISO(), 'Até');
+  const contas = (await db.query(`select k.id, k.codigo, k.nome, k.tipo, k.natureza, k.analitica, k.pai_id, k.linha_dre,
+      coalesce(sum(l.debito) filter (where h.data between $1 and $2), 0) as debito,
+      coalesce(sum(l.credito) filter (where h.data between $1 and $2), 0) as credito
+    from fin_contas k left join fin_lancamento_linhas l on l.conta_id = k.id left join fin_lancamentos h on h.id = l.lancamento_id
+    group by k.id order by string_to_array(k.codigo, '.')::text[]`, [de, ate])).rows.map((k) => ({ ...k, d: cent(k.debito), c: cent(k.credito) }));
+  const porId = new Map(contas.map((k) => [k.id, k]));
+  for (const k of contas.filter((x) => x.analitica)) {
+    for (let p = porId.get(k.pai_id); p; p = porId.get(p.pai_id)) { p.d += k.d; p.c += k.c; }
+  }
+  const total = contas.filter((k) => k.analitica).reduce((s, k) => ({ d: s.d + k.d, c: s.c + k.c }), { d: 0, c: 0 });
+  res.json({
+    de, ate, fecha: total.d === total.c, total_debito: reais(total.d), total_credito: reais(total.c),
+    contas: contas.filter((k) => k.d || k.c).map((k) => ({ id: k.id, codigo: k.codigo, nome: k.nome, tipo: k.tipo, analitica: k.analitica, linha_dre: k.linha_dre,
+      debito: reais(k.d), credito: reais(k.c), saldo: reais(k.natureza === 'D' ? k.d - k.c : k.c - k.d) })),
+  });
+});
+
+// Resumo: saldos por conta, a pagar e a receber em aberto (para o painel e os testes).
+rotasFin.get('/fin/resumo', async (_req, res) => {
+  const db = await obterBanco();
+  const contas = (await db.query(`select b.id, b.nome, ${SALDO_BANCARIA('b')} as saldo from fin_contas_bancarias b where b.ativo order by b.nome`)).rows;
+  const abertos = (await db.query(`select tipo, coalesce(sum(saldo), 0) as aberto, count(*) filter (where status = 'VENCIDO')::int as vencidos from (
+      select t.tipo, t.valor - ${LIQUIDADO_SQL('t')} as saldo, ${STATUS_SQL('t')} as status from fin_titulos t where t.cancelado_em is null and not t.previsto) x
+    where saldo > 0 group by tipo`)).rows;
+  const de = (tipo) => abertos.find((a) => a.tipo === tipo) || { aberto: '0.00', vencidos: 0 };
+  res.json({
+    contas, caixa: reais(contas.reduce((s, c) => s + cent(c.saldo), 0)),
+    a_pagar: reais(cent(de('PAGAR').aberto)), a_receber: reais(cent(de('RECEBER').aberto)),
+    vencidos_pagar: de('PAGAR').vencidos, vencidos_receber: de('RECEBER').vencidos,
+  });
+});

@@ -9,7 +9,7 @@ let io = null;
 // Avisos que só interessam a uma área (os demais vão para todos que estão logados).
 const AREA_DO_AVISO = {
   usuario: 'adm', configuracao: 'adm', email: 'adm',
-  pagamento: 'financeiro', voucher: 'financeiro',
+  pagamento: 'financeiro', voucher: 'financeiro', financeiro: 'financeiro',
 };
 
 // Só aceita conexões abertas pelo próprio site (o cookie do Authelia vale para outros subdomínios).
