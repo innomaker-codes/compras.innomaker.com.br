@@ -1,0 +1,325 @@
+# Financeiro ERP: projeto da expansão
+
+Projeto da expansão do Financeiro: decisão, premissas, modelo de dados, regras, plano de contas,
+telas, fases e casos de teste. As telas novas nascem na seção **Financeiro teste** (ADM e grupo
+TesteFinanceiro) e só passam para o Financeiro depois de validadas.
+
+> A DRE deste módulo é **gerencial**. Ela não substitui a escrituração contábil.
+
+---
+
+## 0. Decisão: construir no próprio site
+
+**Escolha: (a), um módulo próprio dentro deste site.** O razão em partidas dobradas fica no próprio
+PostgreSQL, no estilo Formance/TigerBeetle:
+- os lançamentos são imutáveis e a correção é só por estorno;
+- o banco recusa lançamento em que débito ≠ crédito;
+- cada evento tem uma chave de idempotência única.
+
+Os projetos open source servem de referência de padrões e telas. Não copiamos código.
+
+| Critério | (a) Próprio | (b) ERPNext / Odoo + OCA | (c) Ledger externo + telas |
+|---|---|---|---|
+| Integração com Compras, Reembolsos, Manutenção e Estoque | Nativa, no mesmo banco | Cadastros duplicados, sincronização nos dois sentidos | Nativa, mais um serviço |
+| Localização Brasil | NF-e já existe; CNAB, boleto e PIX via API (2D) | Melhor (l10n-brazil) | Igual a (a) |
+| Custo de manter | Médio | Alto (outro servidor e outra stack) | Médio-alto |
+| Licença | Nossa | GPL/AGPL (sem problema no uso interno) | MIT/Apache |
+| Curva para 1 usuário | Baixa | Alta | Baixa |
+
+---
+
+## 1. Premissas assumidas e lacunas
+
+### Premissas
+Estas premissas valem até você corrigir.
+
+| # | Premissa |
+|---|---|
+| P1 | **Stack:** a mesma do site: Node 22 + Express, PostgreSQL, telas em JS puro, Docker no naboserver. |
+| P2 | **Laboratório até a virada.** As tabelas novas (`fin_*`) ficam no mesmo banco, mas nada do Financeiro atual depende delas. O que se grava em Financeiro teste não muda compra, reembolso nem pagamento real. Na virada, um script em `deploy/importacao/` (com backup e confirmação) limpa o laboratório e carrega os saldos reais. |
+| P3 | **A tela de Contas a pagar atual continua funcionando** até a validação. Na fase 2C, compras e reembolsos passam a gerar títulos no módulo novo em paralelo. A troca é uma decisão sua, no fim da 2C. |
+| P4 | **Os dados do item 8 do prompt** (fictícios) são o roteiro de teste automatizado e a carga inicial do laboratório. A planilha protótipo não é importada. Na virada, entram só cadastros e títulos em aberto reais. |
+| P5 | **Estoque.** Item de estoque de consumo vai para o ativo Estoques e vira custo na saída, pelo custo médio. Equipamento com classificação `ATI` no inventário vai para o Imobilizado, com depreciação, quando o contador definir as taxas. Até lá: depreciação desligada, compra de ATI no ativo. |
+| P6 | **Tributos desligados.** A estrutura é parametrizável, mas fica desligada até o contador configurar. Até lá, o tributo apurado é lançado manualmente. |
+| P7 | **Centros de custo e projetos.** Os dois já existem em `centros_custo`: tipo `AREA` é centro de custo, tipo `PROJETO` é projeto. Um lançamento de resultado tem uma área obrigatória e um projeto opcional. Projeto sem área ganha uma **área padrão** (campo novo no projeto). Outras dimensões ficam genéricas. |
+| P8 | **Perfis.** Os perfis do prompt já existem: ADM, Financeiro (operador), Aprovador (Gerente e Diretor do centro, com as alçadas atuais), Solicitante e Consulta. |
+| P9 | **Valores e datas.** Valores em `numeric(14,2)`. Competência e vencimento em `date`. Auditoria em `timestamptz`. Fuso America/Sao_Paulo. |
+| P10 | **Extrato.** Leitura de OFX e CSV em JavaScript próprio, sem dependência nova. Open Finance só na arquitetura (fase futura). |
+
+### Lacunas para decidir com o contador
+1. Regime tributário: Simples Nacional, Lucro Presumido ou Lucro Real.
+2. Retenções nas notas de serviço tomadas: ISS, IRRF, PIS, COFINS, CSLL e INSS. O título a pagar é pelo líquido; a retenção vira tributo a recolher.
+3. Taxas e método de depreciação dos equipamentos (ATI).
+4. Competência de salários, encargos e pró-labore (mês trabalhado ou mês pago).
+5. Validação do plano de contas proposto (item 4).
+6. Saldos de abertura na virada: data de corte e saldo de cada conta bancária; títulos em aberto nessa data.
+
+### Lacunas para você decidir
+1. Quais contas bancárias e caixas existem: bancos, aplicações, caixa físico.
+2. **Cartão de crédito corporativo.** Não está no escopo do prompt. Proposta: o cartão vira uma "conta" do tipo cartão, as compras no cartão são movimentos nela, e a fatura é o título que liquida o cartão.
+3. Clientes: lista inicial e quem cadastra.
+4. Orçamento × voucher e teto dos centros. Hoje os centros têm voucher e teto de gasto. Proposta: o orçamento anual da 2C absorve o teto, e o voucher continua como está.
+5. Alçada de pagamento: valor acima do qual o pagamento precisa de aprovação antes da baixa, além da alçada da compra que já existe.
+
+---
+
+## 2. Modelo de dados
+
+Todas as tabelas novas têm o prefixo `fin_`. Têm também RLS para a área `financeiro`, `versao` para
+controle de edição concorrente, auditoria e exclusão lógica (`ativo` ou `cancelado_em`).
+
+```mermaid
+erDiagram
+  fin_contas ||--o{ fin_contas : "pai"
+  fin_contas ||--o{ fin_lancamento_linhas : "conta"
+  fin_contas_bancarias }o--|| fin_contas : "conta contábil"
+  clientes ||--o{ fin_titulos : "recebe de"
+  fornecedores ||--o{ fin_titulos : "paga a"
+  usuarios ||--o{ fin_titulos : "reembolso a"
+  fin_titulos ||--|{ fin_titulo_rateios : "rateio"
+  fin_titulos ||--o{ fin_baixa_itens : "liquidado por"
+  fin_baixas ||--|{ fin_baixa_itens : "itens"
+  fin_baixas ||--|| fin_movimentos : "gera"
+  fin_contas_bancarias ||--o{ fin_movimentos : "na conta"
+  fin_transferencias ||--|{ fin_movimentos : "saída e entrada"
+  fin_baixa_itens ||--o{ fin_alocacoes : "adiantamento alocado"
+  fin_alocacoes }o--|| fin_titulos : "no título"
+  fin_lancamentos ||--|{ fin_lancamento_linhas : "partidas"
+  fin_lancamentos |o--o| fin_lancamentos : "estorno de"
+  fin_extratos ||--|{ fin_extrato_itens : "itens"
+  fin_extrato_itens |o--o| fin_movimentos : "conciliado com"
+  fin_recorrencias ||--o{ fin_titulos : "gera"
+  centros_custo ||--o{ fin_titulo_rateios : "área ou projeto"
+  centros_custo ||--o{ fin_lancamento_linhas : "área ou projeto"
+```
+
+### Tabelas
+
+| Tabela | Campos principais | Regras |
+|---|---|---|
+| `fin_contas` (plano de contas) | codigo, nome, pai_id, tipo (ATIVO, PASSIVO, PL, RECEITA, DEDUCAO, CUSTO, DESPESA, FINANCEIRA, IR), natureza (D/C), analitica, linha_dre, ativo | Só conta analítica recebe lançamento; código único. |
+| `fin_contas_bancarias` | nome, tipo (CORRENTE, POUPANCA, APLICACAO, CAIXA, CARTAO), banco, agencia, conta, conta_contabil_id, abertura_data, saldo_inicial | O saldo inicial gera **um** lançamento de abertura (D banco / C 2.9.01 Saldos de abertura). Nunca é receita. |
+| `clientes` | nome, cpf_cnpj (validado), email, telefone, endereco, pix, condicao_padrao, conta_padrao_id, centro_padrao_id, ativo | Espelha `fornecedores`. Fornecedores ganham os mesmos campos-padrão. |
+| `fin_formas` / `fin_condicoes` | Formas: BOLETO, PIX, TED, CARTAO, DEBITO_AUTOMATICO, DINHEIRO. Condições: nome e lista de dias (ex.: [30, 60, 90]). | A condição gera as parcelas. |
+| `fin_dimensoes` | codigo, nome, obrigatoria_em (tipos de conta), valores (tabela filha) | Dimensões genéricas futuras. As linhas guardam `dimensoes jsonb`, validado contra esta tabela. |
+| `fin_titulos` | codigo (PAG-/REC-), tipo (PAGAR/RECEBER), um dos três favorecidos (`fornecedor_id`, `cliente_id` ou `usuario_id`), documento, emissao, competencia, vencimento, valor, conta_id, forma, previsto, origem (MANUAL, COMPRA, REEMBOLSO, MANUTENCAO, RECORRENCIA, CONTRATO, IMPORTACAO, NFE), origem_id, chave (única), grupo_id e parcela/total (parcelamento), recorrencia_id, cancelado_em, motivo_cancelamento, renegociado_de, observacoes | **Status nunca é gravado** (é calculado; ver 3.1). Título de integração não muda de valor por aqui. |
+| `fin_titulo_rateios` | titulo_id, area_id, projeto_id, dimensoes, percentual, valor | Soma = valor do título (verificada pelo banco ao fim da transação). |
+| `fin_baixas` | codigo, data, conta_bancaria_id, sentido (PAGAMENTO/RECEBIMENTO), valor_total, comprovante_id, chave (única), estorno_de, estornada_em, motivo | Uma baixa quita vários títulos; um título aceita várias baixas. |
+| `fin_baixa_itens` | baixa_id, titulo_id (vazio = adiantamento), favorecido (para adiantamento), principal, juros, multa, desconto, tarifa | Movimento da baixa = Σ(principal + juros + multa − desconto) − tarifa, de acordo com o sentido. |
+| `fin_alocacoes` | baixa_item_id (adiantamento), titulo_id, valor, data | Consome o crédito em aberto do favorecido. |
+| `fin_movimentos` | conta_bancaria_id, data (liquidação), valor (+ entrada / − saída), tipo (BAIXA, AVULSO, TRANSFERENCIA, ABERTURA), baixa_id, transferencia_id, conta_id (avulso), descricao, conciliado (extrato_item_id), estorno_de | Saldo = Σ valor até a data. **Baixa e movimento nascem na mesma transação.** |
+| `fin_transferencias` | origem_id, destino_id, data, valor, chave | Gera dois movimentos. Não é receita nem despesa. |
+| `fin_lancamentos` (razão) | data, evento, origem_tabela, origem_id, chave (única), estorno_de (único), historico, criado_por | **Imutável:** o banco recusa update e delete. |
+| `fin_lancamento_linhas` | lancamento_id, conta_id (analítica), debito, credito, area_id, projeto_id, dimensoes, conta_bancaria_id, favorecido | Uma linha tem débito ou crédito, nunca os dois. Por lançamento, Σ D = Σ C, verificado pelo banco ao fim da transação. |
+| `fin_extratos` / `fin_extrato_itens` | Extrato: conta, arquivo, formato (OFX/CSV), período. Item: data, valor, descricao, fitid, hash, estado (PENDENTE, CONCILIADO, INVESTIGAR, IGNORADO), movimento_id, sugestoes | Único por (conta, fitid) ou, sem fitid, por (conta, hash de data+valor+descrição). |
+| `fin_modelos_csv` | conta, mapeamento de colunas, formato da data, separador decimal | Um modelo por banco. |
+| `fin_regras` | nome, ordem, condicoes (descricao_contem, valor_min, valor_max, conta, sentido), acoes (conta_id, area_id, projeto_id, sugerir_favorecido), ativa, aprendida | Regra aprendida entra como sugestão até você ativar. |
+| `fin_checkpoints` | conta, data, saldo_banco | Mostra a diferença para o saldo do ERP e os itens que a explicam. |
+| `fin_periodos` | Datas de bloqueio (`bloqueio_operadores`, `bloqueio_todos`); fechamento da conciliação por conta e mês | Antes da data de bloqueio, só estorno com justificativa. |
+| `fin_recorrencias` | tipo, favorecido, valor, conta, rateio, periodicidade, dia, inicio, fim, proxima, gera_previsto; para contrato de receita: reajuste (índice e mês) e vigência | Cria os títulos da próxima ocorrência sozinha (rotina diária). |
+| `fin_orcamentos` | ano, mes, conta_id, area_id, projeto_id, valor | Controle por conta ou projeto: IGNORAR, AVISAR ou BLOQUEAR. |
+| `fin_dre_linhas` | ordem, codigo, nome, tipo (CONTAS ou FORMULA), expressao (ex.: `contas('3.1','3.2')` ou `RB - DED`), negrito | DRE e indicadores editáveis sem mexer no código. |
+| `fin_tributos` | regime, aliquotas, retencoes, municipio, ativo = false | Desligado até o contador configurar. |
+| `fin_regua` / `fin_cobrancas` | Régua: etapas (D−3, D+1, D+7, D+15) com modelo de mensagem. Cobranças: envios registrados por título | Fase 2D. |
+| `fin_caixa_entrada` | documento_id, estado, sugestao (título ou movimento), score | Caixa de entrada de comprovantes. Reaproveita a tabela `documentos`. |
+
+---
+
+## 3. Regras e fluxos
+
+### 3.1 Status do título (calculado)
+
+`liquidado` = Σ principal das baixas não estornadas + Σ alocações.
+
+Os status são verificados nesta ordem; vale o primeiro que se aplica:
+
+| Ordem | Status | Condição |
+|---|---|---|
+| 1 | Cancelado | `cancelado_em` preenchido |
+| 2 | Previsto | `previsto` (recorrência ainda não confirmada) |
+| 3 | Excedente | liquidado > valor + 0,01 |
+| 4 | Liquidado | liquidado ≥ valor − 0,01 |
+| 5 | Vencido | vencimento < hoje |
+| 6 | Parcial | liquidado > 0 |
+| 7 | Em aberto | nenhuma das anteriores |
+
+Um título parcial já vencido aparece como **Vencido**, e a tela mostra também "parcial".
+
+Transições permitidas:
+- Previsto → Em aberto, ao confirmar.
+- Em aberto ou Vencido → Parcial → Liquidado, pelas baixas.
+- Qualquer status sem baixa → Cancelado, com motivo.
+- Liquidado → Parcial ou Em aberto, só por estorno da baixa.
+- Renegociar: cancela o título e cria o novo com `renegociado_de`.
+
+### 3.2 Baixa
+
+Registrar a baixa faz, numa transação só:
+1. Grava a baixa e os itens.
+2. Grava o movimento na conta.
+3. Grava o lançamento no razão.
+
+Se uma das três falhar, nada fica gravado. É isso que torna impossível "pago no título e não no
+caixa" e o contrário.
+
+Estornar a baixa faz o caminho inverso:
+- grava um movimento inverso;
+- grava o lançamento de estorno, com vínculo ao original;
+- o título reabre sozinho, porque o status é calculado.
+
+### 3.3 Integrações (fase 2C)
+
+| Origem | Gatilho | Efeito | Chave de idempotência |
+|---|---|---|---|
+| Lista prevista do projeto | Item planejado | Só orçamento do projeto | Nunca gera título |
+| Compra | Aprovada pelo Diretor | "Comprometido" no fluxo projetado; sem lançamento | — |
+| Compra paga pela empresa | Registro da compra (ou NF lida) | Títulos a pagar conforme a condição. Item de estoque: D Estoques. ATI: D Imobilizado. Demais: D despesa do centro. | `compra:{id}:parc:{n}` |
+| Compra paga por funcionário | Registro da compra | **Não gera título ao fornecedor** (já foi paga). A despesa entra pelo reembolso. | — |
+| Reembolso | Aprovado | Título a pagar ao colaborador: D despesa (da compra ou do formulário) / C 2.2.01 Reembolsos a pagar | `reembolso:{id}` |
+| Despesa extra da compra (frete) | Registro | Como a compra: título ao fornecedor ou reembolso | `despesa:{id}` |
+| Manutenção | Peça ou serviço comprado para a OM | Já é uma compra no centro Manutenção: segue a linha da compra. Sem caminho duplo. | — |
+| Estoque | Saída para projeto ou manutenção | D 4.0.01 Materiais aplicados (no centro) / C Estoques, pelo custo médio | `saida:{movimento_id}` |
+| Pagamento registrado no Financeiro atual | Pagamento | Até a virada, vira baixa no laboratório (espelho) | `pagamento:{id}` |
+
+Título gerado por integração mantém a origem e não muda de valor pela tela do Financeiro. A
+correção é feita no documento de origem (compra ou reembolso), que reenvia o evento.
+
+### 3.4 Lançamentos por evento (exemplos)
+
+| Evento | Débito | Crédito |
+|---|---|---|
+| Saldo inicial da conta | 1.1.02 Banco | 2.9.01 Saldos de abertura |
+| Título a pagar (competência) | 4.x Despesa (por rateio) | 2.1.01 Fornecedores |
+| Título a receber (competência) | 1.2.01 Clientes | 3.x Receita |
+| Pagamento (baixa) | 2.1.01 Fornecedores | 1.1.02 Banco |
+| Juros e multa pagos | 5.2.01 Juros e multas | 1.1.02 Banco |
+| Desconto obtido | 2.1.01 Fornecedores (cheio) | 1.1.02 Banco (líquido) e 5.1.03 Descontos obtidos |
+| Recebimento | 1.1.02 Banco | 1.2.01 Clientes |
+| Tarifa (avulso do extrato) | 5.2.02 Tarifas bancárias | 1.1.02 Banco |
+| Transferência A → B | Banco B | Banco A |
+| Adiantamento de cliente | 1.1.02 Banco | 2.5.01 Adiantamentos de clientes |
+| Alocação do adiantamento | 2.5.01 Adiantamentos de clientes | 1.2.01 Clientes |
+| Adiantamento a fornecedor | 1.3.01 Adiantamentos a fornecedores | 1.1.02 Banco |
+| Estorno de qualquer lançamento | As mesmas linhas, invertidas, com `estorno_de` | |
+
+### 3.5 Conciliação
+
+1. **Importar** o extrato (OFX ou CSV com o modelo do banco). Itens duplicados são ignorados (fitid ou hash).
+2. **Aplicar as regras** ativas. Elas definem conta, centro e projeto, ou sugerem um título.
+3. **Casar** pelo valor exato, com data dentro da tolerância (padrão ±3 dias, configurável). Um único candidato é casado; mais de um vira sugestões, ordenadas pela distância de data e pela semelhança da descrição.
+4. **Decidir, item a item:** conciliar com um movimento, criar um lançamento a partir do extrato (tarifa, rendimento) ou marcar para investigação.
+5. **Fechar** a conta e o mês. Os movimentos conciliados do período ficam travados.
+
+Relatório da conciliação: conciliados, não localizados no ERP, não localizados no extrato,
+divergências e saldo ERP × saldo banco.
+
+---
+
+## 4. Plano de contas proposto
+
+As 11 contas do protótipo viram grupos. Cada conta analítica aponta para uma linha da DRE.
+A antiga **5.1 Tributos sobre operações** passa a ser **3.9.01**, porque é dedução da receita.
+
+| Código | Conta | Linha da DRE |
+|---|---|---|
+| **1** | **ATIVO** | — |
+| 1.1 | Caixa e bancos: 1.1.01 Caixa; 1.1.02.xx uma por conta bancária; 1.1.03 Aplicações | — |
+| 1.2 | Clientes a receber: 1.2.01 Clientes | — |
+| 1.3 | Adiantamentos a fornecedores: 1.3.01 | — |
+| 1.4 | Estoques: 1.4.01 Materiais | — |
+| 1.5 | Imobilizado: 1.5.01 Equipamentos; 1.5.09 (−) Depreciação acumulada | — |
+| **2** | **PASSIVO E PL** | — |
+| 2.1 | Fornecedores a pagar: 2.1.01 Fornecedores | — |
+| 2.2 | Reembolsos a pagar: 2.2.01 Colaboradores | — |
+| 2.3 | Obrigações trabalhistas: 2.3.01 Salários a pagar | — |
+| 2.4 | Tributos a recolher: 2.4.01 | — |
+| 2.5 | Adiantamentos de clientes: 2.5.01 | — |
+| 2.9 | Patrimônio líquido gerencial: 2.9.01 Saldos de abertura; 2.9.02 Resultados acumulados | — |
+| **3** | **RECEITAS** | — |
+| 3.1 | Receita de serviços: 3.1.01 Desenvolvimento; 3.1.02 Consultoria; 3.1.03 Suporte | Receita bruta |
+| 3.2 | Receita de licenciamento: 3.2.01 | Receita bruta |
+| 3.9 | (−) Deduções: 3.9.01 Tributos sobre receita; 3.9.02 Cancelamentos e abatimentos | Deduções |
+| **4** | **CUSTOS E DESPESAS** | — |
+| 4.0 | Custos diretos de projetos: 4.0.01 Materiais aplicados; 4.0.02 Terceiros em projetos; 4.0.03 Mão de obra alocada | Custos diretos |
+| 4.1 | Pessoal: 4.1.01 Salários; 4.1.02 Encargos; 4.1.03 Benefícios | Despesas operacionais |
+| 4.2 | Estrutura e ocupação: 4.2.01 Aluguel; 4.2.02 Energia; 4.2.03 Internet e telefone | Despesas operacionais |
+| 4.3 | Tecnologia e sistemas: 4.3.01 Licenças de software | Despesas operacionais |
+| 4.4 | Marketing e comercial: 4.4.01 | Despesas operacionais |
+| 4.5 | Serviços terceirizados (administrativos): 4.5.01 | Despesas operacionais |
+| 4.6 | Administrativas: 4.6.01 Material de escritório; 4.6.02 Viagens e deslocamentos | Despesas operacionais |
+| 4.7 | Manutenção de equipamentos: 4.7.01 Peças; 4.7.02 Serviços | Despesas operacionais |
+| 4.8 | Depreciação e amortização: 4.8.01 | D&A |
+| **5** | **RESULTADO FINANCEIRO** | — |
+| 5.1 | Receitas financeiras: 5.1.01 Rendimentos; 5.1.02 Juros recebidos; 5.1.03 Descontos obtidos | Resultado financeiro (+) |
+| 5.2 | Despesas financeiras: 5.2.01 Juros e multas; 5.2.02 Tarifas bancárias; 5.2.03 IOF; 5.2.04 Descontos concedidos | Resultado financeiro (−) |
+| **6** | **IR/CSLL**: 6.1.01 | IR/CSLL |
+
+**DRE (fórmulas iniciais, editáveis):**
+- RB = contas(3.1, 3.2)
+- DED = contas(3.9)
+- RL = RB − DED
+- CD = contas(4.0)
+- MB = RL − CD
+- DO = contas(4.1 … 4.7)
+- EBITDA = MB − DO
+- DA = contas(4.8)
+- RF = contas(5.1) − contas(5.2)
+- LAIR = EBITDA − DA + RF
+- IR = contas(6)
+- RLIQ = LAIR − IR
+
+---
+
+## 5. Telas (na seção Financeiro teste)
+
+| Tela | Conteúdo, filtros e ações |
+|---|---|
+| Painel financeiro | Saldo por conta; a pagar e a receber em 7, 15 e 30 dias; saldo projetado com alerta de negativo; inadimplência; resultado e margem do mês; previsto × realizado |
+| Contas a pagar / Contas a receber | Filtros: status, vencimento, favorecido, conta, área, projeto, origem. Ações: novo (com parcelamento e rateio), baixar (um ou vários), cancelar, renegociar, anexos, histórico. Aging no topo. |
+| Baixas | Lista das baixas; nova baixa em lote (escolhe títulos, informa juros, multa, desconto e tarifa); adiantamentos e alocação; estorno |
+| Contas bancárias e movimentos | Saldo por data, extrato interno, lançamento avulso, transferência, checkpoint de saldo |
+| Conciliação | Importar OFX ou CSV; lista do extrato com sugestões; conciliar, criar lançamento ou investigar; regras; fechar período; relatório |
+| Caixa de entrada | Upload de boleto, nota ou recibo; sugestão do título ou movimento; confirmar |
+| Fluxo de caixa | Realizado e projetado (7 a 90 dias); visão diária, semanal ou mensal; por conta ou consolidado; cenários otimista, realista e pessimista; o comprometido de compras aprovadas em destaque |
+| DRE | Mensal, acumulado do ano, mês a mês, por área e por projeto; detalhamento até o lançamento; Excel e PDF |
+| Orçamento | Grade conta × área × mês e orçamento por projeto; previsto × realizado com variação em R$ e %; ação Avisar ou Bloquear |
+| Cadastros | Plano de contas (árvore), clientes, formas e condições de pagamento, dimensões, recorrências e contratos, linhas da DRE, tributos (desligado) |
+| Fechamento | Datas de bloqueio (operadores e todos), fechamento da conciliação por conta |
+| Razão e balancete | Consulta dos lançamentos com débito e crédito, balancete por período e balanço gerencial |
+
+---
+
+## 6. Fases e critérios de aceite
+
+| Fase | Entrega | Aceite |
+|---|---|---|
+| **2A Núcleo** | Razão imutável (débito = crédito, idempotência); plano de contas hierárquico; contas bancárias com saldo inicial; clientes; títulos com rateio e parcelamento; baixas individuais e em lote; adiantamentos; movimentos avulsos e transferências; recorrências; auditoria; telas de Contas a pagar e a receber, Baixas, Contas bancárias e Cadastros | Casos T1 a T6 e T9 passam; nenhum caminho grava baixa sem movimento; o banco recusa lançamento desbalanceado |
+| **2B Controle** | Conciliação OFX e CSV, regras, checkpoint, caixa de entrada, fluxo projetado com alertas, DRE por fórmulas, balancete, datas de bloqueio e fechamento | Casos T7, T8, T10 e T11 passam |
+| **2C Integração** | Compras, reembolsos, despesas extras, estoque e imobilizado; orçamento com Avisar ou Bloquear; previsto × realizado; alçada de pagamento; contratos recorrentes; título a partir do XML da NF-e | Reenviar o mesmo evento não duplica; compra paga por funcionário não gera título ao fornecedor; virada validada por você |
+| **2D Cobrança e bancos** | Régua de cobrança, boleto e PIX com baixa automática, CNAB 240 (remessa e retorno), portal do cliente, Open Finance | Definido quando o banco for escolhido |
+
+---
+
+## 7. Casos de teste (dados do item 8)
+
+Os casos começam com: conta Banco com saldo inicial de R$ 10.000 em 01/12/2026; os títulos do
+item 8 (a pagar somando R$ 12.500 e a receber somando R$ 25.000, todos com vencimento em dez/2026).
+
+| # | Caso | Resultado esperado |
+|---|---|---|
+| T1 | Saldo inicial | Saldo de R$ 10.000 em 01/12, sem nada na DRE; o lançamento D Banco / C Saldos de abertura fecha |
+| T2 | Baixas: Internet R$ 250, Terceirizados R$ 1.000 (parcial), Energia R$ 450 em 06/12, Alfa R$ 8.000, Beta R$ 3.000 (parcial), Gama R$ 4.000 | Cada baixa cria o movimento junto. A pagar em aberto = **R$ 10.800**. Terceirizados fica Parcial, com saldo de R$ 2.000. |
+| T3 | Delta: no modelo novo não existe "recebido no título sem movimento" | A tentativa de marcar o título como pago sem baixa é recusada. Sem a baixa, a receber = **R$ 10.000**. Com a baixa de R$ 5.000, **R$ 5.000**, e o caixa sobe junto. |
+| T4 | Energia "paga no caixa e não no título" | Também impossível: o movimento da Energia só existe como parte da baixa do título |
+| T5 | Saldo de caixa sem o Delta | 10.000 + 15.000 − 1.700 = **R$ 23.300** |
+| T6 | DRE de dezembro | Receita bruta de R$ 25.000 e despesas de R$ 12.500, por competência. O saldo inicial não aparece. Imposto zero (sem configuração), nunca o valor fixo de R$ 1.500. |
+| T7 | Extrato de dezembro com as 6 baixas e a tarifa de R$ 50 em 07/12 | 6 itens conciliados; tarifa "não localizada no ERP"; criar o lançamento a partir do extrato leva o saldo a **R$ 23.250** |
+| T8 | Regra "descrição contém TARIFA → 5.2.02 Tarifas bancárias, área Administrativo" | Na importação seguinte, a tarifa já vem classificada |
+| T9 | Razão | Em todos os eventos acima, Σ débito = Σ crédito, e o balancete fecha em zero |
+| T10 | Checkpoint de saldo do banco: R$ 23.250 em 07/12 | Antes de lançar a tarifa: diferença de R$ 50, apontando o item do extrato. Depois: diferença zero. |
+| T11 | Reimportar o mesmo extrato | Nenhum item novo (fitid ou hash) |
+| T12 (borda) | Pagamento de R$ 2.500 a um fornecedor com título de R$ 2.000 | R$ 2.000 liquidam o título e R$ 500 viram adiantamento, alocável depois |
+| T13 (borda) | Estornar a baixa da Internet | Título volta para Em aberto; o caixa volta R$ 250; existem dois lançamentos (original e estorno) e nenhum é apagado |
+| T14 (borda) | Lançar com data antes da data de bloqueio | Recusado para operador; para todos, se for antes do bloqueio geral |
+| T15 (borda) | Rateio somando 99% | Recusado |
+| T16 (borda) | Mesmo evento de compra enviado duas vezes | Um título só |
