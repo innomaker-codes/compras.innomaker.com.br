@@ -225,7 +225,7 @@ async function detalheTitulo(t, aoConcluir) {
 }
 
 const telaTitulos = (tipo) => ({
-  titulo: tipo === 'PAGAR' ? 'Contas a pagar' : 'Contas a receber', entidades: ['fin'],
+  titulo: tipo === 'PAGAR' ? 'Títulos a pagar' : 'Contas a receber', entidades: ['fin'],
   async montar(el, params) {
     const pagar = tipo === 'PAGAR';
     let dados = [];
@@ -264,7 +264,7 @@ const telaTitulos = (tipo) => ({
           ],
         })}`.toString();
     };
-    el.innerHTML = h`${cabecalho(pagar ? 'Contas a pagar' : 'Contas a receber', pagar ? 'Para pagar várias de uma vez, marque as contas e use "Pagar selecionados".' : 'Para receber várias de uma vez, marque as contas e use "Receber selecionados".',
+    el.innerHTML = h`${cabecalho(pagar ? 'Títulos a pagar' : 'Contas a receber', pagar ? 'Todos os títulos, incluindo compras, reembolsos e contas lançadas aqui. Compras e reembolsos são pagos nas respectivas telas de origem.' : 'Para receber várias de uma vez, marque as contas e use "Receber selecionados".',
       h`<button class="btn" data-acao="lote">${pagar ? 'Pagar selecionados' : 'Receber selecionados'}</button><button class="btn btn-principal" data-acao="novo">${pagar ? 'Lançar conta a pagar' : 'Lançar conta a receber'}</button>`)}
       <div data-filtros></div>
       <div data-corpo></div>`.toString();

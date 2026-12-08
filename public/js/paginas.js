@@ -19,13 +19,13 @@ import { finAtivos } from './telas/fin-ativos.js';
 import * as finCfg from './telas/fin-config.js';
 import * as finControles from './telas/fin-controles.js';
 import { h, estado, pode } from './ui.js';
-import { navegacaoFinanceiroTeste } from './financeiro-teste-nav.js';
+import { navegacaoFinanceiroTeste, atalhoFinanceiro } from './financeiro-teste-nav.js';
 
 // Financeiro oficial: compras e reembolsos preservam as telas e os registros de origem.
 const veFinanceiro = () => Boolean(estado.usuario?.adm || pode('financeiro'));
 const TOPO_FINANCEIRO = h`<div class="fin-teste-topo"><span class="fin-teste-selo">Financeiro</span><span data-perfil-fin></span></div>`;
 const financeiroOficial = (tela, rota) => ({
-  ...tela, menu: 'financeiro', ver: veFinanceiro,
+  ...tela, menu: atalhoFinanceiro(rota), ver: veFinanceiro,
   async montar(el, params) {
     el.innerHTML = `${TOPO_FINANCEIRO}${navegacaoFinanceiroTeste(rota)}<div data-tela-teste></div>`;
     finCfg.barraPerfil(el.querySelector('[data-perfil-fin]'));

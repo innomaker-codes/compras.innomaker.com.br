@@ -78,21 +78,29 @@ test('todos os destinos do menu têm uma tela registrada', async () => {
 test('Financeiro oficial reúne todas as telas em abas internas e mantém o acesso restrito', async () => {
   const app = await readFile(new URL('../public/js/app.js', import.meta.url), 'utf8');
   assert.equal([...app.matchAll(/rota: 'financeiro'/g)].length, 1);
-  assert.doesNotMatch(app, /rota: 'fin-[^']+'|grupo: 'Fin\. teste/);
+  assert.doesNotMatch(app, /grupo: 'Fin\. teste/);
+  const atalhos = new Set([...app.matchAll(/rota: '([^']+)'/g)].map((m) => m[1]));
+  for (const rota of ['financeiro', 'pagamentos', 'reembolsos', 'fin-receber', 'fin-fluxo', 'fin-controle-gastos', 'fin-dre', 'fin-config']) {
+    assert.ok(atalhos.has(rota), `Acesso lateral ausente: ${rota}`);
+  }
   const { navegacaoFinanceiroTeste } = await import('../public/js/financeiro-teste-nav.js');
   const destinos = new Set();
   for (const rota of Object.keys(PAGINAS).filter((r) => r.startsWith('fin-'))) {
-    assert.equal(PAGINAS[rota].menu, 'financeiro', rota);
+    assert.ok(atalhos.has(PAGINAS[rota].menu), `${rota}: atalho lateral inexistente`);
     const nav = navegacaoFinanceiroTeste(rota).toString();
-    assert.ok(nav.includes(`href="#/${rota}" aria-current="page"`), rota);
+    if (rota === 'fin-painel') assert.equal(nav, '');
+    else assert.ok(nav.includes(`href="#/${rota}" aria-current="page"`), rota);
+    assert.ok([...nav.matchAll(/<nav\b/g)].length <= 1, `${rota}: navegação repetida`);
     for (const [, destino] of nav.matchAll(/href="#\/([^"]+)"/g)) destinos.add(destino);
   }
-  assert.deepEqual([...destinos].sort(), [...Object.keys(PAGINAS).filter((r) => r.startsWith('fin-')), 'pagamentos', 'reembolsos'].sort());
+  assert.deepEqual([...destinos].sort(), [...Object.keys(PAGINAS).filter((r) => r.startsWith('fin-') && r !== 'fin-painel'), 'pagamentos', 'reembolsos'].sort());
   const nav = navegacaoFinanceiroTeste('fin-conciliacao').toString();
-  assert.ok(nav.includes('href="#/fin-bancos" aria-current="location">Caixa'));
+  assert.equal(PAGINAS['fin-conciliacao'].menu, 'fin-fluxo');
+  assert.equal(PAGINAS.reembolsos.menu, 'reembolsos');
+  assert.ok(!nav.includes('href="#/fin-dre"'));
   // Telas pouco usadas ficam em "Outras telas" e viram aba só quando abertas.
   const ajustes = navegacaoFinanceiroTeste('fin-config').toString();
-  assert.ok(ajustes.includes('Outras telas') && ajustes.includes('href="#/fin-razao" aria-current="false"'));
+  assert.ok(ajustes.includes('Mais opções') && !ajustes.includes('href="#/fin-razao"'));
   assert.ok(navegacaoFinanceiroTeste('fin-razao').toString().includes('href="#/fin-razao" aria-current="page"'));
   // O que o ADM controla fica no menu ADM: clientes e fornecedores da simulação saem das abas do Financeiro teste.
   assert.ok(!ajustes.includes('Clientes e fornecedores'));
