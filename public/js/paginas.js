@@ -24,7 +24,7 @@ import { navegacaoFinanceiroTeste, atalhoFinanceiro } from './financeiro-teste-n
 
 // Financeiro oficial: compras e reembolsos preservam as telas e os registros de origem.
 const veFinanceiro = () => Boolean(estado.usuario?.adm || pode('financeiro'));
-const TOPO_FINANCEIRO = h`<div class="fin-teste-topo"><span class="fin-teste-selo">Financeiro</span><span data-perfil-fin></span></div>`;
+const TOPO_FINANCEIRO = h`<div class="fin-teste-topo"><span data-perfil-fin></span></div>`;
 const financeiroOficial = (tela, rota) => ({
   ...tela, menu: atalhoFinanceiro(rota), ver: veFinanceiro,
   async montar(el, params) {
