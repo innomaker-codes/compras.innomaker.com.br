@@ -1,4 +1,5 @@
-// Ativação sem limpeza: as fontes continuam intactas e os espelhos usam as chaves da origem.
+// Ligação do Financeiro aos registros reais (scripts/financeiro-real.js). Não apaga nada: as fontes
+// (compras, pagamentos, reembolsos, despesas e documentos) são conferidas antes e depois.
 import { finReal, ligarFinanceiroReal, pendencias } from './fin-real.js';
 
 export async function inicioDoHistorico(q) {
@@ -26,14 +27,14 @@ export async function ativarPreservando(q, inicio, { manterLancamentos = false }
   // Bloqueia gravações nas fontes durante a conferência, sem alterar os registros.
   await q.query('lock table compras, pagamentos, reembolsos, reembolso_despesas, documentos in share row exclusive mode');
   await q.query('lock table fin_real in exclusive mode');
-  if (await finReal(q)) throw new Error('A integração já está ativa. Não é necessário importar novamente.');
+  if (await finReal(q)) throw new Error('O Financeiro já está ligado aos registros reais. Não é preciso ligar de novo.');
   const antes = await resumoFontes(q);
   const existentes = (await q.query('select count(*)::int as n from fin_titulos')).rows[0].n;
-  if (existentes && !manterLancamentos) throw new Error(`Há ${existentes} títulos no módulo novo. Confira se são reais ou de teste antes de ativar. Nenhum registro foi apagado. Use --manter-lancamentos somente após revisar possíveis duplicidades manuais.`);
+  if (existentes && !manterLancamentos) throw new Error(`Há ${existentes} conta(s) lançada(s) à mão no Financeiro. Se forem de teste, rode a etapa limpar antes. Se forem reais, confira que não repetem compras ou reembolsos e rode ligar com a opção manter.`);
   const resultado = await ligarFinanceiroReal(q, inicio);
   const lista = await pendencias(q);
-  if (lista.length) throw new Error(`Ativação não concluída; nada será confirmado. Pendências: ${lista.map((p) => `${p.entidade} ${p.registro_id}: ${p.erro || 'aguardando'}`).join('; ')}`);
+  if (lista.length) throw new Error(`${lista.length} registro(s) não entrariam no Financeiro. Rode a etapa conferir para ver a lista e resolva antes. Primeiros: ${lista.slice(0, 5).map((p) => `${p.rotulo || `${p.entidade} ${p.registro_id}`}: ${p.erro || 'aguardando'}`).join('; ')}`);
   const depois = await resumoFontes(q);
-  if (JSON.stringify(antes) !== JSON.stringify(depois)) throw new Error('A conferência das fontes divergiu. A transação deve ser desfeita.');
+  if (JSON.stringify(antes) !== JSON.stringify(depois)) throw new Error('Compras, pagamentos ou reembolsos originais mudariam. Nada foi gravado; avise o suporte.');
   return { inicio, existentes, fontes: depois, ...resultado };
 }

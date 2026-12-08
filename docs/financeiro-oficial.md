@@ -1,75 +1,87 @@
-# Virada para o Financeiro oficial
+# Virada do Financeiro para os registros reais
 
-Contas a pagar (`#/pagamentos`) e Reembolsos (`#/reembolsos`) continuam nos mesmos endereços,
-com os registros e comprovantes originais. As novas telas ficam na seção Financeiro.
-O grupo Compras_Financeiro e o ADM acessam o módulo; o ADM define o perfil em Acessos.
-Favoritos antigos de Financeiro teste continuam funcionando como aliases, com as permissões oficiais.
+Depois da virada, cada compra e cada reembolso aprovado vira uma conta a pagar no Financeiro.
+Os pagamentos continuam sendo feitos em **Contas a pagar** (`#/pagamentos`) e **Reembolsos**
+(`#/reembolsos`), como hoje (comprovante, anular, estorno). Cada pagamento entra sozinho no caixa,
+na conciliação e na DRE, pela conta bancária escolhida no formulário.
 
-## O que acontece com os registros
+Quem usa: a área Financeiro e o ADM. O perfil de cada pessoa (Administrador, Financeiro, Aprovador,
+Consulta) é definido pelo ADM em **ADM › Acessos**.
 
-A migração 049 prepara os vínculos, mas não ativa a importação por conta própria.
-Quando ativada, a integração cria títulos e baixas em `fin_*`, identificados pela origem
-(`compra:ID`, `reembolso:ID:categoria`, `pagamento:ID`). Reprocessar não cria outra cópia.
-As telas de compras e reembolsos continuam sendo a origem de seus pagamentos.
-Um título vinculado deve ser pago na tela de origem, evitando baixa dupla.
+## O que nunca é apagado
 
-A data de início determina quais pagamentos entram no caixa. Pagamentos anteriores continuam
-no histórico original e são abatidos das dívidas importadas. Dívidas antigas ainda em aberto
-também entram. Assim, escolher uma data recente não importa toda a movimentação passada para
-a DRE e o fluxo daquele período. O saldo inicial bancário precisa corresponder à data de corte.
+- Compras, pagamentos, reembolsos, despesas e documentos (são só lidos; o script confere antes e depois).
+- Plano de contas (inclusive as contas criadas nos testes), contas bancárias, clientes, fornecedores,
+  áreas, projetos, contas recorrentes, orçamentos, regras do extrato, bens, arquivos e comprovantes
+  enviados, todas as configurações e o histórico de alterações.
 
-## Procedimento no servidor
+A limpeza tira só os **lançamentos feitos durante os testes**: contas a pagar e a receber, pagamentos e
+recebimentos, movimentos de caixa, razão, extratos, conciliações, transferências, aprovações e as
+tabelas da simulação antiga. Antes de gravar, o script salva um backup completo do banco e uma cópia em
+JSON de todas as tabelas do Financeiro em `~/backups/compras`.
 
-Para incluir **todo o histórico disponível**, use `--todo-historico` no lugar de `--inicio=AAAA-MM-DD`.
-O script escolhe automaticamente a data mais antiga das compras, pagamentos e despesas de reembolso.
-Pagamentos legados sem data continuam preservados no histórico original e abatem a dívida; não se inventa
-uma data para incluí-los no caixa. Confira os saldos iniciais das contas para não contar novamente um
-saldo que já inclui essas movimentações históricas.
+## Regras do histórico (início em 01/01/2026)
 
-Prévia de todo o histórico:
+- Compras e reembolsos ainda em aberto entram como contas a pagar, seja qual for a data.
+- Pagamentos feitos a partir de 01/01/2026 entram no caixa, na conta bancária da forma de pagamento
+  (Pix → conta X, Boleto → conta Y…), definida em Financeiro › Ajustes › Compras e reembolsos.
+- Pagamentos de antes de 01/01/2026 só abatem a dívida; não entram no caixa de 2026.
+- Linha da DRE: compras e reembolsos de projeto vão para **Custos de projetos** (4.10.01). Os de áreas
+  seguem a tabela de categorias (Eletrônica → Materiais…), que pode ser mudada a qualquer momento. Sem
+  linha definida, ficam em **A classificar** (4.99.01). O Financeiro ainda pode trocar a linha de uma conta.
+- Compras para estoque são despesa na data da compra.
+- Receitas, salários, aluguel, impostos etc. de 2026 entram depois, pela planilha.
 
-```sh
-docker compose exec app node scripts/financeiro-oficial.js --todo-historico
-```
+## Passo a passo no servidor
 
-Depois de conferir a prévia, os saldos e o backup:
+1. **Publicar esta versão** como de costume (as migrações 049 e 050 rodam sozinhas). Não usar
+   `docker compose down -v` nem a carga de demonstração.
 
-```sh
-docker compose exec app node scripts/financeiro-oficial.js --todo-historico --aplicar
-```
-
-1. Programar uma janela de manutenção e parar as gravações de usuários. Fazer backup completo
-   do PostgreSQL **e dos arquivos de documentos**, e guardar uma cópia recuperável fora do servidor.
-   Conferir o procedimento de restauração antes de prosseguir.
-2. Publicar o código e aplicar as migrações normalmente, preservando o volume do PostgreSQL.
-   Não usar `docker compose down -v`, seed de demonstração ou rotinas de limpeza.
-3. Em Financeiro › Ajustes › Compras e reembolsos, definir a conta bancária de
-   cada forma de pagamento e revisar as categorias da DRE. Cadastrar as contas e saldos de abertura.
-4. Identificar lançamentos já existentes no antigo módulo de teste. **Nada é apagado automaticamente.**
-   O procedimento bloqueia por padrão se já houver títulos; revisar sua origem e possíveis
-   duplicidades manuais. Só acrescentar `--manter-lancamentos` se eles devem fazer parte do oficial.
-5. Escolher a data de corte e executar a prévia (substituir AAAA-MM-DD pela data escolhida):
+2. **Conferir** (não grava nada; pode repetir quantas vezes quiser):
 
    ```sh
-   docker compose exec app node scripts/financeiro-oficial.js --inicio=AAAA-MM-DD
+   sh ~/apps/compras/deploy/importacao/financeiro-real.sh conferir
    ```
 
-   A prévia executa dentro de uma transação e desfaz tudo ao final. Ela confere as assinaturas dos
-   registros de compras, pagamentos, reembolsos, despesas e documentos. Erros ou pendências
-   também desfazem a transação. Não cria backup: ele é obrigatório no passo 1.
-6. Conferir a prévia, os saldos e a data. Para confirmar, repetir com `--aplicar`:
+   Mostra: (1) os lançamentos de teste que a limpeza tiraria, com exemplos, e o que fica;
+   (2) as contas bancárias e a data do saldo inicial; (3) de qual conta saem os pagamentos de 2026;
+   (4) o que entra no Financeiro, mês a mês; (5) o que ainda impede a ligação.
+
+3. **Limpar os testes** (uma vez). Confira o item 1 da conferência: se houver lá algo real, avise antes.
 
    ```sh
-   docker compose exec app node scripts/financeiro-oficial.js --inicio=AAAA-MM-DD --aplicar
+   sh ~/apps/compras/deploy/importacao/financeiro-real.sh limpar
    ```
 
-7. Conferir quantidades, valores em aberto, pagamentos parciais, cancelamentos e comprovantes
-   nas duas telas originais e nos títulos vinculados. Conferir saldos bancários, caixa e DRE.
-   Resolver as classificações pendentes antes de usar os relatórios para fechamento.
+   Pede `SIM`, faz o backup e a cópia, e só então limpa. No fim, mostra o comando para desfazer.
 
-Após ativado, novos eventos são sincronizados na transação da gravação. Pagamento sem conta bancária
-válida é recusado; outros erros ficam em Configurações › Compras e reembolsos para correção e
-reprocessamento. A ativação não deve ser repetida; não existe botão de zerar o módulo oficial.
+4. **Ajustar na tela** (Financeiro, com o perfil Administrador):
+   - Caixa e bancos: saldo inicial de cada conta em **31/12/2025**.
+   - Ajustes › Compras e reembolsos: a conta bancária de cada forma de pagamento e a linha da DRE de
+     cada categoria.
 
-Integrações externas de bancos, mensagens e Open Finance permanecem demonstrativas.
-Promover o módulo não cria uma conexão bancária nem habilita envio externo.
+5. **Conferir de novo** (passo 2) até aparecer `Resultado: pronto para ligar`.
+
+6. **Ligar** (uma vez):
+
+   ```sh
+   sh ~/apps/compras/deploy/importacao/financeiro-real.sh ligar 2026-01-01
+   ```
+
+   Se, entre a limpeza e a ligação, alguém lançou à mão contas reais no Financeiro (por exemplo,
+   receitas), use `ligar 2026-01-01 manter` para mantê-las. Sem `manter`, o script para e não grava nada.
+
+7. **Conferir nas telas**: Contas a pagar, Reembolsos, Caixa e bancos, DRE e relatórios. Pendências aparecem em
+   Financeiro › Ajustes › Compras e reembolsos, com o motivo e o botão **Tentar de novo**.
+
+Guarde os arquivos de `~/backups/compras` também fora do servidor.
+
+## Depois de ligado
+
+- Pagamento novo pede a conta bancária (vem marcada a da forma de pagamento). Sem conta, não grava.
+- Anular um pagamento estorna o caixa; a devolução do fornecedor e o estorno de reembolso entram como
+  dinheiro recebido. Nada é apagado: correções são sempre por estorno.
+- Não existe limpeza nem botão de zerar depois de ligado.
+- Por enquanto o ADM pode registrar o pagamento de um reembolso dele mesmo; aprovar ou pedir correção
+  do próprio reembolso continua bloqueado.
+- Integrações com bancos, mensagens e Open Finance continuam demonstrativas: nada é enviado de verdade.

@@ -1,9 +1,9 @@
 # Situação atual: Financeiro oficial
 
-O módulo foi promovido para Financeiro. O procedimento atual, sem limpeza do histórico de
-Contas a pagar e Reembolsos, está em [financeiro-oficial.md](financeiro-oficial.md).
-As referências à simulação e à virada nas especificações abaixo documentam fases anteriores.
-Não execute as antigas instruções de limpeza. A integração com as fontes só começa após a ativação.
+O módulo virou o Financeiro real (área Financeiro e ADM; perfil em ADM › Acessos). A virada (conferir,
+limpar só os lançamentos de teste, ligar a partir de 01/01/2026) está em [financeiro-oficial.md](financeiro-oficial.md),
+com o script `deploy/importacao/financeiro-real.sh`. As referências à simulação nas especificações abaixo
+documentam fases anteriores. A ligação com compras e reembolsos fica em `src/lib/fin-real.js`.
 
 # Financeiro ERP: projeto da expansão
 
@@ -559,7 +559,7 @@ categoria sempre para este fornecedor") fica recolhido em **Mais detalhes**.
 
 ### 8.3 Arquitetura
 
-- Rotas: `src/routes/fin.js` (núcleo), `fin-config.js`, `fin-bancos.js`, `fin-planejamento.js`, `fin-cobranca.js`, `fin-relatorios.js`, `fin-integracoes.js`. Todas sob `/api/fin`, com `guardaFin` (área `teste_financeiro` + perfil simulado; gravação em `/fin/pessoas` só para o ADM do sistema).
-- Regras comuns: `src/lib/financeiro.js` (razão, títulos) e `src/lib/fin-base.js` (perfis, configuração, bloqueios, alçadas e aprovações com ganchos, arquivos, zerar).
-- Migrações 037 a 043. Convenção: `fin_cfg_*` é configuração (o zerar mantém), as demais `fin_*` são dados. Toda tabela `fin_*` tem RLS da área `teste_financeiro` e trigger de auditoria (`fin_auditar_tabela`).
+- Rotas: `src/routes/fin.js` (núcleo), `fin-config.js`, `fin-bancos.js`, `fin-planejamento.js`, `fin-cobranca.js`, `fin-relatorios.js`, `fin-integracoes.js`. Todas sob `/api/fin`, com `guardaFin` (área `financeiro` + perfil definido pelo ADM em Acessos; gravação em `/fin/pessoas` só para o ADM do sistema).
+- Regras comuns: `src/lib/financeiro.js` (razão, títulos) e `src/lib/fin-base.js` (perfis, configuração, bloqueios, alçadas e aprovações com ganchos, arquivos). Ligação com compras e reembolsos: `src/lib/fin-real.js` (fila `fin_sync_pendentes`, processada em cada gravação).
+- Migrações 037 a 050. Convenção: `fin_cfg_*` é configuração, as demais `fin_*` são dados. Toda tabela `fin_*` tem RLS da área `financeiro` (049) e trigger de auditoria (`fin_auditar_tabela`). As conferências do fim da transação rodam como sistema (050).
 - Testes: `test/financeiro-erp.test.js`, `fin-config`, `fin-bancos`, `fin-planejamento`, `fin-cobranca`, `fin-relatorios`, `fin-integracoes`.

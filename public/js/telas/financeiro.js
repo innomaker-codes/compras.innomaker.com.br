@@ -13,12 +13,27 @@ const MOTIVOS_CORRECAO = [
 const saldo = (r) => Math.max(0, Number(r.total ?? r.valor_total) - Number(r.devolvido || 0) - Number(r.pago || 0));
 
 async function pagar(r, reembolso, aoConcluir) {
+  // Com o Financeiro ligado, o pagamento sai de uma conta bancária (vem preenchida pela forma).
+  const banco = await api('/api/financeiro/contas-pagamento').catch(() => ({ ligado: false, contas: [], por_forma: {} }));
+  const contaDaForma = (forma) => (banco.por_forma?.[forma] ? String(banco.por_forma[forma]) : '');
+  const forma = FORMAS.some((f) => f.valor === r.forma_pagamento) ? r.forma_pagamento : 'PIX';
+  const campoConta = banco.ligado ? [{
+    nome: 'conta_bancaria_id', rotulo: 'Conta bancária', tipo: 'select', obrigatorio: true, ajuda: 'De onde saiu o dinheiro.',
+    vazio: 'Escolha a conta', opcoes: banco.contas.map((c) => ({ valor: String(c.id), rotulo: c.nome })),
+  }] : [];
   await formulario({ titulo: reembolso ? `Pagar reembolso de ${r.favorecido_nome}` : `Registrar pagamento: ${r.nome}`, descricao: `${reembolso ? `${r.codigo}. ` : ''}Valor pendente: ${moeda(saldo(r))}. Anexe o comprovante do pagamento realizado.`,
-    valores: { valor: saldo(r), data: hojeISO(), forma: FORMAS.some((f) => f.valor === r.forma_pagamento) ? r.forma_pagamento : 'PIX' }, botao: 'Registrar pagamento', campos: [
+    valores: { valor: saldo(r), data: hojeISO(), forma, conta_bancaria_id: contaDaForma(forma) }, botao: 'Registrar pagamento', campos: [
       { nome: 'valor', rotulo: 'Valor pago', tipo: 'moeda', obrigatorio: true }, { nome: 'data', rotulo: 'Data do pagamento', tipo: 'data', obrigatorio: true },
       { nome: 'forma', rotulo: 'Forma de pagamento', tipo: 'select', opcoes: FORMAS, obrigatorio: true },
+      ...campoConta,
       { nome: 'comprovante_id', rotulo: 'Comprovante', tipo: 'arquivo', docTipo: 'COMPROVANTE', obrigatorio: true },
-    ], aoEnviar: async (d, opId) => {
+    ], aoMontar: (_dlg, form) => {
+      if (!banco.ligado) return;
+      form.elements.forma.addEventListener('change', () => {
+        const conta = contaDaForma(form.elements.forma.value);
+        if (conta) form.elements.conta_bancaria_id.value = conta;
+      });
+    }, aoEnviar: async (d, opId) => {
       const retorno = await api(`/api/${reembolso ? 'reembolsos' : 'compras'}/${r.id}/pagamentos`, { metodo: 'POST', dados: { ...d, versao: r.versao }, opId });
       avisar('Pagamento registrado.'); await aoConcluir(); return retorno;
     },

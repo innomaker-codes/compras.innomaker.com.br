@@ -56,7 +56,7 @@ test('prévia reverte, ativação preserva histórico e comprovantes e reprocess
   assert.deepEqual((await db.query('select chave,valor from fin_titulos order by chave')).rows, titulos);
   assert.equal((await db.query('select count(*)::int as n from fin_baixas')).rows[0].n, baixas);
   assert.deepEqual(await resumoFontes(db), fontes);
-  await assert.rejects(db.tx((q) => ativarPreservando(q, '2026-01-01')), /já está ativa/);
+  await assert.rejects(db.tx((q) => ativarPreservando(q, '2026-01-01')), /já está ligado/);
 });
 
 test('Financeiro usa fornecedor de Suprimentos sem duplicar e mantém a origem atualizada', async () => {

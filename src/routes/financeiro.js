@@ -27,6 +27,26 @@ function dataNaoFutura(valor, campo) {
 const fmt = (v) => `R$ ${Number(v || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const FORMAS = ['PIX', 'BOLETO', 'CARTAO', 'TRANSFERENCIA', 'DINHEIRO'];
 
+// Conta bancária de onde saiu o pagamento (Financeiro › Caixa). Com o Financeiro ligado, vale ela;
+// sem ela, a conta configurada para a forma de pagamento (src/lib/fin-real.js).
+async function contaBancariaDoPagamento(q, valor) {
+  const contaId = idOpcional(valor, 'Conta bancária');
+  if (!contaId) return null;
+  const b = (await q.query('select nome, ativo from fin_contas_bancarias where id = $1', [contaId])).rows[0];
+  if (!b) throw erro(400, 'Conta bancária não encontrada.');
+  if (!b.ativo) throw erro(400, `${b.nome} está desativada: escolha outra conta bancária.`);
+  return contaId;
+}
+
+// Para o formulário de pagamento: as contas bancárias e a conta de cada forma.
+rotasFinanceiro.get('/financeiro/contas-pagamento', exigir('financeiro'), async (_req, res) => {
+  const db = await obterBanco();
+  const ligado = Boolean((await db.query('select 1 from fin_real')).rows[0]);
+  const contas = (await db.query('select id, nome from fin_contas_bancarias where ativo order by nome')).rows;
+  const porForma = (await db.query("select valor from fin_cfg where chave = 'conta_por_forma'")).rows[0]?.valor || {};
+  res.json({ ligado, contas, por_forma: porForma });
+});
+
 async function documentoLivre(q, docId, userId, tipos, rotulo) {
   const d = (await q.query('select * from documentos where id = $1', [docId])).rows[0];
   if (!d || d.enviado_por !== userId || d.entidade) throw erro(400, `${rotulo}: anexo inválido ou já usado. Envie o arquivo de novo.`);
@@ -98,8 +118,8 @@ rotasFinanceiro.post('/compras/:id/pagamentos', exigir('financeiro'), mutacao(as
   )).rows[0].devido;
   if (valor > Number(devido) + 0.009) throw erro(400, `O valor passa do devido (${fmt(devido)}).`);
   const pg = (await q.query(
-    `insert into pagamentos (compra_id, valor, data, forma, comprovante_id, registrado_por) values ($1, $2, $3, $4, $5, $6) returning *`,
-    [co.id, valor, data, forma, comprovante.id, user.id],
+    `insert into pagamentos (compra_id, valor, data, forma, comprovante_id, registrado_por, conta_bancaria_id) values ($1, $2, $3, $4, $5, $6, $7) returning *`,
+    [co.id, valor, data, forma, comprovante.id, user.id, await contaBancariaDoPagamento(q, req.body.conta_bancaria_id)],
   )).rows[0];
   await q.query(`update documentos set entidade = 'pagamento', entidade_id = $2 where id = $1`, [comprovante.id, pg.id]);
   const quitado = valor >= Number(devido) - 0.009;
@@ -508,8 +528,9 @@ rotasFinanceiro.post('/reembolsos/:id/pagamentos', exigir('financeiro'), mutacao
   const valor = decimal(req.body.valor ?? devido, 'Valor pago', { min: 0.01 });
   if (valor > Number(devido) + 0.009) throw erro(400, `O valor passa do devido (${fmt(devido)}).`);
   const pg = (await q.query(
-    `insert into pagamentos (reembolso_id, valor, data, forma, comprovante_id, registrado_por) values ($1, $2, $3, $4, $5, $6) returning *`,
-    [r.id, valor, dataISO(req.body.data || hojeISO(), 'Data'), opcao(req.body.forma || 'PIX', FORMAS, 'Forma'), comprovante.id, user.id],
+    `insert into pagamentos (reembolso_id, valor, data, forma, comprovante_id, registrado_por, conta_bancaria_id) values ($1, $2, $3, $4, $5, $6, $7) returning *`,
+    [r.id, valor, dataISO(req.body.data || hojeISO(), 'Data'), opcao(req.body.forma || 'PIX', FORMAS, 'Forma'), comprovante.id, user.id,
+      await contaBancariaDoPagamento(q, req.body.conta_bancaria_id)],
   )).rows[0];
   await q.query(`update documentos set entidade = 'pagamento', entidade_id = $2 where id = $1`, [comprovante.id, pg.id]);
   const quitado = valor >= Number(devido) - 0.009;

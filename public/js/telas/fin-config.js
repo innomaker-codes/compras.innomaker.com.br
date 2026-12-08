@@ -1,4 +1,4 @@
-// Financeiro oficial: configurações, aprovações e cadastros. Perfil definido pelo ADM.
+// Financeiro: configurações, aprovações e cadastros. O perfil de cada pessoa é definido pelo ADM em Acessos.
 // Integrações externas continuam demonstrativas.
 import {
   api, h, avisar, formulario, tabela, acoes, aoClicar, cabecalho, abas, moeda, dataBR, dataHora,
@@ -17,7 +17,7 @@ export async function barraPerfil(el) {
   try {
     const p = await api('/api/fin/perfil');
     el.innerHTML = h`<span class="barra-perfil-fin">Perfil: ${p.nome || PERFIS_TXT[p.perfil]}</span>
-      ${p.integracao_ativa === false ? h`<a href="#/fin-config?aba=real">Integração com o histórico ainda não ativada</a>` : ''}`.toString();
+      ${p.integracao_ativa === false ? h`<a href="#/fin-config?aba=real">Compras e reembolsos ainda não ligados ao Financeiro</a>` : ''}`.toString();
   } catch { el.innerHTML = ''; }
 }
 
@@ -173,7 +173,50 @@ export const finPessoas = {
 };
 
 // ---------------- Configurações ----------------
-// O perfil de cada pessoa na simulação é definido pelo ADM em ADM › Acessos.
+// Aba "Compras e reembolsos": como as compras e os reembolsos entram no Financeiro, em palavras simples.
+function abaCompras(r) {
+  const banco = Object.fromEntries(r.contas_bancarias.map((b) => [String(b.id), b.nome]));
+  const linha = Object.fromEntries(r.contas_plano.map((k) => [k.codigo, `${k.codigo} ${k.nome}`]));
+  const resumo = (origem, nome) => {
+    const x = r.resumo[origem];
+    if (!x) return h`<dt>${nome}</dt><dd>nenhuma</dd>`;
+    return h`<dt>${nome}</dt><dd>${x.n} (${moeda(x.valor)})${x.a_classificar ? h`<span class="sub alerta">${x.a_classificar} sem linha da DRE (${moeda(x.valor_a_classificar)})</span>` : ''}</dd>`;
+  };
+  return h`<section class="bloco"><h2>Como funciona</h2>
+      ${r.ativo
+        ? h`<p>Ligado desde ${dataBR(r.inicio)}. Cada compra e cada reembolso aprovado vira uma conta a pagar no Financeiro.
+          O pagamento continua sendo feito em <a href="#/pagamentos">Contas a pagar</a> e <a href="#/reembolsos">Reembolsos</a>, e entra sozinho no caixa e na DRE.</p>
+          <dl class="dados">${resumo('COMPRA', 'Contas de compras')}${resumo('REEMBOLSO', 'Contas de reembolsos')}</dl>`
+        : h`<p>Ainda não ligado. <a href="#/pagamentos">Contas a pagar</a> e <a href="#/reembolsos">Reembolsos</a> funcionam normalmente e nada se perde.
+          A ligação é feita uma única vez, no servidor, depois de um backup. Antes disso, deixe pronto o que está abaixo.</p>`}
+    </section>
+    <section class="bloco"><h2>De qual conta sai o dinheiro</h2>
+      <p class="sub">Para cada forma de pagamento, a conta bancária usada nos pagamentos já feitos e sugerida nos novos.</p>
+      ${tabela({ linhas: r.formas, colunas: [
+        { titulo: 'Forma', valor: (f) => f.nome },
+        { titulo: 'Conta bancária', valor: (f) => (f.conta_bancaria_id ? banco[String(f.conta_bancaria_id)] || '—' : h`<span class="sub">Escolher em cada pagamento</span>`) },
+      ] })}
+      <div class="acoes-lista"><button class="btn" data-acao="formasReais">Alterar contas</button></div>
+    </section>
+    <section class="bloco"><h2>Linha da DRE de cada categoria</h2>
+      <p class="sub">Compras e reembolsos de projetos vão para Custos de projetos. Os de áreas seguem a categoria do item.</p>
+      ${tabela({ linhas: r.categorias, vazio: 'Nenhuma categoria cadastrada.', colunas: [
+        { titulo: 'Categoria', valor: (c) => h`${c.categoria}${c.na_lista ? '' : h`<span class="sub">não está mais na lista de categorias</span>`}` },
+        { titulo: 'Linha da DRE', valor: (c) => (c.conta_codigo ? linha[c.conta_codigo] || c.conta_codigo : h`<span class="sub">A classificar</span>`) },
+      ] })}
+      <div class="acoes-lista"><button class="btn" data-acao="categoriasReais">Alterar linhas</button></div>
+    </section>
+    ${r.pendencias.length || r.aguardando ? h`<section class="bloco"><h2>Para resolver</h2>
+      ${r.pendencias.length ? h`<p class="sub">Estes registros não entraram no Financeiro. Corrija o motivo e clique em Tentar de novo.</p>
+        ${tabela({ linhas: r.pendencias, colunas: [
+          { titulo: 'Registro', valor: (p) => (p.link ? h`<a href="#/${p.link}">${p.rotulo || '—'}</a>` : p.rotulo || '—') },
+          { titulo: 'Motivo', valor: (p) => p.erro },
+        ] })}` : ''}
+      ${r.aguardando ? h`<p class="sub">${r.aguardando} registro(s) na fila. Eles entram na próxima gravação ou ao clicar em Tentar de novo.</p>` : ''}
+      <div class="acoes-lista"><button class="btn btn-principal" data-acao="tentarReal">Tentar de novo</button></div>
+    </section>` : ''}`;
+}
+
 const ABAS_CFG = [['geral', 'Geral'], ['real', 'Compras e reembolsos'], ['alcadas', 'Alçadas'], ['pagamento', 'Formas e condições'],
   ['dimensoes', 'Dimensões'], ['fiscal', 'Fiscal'], ['integracoes', 'Integrações'], ['historico', 'Histórico']];
 
@@ -195,14 +238,7 @@ export const finConfig = {
       const c = d.cfg || {};
       el.innerHTML = h`${cabecalho('Ajustes', 'Parâmetros do Financeiro.')}
         ${abas(ABAS_CFG, aba)}
-        ${aba === 'real' ? h`<section class="bloco"><h2>Compras e reembolsos</h2>
-          <p>${d.real.ativo ? `Integração ativa desde ${dataBR(d.real.inicio)}.` : 'Integração ainda não ativada. O histórico de Contas a pagar e Reembolsos continua preservado. A ativação é feita pelo procedimento de migração, após conferir a prévia e o backup.'}</p>
-          <p><a href="#/pagamentos">Contas a pagar de compras</a> · <a href="#/reembolsos">Reembolsos</a></p>
-          <div class="acoes-lista"><button class="btn" data-acao="formasReais">Contas por forma de pagamento</button><button class="btn" data-acao="categoriasReais">Categorias da DRE</button><button class="btn" data-acao="tentarReal">Reprocessar pendências</button></div>
-          <p>${d.real.aguardando} registro(s) aguardando processamento.</p>
-          ${tabela({ linhas: d.real.pendencias, vazio: 'Nenhuma pendência com erro.', colunas: [
-            { titulo: 'Origem', valor: (p) => p.rotulo }, { titulo: 'Pendência', valor: (p) => p.erro },
-          ] })}</section>` : ''}
+        ${aba === 'real' ? abaCompras(d.real) : ''}
         ${aba === 'geral' ? h`<section class="bloco"><h2>Fechamento de período</h2>
             <p class="sub">Até a 1ª data, só o Administrador lança; até a 2ª, ninguém. Depois do fechamento, corrija por estorno com data posterior.</p>
             <dl class="dados"><dt>Bloqueio para operadores</dt><dd>${c.bloqueio_operador ? dataBR(c.bloqueio_operador) : 'Aberto'}</dd>
@@ -270,14 +306,18 @@ export const finConfig = {
       }),
       tentarReal: async () => recarregar(await api('/api/fin/real/tentar', { metodo: 'POST', dados: {} })),
       formasReais: () => formulario({
-        titulo: 'Contas por forma de pagamento',
-        campos: d.real.formas.map((f) => ({ nome: f.forma, rotulo: f.nome, tipo: 'select', opcoes: d.real.contas_bancarias.filter((b) => b.ativo).map((b) => ({ valor: b.id, rotulo: b.nome })) })),
+        titulo: 'De qual conta sai o dinheiro',
+        descricao: 'Vale para os pagamentos já feitos desde o início e vem marcada nos pagamentos novos (dá para trocar na hora).',
+        campos: d.real.formas.map((f) => ({ nome: f.forma, rotulo: f.nome, tipo: 'select', vazio: 'Nenhuma: escolher em cada pagamento',
+          opcoes: d.real.contas_bancarias.filter((b) => b.ativo).map((b) => ({ valor: b.id, rotulo: b.nome })) })),
         valores: Object.fromEntries(d.real.formas.map((f) => [f.forma, f.conta_bancaria_id || ''])),
         aoEnviar: async (x, opId) => recarregar(await api('/api/fin/real/formas', { metodo: 'PUT', opId, dados: { formas: x } })),
       }),
       categoriasReais: () => formulario({
-        titulo: 'Categorias da DRE',
-        campos: d.real.categorias.map((c, i) => ({ nome: `categoria_${i}`, rotulo: c.categoria, tipo: 'select', opcoes: d.real.contas_plano.map((k) => ({ valor: k.codigo, rotulo: `${k.codigo} ${k.nome}` })) })),
+        titulo: 'Linha da DRE de cada categoria', largo: true,
+        descricao: 'Só para compras e reembolsos de áreas. Os de projetos vão sempre para Custos de projetos. As contas que você já trocou à mão não mudam.',
+        campos: d.real.categorias.map((c, i) => ({ nome: `categoria_${i}`, rotulo: c.categoria, tipo: 'select', vazio: 'A classificar (decidir depois)',
+          opcoes: d.real.contas_plano.map((k) => ({ valor: k.codigo, rotulo: `${k.codigo} ${k.nome}` })) })),
         valores: Object.fromEntries(d.real.categorias.map((c, i) => [`categoria_${i}`, c.conta_codigo])),
         aoEnviar: async (x, opId) => recarregar(await api('/api/fin/real/categorias', { metodo: 'PUT', opId, dados: { categorias: Object.fromEntries(d.real.categorias.map((c, i) => [c.categoria, x[`categoria_${i}`]])) } })),
       }),
