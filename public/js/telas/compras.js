@@ -714,7 +714,7 @@ function decidirItens(itens, resultado, aoConcluir, saldos = {}) {
   campos.push({ nome: 'motivo', rotulo: resultado === 'APROVADO' ? 'Comentário (opcional)' : 'Motivo', tipo: 'textarea', obrigatorio: resultado !== 'APROVADO', max: 500 });
   return formulario({
     titulo: `${titulos[resultado]} ${itens.length === 1 ? 'item' : `${itens.length} itens`}`,
-    descricao: resultado === 'ALTERACAO' ? 'Na necessidade, o item volta para o solicitante corrigir.' : (resultado === 'RECUSADO' ? 'Recusar encerra só estes itens.' : ''),
+    descricao: resultado === 'ALTERACAO' ? 'Na necessidade, o item volta para o solicitante corrigir.' : (resultado === 'RECUSADO' ? 'Recusa apenas estes itens. O solicitante, Suprimentos ou ADM poderão reenviar uma nova revisão para análise.' : ''),
     campos,
     botao: titulos[resultado],
     perigo: resultado === 'RECUSADO',
@@ -1061,6 +1061,20 @@ function escolherSolicitacao() {
 }
 
 // =====================================================================
+function reenviarItemParaAprovacao(i, recarregar) {
+  return confirmar({
+    titulo: `Reenviar ${i.nome}`,
+    descricao: `O item volta ao início do fluxo como revisão R${String(i.revisao + 1).padStart(2, '0')}. A decisão anterior e as cotações ficam no histórico; a cotação anterior perde a seleção.`,
+    motivo: i.estado === 'RECUSADO', botao: 'Reenviar para aprovação',
+    aoEnviar: async (m, opId) => {
+      const r = await api(`/api/itens/${i.id}/reenviar`, { metodo: 'POST', opId, dados: { versao: i.versao, motivo: m } });
+      avisar('Item reenviado para análise.');
+      await recarregar();
+      return r;
+    },
+  });
+}
+
 export const pedido = {
   titulo: 'Pedido',
   menu: 'minhas',
@@ -1102,8 +1116,8 @@ export const pedido = {
               : i.cotacao_total != null ? h`${moeda(i.cotacao_total)}<span class="sub">cotado · ${i.cotacao_fornecedor}</span>` : h`<span class="sub">${Number(i.preco_estimado) ? `${moeda(i.preco_estimado * i.quantidade)} estimado` : '—'}</span>`) },
             { titulo: '', valor: (i) => acoes(
               [confirmaServico(i) && { acao: 'servicoPrestado', id: i.id, rotulo: 'Confirmar serviço prestado', principal: true },
-                meu() && ['RASCUNHO', 'CORRECAO_SOLICITACAO'].includes(i.estado) && { acao: 'corrigir', id: i.id, rotulo: 'Corrigir', principal: i.estado === 'CORRECAO_SOLICITACAO' },
-                meu() && i.estado === 'CORRECAO_SOLICITACAO' && { acao: 'reenviar', id: i.id, rotulo: 'Reenviar' }],
+                !p.cancelado && meu() && ['RASCUNHO', 'CORRECAO_SOLICITACAO', 'RECUSADO'].includes(i.estado) && { acao: 'corrigir', id: i.id, rotulo: 'Corrigir', principal: i.estado === 'CORRECAO_SOLICITACAO' },
+                !p.cancelado && ((meu() && i.estado === 'CORRECAO_SOLICITACAO') || (i.estado === 'RECUSADO' && (meu() || pode('suprimentos')))) && { acao: 'reenviar', id: i.id, rotulo: 'Reenviar para aprovação' }],
               [{ acao: 'detalhe', id: i.id, rotulo: 'Detalhes e rastreio' },
                 !['RECUSADO', 'CANCELADO'].includes(i.estado) && (estado.usuario.adm || (!i.compra_id && (pode('suprimentos') || (meu() && ['RASCUNHO', 'CORRECAO_SOLICITACAO', 'AGUARDANDO_NECESSIDADE', 'AGUARDANDO_DIRETOR_NECESSIDADE', 'NAO_ENVIADO'].includes(i.estado)))))
                   && { acao: 'cancelarItem', id: i.id, rotulo: 'Cancelar item', perigo: true }],
@@ -1137,7 +1151,7 @@ export const pedido = {
       }),
       corrigir: async (iid) => {
         const i = item(iid);
-        const ultima = (await api(`/api/itens/${i.id}`)).decisoes.filter((d) => d.resultado === 'ALTERACAO').at(-1);
+        const ultima = (await api(`/api/itens/${i.id}`)).decisoes.filter((d) => ['ALTERACAO', 'RECUSADO'].includes(d.resultado)).at(-1);
         const campos = i.material_id
           ? [{ nome: 'quantidade', rotulo: `Quantidade (${i.unidade})`, tipo: 'decimal', obrigatorio: true }, { nome: 'descricao', rotulo: 'Observação', tipo: 'textarea', max: 2000 }]
           : [
@@ -1154,20 +1168,14 @@ export const pedido = {
           ];
         return formulario({
           titulo: `Corrigir ${i.nome}`,
-          descricao: ultima ? `Pedido de alteração de ${ultima.usuario_nome}: ${ultima.motivo}` : '',
+          descricao: ultima ? `${ultima.resultado === 'RECUSADO' ? 'Recusa' : 'Pedido de alteração'} de ${ultima.usuario_nome}: ${ultima.motivo}` : '',
           campos,
           valores: i,
           botao: 'Salvar correção',
           aoEnviar: async (d, opId) => { const r = await api(`/api/itens/${i.id}`, { metodo: 'PUT', opId, dados: { ...d, versao: i.versao } }); avisar('Correção salva. Agora reenvie o item.'); await carregar(); return r; },
         });
       },
-      reenviar: (iid) => {
-        const i = item(iid);
-        return confirmar({
-          titulo: `Reenviar ${i.nome}`, descricao: `O item volta para aprovação como revisão R${String(i.revisao + 1).padStart(2, '0')}.`, botao: 'Reenviar',
-          aoEnviar: async (_m, opId) => { const r = await api(`/api/itens/${i.id}/reenviar`, { metodo: 'POST', opId, dados: { versao: i.versao } }); avisar('Item reenviado.'); await carregar(); return r; },
-        });
-      },
+      reenviar: (iid) => reenviarItemParaAprovacao(item(iid), carregar),
       cancelarItem: (iid) => {
         const i = item(iid);
         return confirmar({
@@ -1313,7 +1321,7 @@ function cartaoPedidoCotacao(itens, aba) {
     </tr>`);
     const botoes = aba === 'para_cotar'
       ? acoes([{ acao: 'cotar', id: i.id, rotulo: props.length ? 'Cotar e enviar' : 'Incluir propostas', principal: true }], [{ acao: 'detalhe', id: i.id, rotulo: 'Detalhes do item' }])
-      : acoes([{ acao: 'detalhe', id: i.id, rotulo: 'Detalhes' }]);
+      : acoes([i.estado === 'RECUSADO' && pode('suprimentos') && { acao: 'reabrir', id: i.id, rotulo: 'Reenviar para aprovação', principal: true }, { acao: 'detalhe', id: i.id, rotulo: 'Detalhes' }]);
     return h`<section class="cot-item${i.estado === 'NOVA_COTACAO' ? ' destaque' : ''}">
       <div class="cot-item-cab">
         <div>${nomeItem(i)}<span class="sub">${num(i.quantidade)} ${i.unidade}${i.categoria ? ` · ${i.categoria}` : ''}${itens.some((x) => x.centro_id !== i.centro_id) ? ` · ${i.centro_nome}` : ''}${i.descricao ? ` · ${i.descricao}` : ''}</span>
@@ -1451,6 +1459,7 @@ export const cotacoes = {
       cotarLista: (id) => cotarLista(id, carregar),
       detalhe: (id) => detalheItem(id),
       // Reenvia só para quem está na etapa atual de cada item do pedido.
+      reabrir: async (id) => reenviarItemParaAprovacao(await api(`/api/itens/${id}`), carregar),
       reenviar: (pid) => {
         const itens = dados.filter((i) => String(i.pedido_id) === pid);
         const pessoas = [...new Map(itens.filter((i) => i.aprovador_nome).map((i) => [i.aprovador_email, `${i.aprovador_nome} (${i.aprovador_papel}, ${i.aprovador_email})`])).values()];

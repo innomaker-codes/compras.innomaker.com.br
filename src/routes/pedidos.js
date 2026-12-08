@@ -615,7 +615,8 @@ rotasPedidos.put('/itens/:id', mutacao(async ({ q, user, auditar, avisar }, req)
   const it = await buscarOu404(q, 'pedido_itens', id(req.params.id));
   const pedido = await buscarOu404(q, 'pedidos', it.pedido_id);
   if (pedido.solicitante_id !== user.id) throw erro(403, 'Só quem pediu pode corrigir o item.');
-  if (!['RASCUNHO', 'CORRECAO_SOLICITACAO'].includes(it.estado)) throw erro(400, 'Este item não está aberto para correção.');
+  if (pedido.cancelado) throw erro(400, 'Este pedido está cancelado.');
+  if (!['RASCUNHO', 'CORRECAO_SOLICITACAO', 'RECUSADO'].includes(it.estado)) throw erro(400, 'Este item não está aberto para correção.');
   let dados;
   if (it.material_id) {
     // Item de material: muda só quantidade e observação; o resto vem da lista do projeto.
@@ -637,22 +638,33 @@ rotasPedidos.post('/itens/:id/reenviar', mutacao(async (ctx, req) => {
   const { q, user, auditar, avisar } = ctx;
   const it = await buscarOu404(q, 'pedido_itens', id(req.params.id));
   const pedido = await buscarOu404(q, 'pedidos', it.pedido_id);
-  if (pedido.solicitante_id !== user.id) throw erro(403, 'Só quem pediu pode reenviar o item.');
-  if (it.estado !== 'CORRECAO_SOLICITACAO') throw erro(400, 'Este item não está devolvido para correção.');
+  const recusado = it.estado === 'RECUSADO';
+  if (pedido.solicitante_id !== user.id && !(recusado && pode(user, 'suprimentos'))) throw erro(403, 'Só quem pediu, Suprimentos ou ADM podem reenviar um item recusado.');
+  if (pedido.cancelado) throw erro(400, 'Este pedido está cancelado e não pode ser reenviado.');
+  if (!['CORRECAO_SOLICITACAO', 'RECUSADO'].includes(it.estado)) throw erro(400, 'Só itens recusados ou devolvidos para correção podem ser reenviados.');
+  const centro = await centroOu404(q, it.centro_id);
+  if (!centro.ativo) throw erro(400, 'O centro de custo está desativado.');
+  if ((await q.query("select 1 from compras where item_id = $1 and situacao <> 'CANCELADO'", [it.id])).rows[0]) throw erro(409, 'Este item já tem uma compra em andamento.');
+  const justificativa = recusado ? motivo(req.body.motivo) : texto(req.body.motivo, 'Motivo', { max: 500 });
   let { tipo, motivo_acima: motivoAcima } = it;
   if (it.material_id) {
     const m = (await q.query('select * from materiais where id = $1', [it.material_id])).rows[0];
+    if (!m?.ativo) throw erro(400, 'O material está cancelado ou não existe mais.');
+    const outro = (await q.query(`select p.codigo from pedido_itens i join pedidos p on p.id = i.pedido_id
+      where i.material_id = $1 and i.id <> $2 and i.estado not in ('RECUSADO', 'CANCELADO') limit 1`, [m.id, it.id])).rows[0];
+    if (outro) throw erro(409, `Este material já está no pedido ${outro.codigo}, ainda em andamento.`);
     ({ tipo, motivoAcima } = await classificarMaterial(q, m, Number(it.quantidade)));
   }
   // Volta para o início do fluxo do seu tipo, com nova revisão (R01, R02…).
   await q.query('update cotacoes set escolhida = false, atualizado_em = now() where item_id = $1 and escolhida', [it.id]);
   let novo = await atualizarComVersao(q, 'pedido_itens', it.id, versao(req.body.versao), {
-    estado: estadoAoEnviar(tipo, editaLista(user, await centroOu404(q, it.centro_id))), tipo, motivo_acima: motivoAcima, revisao: it.revisao + 1, aguardando_desde: new Date(), lembretes: 0,
+    estado: recusado ? 'AGUARDANDO_NECESSIDADE' : estadoAoEnviar(tipo, editaLista(user, centro)), tipo, motivo_acima: motivoAcima, revisao: it.revisao + 1, aguardando_desde: new Date(), lembretes: 0,
   });
-  await registrarDecisao(q, { entidade: 'item', entidadeId: it.id, etapa: 'REENVIO', resultado: `R${pad(novo.revisao, 2)}`, usuarioId: user.id });
-  novo = await dispensarNecessidadePropria(q, novo, user.id);
-  await auditar('item', it.id, `Item reenviado (R${pad(novo.revisao, 2)})`, { estado: it.estado, rotulo: `${pedido.codigo} ${it.nome}` }, { estado: novo.estado });
+  await registrarDecisao(q, { entidade: 'item', entidadeId: it.id, etapa: 'REENVIO', resultado: `R${pad(novo.revisao, 2)}`, motivo: justificativa, usuarioId: user.id });
+  novo = await dispensarNecessidadePropria(q, novo, pedido.solicitante_id);
+  await auditar('item', it.id, `Item reenviado (R${pad(novo.revisao, 2)})`, { estado: it.estado, rotulo: `${pedido.codigo} ${it.nome}` }, { estado: novo.estado }, justificativa);
   await avisarItens(ctx, [novo]);
+  await pedidoDaOmEnviado(ctx, pedido, [novo]);
   avisar('pedido', pedido.id);
   return { corpo: novo };
 }));
