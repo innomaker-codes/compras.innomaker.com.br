@@ -1,6 +1,6 @@
 // Calendário único (Minhas › Calendário): junta num calendário só tudo o que é da pessoa ou de que
 // ela cuida, em camadas. Cada camada só vem para quem pode vê-la; o ADM vê todas.
-// Por enquanto a tela só aparece para o ADM (os calendários antigos continuam para os outros).
+// É a única tela de calendário: os endereços antigos (Suprimentos e Manutenção) levam a ela.
 import { Router } from 'express';
 import { pode } from '../lib/auth.js';
 import { obterBanco } from '../db/index.js';
@@ -22,7 +22,8 @@ export const CAMADAS = {
 // Camadas que a pessoa vê.
 export async function camadasDe(db, user) {
   const lista = ['MINHAS'];
-  if (pode(user, 'suprimentos', 'consulta')) lista.push('COMPRAS');
+  // Compras: Suprimentos e Consulta veem todas; quem cuida de centros de custo, as desses centros.
+  if (pode(user, 'suprimentos', 'consulta') || (user.cuida || []).length) lista.push('COMPRAS');
   if (pode(user, 'financeiro')) lista.push('FINANCEIRO');
   if (pode(user, 'estoque', 'suprimentos')) lista.push('LAVA');
   if ((await papelManutencao(db, user)).gestao) lista.push('MANUTENCAO');
@@ -66,16 +67,18 @@ rotasCalendario.get('/calendario/geral', async (req, res) => {
 
   // ---- Compras: previsão de entrega e data desejada dos pedidos ainda não entregues (como o calendário de Suprimentos).
   if (camadas.includes('COMPRAS')) {
+    const todas = pode(u, 'suprimentos', 'consulta');
     for (const r of (await db.query(`
       select 'ENTREGA' as tipo, co.previsao_entrega as data, i.nome, p.codigo, p.id as pedido_id, coalesce(f.nome, co.fornecedor_nome) as fornecedor
         from compras co join pedido_itens i on i.id = co.item_id join pedidos p on p.id = i.pedido_id
         left join fornecedores f on f.id = co.fornecedor_id
-       where co.situacao <> 'CANCELADO' and co.previsao_entrega between $1 and $2
+       where co.situacao <> 'CANCELADO' and co.previsao_entrega between $1 and $2 and ($3 or i.centro_id = any($4::int[]))
       union all
       select 'DESEJADA', p.data_desejada, i.nome, p.codigo, p.id, ''
         from pedido_itens i join pedidos p on p.id = i.pedido_id
        where i.estado not in ('RECUSADO', 'CANCELADO') and p.data_desejada between $1 and $2
-         and not exists (select 1 from compras co where co.item_id = i.id and co.situacao = 'ENTREGUE')`, [ini, fim])).rows) {
+         and not exists (select 1 from compras co where co.item_id = i.id and co.situacao = 'ENTREGUE')
+         and ($3 or i.centro_id = any($4::int[]))`, [ini, fim, todas, u.cuida || []])).rows) {
       add('COMPRAS', {
         data: r.data, tipo: r.tipo, titulo: r.nome, link: `pedido?id=${r.pedido_id}`,
         sub: r.tipo === 'ENTREGA' ? `Previsão de entrega · ${r.codigo}${r.fornecedor ? ` · ${r.fornecedor}` : ''}` : `Data desejada · ${r.codigo}`,

@@ -628,7 +628,7 @@ rotasCompras.post('/compras/:id/recebimentos', exigir('suprimentos', 'estoque'),
   await auditar('compra', co.id, 'Chegada registrada', { situacao: co.situacao, rotulo: `${pedido.codigo} ${it.nome}` },
     { situacao, quantidade, inspetor: insp.nome, dispensada });
   if (inspetorId !== user.id) {
-    await notificar([inspetorId], { titulo: `Inspeção atribuída: ${it.nome}`, texto: `${pedido.codigo}, ${quantidade} ${it.unidade}.`, link: 'minhas-inspecoes' });
+    await notificar([inspetorId], { titulo: `Inspeção atribuída: ${it.nome}`, texto: `${pedido.codigo}, ${quantidade} ${it.unidade}.`, link: 'inspecoes?escopo=minhas' });
   }
   await notificar([pedido.solicitante_id], { titulo: `${pedido.codigo}: chegada registrada`, texto: `${it.nome}, ${quantidade} ${it.unidade}.`, link: `pedido?id=${pedido.id}`, email: false });
   avisar('compra', co.id);

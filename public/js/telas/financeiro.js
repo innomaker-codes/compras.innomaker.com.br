@@ -495,41 +495,17 @@ const acoesPedidosVoucher = (pedidos, aoConcluir) => ({
   }),
 });
 
-export const vouchers = {
-  titulo: 'Vouchers', ver: () => pode('financeiro'), entidades: ['voucher', 'compra', 'reembolso', 'estoque'],
-  async montar(el) {
-    let dados = [];
-    let pedidos = [];
-    const carregar = async () => {
-      [dados, pedidos] = await Promise.all([api('/api/vouchers'), api('/api/vouchers/alteracoes')]);
-      const pendentes = pedidos.filter((a) => a.estado === 'PENDENTE');
-      el.innerHTML = h`${cabecalho('Vouchers por projeto', 'Saldo inicial + créditos mensais acumulados − custos do projeto. As vigências preservam o histórico. O Financeiro pede as alterações; o ADM aprova.')}
-        <section class="bloco"><h2>Pedidos do Financeiro${pendentes.length ? h` <span class="selo alerta">${pendentes.length} aguardando</span>` : ''}</h2>
-          ${tabelaPedidosVoucher(pedidos, { adm: estado.usuario?.adm })}</section>
-        ${tabela({ linhas: dados, vazio: 'Cadastre um projeto para configurar seu voucher.', colunas: [
-          { titulo: 'Projeto', valor: (r) => h`<a href="#/projeto?id=${r.centro_id}">${r.nome}</a><span class="sub">${r.codigo}</span>` }, { titulo: 'Crédito mensal', classe: 'num', valor: (r) => moeda(r.credito_atual) },
-          { titulo: 'Acumulado', classe: 'num', valor: (r) => (r.inicio ? moeda(Number(r.saldo_inicial) + Number(r.creditos)) : '—') }, { titulo: 'Gasto', classe: 'num', valor: (r) => moeda(r.gasto) },
-          { titulo: 'Saldo', classe: 'num', valor: (r) => h`<strong class="${Number(r.saldo) < 0 ? 'texto-perigo' : ''}">${moeda(r.saldo)}</strong>` },
-          { titulo: '', valor: (r) => h`<div class="acoes">${gravaFin() ? h`<button class="btn btn-pequeno" data-acao="editar" data-id="${r.centro_id}">${r.inicio ? 'Editar' : 'Configurar'}</button>` : ''}${r.inicio ? h`${gravaFin() ? h`<button class="btn btn-pequeno" data-acao="vigencia" data-id="${r.centro_id}">Nova vigência</button>` : ''}<button class="btn btn-pequeno" data-acao="historico" data-id="${r.centro_id}">Vigências</button>` : ''}</div>` },
-        ] })}`.toString();
-    };
-    const linha = (cid) => dados.find((x) => String(x.centro_id) === cid);
-    aoClicar(el, {
-      editar: (cid) => formVoucher(linha(cid), carregar),
-      vigencia: (cid) => formVigencia(linha(cid), carregar),
-      historico: (cid) => { const r = linha(cid); painel({ titulo: `Vigências: ${r.nome}`, corpo: tabela({ linhas: r.vigencias || [], colunas: [{ titulo: 'Início', valor: (v) => dataBR(v.inicio) }, { titulo: 'Crédito mensal', valor: (v) => moeda(v.credito_mensal) }] }) }); },
-      ...acoesPedidosVoucher(() => pedidos, carregar),
-    }); await carregar(); return { recarregar: carregar };
-  },
-};
-
 
 
 // ---------------- Centros de custo: gasto x voucher x teto (Financeiro e ADM) ----------------
 // Abas da área de centros de custo: o acompanhamento de gastos e o cadastro.
-export const abasCentros = (atual) => h`<nav class="abas" aria-label="Centros de custo">
+// O número em Cadastro: propostas de cadastro esperando o ADM (só o ADM recebe esse número).
+export const abasCentros = (atual) => {
+  const pendentes = Number(estado.pendencias?.centros_pendentes || 0);
+  return h`<nav class="abas" aria-label="Centros de custo">
   <a href="#/centros-gastos" aria-current="${atual === 'gastos' ? 'page' : 'false'}">Gastos, vouchers e tetos</a>
-  <a href="#/centros" aria-current="${atual === 'cadastro' ? 'page' : 'false'}">Cadastro</a></nav>`;
+  <a href="#/centros" aria-current="${atual === 'cadastro' ? 'page' : 'false'}">Cadastro${pendentes ? h` <span class="selo alerta">${pendentes} aguardando</span>` : ''}</a></nav>`;
+};
 
 const FILTROS_GASTOS = [
   ['', 'Todos'], ['voucher', 'Com voucher'], ['teto', 'Com teto de gastos'],
@@ -603,11 +579,14 @@ export const centrosGastos = {
             : h`<span class="selo">Em dia</span>`) },
           { titulo: '', valor: (p) => {
             const v = vouchersPorCentro.get(p.id);
-            const pode = p.tipo === 'PROJETO' && v && !pedidoAberto(p) && gravaFin();
-            return h`<div class="acoes"><a class="btn btn-pequeno" href="#/dashboard?id=${p.id}&de=centros">Dashboard</a>${pode ? acoes([], [
-              { acao: 'voucher', id: p.id, rotulo: v.inicio ? (estado.usuario?.adm ? 'Alterar voucher' : 'Pedir alteração do voucher') : (estado.usuario?.adm ? 'Configurar voucher' : 'Pedir voucher para o projeto') },
-              v.inicio && { acao: 'vigencia', id: p.id, rotulo: estado.usuario?.adm ? 'Novo crédito mensal' : 'Pedir novo crédito mensal' },
-            ]) : ''}</div>`;
+            const altera = p.tipo === 'PROJETO' && v && !pedidoAberto(p) && gravaFin();
+            // Histórico das vigências do voucher: para todos que abrem a tela (só leitura).
+            const menu = [
+              altera && { acao: 'voucher', id: p.id, rotulo: v.inicio ? (estado.usuario?.adm ? 'Alterar voucher' : 'Pedir alteração do voucher') : (estado.usuario?.adm ? 'Configurar voucher' : 'Pedir voucher para o projeto') },
+              altera && v.inicio && { acao: 'vigencia', id: p.id, rotulo: estado.usuario?.adm ? 'Novo crédito mensal' : 'Pedir novo crédito mensal' },
+              v?.inicio && { acao: 'historico', id: p.id, rotulo: 'Ver vigências do voucher' },
+            ].filter(Boolean);
+            return h`<div class="acoes"><a class="btn btn-pequeno" href="#/dashboard?id=${p.id}&de=centros">Dashboard</a>${menu.length ? acoes([], menu) : ''}</div>`;
           } },
         ],
       }).toString();
@@ -632,6 +611,10 @@ export const centrosGastos = {
     aoClicar(el, {
       voucher: (cid) => formVoucher(vouchersPorCentro.get(Number(cid)), carregar),
       vigencia: (cid) => formVigencia(vouchersPorCentro.get(Number(cid)), carregar),
+      historico: (cid) => {
+        const v = vouchersPorCentro.get(Number(cid));
+        painel({ titulo: `Vigências: ${v.nome}`, corpo: tabela({ linhas: v.vigencias || [], vazio: 'Nenhuma vigência registrada.', colunas: [{ titulo: 'Início', valor: (x) => dataBR(x.inicio) }, { titulo: 'Crédito mensal', valor: (x) => moeda(x.credito_mensal) }] }) });
+      },
       ...acoesPedidosVoucher(() => pedidos, carregar),
     });
     await carregar();

@@ -577,14 +577,15 @@ export const acessos = {
   async montar(el) {
     let dados = [];
     const f = { situacao: 'ativos', busca: '' };
-    const opcoesAreas = estado.areas.map((a) => ({ valor: a.id, rotulo: a.nome }));
-    const { grupos: GRUPOS, modoTeste, perfisFin } = await api('/api/usuarios/grupos');
-    // Perfil no Financeiro (simulação): só faz sentido para quem entra lá (área Financeiro ou ADM).
-    const usaFinTeste = (u) => u.efetivas.includes('financeiro') || u.efetivas.includes('adm');
+    const { grupos: GRUPOS, modoTeste, perfisFin, areasDeTodos = [] } = await api('/api/usuarios/grupos');
+    // Extras: só o que não vem para todos pelo grupo obrigatório (Solicitação e Minhas solicitações).
+    const opcoesAreas = estado.areas.filter((a) => !areasDeTodos.includes(a.id)).map((a) => ({ valor: a.id, rotulo: a.nome }));
+    // Perfil no Financeiro: só faz sentido para quem entra lá (área Financeiro ou ADM).
+    const usaFinanceiro = (u) => u.efetivas.includes('financeiro') || u.efetivas.includes('adm');
     const nomePerfilFin = (v) => perfisFin.find((p) => p.valor === v)?.rotulo || v;
     const areasDoGrupo = (g) => GRUPOS.find((x) => x.grupo.toLowerCase() === String(g).toLowerCase())?.areas || [];
     const topo = h`
-      ${cabecalho('Acessos', 'As áreas vêm dos grupos do Authelia. Todo mundo precisa do grupo funcionarios para entrar; Gerentes e Diretores de centros de custo ganham Consulta. Aqui dá para liberar áreas extras, como Estoque.',
+      ${cabecalho('Acessos', 'As áreas vêm dos grupos do Authelia. Todo mundo precisa do grupo funcionarios para entrar. Gerente, Diretor e o substituto deles veem os pedidos, as compras e os números só dos centros de que cuidam (não ganham área). Aqui dá para liberar áreas extras, como Estoque.',
         h`<button class="btn btn-principal" data-acao="novo">Pré-cadastrar pessoa</button>`)}
       <section class="bloco"><h2>Grupos do Authelia</h2>${tabela({
         linhas: GRUPOS,
@@ -617,7 +618,7 @@ export const acessos = {
             const itens = u.aprova_em.split(', ');
             return itens.length > 4 ? h`${itens.slice(0, 4).join(', ')}<span class="sub">e mais ${itens.length - 4}</span>` : u.aprova_em;
           } },
-          { titulo: 'Financeiro', valor: (u) => (usaFinTeste(u) ? nomePerfilFin(u.fin_perfil) : '—') },
+          { titulo: 'Financeiro', valor: (u) => (usaFinanceiro(u) ? nomePerfilFin(u.fin_perfil) : '—') },
           { titulo: 'Último acesso', ordem: (u) => u.ultimo_acesso || '', valor: (u) => (u.ultimo_acesso ? dataHora(u.ultimo_acesso) : 'Ainda não entrou') },
           { titulo: 'Situação', valor: (u) => situacao(u.ativo) },
           { titulo: '', valor: (u) => acoes([{ acao: 'editar', id: u.id, rotulo: 'Editar' }], [

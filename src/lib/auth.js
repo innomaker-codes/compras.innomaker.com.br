@@ -44,16 +44,20 @@ export function areasDosGrupos() {
   return mapa;
 }
 export const GRUPOS_CONHECIDOS = () => Object.keys(areasDosGrupos());
+// Áreas que todo funcionário já tem pelo grupo obrigatório: não são oferecidas nem guardadas como extra.
+export const AREAS_DE_TODOS = ['solicitacao', 'minhas'];
+// Grupos do Authelia na ordem em que aparecem em ADM › Acessos (a tabela sai do mesmo mapa de areasDosGrupos).
+export const GRUPOS_EM_ORDEM = ['funcionarios', 'admin', 'financeiro', 'suprimentos', 'manutencao'];
 
 const normalGrupos = (grupos) => (grupos || []).map((x) => String(x).trim().toLowerCase());
 export const temFuncionarios = (grupos) => normalGrupos(grupos).includes(config.grupos.funcionarios.toLowerCase());
 
-// Áreas efetivas da pessoa, na ordem das áreas.
-export function permissoesEfetivas(u, aprova = false) {
+// Áreas efetivas da pessoa, na ordem das áreas (dos grupos do login e das extras dadas pelo ADM).
+// Ser Gerente, Diretor ou substituto não dá área: dá os centros de que a pessoa cuida (ver centrosQueCuida).
+export function permissoesEfetivas(u) {
   const mapa = areasDosGrupos();
   const set = new Set(u.permissoes || []);
   for (const g of normalGrupos(u.grupos)) (mapa[g] || []).forEach((a) => set.add(a));
-  if (aprova) set.add('consulta');
   return IDS_AREAS.filter((a) => set.has(a));
 }
 
@@ -231,8 +235,9 @@ export async function carregarUsuario(ident) {
 }
 
 // O antigo grupo de teste não concede acesso ao Financeiro oficial.
-export function publico(u, aprova = false) {
-  const permissoes = permissoesEfetivas(u, aprova);
+// cuida: centros de custo de que a pessoa cuida (Gerente, Diretor ou substituto de um deles).
+export function publico(u, cuida = []) {
+  const permissoes = permissoesEfetivas(u);
   return {
     id: u.id,
     email: u.email,
@@ -242,16 +247,18 @@ export function publico(u, aprova = false) {
     grupos: u.grupos || [],
     adm: permissoes.includes('adm'),
     ativo: u.ativo,
+    cuida: cuida.map((c) => c.id),
+    aprova: cuida.some((c) => c.ativo),
   };
 }
 
-// Gerente ou Diretor de algum centro de custo ativo (ganha Consulta).
-export async function ehAprovador(usuarioId) {
+// Centros de custo de que a pessoa cuida: é o Gerente (ou Gestor) ou o Diretor, ou substitui hoje
+// quem é. Gerente, Diretor e substituto veem pedidos, compras e números só destes centros.
+export async function centrosQueCuida(usuarioId) {
   const db = await obterBanco();
-  return Boolean((await db.query(
-    `select 1 from centros_custo where ativo and (gerente_id = $1 or diretor_id = $1)
-     union all select 1 from delegacoes where ativo and substituto_id = $1 and current_date between inicio and fim limit 1`, [usuarioId],
-  )).rows[0]);
+  return (await db.query(
+    'select id, ativo from centros_custo where pode_aprovar_por(gerente_id, $1) or pode_aprovar_por(diretor_id, $1)', [usuarioId],
+  )).rows;
 }
 
 export const MSG_SEM_GRUPO = () => `Seu usuário não está no grupo "${config.grupos.funcionarios}" do Authelia. Peça ao administrador para incluir você nesse grupo.`;
@@ -277,7 +284,7 @@ export async function autenticar(req, _res, next) {
   if (!u.ativo) throw erro(403, 'Seu acesso ao sistema está desativado. Fale com o administrador.');
   // Todo mundo precisa do grupo funcionarios; os demais grupos vão liberando as outras áreas.
   if (!temFuncionarios(u.grupos)) throw erro(403, MSG_SEM_GRUPO(), { semGrupo: true });
-  req.user = publico(u, await ehAprovador(u.id));
+  req.user = publico(u, await centrosQueCuida(u.id));
   // Daqui em diante, toda consulta ao banco roda com a identidade da pessoa (RLS).
   comoUsuario({ usuarioId: u.id, areas: req.user.permissoes }, next);
 }

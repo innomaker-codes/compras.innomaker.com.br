@@ -32,7 +32,7 @@ function subabas([nome, , telas], rota) {
   const link = ([destino, rotulo]) => h`<a href="#/${destino}" aria-current="${destino === rota ? 'page' : 'false'}">${rotulo}</a>`;
   const visiveis = telas.filter(([destino, , outra]) => !outra || destino === rota);
   const outras = telas.filter(([destino, , outra]) => outra && destino !== rota);
-  return h`<nav class="abas fin-teste-subabas" aria-label="Opções de ${nome}">${visiveis.map(link)}
+  return h`<nav class="abas fin-subabas" aria-label="Opções de ${nome}">${visiveis.map(link)}
     ${outras.length ? h`<details class="fin-outras-telas"><summary>Mais opções</summary><div>${outras.map(link)}</div></details>` : ''}</nav>`;
 }
 
@@ -45,7 +45,7 @@ export function atalhoFinanceiro(rota) {
   return rota === 'reembolsos' ? 'reembolsos' : grupoDe(rota)[1];
 }
 
-export function navegacaoFinanceiroTeste(rota) {
+export function navegacaoFinanceiro(rota) {
   const atual = grupoDe(rota);
-  return atual[2].length === 1 ? '' : h`<div class="fin-teste-navegacao">${subabas(atual, rota)}</div>`;
+  return atual[2].length === 1 ? '' : h`<div class="fin-navegacao">${subabas(atual, rota)}</div>`;
 }

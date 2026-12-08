@@ -11,8 +11,9 @@ export const inicio = {
         ['Empréstimos LAVA atrasados', p.emprestimos_atrasados, 'emprestimos-lava'],
         ['Aprovações aguardando você', p.aprovacoes, 'aprovacoes'], ['Solicitações para corrigir', p.correcoes, 'minhas'],
         ['Itens para cotar', p.para_cotar, 'cotacoes'], ['Liberados para compra', p.comprar, 'comprar'],
-        ['Compras a pagar', p.a_pagar, 'pagamentos'], ['Reembolsos a aprovar', p.reembolsos_aprovar, 'reembolsos'],
-        ['Reembolsos a pagar', p.reembolsos_pagar, 'reembolsos'], ['Estornos de reembolso a receber', p.estornos, 'reembolsos'], ['Inspeções pendentes', p.inspecoes_todas ?? p.inspecoes, 'inspecoes'],
+        // Os reembolsos que o Financeiro aprova já entram em "Aprovações aguardando você" (não contam duas vezes).
+        ['Compras a pagar', p.a_pagar, 'pagamentos'],
+        ['Reembolsos a pagar', p.reembolsos_pagar, 'reembolsos'], ['Estornos de reembolso a receber', p.estornos, 'reembolsos'], ['Inspeções pendentes', p.inspecoes_geral ?? p.inspecoes, 'inspecoes'],
         ['Entregas atrasadas', p.atrasadas, 'acompanhamento'], ['E-mails com erro', p.emails_erro, 'emails'],
       ].filter(([, n]) => n > 0);
       const ativos = projetos.filter((x) => x.ativo);

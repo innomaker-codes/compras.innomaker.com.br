@@ -72,8 +72,11 @@ export function podeUsarListaPrevista(user, c) {
 // projeto e quem está no grupo do projeto no login da Innomaker. Os números ficam para veProjeto.
 // Projeto desativado: só o ADM, o Gerente e o Diretor continuam vendo; o grupo do projeto deixa de ver.
 export const acessaProjeto = (user, c) => (c.ativo === false ? editaLista(user, c) : podeUsarListaPrevista(user, c));
+// Cuida do centro: Gerente, Diretor ou substituto de um deles hoje (lista vinda do login), ou ADM.
+export const cuidaDoCentro = (user, centroId) => Boolean(user.adm || (user.cuida || []).includes(Number(centroId)));
+// Abrir o projeto: quem acessa (acima) e, só para ler, o substituto do Gerente ou do Diretor.
 export function exigirAcessoProjeto(user, c) {
-  if (!acessaProjeto(user, c)) {
+  if (!acessaProjeto(user, c) && !cuidaDoCentro(user, c.id)) {
     if (c.ativo === false) throw erro(403, `O projeto ${c.nome} foi desativado: só o ADM, o Gerente e o Diretor do projeto continuam vendo.`);
     throw erro(403, `Você não está no grupo do projeto ${c.nome} no login da Innomaker. Peça ao administrador para incluir você.`);
   }
@@ -85,12 +88,24 @@ export function exigirAcessoProjeto(user, c) {
 export const funcionarioDoProjeto = (user, c) => acessaProjeto(user, c) && !editaLista(user, c);
 export const mexeNoMaterial = (user, c, m) => editaLista(user, c) || (acessaProjeto(user, c) && m.criado_por === user.id);
 
-// Números do projeto (orçado, revisões, realizado, resumo, teto, voucher, visão do cliente): só o
-// Gerente e o Diretor do projeto, e o ADM. Os preços da lista o grupo do projeto também vê.
+// Decide no projeto (fecha a lista prevista, decide pedidos de cotação): o Gerente e o Diretor, e o ADM.
 export const veProjeto = (user, c) => Boolean(user.adm || [c.gerente_id, c.diretor_id].includes(user.id));
+// Regra única de quem VÊ os números de um centro de custo (orçado, revisões, realizado, resumo, teto,
+// voucher, dashboard, visão do cliente), só para ler: o ADM, o Financeiro, Suprimentos e Consulta veem
+// todos; o Gerente, o Diretor e o substituto deles, só os centros de que cuidam. Os preços da lista o
+// grupo do projeto também vê.
+export const AREAS_VEEM_NUMEROS = ['financeiro', 'suprimentos', 'consulta'];
+export const veNumeros = (user, c) => Boolean(user.adm || (user.permissoes || []).some((a) => AREAS_VEEM_NUMEROS.includes(a))
+  || [c.gerente_id, c.diretor_id].includes(user.id) || cuidaDoCentro(user, c.id));
 export function exigirVerProjeto(user, c) {
-  if (!veProjeto(user, c)) throw erro(403, 'Só o Gerente e o Diretor do projeto veem os números deste projeto.');
+  if (!veNumeros(user, c)) throw erro(403, 'Só quem cuida deste centro de custo (Gerente, Diretor ou o substituto deles), o Financeiro, Suprimentos e o ADM veem os números.');
 }
+// Quem vê todos os pedidos e compras: Suprimentos, Consulta, Financeiro e Estoque (e o ADM).
+export const AREAS_VEEM_PEDIDOS = ['suprimentos', 'consulta', 'financeiro', 'estoque'];
+// Pedidos que os demais veem: os que pediram e os dos centros de que cuidam (algum item no centro).
+// p = apelido da tabela pedidos; uid e cuida = parâmetros ($n) com o id da pessoa e a lista de centros.
+export const PEDIDO_VISIVEL_SQL = (p, uid, cuida) => `(${p}.solicitante_id = ${uid} or ${p}.centro_id = any(${cuida}::int[])
+  or exists (select 1 from pedido_itens iv where iv.pedido_id = ${p}.id and iv.centro_id = any(${cuida}::int[])))`;
 
 // Situação da lista prevista: ABERTA (em edição), EM_APROVACAO ou APROVADA.
 export async function situacaoLista(q, centroId) {

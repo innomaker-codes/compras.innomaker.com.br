@@ -24,7 +24,7 @@ rotasDev.get('/pessoas', async (_req, res) => {
       exists (select 1 from centros_custo c where c.ativo and (c.gerente_id = u.id or c.diretor_id = u.id)) as aprova
     from usuarios u order by u.nome`);
   // O seletor mostra as áreas efetivas (grupos simulados do Authelia + extras).
-  res.json(r.rows.map((u) => ({ ...u, permissoes: permissoesEfetivas(u, u.aprova) })));
+  res.json(r.rows.map((u) => ({ ...u, permissoes: permissoesEfetivas(u) })));
 });
 
 rotasDev.post('/entrar', (req, res) => {

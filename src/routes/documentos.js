@@ -6,6 +6,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { Router } from 'express';
 import { pode } from '../lib/auth.js';
+import { cuidaDoCentro } from '../lib/regras.js';
 import { config } from '../config.js';
 import { mutacao } from '../lib/mutacao.js';
 import { obterBanco } from '../db/index.js';
@@ -61,8 +62,8 @@ async function podeBaixar(db, user, d) {
       `select 1 from reembolso_despesas x
         join reembolsos r on r.id = x.reembolso_id
         join centros_custo c on c.id = r.centro_id
-        where x.documento_id = $1 and $2 in (r.solicitante_id, r.favorecido_id, c.gerente_id, c.diretor_id)
-        limit 1`, [d.id, user.id],
+        where x.documento_id = $1 and ($2 in (r.solicitante_id, r.favorecido_id, c.gerente_id, c.diretor_id) or c.id = any($3::int[]))
+        limit 1`, [d.id, user.id, user.cuida || []],
     )).rows[0];
     if (acesso) return true;
   }
@@ -71,10 +72,10 @@ async function podeBaixar(db, user, d) {
   if (['compra', 'cotacao'].includes(d.entidade)) {
     if (pode(user, 'suprimentos', 'financeiro', 'consulta')) return true;
     const sql = d.entidade === 'compra'
-      ? 'select p.solicitante_id, c.gerente_id, c.diretor_id from compras co join pedido_itens i on i.id = co.item_id join pedidos p on p.id = i.pedido_id join centros_custo c on c.id = i.centro_id where co.id = $1'
-      : 'select p.solicitante_id, c.gerente_id, c.diretor_id from cotacoes ct join pedido_itens i on i.id = ct.item_id join pedidos p on p.id = i.pedido_id join centros_custo c on c.id = i.centro_id where ct.id = $1';
+      ? 'select p.solicitante_id, c.id as centro_id, c.gerente_id, c.diretor_id from compras co join pedido_itens i on i.id = co.item_id join pedidos p on p.id = i.pedido_id join centros_custo c on c.id = i.centro_id where co.id = $1'
+      : 'select p.solicitante_id, c.id as centro_id, c.gerente_id, c.diretor_id from cotacoes ct join pedido_itens i on i.id = ct.item_id join pedidos p on p.id = i.pedido_id join centros_custo c on c.id = i.centro_id where ct.id = $1';
     const r = (await db.query(sql, [d.entidade_id])).rows[0];
-    return Boolean(r && [r.solicitante_id, r.gerente_id, r.diretor_id].includes(user.id));
+    return Boolean(r && ([r.solicitante_id, r.gerente_id, r.diretor_id].includes(user.id) || cuidaDoCentro(user, r.centro_id)));
   }
   if (d.entidade === 'despesa' || d.entidade === 'pagamento') {
     if (pode(user, 'financeiro')) return true;

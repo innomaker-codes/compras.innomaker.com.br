@@ -1,4 +1,4 @@
-// Financeiro teste (simulação): constantes e ajudas comuns às telas /fin (fin.js, fin-*.js).
+// Financeiro: constantes e ajudas comuns às telas /fin (fin.js, fin-*.js).
 import { api, h, esc, avisar } from '../ui.js';
 import { criarFiltros } from '../filtros.js';
 
@@ -26,7 +26,7 @@ export const centavos = (v) => {
 
 export const contasPlano = () => api('/api/fin/contas');
 // Barra de filtros das listas: a mesma do Financeiro (busca, projeto, período, De/Até e Limpar filtros),
-// mas com os projetos da simulação (os inativos marcados), nunca os centros de custo do sistema.
+// com os projetos do cadastro do Financeiro (os inativos marcados).
 export async function filtrosLista(opcoes = {}) {
   const centros = opcoes.projeto === false ? [] : (await api('/api/fin/centros?tipo=PROJETO'))
     .map((c) => ({ valor: c.id, rotulo: c.ativo ? c.nome : `${c.nome} (inativo)` }));
@@ -37,13 +37,12 @@ export const centrosSim = async (tipo) => (await api(`/api/fin/centros?tipo=${ti
 export const pessoasSim = async (tipo) => (await api(`/api/fin/pessoas?tipo=${tipo}`)).filter((p) => p.ativo).map((p) => ({ valor: p.id, rotulo: p.nome }));
 export const TIPOS_PESSOA = [['FORNECEDOR', 'Fornecedores'], ['CLIENTE', 'Clientes'], ['COLABORADOR', 'Colaboradores']];
 export const NOME_PESSOA = { FORNECEDOR: 'fornecedor', CLIENTE: 'cliente', COLABORADOR: 'colaborador' };
-// O que cada perfil simulado pode (barra "Agindo como" e ADM › Acessos).
+// O que cada perfil do Financeiro pode (barra do perfil e ADM › Acessos).
 export const PERFIS_TXT = {
   ADMINISTRADOR: 'Faz tudo, inclusive configurações e lançar em período fechado para operadores.',
   FINANCEIRO: 'Lança e paga contas, cuida das contas bancárias e da conciliação. Não aprova pagamentos nem muda configurações.',
-  APROVADOR: 'Vê tudo e decide aprovações (pagamentos, compras e reembolsos).',
-  SOLICITANTE: 'Vê tudo e só registra documentos simulados (compras, reembolsos, manutenção).',
-  CONSULTA: 'Só vê.',
+  APROVADOR: 'Vê tudo e decide as aprovações do Financeiro (pagamentos acima da alçada e reembolsos de centros sem Gerente nem Diretor livre). Não paga nem anula.',
+  CONSULTA: 'Só leitura: vê tudo e não grava nada.',
 };
 export const contasBancarias = () => api('/api/fin/contas-bancarias');
 // Contas analíticas ativas para um seletor, agrupadas pelo grupo do plano (o mesmo da DRE).

@@ -259,13 +259,14 @@ rotasFinanceiro.get('/reembolsos', async (req, res) => {
     // Reembolsos já pagos cuja compra foi cancelada: quem recebeu precisa devolver o valor.
     estornos: 'r.estorno_pendente',
     todos: 'true',
-    // Consulta: o Financeiro vê todos; os demais, os seus e os dos centros em que são Gerente ou Diretor.
-    consulta: fin ? 'true' : '(r.solicitante_id = $1 or r.favorecido_id = $1 or $1 in (c.gerente_id, c.diretor_id))',
+    // Consulta: o Financeiro vê todos; os demais, os seus e os dos centros de que cuidam (Gerente,
+    // Diretor ou o substituto deles).
+    consulta: fin ? 'true' : '(r.solicitante_id = $1 or r.favorecido_id = $1 or $1 in (c.gerente_id, c.diretor_id) or c.id = any($2::int[]))',
   };
   if (!filtros[aba]) throw erro(400, 'Aba inválida.');
   if (!['meus', 'consulta'].includes(aba) && !fin) throw erro(403, 'Você não tem permissão para ver todos os reembolsos.');
-  const comUsuario = aba === 'meus' || (aba === 'consulta' && !fin);
-  const r = await db.query(`${SELECT_REEMBOLSOS} where ${filtros[aba]} order by r.id desc limit 2000`, comUsuario ? [req.user.id] : []);
+  const params = aba === 'meus' ? [req.user.id] : aba === 'consulta' && !fin ? [req.user.id, req.user.cuida || []] : [];
+  const r = await db.query(`${SELECT_REEMBOLSOS} where ${filtros[aba]} order by r.id desc limit 2000`, params);
   res.json(r.rows);
 });
 
@@ -819,7 +820,7 @@ async function pedirAlteracaoVoucher(ctx, { acao, centroId, body, m }) {
   await notificar(await idsComArea(q, 'adm'), {
     titulo: `${centro.nome}: ${ROTULO_VOUCHER[acao]} aguarda sua aprovação`,
     texto: `Pedido de ${user.nome}: ${descreverPedidoVoucher(acao, dados)}. Motivo: ${m}`,
-    link: 'vouchers',
+    link: 'centros-gastos',
   });
   avisar('voucher', centroId);
   return { status: 202, corpo: { pendente: true, alteracao: a } };

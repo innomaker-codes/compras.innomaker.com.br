@@ -13,6 +13,7 @@ import {
   ETAPAS_ITEM, ESTADOS_ITEM, ESTADOS_FINAIS, centroOu404, editaLista, registrarDecisao, podeAprovarPor, comSubstitutos, comoSubstituto,
   conferirQuantidade, conferirCategoria, podePedirNoCentro, podeUsarListaPrevista, APROVADOR_REEMBOLSO_SQL,
   aprovadorItem, ITEM_AGUARDA_SQL, QUEM_APROVA_ITEM_SQL, APROVADOR_ITEM_SQL, ESTADOS_APROVACAO_SQL,
+  AREAS_VEEM_PEDIDOS, PEDIDO_VISIVEL_SQL, cuidaDoCentro,
 } from '../lib/regras.js';
 import { SELECT_REEMBOLSOS } from './financeiro.js';
 import { cancelarCompra, conferirCancelavel, efeitosCancelarCompra } from '../lib/cascata.js';
@@ -46,10 +47,12 @@ export const SELECT_ITENS = `
     left join compras co on co.item_id = i.id and co.situacao <> 'CANCELADO'
     left join fornecedores fo on fo.id = co.fornecedor_id`;
 
+// Quem vê o pedido: Suprimentos, Consulta, Financeiro, Estoque e ADM (todos); quem pediu; e quem cuida
+// de algum centro do pedido (Gerente, Diretor ou o substituto deles). A lista e a busca seguem a mesma regra.
 function podeVerPedido(user, pedido, centros) {
-  if (pode(user, 'suprimentos', 'consulta', 'financeiro', 'estoque')) return true;
+  if (pode(user, ...AREAS_VEEM_PEDIDOS)) return true;
   if (pedido.solicitante_id === user.id) return true;
-  return centros.some((c) => [c.gerente_id, c.diretor_id].includes(user.id));
+  return centros.some((c) => [c.gerente_id, c.diretor_id].includes(user.id) || cuidaDoCentro(user, c.id));
 }
 
 rotasPedidos.get('/pedidos', async (req, res) => {
@@ -60,10 +63,9 @@ rotasPedidos.get('/pedidos', async (req, res) => {
   if (escopo === 'minhas') {
     params.push(req.user.id);
     where.push(`p.solicitante_id = $${params.length}`);
-  } else if (!pode(req.user, 'suprimentos', 'consulta', 'financeiro')) {
-    params.push(req.user.id);
-    where.push(`(p.solicitante_id = $${params.length} or exists (select 1 from centros_custo c2 where c2.id = p.centro_id
-      and $${params.length} in (c2.gerente_id, c2.diretor_id)))`);
+  } else if (!pode(req.user, ...AREAS_VEEM_PEDIDOS)) {
+    params.push(req.user.id, req.user.cuida || []);
+    where.push(PEDIDO_VISIVEL_SQL('p', `$${params.length - 1}`, `$${params.length}`));
   }
   if (req.query.centro_id) {
     params.push(id(req.query.centro_id, 'Centro'));

@@ -25,8 +25,9 @@ Compras e reembolsos aparecem na visão consolidada por vínculo, mas o pagament
 | DRE, caixa, gastos e orçamento | Relatórios compartilham lançamentos, mas apuram competência, movimentação bancária, despesas e metas de formas diferentes. | Mantidos, organizados em seções. Não representam cadastros ou pagamentos duplicados. |
 | Configurações e indicadores | Existem opções gerais, financeiras e de manutenção. | Mantidas por responsabilidade e permissão: parâmetros do sistema, fechamento financeiro e regras de manutenção têm efeitos diferentes. Os nomes no menu identificam a área. |
 | Projetos e ativos | Serviços/inventário/manutenção e resultados/imobilizado financeiros usam nomes relacionados. | Mantidos: execução do serviço, controle físico, ordens de manutenção e depreciação são responsabilidades diferentes. |
-| Calendários | Calendário unificado do ADM e visões operacionais de Compras/Manutenção. | Mantidos os filtros e permissões atuais. Para o ADM, os acessos especializados já estão ocultos no menu; para outros perfis, continuam sendo visões operacionais distintas. |
-| Inspeções | Visões pessoais e da equipe usam o mesmo gerador de tela, com escopos diferentes. | Mantidas as permissões e responsabilidades. ADM já usa a entrada unificada. |
+| Calendários | Havia o calendário único do ADM e os de Compras e Manutenção. | Desde 08/12/2026 um só (`#/calendario`), para todos, em camadas por pessoa. `calendario-geral` e `manutencao-calendario` levam a ele. |
+| Inspeções | Havia Minhas inspeções, Suprimentos › Inspeções e a única do ADM. | Desde 08/12/2026 uma só (`#/inspecoes`): aba Minhas para todos e Todas para Suprimentos e Estoque. `minhas-inspecoes` e `inspecoes-geral` levam a ela. |
+| Centros de custo e Vouchers | O ADM via Centros de custo e Vouchers no menu ADM; o Financeiro via Centros de custo (gastos). | Desde 08/12/2026 um item só (`#/centros-gastos`, abas Gastos, vouchers e tetos / Cadastro) para Financeiro e ADM; `vouchers` leva a ele, com Ver vigências do voucher. |
 | Endereços antigos | Financeiro teste, clientes-fornecedores, FAQ/manual de manutenção e meus-reembolsos apontam para telas atuais. | Aliases de compatibilidade, sem outro item no menu. Favoritos antigos continuam funcionando. |
 
 Não foram apagados fornecedores, clientes, colaboradores, títulos, centros de custo ou comprovantes.

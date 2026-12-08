@@ -23,7 +23,7 @@ Nenhuma parte do sistema novo depende de planilhas. Elas são lidas uma única v
 | --- | --- |
 | Login | O Authelia (já existente) autentica. O app recebe `Remote-Email`, `Remote-Name` e `Remote-Groups` e não guarda senha. |
 | Contas e 2FA | Ficam no Authelia e no lldap, administrados à parte. |
-| Permissões | Pelos grupos do Authelia (Remote-Groups): `funcionarios` é obrigatório para entrar e libera Minhas; `sac_admin` libera ADM; `Compras_Financeiro` libera Financeiro e Consulta; `Compras_Suprimentos` libera Suprimentos e Consulta. Gerente ou Diretor de um centro de custo (pelo e-mail) ganha Consulta. Áreas extras (ex.: Estoque) são dadas em ADM > Acessos. Os nomes dos grupos podem ser trocados no `.env`. |
+| Permissões | Pelos grupos do Authelia (Remote-Groups): `funcionarios` é obrigatório para entrar e libera Minhas; `sac_admin` libera ADM; `Compras_Financeiro` libera Financeiro e Consulta; `Compras_Suprimentos` libera Suprimentos e Consulta. `Compras_Manutencao` libera Manutenção (técnico). Ser Gerente, Diretor ou substituto de um centro de custo não dá área (desde 08/12/2026): a pessoa vê os pedidos, as compras e os números só dos centros de que cuida. Áreas extras (ex.: Estoque, Consulta) são dadas em ADM > Acessos; Solicitação e Minhas não são extras, todos já têm. Os nomes dos grupos podem ser trocados no `.env`. |
 | Endereço | `compras.innomaker.com.br` |
 | Servidor | Servidor próprio da empresa, com Docker. |
 | Proxy | Funciona com Caddy, Nginx ou Traefik (configurações em `deploy/proxy`). |
@@ -33,13 +33,17 @@ Nenhuma parte do sistema novo depende de planilhas. Elas são lidas uma única v
 | Item não previsto | Gerente e depois Diretor aprovam a necessidade. |
 | Item avulso de área | Gestor da área aprova a necessidade. |
 | Aprovação comercial | Todo item cotado: Gerente e depois Diretor. |
+| Quem pediu não aprova (08/12/2026) | Sobe um nível. Gerente pediu: a cotação vai inteira para o Diretor, sem o atalho da alçada. Diretor pediu, ou a mesma pessoa é Gerente e Diretor: a etapa vai para o ADM. O substituto também não aprova o que ele mesmo pediu. |
+| Quem vê o quê (08/12/2026) | Suprimentos, Financeiro, Consulta, Estoque (pedidos) e ADM veem todos os pedidos e compras. Gerente, Diretor e o substituto deles veem pedidos, compras, Consulta, calendário e números (dashboard, resumo, revisões) só dos centros de que cuidam. Os demais, o que pediram. Uma regra só no servidor: `veNumeros`, `cuidaDoCentro`, `PEDIDO_VISIVEL_SQL` (src/lib/regras.js). |
+| Uma tela por assunto (08/12/2026) | Inspeções, Calendário e Centros de custo (com Vouchers) são uma tela só, para todos; cada pessoa vê o que é seu. Os endereços antigos levam à tela única. O menu manda: a tela que tem item no menu só abre para quem vê o item. |
+| Perfis do Financeiro | Administrador, Financeiro (operador), Aprovador e Só leitura (antes chamado Consulta). Só Administrador e Financeiro pagam, anulam, estornam e mexem em voucher. |
 | Reembolso | Só gerentes e diretores de projetos ativos (e o ADM) solicitam. |
 | Estoque | Só entra depois da inspeção. Item passível de manutenção vira uma linha por unidade, com ID e série. |
 | Número de série | Um campo por unidade; pode ficar em branco com aviso; nunca se repete. |
 | IDs de estoque | `ATI`, `TEC`, `CON` + código curto + sequencial (ex.: `CON-CABRED-0001`). |
 | Histórico | Migrar tudo, preservando os IDs atuais. Acesso às planilhas: rebecacarvalho.innomaker@gmail.com. |
 | Canais de compra | Cadastrados na própria tela de Fornecedores (canal, nome na plataforma e link), junto com o site do fornecedor. A proposta de cotação indica o canal. |
-| Menu lateral | Grupos em lista suspensa (abre e fecha): Minhas (Solicitações com Rascunhos, Aprovações, Reembolsos e Inspeções da pessoa), Suprimentos (Cotações, Comprar, Acompanhamento, Inspeções, Calendário, Fornecedores), Financeiro (Contas a pagar, Reembolsos, Centros de custo), ADM (Indicadores, Vouchers, Projetos, Acessos, Configurações); Consulta é um link direto (todos os pedidos). Categorias e unidades, Locais, E-mails, Auditoria e Como usar ficam em Configurações; Inventário (estoque) fica em Suprimentos, com Etiquetas dentro dele. |
+| Menu lateral | Grupos em lista suspensa (abre e fecha): Minhas (Solicitações com Rascunhos, Aprovações, Calendário, Inspeções), Suprimentos (Cotações, Comprar, Acompanhamento, Inventário, Fornecedores), Financeiro (Contas a pagar, Reembolsos, ..., Centros de custo com Vouchers), ADM (Indicadores, Acessos, Configurações...); Consulta é um link direto (todos os pedidos para quem vê todos; os dos seus centros para Gerente, Diretor e substituto). Categorias e unidades, Locais, E-mails, Auditoria e Como usar ficam em Configurações; Inventário (estoque) fica em Suprimentos, com Etiquetas dentro dele. |
 | Centros de custo | O Financeiro cria, altera e ativa/desativa, mas a mudança fica pendente até o ADM aprovar. O ADM altera direto. |
 | Ícone e marca | Ícone da aba verde e preto no tema claro e branco no tema escuro; logo branco no menu. Originais em `docs/marca`. |
 

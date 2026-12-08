@@ -152,11 +152,16 @@ export const estoque = {
   },
 };
 
+// Vinda de uma compra: o recebimento é registrado em Acompanhamento, que é de Suprimentos. Para quem não
+// abre Acompanhamento (Estoque), a opção explica quem registra em vez de levar a uma tela fechada.
 function escolherChegada(aoConcluir) {
+  const abreAcompanhamento = pode('suprimentos');
   const dlg = painel({ titulo: 'Registrar chegada', descricao: 'Escolha a origem do material.', corpo: h`<div class="escolhas">
-    <button class="escolha" data-compra><strong>Vinda de uma compra</strong><span>Localize a compra em Acompanhamento e registre o recebimento. A inspeção libera a entrada no estoque.</span></button>
+    ${abreAcompanhamento
+      ? h`<button class="escolha" data-compra><strong>Vinda de uma compra</strong><span>Localize a compra em Acompanhamento e registre o recebimento. A inspeção libera a entrada no estoque.</span></button>`
+      : h`<p class="explica"><strong>Vinda de uma compra:</strong> Suprimentos registra o recebimento em Acompanhamento; depois a inspeção libera a entrada no estoque (ela aparece em Inspeções).</p>`}
     <button class="escolha" data-avulsa><strong>Chegada avulsa</strong><span>Material antigo, doação ou sobra. Preencha os dados para dar entrada diretamente.</span></button></div>` });
-  dlg.querySelector('[data-compra]').addEventListener('click', () => { dlg.close(); location.hash = '#/acompanhamento'; });
+  dlg.querySelector('[data-compra]')?.addEventListener('click', () => { dlg.close(); location.hash = '#/acompanhamento'; });
   dlg.querySelector('[data-avulsa]').addEventListener('click', () => { dlg.close(); chegadaAvulsa(aoConcluir).catch((e) => avisar(e.message, 'erro')); });
 }
 

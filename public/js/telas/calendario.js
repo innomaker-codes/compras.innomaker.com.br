@@ -1,6 +1,6 @@
-// Calendário único (Minhas › Calendário): tudo o que é da pessoa ou de que ela cuida, em camadas
-// (Minhas datas, Compras, Financeiro, Empréstimos LAVA, Manutenção). Cada camada liga e desliga;
-// a escolha fica guardada no navegador. Por enquanto só para o ADM.
+// Calendário único (Minhas › Calendário), para todos: tudo o que é da pessoa ou de que ela cuida, em
+// camadas (Minhas datas, Compras, Financeiro, Empréstimos LAVA, Manutenção). Cada camada liga e desliga;
+// a escolha fica guardada no navegador. Os calendários antigos (Suprimentos e Manutenção) levam a este.
 import { api, h, aoClicar, cabecalho, tabela, dataBR, hojeISO, mesISO } from '../ui.js';
 import { mesBR } from '../graficos.js';
 
@@ -9,7 +9,7 @@ const ocultasGuardadas = () => { try { return new Set(JSON.parse(localStorage.ge
 const guardar = (set) => { try { localStorage.setItem(CHAVE, JSON.stringify([...set])); } catch { /* sem armazenamento */ } };
 
 export const calendarioGeral = {
-  titulo: 'Calendário', menu: 'calendario-geral', adm: true, entidades: ['compra', 'pedido', 'manutencao', 'manutencao_plano', 'emprestimo', 'pagamento'],
+  titulo: 'Calendário', entidades: ['compra', 'pedido', 'manutencao', 'manutencao_plano', 'emprestimo', 'pagamento'],
   async montar(el) {
     let mes = mesISO();
     const ocultas = ocultasGuardadas();

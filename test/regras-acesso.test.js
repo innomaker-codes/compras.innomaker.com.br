@@ -79,13 +79,14 @@ test('Diretora que pede no projeto passa pelo Gerente antes da cotação (o Dire
   assert.equal(ok(await chamar(P.diretora, 'GET', `/api/itens/${it.id}`)).estado, 'NAO_ENVIADO');
 });
 
-test('Gerente e Diretor sendo a mesma pessoa: necessidade dispensada, mas a cotação volta para ela aprovar', async () => {
+// Desde 08/12/2026 quem pediu nunca aprova o próprio pedido: sendo Gerente e Diretor, a cotação vai para o ADM.
+test('Gerente e Diretor sendo a mesma pessoa: necessidade dispensada, e a cotação vai para o ADM', async () => {
   const gerente = (await pessoas()).find((p) => p.email === P.gerente);
   const centro = ok(await chamar(P.adm, 'POST', '/api/centros', { tipo: 'AREA', nome: 'Oficina Própria', gerente_id: gerente.id, diretor_id: gerente.id }), 201);
   const ped = ok(await chamar(P.gerente, 'POST', '/api/pedidos', { centro_id: centro.id, itens: [item] }), 201);
   const it = ped.itens[0];
   assert.equal(it.estado, 'NAO_ENVIADO');
-  // Suprimentos cota e envia para aprovação: a etapa de valor fica com o Gerente (ela mesma).
+  // Suprimentos cota e envia para aprovação: quem pediu não aprova; sobe para o ADM.
   const fornecedor = ok(await chamar(P.sup, 'GET', '/api/fornecedores'))[0];
   const cot = ok(await chamar(P.sup, 'POST', `/api/itens/${it.id}/cotacoes`, {
     fornecedor_id: fornecedor.id, unitario: 9, frete: 0, prazo_dias: 3, pagamento: 'Pix',
@@ -95,8 +96,11 @@ test('Gerente e Diretor sendo a mesma pessoa: necessidade dispensada, mas a cota
   assert.ok([200, 201].includes(env.status), JSON.stringify(env.corpo));
   const aguardando = ok(await chamar(P.gerente, 'GET', `/api/itens/${it.id}`));
   assert.equal(aguardando.estado, 'AGUARDANDO_GESTOR');
-  const aprov = ok(await chamar(P.gerente, 'GET', '/api/aprovacoes'));
-  assert.ok(JSON.stringify(aprov).includes(`"id":${it.id}`) || JSON.stringify(aprov).includes(`"item_id":${it.id}`));
+  assert.ok(!ok(await chamar(P.gerente, 'GET', '/api/aprovacoes')).itens.some((x) => x.id === it.id));
+  assert.equal((await chamar(P.gerente, 'POST', '/api/itens/decisoes', { decisoes: [{ item_id: it.id, versao: aguardando.versao, resultado: 'APROVADO' }] })).status, 403);
+  assert.ok(ok(await chamar(P.adm, 'GET', '/api/aprovacoes')).itens.some((x) => x.id === it.id));
+  ok(await chamar(P.adm, 'POST', '/api/itens/decisoes', { decisoes: [{ item_id: it.id, versao: aguardando.versao, resultado: 'APROVADO' }] }));
+  assert.equal(ok(await chamar(P.adm, 'GET', `/api/itens/${it.id}`)).estado, 'APROVADO');
 });
 
 test('comprovante do pagamento do reembolso: só o Financeiro e quem recebe', async () => {

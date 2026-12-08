@@ -100,7 +100,8 @@ rotasManutencao.get('/manutencao/painel-ativos', async (req, res) => {
   })));
 });
 
-// Ficha de manutenção do equipamento (aberta pelo QR): qualquer pessoa logada.
+// Ficha de manutenção do equipamento (aberta pelo QR): qualquer pessoa logada. As OMs da ficha:
+// todas para a equipe de manutenção (gestor, técnicos, Diretor e ADM); para os demais, as que pediram ou atendem.
 rotasManutencao.get('/manutencao/equipamentos/:id', async (req, res) => {
   const db = await obterBanco();
   const e = (await db.query(`${SELECT_EQUIP} where e.id = $1`, [id(req.params.id)])).rows[0];
@@ -113,7 +114,8 @@ rotasManutencao.get('/manutencao/equipamentos/:id', async (req, res) => {
                 (select r.servico from manutencao_registros r where r.manutencao_id = m.id order by r.id desc limit 1) as ultimo_servico
                from manutencoes m join estoque_itens eq on eq.id = m.estoque_id
                left join usuarios t on t.id = m.tecnico_id join usuarios s on s.id = m.solicitante_id
-              where m.estoque_id = $1 or eq.pai_id = $1 order by m.id desc limit 200`, [e.id]),
+              where (m.estoque_id = $1 or eq.pai_id = $1) and ($2 or m.solicitante_id = $3 or m.tecnico_id = $3)
+              order by m.id desc limit 200`, [e.id, papel.ve_tudo, req.user.id]),
     db.query('select p.*, u.nome as responsavel_nome from manutencao_planos p left join usuarios u on u.id = p.responsavel_id where p.estoque_id = $1 order by p.ativo desc, p.proxima', [e.id]),
     db.query(`select f.*, eq.nome as equipamento_nome from faq f left join estoque_itens eq on eq.id = f.estoque_id
                where f.ativo and f.assunto = 'MANUTENCAO' and (f.estoque_id = $1 or f.estoque_id = $2 or (f.estoque_id is null and f.categoria <> '' and lower(f.categoria) = lower($3)))

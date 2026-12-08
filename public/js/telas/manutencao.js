@@ -3,10 +3,10 @@
 // O FAQ (assunto Manutenção) fica em telas/faq.js; o manual, em telas/manual.js (GUIAS_MANUTENCAO).
 import {
   api, h, avisar, formulario, dialogoEnvio, verHistorico, tabela, acoes, aoClicar, aoDigitar, cabecalho, abas,
-  numeros, moeda, num, dataBR, dataHora, dataCurta, normal, selo, confirmar, enviarArquivo, emCache, estado, pode, hojeISO, mesISO,
+  numeros, moeda, num, dataBR, dataHora, dataCurta, normal, selo, confirmar, enviarArquivo, emCache, estado, pode, hojeISO,
   codigoPequeno, campoHtml,
 } from '../ui.js';
-import { barrasSimples, ajustarBarras, mesBR } from '../graficos.js';
+import { barrasSimples, ajustarBarras } from '../graficos.js';
 import { tocar } from '../som.js';
 import { faqLista, editarFaq } from './faq.js';
 
@@ -753,46 +753,6 @@ export const manutencaoAtivos = {
     });
     await carregar();
     return { recarregar: carregar };
-  },
-};
-
-// ---------------- Calendário das manutenções ----------------
-export const manutencaoCalendario = {
-  titulo: 'Calendário de manutenção', ver: gestaoManutencao, entidades: ['manutencao', 'manutencao_plano'],
-  async montar(el) {
-    let mes = mesISO();
-    const classe = (ev) => ({ PREVENTIVA: ev.status === 'ATRASADA' ? 'ev-atrasada' : 'ev-preventiva', CORRETIVA: 'ev-corretiva', OM: 'ev-om', FINALIZADA: 'ev-finalizada' }[ev.tipo]);
-    const desenhar = async () => {
-      const { eventos } = await api(`/api/manutencao/calendario?mes=${mes}`);
-      const [a, m] = mes.split('-').map(Number);
-      const dias = new Date(Date.UTC(a, m, 0)).getUTCDate();
-      const inicio = (new Date(Date.UTC(a, m - 1, 1)).getUTCDay() + 6) % 7;
-      const porDia = {};
-      eventos.forEach((ev) => { (porDia[ev.data] ||= []).push(ev); });
-      const link = (ev) => (ev.om_id ? `#/om?id=${ev.om_id}` : `#/equipamento?id=${ev.estoque_id}`);
-      const celulas = [];
-      for (let i = 0; i < inicio; i++) celulas.push(h`<div class="dia vazio-dia"></div>`);
-      for (let d = 1; d <= dias; d++) {
-        const iso = `${mes}-${String(d).padStart(2, '0')}`;
-        celulas.push(h`<div class="dia ${iso === hojeISO() ? 'hoje' : ''}"><span class="n">${d}</span>
-          ${(porDia[iso] || []).map((ev) => h`<a href="${link(ev)}" class="evento ${classe(ev)}" title="${ev.titulo}">${ev.titulo}</a>`)}</div>`);
-      }
-      el.innerHTML = h`${cabecalho('Calendário de manutenção', 'Preventivas programadas (com as próximas repetições de cada plano) e as ordens de manutenção do mês.',
-        h`<button class="btn" data-acao="mes" data-id="-1">Anterior</button><strong class="mes-atual">${mesBR(mes)}</strong><button class="btn" data-acao="mes" data-id="1">Próximo</button><button class="btn" data-acao="hoje">Hoje</button>`)}
-        <div class="legenda"><span><i class="ev-preventiva"></i>Preventiva</span><span><i class="ev-atrasada"></i>Preventiva atrasada</span><span><i class="ev-corretiva"></i>Corretiva</span><span><i class="ev-om"></i>Outra OM</span><span><i class="ev-finalizada"></i>Finalizada</span></div>
-        <div class="calendario">${['seg', 'ter', 'qua', 'qui', 'sex', 'sáb', 'dom'].map((d) => h`<div class="dia-semana">${d}</div>`)}${celulas}</div>
-        <section class="bloco"><h2>No mês</h2>${tabela({ linhas: eventos.map((ev, i) => ({ ...ev, id: i })), vazio: 'Nada programado neste mês.', colunas: [
-          { titulo: 'Data', valor: (ev) => dataBR(ev.data) },
-          { titulo: 'O quê', valor: (ev) => h`<a href="${link(ev)}">${ev.titulo}</a>` },
-          { titulo: 'Tipo', valor: (ev) => ({ PREVENTIVA: ev.status === 'PROJETADA' ? 'Preventiva (próxima repetição)' : `Preventiva · ${STATUS_PLANO[ev.status]?.[0] || ''}`, CORRETIVA: 'Corretiva', OM: 'OM', FINALIZADA: 'Finalizada' }[ev.tipo]) },
-        ] })}</section>`.toString();
-    };
-    aoClicar(el, {
-      mes: async (passo) => { const [a, m] = mes.split('-').map(Number); mes = new Date(Date.UTC(a, m - 1 + Number(passo), 1)).toISOString().slice(0, 7); await desenhar(); },
-      hoje: async () => { mes = mesISO(); await desenhar(); },
-    });
-    await desenhar();
-    return { recarregar: desenhar };
   },
 };
 

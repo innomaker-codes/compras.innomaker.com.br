@@ -950,14 +950,14 @@ td.cs-col-fornecedor { max-width: 130px; }
 .abas a { flex: none; padding: 11px 16px; color: var(--tinta-2); text-decoration: none; border-bottom: 3px solid transparent; font-weight: 500; font-size: 14.5px; }
 .abas a:hover { color: var(--tinta); }
 .abas a[aria-current="page"] { color: var(--tinta); font-weight: 600; border-bottom-color: var(--verde); }
-.fin-teste-navegacao > .abas a[aria-current="location"] { color: var(--tinta); font-weight: 600; border-bottom-color: var(--verde); }
-.fin-teste-navegacao > .abas a { white-space: nowrap; }
+.fin-navegacao > .abas a[aria-current="location"] { color: var(--tinta); font-weight: 600; border-bottom-color: var(--verde); }
+.fin-navegacao > .abas a { white-space: nowrap; }
 /* Subabas do Financeiro teste em "pílulas": hierarquia clara abaixo dos grupos. */
-.fin-teste-subabas { gap: 6px; border-bottom: 0; margin: 2px 0 20px; flex-wrap: wrap; overflow: visible; }
-.fin-teste-subabas a { padding: 6px 14px; font-size: 13px; border: 1px solid var(--linha); border-radius: 999px; background: var(--superficie); }
-.fin-teste-subabas a:hover { border-color: var(--linha-forte); }
-.fin-teste-subabas a[aria-current="page"] { background: var(--verde-claro); border-color: var(--verde); color: var(--verde-forte); font-weight: 600; }
-.fin-teste-navegacao > .abas:first-child { margin-bottom: 10px; }
+.fin-subabas { gap: 6px; border-bottom: 0; margin: 2px 0 20px; flex-wrap: wrap; overflow: visible; }
+.fin-subabas a { padding: 6px 14px; font-size: 13px; border: 1px solid var(--linha); border-radius: 999px; background: var(--superficie); }
+.fin-subabas a:hover { border-color: var(--linha-forte); }
+.fin-subabas a[aria-current="page"] { background: var(--verde-claro); border-color: var(--verde); color: var(--verde-forte); font-weight: 600; }
+.fin-navegacao > .abas:first-child { margin-bottom: 10px; }
 .fin-nivel-1 { padding-left: 16px; } .fin-nivel-2 { padding-left: 32px; } .fin-nivel-3 { padding-left: 48px; } .fin-nivel-4 { padding-left: 64px; }
 .fin-nivel-1, .fin-nivel-2, .fin-nivel-3, .fin-nivel-4 { display: inline-block; }
 .fin-barra-lista { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px; }
@@ -1156,12 +1156,12 @@ tr.linha-problema td { background: var(--ambar-fundo); }
 @media (max-width: 900px) { .fin-planilha { grid-template-columns: minmax(0, 1fr); } }
 /* Filtros do Financeiro teste no mesmo painel do Financeiro: "Limpar filtros" sempre no fim da linha,
    mesmo quando a tela tem poucos campos; "Mais filtros" abre dentro do painel. */
-[data-tela-teste] .filtros-barra > [data-limpar-filtros] { margin-left: auto; }
+[data-tela-fin] .filtros-barra > [data-limpar-filtros] { margin-left: auto; }
 .filtros-barra .fin-mais-filtros > .filtros { margin-bottom: 0; }
 /* A área do Financeiro teste é mais estreita (navegação + abas): busca e datas começam menores para a
    barra completa caber numa linha em telas de 1366 px; em telas largas tudo cresce igual. */
-[data-tela-teste] .filtros-barra .filtro-busca { flex-basis: 200px; }
-[data-tela-teste] .filtros-barra > label:has(input[type="date"]) { flex-basis: 145px; }
+[data-tela-fin] .filtros-barra .filtro-busca { flex-basis: 200px; }
+[data-tela-fin] .filtros-barra > label:has(input[type="date"]) { flex-basis: 145px; }
 /* "Outras telas" em Ajustes: as telas pouco usadas do Financeiro teste ficam recolhidas num menu. */
 .fin-outras-telas { position: relative; }
 .fin-outras-telas > summary { list-style: none; padding: 6px 14px; font-size: 13px; border: 1px dashed var(--linha-forte); border-radius: 999px; background: var(--superficie); color: var(--tinta-2); cursor: pointer; }
@@ -1171,8 +1171,8 @@ tr.linha-problema td { background: var(--ambar-fundo); }
 .fin-outras-telas > summary:focus-visible { outline: 2px solid var(--foco); outline-offset: 2px; }
 .fin-outras-telas > div { position: absolute; z-index: 20; top: calc(100% + 6px); left: 0; display: grid; min-width: 240px; max-width: calc(100vw - 32px); padding: 6px;
   background: var(--superficie); border: 1px solid var(--linha); border-radius: var(--raio-controle); box-shadow: var(--sombra); }
-.fin-teste-subabas .fin-outras-telas a { border: 0; border-radius: 6px; padding: 8px 10px; font-size: 14px; }
-.fin-teste-subabas .fin-outras-telas a:hover { background: var(--verde-claro); }
+.fin-subabas .fin-outras-telas a { border: 0; border-radius: 6px; padding: 8px 10px; font-size: 14px; }
+.fin-subabas .fin-outras-telas a:hover { background: var(--verde-claro); }
 /* Seção recolhida dos formulários ("Mais detalhes"). */
 .campos-recolhidos > summary { cursor: pointer; font-weight: 600; color: var(--verde-forte); padding: 4px 0; }
 .campos-recolhidos > .campos { margin-top: 12px; }

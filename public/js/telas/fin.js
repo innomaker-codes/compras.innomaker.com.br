@@ -2,8 +2,8 @@
 // Painel, Contas a pagar e a receber (títulos, baixas em lote, cancelar, renegociar), Baixas e
 // adiantamentos, Contas bancárias (movimentos, avulsos, transferências), Cadastros (plano de contas,
 // áreas e projetos, recorrências) e Razão (balancete e lançamentos).
-// Simulação isolada: os cadastros (fornecedores, clientes, colaboradores, áreas, projetos) são próprios
-// da simulação, vindos de /api/fin/pessoas e /api/fin/centros. Nada do sistema real aparece aqui.
+// Os cadastros (fornecedores, clientes, colaboradores, áreas, projetos) vêm de /api/fin/pessoas e
+// /api/fin/centros, o cadastro do Financeiro (ligado aos centros de custo do sistema).
 import {
   api, h, avisar, formulario, dialogoEnvio, tabela, acoes, aoClicar, cabecalho, abas, numeros, moeda, dataBR,
   selo, confirmar, campoHtml, selecionados, hojeISO,
@@ -427,7 +427,7 @@ export const finCadastros = {
       if (!raizes.some((k) => k.codigo === grupoPlano)) grupoPlano = raizes[0]?.codigo || null;
       if (aba === 'centros') dados.centros = await api('/api/fin/centros');
       if (aba === 'recorrencias') dados.rec = await api('/api/fin/recorrencias');
-      el.innerHTML = h`${cabecalho('Plano, áreas e recorrências', 'Plano de contas, áreas, projetos e recorrências da simulação.')}
+      el.innerHTML = h`${cabecalho('Plano, áreas e recorrências', 'Plano de contas, áreas, projetos e recorrências do Financeiro.')}
         ${abas([['plano', 'Plano de contas'], ['centros', 'Áreas e projetos'], ['recorrencias', 'Recorrências a pagar e a receber']], aba)}
         ${aba === 'plano' ? h`<div class="segmentos"><div role="group" aria-label="Grupo do plano">${raizes.map((k) => h`<button type="button" class="segmento" data-acao="grupoPlano" data-id="${k.codigo}" aria-pressed="${String(k.codigo === grupoPlano)}">${k.nome}</button>`)}</div></div>
         ${tabela({ linhas: dados.plano.filter((k) => grupoPlano && (k.codigo === grupoPlano || k.codigo.startsWith(`${grupoPlano}.`))), colunas: [

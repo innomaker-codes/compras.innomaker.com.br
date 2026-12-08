@@ -1,11 +1,11 @@
 // Administração: acessos das pessoas, configurações gerais, auditoria e histórico de registros.
 import { Router } from 'express';
-import { exigir, pode, IDS_AREAS, permissoesEfetivas, GRUPOS_CONHECIDOS } from '../lib/auth.js';
+import { exigir, pode, IDS_AREAS, permissoesEfetivas, GRUPOS_CONHECIDOS, areasDosGrupos, AREAS_DE_TODOS, GRUPOS_EM_ORDEM } from '../lib/auth.js';
 import { modoDev, config } from '../config.js';
 import { mutacao, atualizarComVersao, buscarOu404 } from '../lib/mutacao.js';
 import { obterBanco } from '../db/index.js';
 import { texto, id, idOpcional, inteiro, bool, email, motivo, versao, opcao, erro } from '../lib/http.js';
-import { acessaProjeto } from '../lib/regras.js';
+import { acessaProjeto, cuidaDoCentro, AREAS_VEEM_PEDIDOS } from '../lib/regras.js';
 import { PERFIS, NOME_PERFIL, perfilDe, gravarPerfil, perfilPadrao } from '../lib/fin-base.js';
 
 // ---------------- Acessos ----------------
@@ -26,10 +26,11 @@ rotasUsuarios.get('/', exigir('adm'), async (_req, res) => {
       b.banco, b.pix, fp.perfil as fin_perfil_salvo
     from usuarios u left join dados_bancarios b on b.usuario_id = u.id left join fin_cfg_perfis fp on fp.usuario_id = u.id
     where not u.excluido order by u.ativo desc, u.nome`);
-  // Áreas efetivas: grupos do Authelia + extras + Consulta para quem aprova.
+  // Áreas efetivas: grupos do Authelia + extras. Ser Gerente ou Diretor (aprova_em) não dá área:
+  // a pessoa vê os pedidos, as compras e os números dos centros de que cuida.
   // fin_perfil: o que a pessoa pode fazer no Financeiro (sem escolha: ADM = Administrador, demais = Financeiro).
   res.json(r.rows.map(({ fin_perfil_salvo: salvo, ...u }) => {
-    const efetivas = permissoesEfetivas(u, Boolean(u.aprova_em));
+    const efetivas = permissoesEfetivas(u);
     const perfil = salvo === 'SOLICITANTE' ? 'CONSULTA' : salvo;
     return { ...u, efetivas, extras: u.permissoes, fin_perfil: PERFIS.includes(perfil) ? perfil : perfilPadrao(efetivas.includes('adm')) };
   }));
@@ -37,20 +38,22 @@ rotasUsuarios.get('/', exigir('adm'), async (_req, res) => {
 
 // Grupos do Authelia que o sistema reconhece e o que cada um libera.
 rotasUsuarios.get('/grupos', exigir('adm'), (_req, res) => {
-  const g = config.grupos;
-  res.json({ modoTeste: modoDev, grupos: [
-    { grupo: g.funcionarios, areas: ['solicitacao', 'minhas'], obrigatorio: true },
-    { grupo: g.admin, areas: ['adm'] },
-    { grupo: g.financeiro, areas: ['financeiro', 'consulta'] },
-    { grupo: g.suprimentos, areas: ['suprimentos', 'consulta'] },
-  ], perfisFin: PERFIS.map((p) => ({ valor: p, rotulo: NOME_PERFIL[p] })) });
+  // A tabela sai do mesmo mapa usado no login, então nenhum grupo fica de fora.
+  const mapa = areasDosGrupos();
+  const grupos = GRUPOS_EM_ORDEM.map((chave) => config.grupos[chave]).filter(Boolean)
+    .map((grupo) => ({ grupo, areas: mapa[grupo.toLowerCase()] || [], obrigatorio: grupo === config.grupos.funcionarios }));
+  res.json({
+    modoTeste: modoDev, grupos, areasDeTodos: AREAS_DE_TODOS,
+    perfisFin: PERFIS.map((p) => ({ valor: p, rotulo: NOME_PERFIL[p] })),
+  });
 });
 
 function lerPermissoes(lista) {
   if (!Array.isArray(lista)) throw erro(400, 'Permissões inválidas.');
   const set = new Set(lista);
   for (const p of set) if (!IDS_AREAS.includes(p)) throw erro(400, `Permissão desconhecida: ${p}.`);
-  return IDS_AREAS.filter((a) => set.has(a));
+  // Solicitação e Minhas solicitações todo funcionário já tem: não ficam como extra.
+  return IDS_AREAS.filter((a) => set.has(a) && !AREAS_DE_TODOS.includes(a));
 }
 
 // Pré-cadastro: permite escolher a pessoa como Gerente/Diretor antes do primeiro acesso dela.
@@ -278,10 +281,11 @@ rotasAuditoria.get('/', exigir('adm'), async (req, res) => {
   res.json(r.rows);
 });
 
-const HISTORICO_PUBLICO = new Set(['centro_custo', 'local', 'fornecedor', 'lista', 'material', 'fechamento', 'pedido', 'item', 'estoque']);
+// Públicos: a leitura segue a regra do registro (podeVerHistorico).
+const HISTORICO_PUBLICO = new Set(['centro_custo', 'local', 'fornecedor', 'lista', 'material', 'fechamento', 'pedido', 'item', 'estoque', 'compra']);
 const HISTORICO_RESTRITO = {
   usuario: ['adm'], configuracao: ['adm'], email: ['adm'],
-  compra: ['suprimentos', 'financeiro', 'consulta'], inspecao: ['suprimentos', 'estoque'],
+  inspecao: ['suprimentos', 'estoque'],
   reembolso: ['financeiro'], voucher: ['financeiro'],
 };
 
@@ -307,22 +311,30 @@ async function podeVerHistorico(db, user, entidade, registro) {
   if (user.adm) return true;
   const n = Number(registro);
   if (entidade === 'estoque') return pode(user, 'estoque', 'suprimentos', 'consulta');
+  // Pedido e item: a regra do pedido (quem vê todos, quem pediu e quem cuida do centro).
   if (entidade === 'pedido' || entidade === 'item') {
-    if (pode(user, 'suprimentos', 'consulta', 'financeiro', 'estoque')) return true;
+    if (pode(user, ...AREAS_VEEM_PEDIDOS)) return true;
     if (!Number.isInteger(n)) return false;
     const sql = entidade === 'pedido'
       ? `select 1 from pedidos p join pedido_itens i on i.pedido_id = p.id join centros_custo c on c.id = i.centro_id
-          where p.id = $1 and $2 in (p.solicitante_id, c.gerente_id, c.diretor_id) limit 1`
+          where p.id = $1 and ($2 in (p.solicitante_id, c.gerente_id, c.diretor_id) or c.id = any($3::int[])) limit 1`
       : `select 1 from pedido_itens i join pedidos p on p.id = i.pedido_id join centros_custo c on c.id = i.centro_id
-          where i.id = $1 and $2 in (p.solicitante_id, c.gerente_id, c.diretor_id) limit 1`;
-    return Boolean((await db.query(sql, [n, user.id])).rows[0]);
+          where i.id = $1 and ($2 in (p.solicitante_id, c.gerente_id, c.diretor_id) or c.id = any($3::int[])) limit 1`;
+    return Boolean((await db.query(sql, [n, user.id, user.cuida || []])).rows[0]);
+  }
+  // Compra: Suprimentos, Financeiro e Consulta veem todas; quem cuida do centro, as do centro.
+  if (entidade === 'compra') {
+    if (pode(user, 'suprimentos', 'financeiro', 'consulta')) return true;
+    if (!Number.isInteger(n)) return false;
+    const c = (await db.query('select i.centro_id from compras co join pedido_itens i on i.id = co.item_id where co.id = $1', [n])).rows[0];
+    return Boolean(c && cuidaDoCentro(user, c.centro_id));
   }
   // Materiais e revisões da lista: quem vê o projeto (grupo, Gerente, Diretor, ADM).
   if (entidade === 'material' || entidade === 'fechamento') {
     if (!Number.isInteger(n)) return false;
     const tabela = entidade === 'material' ? 'materiais' : 'fechamentos';
     const c = (await db.query(`select c.* from ${tabela} x join centros_custo c on c.id = x.centro_id where x.id = $1`, [n])).rows[0];
-    return Boolean(c && acessaProjeto(user, c));
+    return Boolean(c && (acessaProjeto(user, c) || cuidaDoCentro(user, c.id)));
   }
   return true; // cadastros (centro de custo, local, fornecedor, lista): leitura liberada
 }

@@ -310,8 +310,7 @@ select[size] option:checked { background: var(--verde-claro); color: var(--tinta
 .calendario .evento.finalizado { color: var(--tinta-2); text-decoration: line-through; }
 
 /* Financeiro teste: uma linha com o selo da simulação e o perfil simulado ("agindo como"). */
-.fin-teste-topo { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 0 0 4px; font-size: 13px; }
-.fin-teste-topo [data-perfil-fin] { margin-left: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
-.fin-teste-selo { padding: 2px 9px; border-radius: 999px; border: 1px dashed var(--ambar); background: var(--ambar-fundo); color: var(--tinta); font-weight: 600; font-size: 12px; }
+.fin-topo { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 0 0 4px; font-size: 13px; }
+.fin-topo [data-perfil-fin] { margin-left: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
 .barra-perfil-fin select { margin-left: 6px; }
 [data-sub-abas] [data-sub] { margin-top: 12px; }

@@ -44,11 +44,10 @@ const MENU = [
   { rota: 'minhas', rotulo: 'Solicitações', icone: 'solicitacoes', n: ['correcoes', 'rascunhos', 'meus_reembolsos'] },
   // Aprovações tem duas abas: Compras e Reembolsos (o Gerente do centro aprova os reembolsos).
   { rota: 'aprovacoes', rotulo: 'Aprovações', icone: 'aprovacoes', n: ['aprovacoes'] },
-  { rota: 'minhas-inspecoes', rotulo: 'Inspeções', icone: 'busca', n: ['inspecoes'], ver: () => !estado.usuario.adm },
-  // Telas únicas (juntam as repetidas; cada pessoa vê o que é seu ou de que cuida). Por enquanto só o ADM;
-  // para ele, as antigas repetidas saem do menu (os endereços continuam abrindo).
-  { rota: 'calendario-geral', rotulo: 'Calendário', icone: 'calendario', ver: () => estado.usuario.adm },
-  { rota: 'inspecoes-geral', rotulo: 'Inspeções', icone: 'busca', ver: () => estado.usuario.adm, n: ['inspecoes_geral'] },
+  // Uma tela por assunto, para todos: cada pessoa vê o que é seu ou de que cuida. Os endereços antigos
+  // (Suprimentos › Calendário, Calendário de manutenção, Minhas inspeções...) levam a estas.
+  { rota: 'calendario', rotulo: 'Calendário', icone: 'calendario' },
+  { rota: 'inspecoes', rotulo: 'Inspeções', icone: 'busca', n: ['inspecoes_geral'] },
   // Manutenção: quem pede e quem atende (técnico) acompanha aqui.
   { rota: 'minhas-manutencoes', rotulo: 'Manutenção', icone: 'chave', n: ['om_atendo'] },
   // Serviços: todos os projetos, para qualquer pessoa (os números só para quem pode ver).
@@ -58,16 +57,14 @@ const MENU = [
   { grupo: 'Manutenção', ver: equipeManutencao },
   { rota: 'manutencao-ativos', rotulo: 'Painel de ativos', icone: 'grade', ver: equipeManutencao },
   { rota: 'manutencao', rotulo: 'Ordens de manutenção', icone: 'lista', ver: equipeManutencao, n: ['om_triagem'], alerta: true },
-  { rota: 'manutencao-calendario', rotulo: 'Calendário', icone: 'calendario', ver: () => gestaoManutencao() && !estado.usuario.adm },
   { rota: 'manutencao-planos', rotulo: 'Planos preventivos', icone: 'repetir', ver: gestaoManutencao },
   { rota: 'manutencao-indicadores', rotulo: 'Indicadores', icone: 'barras', ver: gestaoManutencao },
-  { grupo: 'Suprimentos', ver: () => pode('suprimentos', 'estoque') },
+  // Consulta (só leitura) também vê o Inventário.
+  { grupo: 'Suprimentos', ver: () => pode('suprimentos', 'estoque', 'consulta') },
   { rota: 'cotacoes', rotulo: 'Cotações', icone: 'etiqueta', ver: () => pode('suprimentos'), n: ['para_cotar', 'listas_cotar'] },
   { rota: 'comprar', rotulo: 'Comprar', icone: 'carrinho', ver: () => pode('suprimentos'), n: ['comprar'] },
   { rota: 'acompanhamento', rotulo: 'Acompanhamento', icone: 'caminhao', ver: () => pode('suprimentos'), n: ['atrasadas', 'documentos_pedidos'], alerta: true },
-  { rota: 'inspecoes', rotulo: 'Inspeções', icone: 'busca', ver: () => pode('suprimentos') && !estado.usuario.adm, n: ['inspecoes_todas'] },
-  { rota: 'calendario', rotulo: 'Calendário', icone: 'calendario', ver: () => pode('suprimentos') && !estado.usuario.adm },
-  { rota: 'estoque', rotulo: 'Inventário', icone: 'arquivo', ver: () => pode('suprimentos', 'estoque') },
+  { rota: 'estoque', rotulo: 'Inventário', icone: 'arquivo', ver: () => pode('suprimentos', 'estoque', 'consulta') },
   { rota: 'fornecedores', rotulo: 'Fornecedores', icone: 'pessoas', ver: () => pode('suprimentos') },
   { grupo: 'Financeiro', ver: () => pode('financeiro') },
   { rota: 'financeiro', rotulo: 'Visão geral', icone: 'barras', ver: verFinanceiro },
@@ -79,20 +76,18 @@ const MENU = [
   { rota: 'fin-controle-gastos', rotulo: 'Planejamento', icone: 'calendario', ver: verFinanceiro },
   { rota: 'fin-dre', rotulo: 'DRE e relatórios', icone: 'barras', ver: verFinanceiro },
   { rota: 'fin-config', rotulo: 'Ajustes', icone: 'ajustes', ver: verFinanceiro },
-  // Centros de custo do Financeiro: abre no acompanhamento (gasto x voucher x teto); o cadastro é a outra aba.
-  // O Financeiro propõe mudanças no cadastro; quem decide é o ADM (a tela fica no grupo ADM para ele).
-  { rota: 'centros-gastos', rotulo: 'Centros de custo', icone: 'pizza', ver: () => pode('financeiro') && !estado.usuario.adm },
+  // Centros de custo (Financeiro e ADM): uma tela só, com as abas Gastos, vouchers e tetos e Cadastro.
+  // O Financeiro propõe mudanças no cadastro e nos vouchers; quem decide é o ADM.
+  { rota: 'centros-gastos', rotulo: 'Centros de custo', icone: 'pizza', ver: verFinanceiro, n: ['centros_pendentes'], alerta: true },
   { grupo: 'ADM', ver: () => estado.usuario.adm },
   { rota: 'indicadores', rotulo: 'Indicadores', icone: 'barras', ver: () => estado.usuario.adm },
-  { rota: 'vouchers', rotulo: 'Vouchers', icone: 'presente', ver: () => estado.usuario.adm },
-  { rota: 'centros', rotulo: 'Centros de custo', icone: 'pizza', ver: () => estado.usuario.adm, n: ['centros_pendentes'], alerta: true },
   { rota: 'acessos', rotulo: 'Acessos', icone: 'acesso', ver: () => estado.usuario.adm },
   // Cadastros financeiros: só o ADM cadastra e altera.
   { rota: 'clientes', rotulo: 'Clientes', icone: 'pessoas', ver: () => estado.usuario.adm },
   { rota: 'importacoes', rotulo: 'Importações', icone: 'enviar', ver: () => estado.usuario.adm },
   { rota: 'configuracoes', rotulo: 'Configurações', icone: 'ajustes', ver: () => estado.usuario.adm, n: ['emails_erro'], alerta: true },
-  // Consulta é um link direto, sem grupo.
-  { rota: 'consulta', rotulo: 'Consulta', icone: 'busca', topo: true, ver: () => pode('consulta', 'suprimentos', 'financeiro') },
+  // Consulta é um link direto, sem grupo. Quem cuida de centros de custo vê só os itens desses centros.
+  { rota: 'consulta', rotulo: 'Consulta', icone: 'busca', topo: true, ver: () => pode('consulta', 'suprimentos', 'financeiro') || Boolean(estado.papeis?.aprova) },
   // Pé do menu (para todos): Manual e, logo abaixo, FAQ. O número do FAQ = perguntas enviadas ainda sem
   // resposta nos assuntos de que a pessoa cuida.
   { rota: 'manual', rotulo: 'Manual', icone: 'livro', pe: true },
@@ -180,6 +175,17 @@ function marcarAtual() {
   }
 }
 
+// O menu manda: a tela que tem item no menu só abre para quem vê o item. Telas sem item no menu
+// (detalhes como pedido, projeto, OM) seguem a regra da própria tela e a do servidor.
+function podeAbrir(rota) {
+  const pagina = PAGINAS[rota];
+  if (!pagina) return false;
+  if (pagina.redireciona) return podeAbrir(pagina.redireciona);
+  if ((pagina.adm && !estado.usuario.adm) || (pagina.ver && !pagina.ver())) return false;
+  const item = MENU.find((m) => m.rota && m.rota === (pagina.menu || rota));
+  return !item?.ver || Boolean(item.ver());
+}
+
 function rotaAtual() {
   const r = location.hash.replace(/^#\/?/, '').split('?')[0];
   return PAGINAS[r] ? r : 'inicio';
@@ -263,8 +269,15 @@ async function navegar() {
   fecharMenu();
   document.getElementById('resultados-busca').hidden = true;
 
+  // Endereço antigo de uma tela que foi juntada a outra: vai para a tela única (mantém os parâmetros).
+  if (pagina.redireciona) {
+    const q = new URLSearchParams(location.hash.split('?')[1] || '');
+    new URLSearchParams(pagina.parametros || '').forEach((v, k) => { if (!q.has(k)) q.set(k, v); });
+    location.replace(`#/${pagina.redireciona}${q.toString() ? `?${q}` : ''}`);
+    return;
+  }
   const main = document.getElementById('conteudo');
-  if ((pagina.adm && !estado.usuario.adm) || (pagina.ver && !pagina.ver())) {
+  if (!podeAbrir(rota)) {
     main.innerHTML = h`<div class="cabecalho"><div><h1>Sem acesso</h1><p>Esta tela não está liberada para você. Se precisar dela, fale com o administrador.</p></div></div>`.toString();
     paginaAtual = null;
     return;
@@ -441,6 +454,7 @@ async function iniciar() {
   estado.usuario = me.usuario;
   estado.areas = me.areas;
   estado.modoTeste = me.modoTeste;
+  estado.podeAbrir = podeAbrir;
   document.getElementById('pessoa').innerHTML = h`<strong>${me.usuario.nome}</strong><span>${me.usuario.email}</span>`.toString();
   if (me.modoTeste) montarModoTeste().catch((e) => avisar(e.message, 'erro'));
   montarBusca();

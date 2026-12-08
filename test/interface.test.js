@@ -83,35 +83,36 @@ test('Financeiro oficial reúne todas as telas em abas internas e mantém o aces
   for (const rota of ['financeiro', 'pagamentos', 'reembolsos', 'fin-receber', 'fin-fluxo', 'fin-controle-gastos', 'fin-dre', 'fin-config']) {
     assert.ok(atalhos.has(rota), `Acesso lateral ausente: ${rota}`);
   }
-  const { navegacaoFinanceiroTeste } = await import('../public/js/financeiro-teste-nav.js');
+  const { navegacaoFinanceiro } = await import('../public/js/financeiro-nav.js');
   const destinos = new Set();
   // Consolidadas em outras telas, ou telas sozinhas no menu (Acertos), não têm abas internas.
   const consolidadas = new Set(['fin-painel', 'fin-pagar', 'fin-aprovacoes', 'fin-baixas', 'fin-comprovantes', 'fin-acertos']);
   for (const rota of Object.keys(PAGINAS).filter((r) => r.startsWith('fin-'))) {
     assert.ok(atalhos.has(PAGINAS[rota].menu), `${rota}: atalho lateral inexistente`);
-    const nav = navegacaoFinanceiroTeste(rota).toString();
+    const nav = navegacaoFinanceiro(rota).toString();
     if (consolidadas.has(rota)) assert.equal(nav, '');
     else assert.ok(nav.includes(`href="#/${rota}" aria-current="page"`), rota);
     assert.ok([...nav.matchAll(/<nav\b/g)].length <= 1, `${rota}: navegação repetida`);
     for (const [, destino] of nav.matchAll(/href="#\/([^"]+)"/g)) destinos.add(destino);
   }
   assert.deepEqual([...destinos].sort(), Object.keys(PAGINAS).filter((r) => r.startsWith('fin-') && !consolidadas.has(r)).sort());
-  assert.equal(navegacaoFinanceiroTeste('pagamentos'), '');
-  assert.equal(navegacaoFinanceiroTeste('reembolsos'), '');
+  assert.equal(navegacaoFinanceiro('pagamentos'), '');
+  assert.equal(navegacaoFinanceiro('reembolsos'), '');
   assert.equal(PAGINAS['fin-aprovacoes'].menu, 'aprovacoes');
-  const nav = navegacaoFinanceiroTeste('fin-conciliacao').toString();
+  const nav = navegacaoFinanceiro('fin-conciliacao').toString();
   assert.equal(PAGINAS['fin-conciliacao'].menu, 'fin-fluxo');
   assert.equal(PAGINAS.reembolsos.menu, 'reembolsos');
   assert.ok(!nav.includes('href="#/fin-dre"'));
   // Telas pouco usadas ficam em "Outras telas" e viram aba só quando abertas.
-  const ajustes = navegacaoFinanceiroTeste('fin-config').toString();
+  const ajustes = navegacaoFinanceiro('fin-config').toString();
   assert.ok(ajustes.includes('Mais opções') && !ajustes.includes('href="#/fin-razao"'));
-  assert.ok(navegacaoFinanceiroTeste('fin-razao').toString().includes('href="#/fin-razao" aria-current="page"'));
-  // O que o ADM controla fica no menu ADM: clientes e fornecedores da simulação saem das abas do Financeiro teste.
+  assert.ok(navegacaoFinanceiro('fin-razao').toString().includes('href="#/fin-razao" aria-current="page"'));
+  // O que o ADM controla fica no menu ADM: clientes e fornecedores saem das abas do Financeiro.
   assert.ok(!ajustes.includes('Clientes e fornecedores'));
   assert.match(app, /rota: 'clientes', rotulo: 'Clientes'/);
-  assert.equal(PAGINAS['clientes-fornecedores-teste'].adm, true);
-  assert.notEqual(PAGINAS['clientes-fornecedores-teste'].menu, 'financeiro');
+  // Endereços antigos do Financeiro teste levam às telas oficiais.
+  assert.equal(PAGINAS['clientes-fornecedores-teste'].redireciona, 'clientes');
+  assert.equal(PAGINAS['financeiro-teste'].redireciona, 'financeiro');
   const cfg = await readFile(new URL('../public/js/telas/fin-config.js', import.meta.url), 'utf8');
   assert.doesNotMatch(cfg, /\['usuarios', 'Usuários'\]|perfis-usuarios/);
   Object.assign(estado, { usuario: { adm: false, permissoes: ['financeiro'] } });
@@ -124,7 +125,8 @@ test('todas as telas renderizam com os dados reais do servidor', async (t) => {
   const me = await (await fetch('/api/me')).json();
   const p = await (await fetch('/api/painel')).json();
   Object.assign(estado, { usuario: me.usuario, areas: me.areas, papeis: { ...p.papeis, aprova: true }, pendencias: p.pendencias });
-  for (const [rota, pagina] of Object.entries(PAGINAS)) await t.test(rota, async () => {
+  // Endereços antigos não têm tela: o roteador leva à tela única (conferido no teste das telas juntadas).
+  for (const [rota, pagina] of Object.entries(PAGINAS).filter(([, p]) => !p.redireciona)) await t.test(rota, async () => {
     const el = new Saida();
     const id = rota === 'projeto' ? ids.projeto : rota === 'pedido' ? ids.pedido : rota === 'estoque-item' ? ids.estoque : rota === 'om' ? ids.om : rota === 'equipamento' ? ids.equipamento : '';
     const parametros = new URLSearchParams(id ? { id: String(id) } : {});
@@ -132,7 +134,7 @@ test('todas as telas renderizam com os dados reais do servidor', async (t) => {
     await pagina.montar(el, parametros);
     assert.ok(el.texto().length > 100, `${rota}: tela vazia`);
     assert.ok(!el.texto().includes('[object Object]'), `${rota}: objeto impresso no HTML`);
-    if (['financeiro-teste', 'fin-painel', 'fin-transferencias', 'fin-extrato', 'fin-conciliacao', 'fin-regras', 'fin-comprovantes',
+    if (['fin-painel', 'fin-transferencias', 'fin-extrato', 'fin-conciliacao', 'fin-regras', 'fin-comprovantes',
       'fin-fluxo', 'fin-projetos', 'fin-orcamento', 'fin-previsto', 'fin-dre', 'fin-aging', 'fin-resultado',
       'fin-controle-gastos', 'fin-despesas-fixas', 'fin-controle-projetos', 'fin-controle-receitas', 'fin-ativos'].includes(rota)) {
       assert.doesNotMatch(el.texto(), /role="alert"|Em construção/, `${rota}: relatório não carregou`);
@@ -167,7 +169,7 @@ test('abas de pagamentos e reembolsos carregam as filas correspondentes', async 
     const destino = rota === 'pagamentos' ? 'pagas' : 'a_pagar';
     const botao = { dataset: { id: destino } };
     const ev = { target: { closest: (s) => s.includes('aba') ? botao : null } };
-    let corpo = el.querySelector('[data-tela-teste]');
+    let corpo = el.querySelector('[data-tela-fin]');
     if (rota === 'pagamentos') corpo = corpo.querySelector('[data-conteudo-fin]');
     for (const fn of corpo.eventos.get('click') || []) await fn(ev);
     // O carregamento do manipulador retorna a promessa da consulta.
@@ -180,7 +182,7 @@ test('aprovações financeiras ficam na central, com um único cabeçalho e sem 
   await PAGINAS.aprovacoes.montar(el, new URLSearchParams({ tipo: 'pagamentos' }));
   assert.match(el.texto(), /data-aprovacoes-pagamentos/);
   assert.equal([...el.texto().matchAll(/<h1\b/g)].length, 1);
-  assert.doesNotMatch(el.texto(), /fin-teste-navegacao/);
+  assert.doesNotMatch(el.texto(), /fin-navegacao/);
   const antigo = new Saida();
   await PAGINAS['fin-aprovacoes'].montar(antigo, new URLSearchParams());
   assert.match(antigo.texto(), /data-aprovacoes-pagamentos/);
@@ -305,8 +307,34 @@ test('perfis de solicitante não liberam financeiro, estoque ou administração'
   email = 'solicitante.teste@innomaker.test'; limparCache();
   const me = await (await fetch('/api/me')).json();
   estado.usuario = me.usuario;
-  for (const rota of ['pagamentos', 'vouchers', 'centros-gastos', 'estoque', 'etiquetas']) assert.equal(Boolean(PAGINAS[rota].ver()), false, rota);
+  for (const rota of ['pagamentos', 'centros-gastos', 'estoque', 'etiquetas']) assert.equal(Boolean(PAGINAS[rota].ver()), false, rota);
   for (const rota of ['acessos', 'configuracoes', 'auditoria', 'indicadores', 'emails']) assert.equal(PAGINAS[rota].adm, true, rota);
+});
+
+test('telas juntadas: os endereços antigos levam à tela única e as únicas abrem para todos', async () => {
+  const leva = { 'minhas-inspecoes': 'inspecoes', 'inspecoes-geral': 'inspecoes', 'calendario-geral': 'calendario', 'manutencao-calendario': 'calendario', vouchers: 'centros-gastos', 'financeiro-teste': 'financeiro' };
+  for (const [antigo, novo] of Object.entries(leva)) {
+    assert.equal(PAGINAS[antigo].redireciona, novo, antigo);
+    assert.equal(typeof PAGINAS[novo].montar, 'function', novo);
+  }
+  assert.equal(PAGINAS['minhas-inspecoes'].parametros, 'escopo=minhas');
+  // As telas únicas não são mais só do ADM.
+  for (const rota of ['inspecoes', 'calendario']) assert.ok(!PAGINAS[rota].adm && !PAGINAS[rota].ver, rota);
+  // Cadastro de centros de custo é aba da mesma tela (o menu dela é Centros de custo).
+  assert.equal(PAGINAS.centros.menu, 'centros-gastos');
+  // O menu tem um item só por assunto.
+  const app = await readFile(new URL('../public/js/app.js', import.meta.url), 'utf8');
+  for (const rota of ['calendario', 'inspecoes', 'centros-gastos']) assert.equal([...app.matchAll(new RegExp(`rota: '${rota}'`, 'g'))].length, 1, rota);
+  for (const antigo of ['minhas-inspecoes', 'calendario-geral', 'inspecoes-geral', 'manutencao-calendario', 'vouchers']) assert.doesNotMatch(app, new RegExp(`rota: '${antigo}'`), antigo);
+  // O manual não mostra "Abrir a tela" para o que a pessoa não abre.
+  const { abre } = await import('../public/js/ui.js');
+  estado.podeAbrir = (rota) => rota !== 'acompanhamento';
+  try {
+    assert.equal(abre('acompanhamento?x=1'), false);
+    const el = new Saida();
+    await PAGINAS.manual.montar(el, new URLSearchParams());
+    assert.ok(!el.texto().includes('href="#/acompanhamento"') && el.texto().includes('href="#/calendario"'));
+  } finally { delete estado.podeAbrir; }
 });
 
 test('Suprimentos vê Etiquetas, Excel e Registrar chegada no Inventário', async () => {

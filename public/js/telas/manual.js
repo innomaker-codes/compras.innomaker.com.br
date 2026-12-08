@@ -1,6 +1,6 @@
 // Manual completo do sistema (um só, para o site inteiro): menu lateral, embaixo, logo acima do FAQ (#/manual). Cada seção tem
 // quem usa, o passo a passo e o atalho para a tela. Busca, índice por área e impressão.
-import { h, cabecalho, normal } from '../ui.js';
+import { h, cabecalho, normal, abre } from '../ui.js';
 import { GUIAS_MANUTENCAO } from './manutencao.js';
 
 // [id, área, título, rota da tela (ou ''), quem usa, passos]
@@ -29,7 +29,10 @@ const SECOES = [
     'Estoque: recebe, inspeciona, dá entrada e baixa, cuida das etiquetas, dos locais e do catálogo LAVA.',
     'Financeiro: paga as compras e os reembolsos e acompanha o gasto dos centros de custo.',
     'Manutenção: o gestor é o Gerente do centro de custo Manutenção. Qualquer funcionário pode ser escolhido como técnico de uma OM; quem está no grupo de técnicos (Compras_Manutencao) vê também o menu Manutenção.',
+    'Consulta (área extra): vê tudo só para ler: pedidos, compras, inventário e números dos projetos.',
     'ADM: cadastros, acessos, configurações e importações.',
+    'Quem vê o quê: Suprimentos, Financeiro, Consulta e o ADM veem todos os pedidos e compras. Gerente, Diretor e o substituto deles veem os pedidos, as compras e os números só dos centros de custo de que cuidam. Os demais veem o que pediram.',
+    'O menu manda: cada pessoa vê no menu só as telas que pode abrir, e uma tela fora do menu dela não abre.',
     'Férias: em Aprovações › Substituto nas férias, cadastre quem aprova no seu lugar por um período. A decisão fica registrada como "substituto de".',
   ]],
 
@@ -52,16 +55,26 @@ const SECOES = [
     'Marque vários itens e decida de uma vez: aprovar, recusar ou pedir alteração. Recusa e alteração pedem motivo.',
     '"Já decidi" mostra o que você já aprovou ou recusou.',
     'Se você não decidir, o sistema manda lembretes depois de alguns dias úteis e, no fim, avisa quem pediu e o ADM.',
+    'Quem pediu nunca aprova o próprio pedido: se quem pediu é o Gerente do centro, aprova o Diretor (sem o atalho da alçada); se é o Diretor (ou a mesma pessoa é Gerente e Diretor), aprova o ADM. O substituto também não aprova o que ele mesmo pediu.',
   ]],
   ['reembolso', 'Minhas', 'Reembolso', 'reembolso', 'Quem pode pedir reembolso', [
     'Pedem reembolso o Gerente e o Diretor de projeto ativo (e o ADM). Em Minhas › Solicitações, use Solicitar reembolso, escolha o centro de custo e inclua cada despesa com o seu comprovante.',
     'O Gerente do centro aprova; o Financeiro paga e anexa o comprovante. Quem pediu ou vai receber não aprova nem paga o próprio reembolso.',
     'Reembolso devolvido para correção volta para você corrigir e reenviar.',
   ]],
-  ['inspecoes', 'Minhas', 'Inspeções', 'minhas-inspecoes', 'Quem foi escolhido como inspetor', [
-    'Quando uma compra chega, Suprimentos ou o Estoque escolhe quem confere. Ela aparece em Minhas › Inspeções.',
+  ['inspecoes', 'Minhas', 'Inspeções', 'inspecoes', 'Quem foi escolhido como inspetor; Suprimentos e Estoque veem todas', [
+    'Quando uma compra chega, Suprimentos ou o Estoque escolhe quem confere. Ela aparece em Minhas › Inspeções (Suprimentos e Estoque também têm a aba Todas).',
     'Informe a quantidade aprovada. O que tiver defeito fica fora do estoque e precisa de uma tratativa: troca, devolução ou nova cotação.',
     'Os itens aprovados entram no inventário com classificação, local e destino; equipamentos têm uma linha por unidade, com a série.',
+  ]],
+
+  ['calendario', 'Minhas', 'Calendário', 'calendario', 'Todos', [
+    'Um calendário só, em camadas: Minhas datas (para todos), Compras (Suprimentos e Consulta veem todas; Gerente, Diretor e substituto, as dos centros de que cuidam), Financeiro (vencimentos), Empréstimos LAVA (Estoque e Suprimentos) e Manutenção (gestão).',
+    'Ligue e desligue as camadas; a escolha fica guardada no navegador.',
+  ]],
+  ['consulta', 'Minhas', 'Consulta', 'consulta', 'Suprimentos, Financeiro, Consulta e quem cuida de centros de custo', [
+    'Todos os produtos pedidos, da solicitação à entrega, com filtros de mês de solicitação, de compra e de pagamento.',
+    'Suprimentos, Financeiro e a área Consulta veem todos os itens; Gerente, Diretor e o substituto deles, só os itens dos centros de que cuidam. Exportar CSV sai com o que está na tela.',
   ]],
 
   // ---------------- Serviços ----------------
@@ -110,15 +123,15 @@ const SECOES = [
     'Escolheu a pessoa errada? Em Acompanhamento › Corrigir quem pagou, troque a pessoa (do valor da compra ou de uma despesa à parte) com o motivo, enquanto o Financeiro não registrou o pagamento do reembolso. As duas pessoas são avisadas.',
     'Cancelar uma compra cancela junto o reembolso dela; se já foi pago, vira um estorno a receber. A tela mostra tudo o que muda antes de confirmar.',
   ]],
-  ['acompanhamento', 'Suprimentos', 'Acompanhamento, recebimento e calendário', 'acompanhamento', 'Suprimentos e Estoque', [
+  ['acompanhamento', 'Suprimentos', 'Acompanhamento e recebimento', 'acompanhamento', 'Suprimentos', [
     'Acompanhamento lista as compras feitas: previsão, transporte, rastreio, pagamento e documentos. Atrasadas aparecem em destaque.',
     'Quando chegar, registre o recebimento (pode ser parcial) e escolha o inspetor. A inspeção libera a entrada no estoque.',
     'Quando o Financeiro pede a nota fiscal ou o boleto de uma compra, o pedido aparece aqui para Suprimentos anexar.',
-    'O Calendário mostra as previsões de entrega e as datas desejadas do mês.',
+    'As previsões de entrega e as datas desejadas ficam no Calendário (camada Compras).',
   ]],
-  ['inventario', 'Suprimentos', 'Inventário', 'estoque', 'Estoque e Suprimentos', [
+  ['inventario', 'Suprimentos', 'Inventário', 'estoque', 'Estoque e Suprimentos (Consulta só lê)', [
     'O Inventário tem ativos (ATI), equipamentos técnicos (TEC) e consumíveis (CON). Cada item tem um ID permanente; equipamentos têm uma linha por unidade, com série e QR.',
-    'Registrar chegada: vinda de uma compra (pelo recebimento e inspeção) ou avulsa (material antigo, doação, sobra).',
+    'Registrar chegada: vinda de uma compra (Suprimentos registra o recebimento em Acompanhamento; a inspeção libera a entrada) ou avulsa (material antigo, doação, sobra).',
     'Dar baixa: quantidade, centro de custo de destino e data. Unidade de equipamento sai inteira. Consumível para projeto com etiqueta obrigatória pede a confirmação da etiqueta. Baixa errada pode ser estornada com motivo.',
     'Na ficha do item: foto, transferência de local, estoque mínimo (aviso para repor e botão Pedir reposição), histórico e a parte de manutenção do equipamento.',
     'Etiquetas com QR: marque os itens e imprima. O QR abre a ficha do item; para quem não é do Estoque, abre a ficha de manutenção, com Solicitar manutenção.',
@@ -144,9 +157,10 @@ const SECOES = [
     'Estornos a receber: reembolsos já pagos de compras que foram canceladas. Registre quando o valor voltar.',
     'Reembolso de compra pago para a pessoa errada: anule o pagamento; depois Suprimentos corrige quem pagou na compra.',
   ]],
-  ['centros-gastos', 'Financeiro', 'Centros de custo: gasto, voucher e teto', 'centros-gastos', 'Financeiro', [
-    'Veja o gasto de cada centro ativo comparado com o voucher e o teto. Clique no centro para abrir o dashboard.',
-    'Mudanças no cadastro do centro e no voucher vão como pedido para o ADM aprovar.',
+  ['centros-gastos', 'Financeiro', 'Centros de custo: gasto, voucher e teto', 'centros-gastos', 'Financeiro e ADM', [
+    'Uma tela com duas abas: Gastos, vouchers e tetos, e Cadastro. Veja o gasto de cada centro ativo comparado com o voucher e o teto. Clique no centro para abrir o dashboard.',
+    'Os vouchers ficam aqui: configurar, novo crédito mensal e Ver vigências do voucher.',
+    'Mudanças no cadastro do centro e no voucher vão como pedido para o ADM aprovar. Pagar, anular e mexer em voucher pede o perfil Administrador ou Financeiro (o perfil Só leitura e o Aprovador só olham).',
   ]],
 
   // ---------------- Manutenção (do manual do módulo) ----------------
@@ -165,7 +179,9 @@ const SECOES = [
   ]],
   ['acessos', 'ADM', 'Acessos', 'acessos', 'ADM', [
     'As áreas vêm dos grupos do login (Authelia). Todo mundo precisa do grupo funcionarios para entrar.',
-    'Aqui dá para liberar áreas extras para uma pessoa (ex.: Estoque, Manutenção).',
+    'Aqui dá para liberar áreas extras para uma pessoa (ex.: Estoque, Manutenção, Consulta). Solicitação e Minhas solicitações todos já têm pelo grupo funcionarios.',
+    'Ser Gerente, Diretor ou substituto não dá área nova: a pessoa vê os pedidos, as compras e os números dos centros de que cuida.',
+    'Perfil no Financeiro: Administrador, Financeiro (operador), Aprovador ou Só leitura. Só Administrador e Financeiro pagam, anulam e estornam.',
   ]],
   ['configuracoes', 'ADM', 'Configurações, e-mails e auditoria', 'configuracoes', 'ADM', [
     'Configurações: regras gerais (lembretes de aprovação, alçadas, documentos obrigatórios, exceção de atraso no LAVA…). Toda mudança pede motivo.',
@@ -210,7 +226,7 @@ export const manual = {
           ${SECOES.filter((s) => s[1] === a).map(([id, , titulo]) => h`<a href="#manual-${id}" data-secao="${id}">${titulo}</a>`)}</div>`)}</nav>
         <div class="manual manual-completo">${AREAS.map((a) => h`<h2 class="manual-area" data-area="${a}">${a}</h2>
           ${SECOES.filter((s) => s[1] === a).map(([id, , titulo, rota, quem, passos]) => h`<section class="bloco" id="manual-${id}" data-area="${a}">
-            <div class="manual-topo"><h3>${titulo}</h3>${rota ? h`<a class="btn btn-pequeno" href="#/${rota}">Abrir a tela</a>` : ''}</div>
+            <div class="manual-topo"><h3>${titulo}</h3>${rota && abre(rota) ? h`<a class="btn btn-pequeno" href="#/${rota}">Abrir a tela</a>` : ''}</div>
             <p class="manual-quem">Quem usa: <span class="selo">${quem}</span></p>
             <ol>${passos.map((t) => h`<li>${t}</li>`)}</ol></section>`)}`)}
           <p class="vazio" data-vazio hidden>Nenhum tópico encontrado. Tente outra palavra.</p>

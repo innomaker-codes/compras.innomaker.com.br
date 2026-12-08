@@ -1,6 +1,6 @@
 // Financeiro: peças comuns a todos os módulos /fin (docs/financeiro-erp.md).
 // - Acesso: área financeiro (grupo Compras_Financeiro) e ADM. Dentro dele, o perfil de cada pessoa
-//   (ADM › Acessos) diz o que ela pode gravar: Administrador, Financeiro, Aprovador ou Consulta.
+//   (ADM › Acessos) diz o que ela pode gravar: Administrador, Financeiro, Aprovador ou Só leitura.
 // - Configuração (fin_cfg), datas de bloqueio, alçadas e aprovações (com ganchos por entidade).
 // - Arquivos enviados ao Financeiro (fin_arquivos).
 import { exigir } from './auth.js';
@@ -9,8 +9,9 @@ import { erro } from './http.js';
 
 export const PERFIS = ['ADMINISTRADOR', 'FINANCEIRO', 'APROVADOR', 'CONSULTA'];
 export const NOME_PERFIL = {
-  ADMINISTRADOR: 'Administrador', FINANCEIRO: 'Financeiro (operador)', APROVADOR: 'Aprovador / Diretoria', CONSULTA: 'Consulta',
-  SOLICITANTE: 'Consulta',
+  ADMINISTRADOR: 'Administrador', FINANCEIRO: 'Financeiro (operador)', APROVADOR: 'Aprovador / Diretoria', CONSULTA: 'Só leitura',
+  // Perfil antigo, guardado em alguns cadastros: vale como Só leitura.
+  SOLICITANTE: 'Só leitura',
 };
 
 // O que cada perfil pode gravar (consultar é livre para todos os perfis).
@@ -67,7 +68,7 @@ export async function perfilDoUsuario(user) {
   if (!user.fin_perfil) user.fin_perfil = await perfilDe(await obterBanco(), user.id, user.adm);
   return user.fin_perfil;
 }
-// Perfis que pagam, anulam e estornam em Contas a pagar e Reembolsos (Aprovador e Consulta só olham).
+// Perfis que pagam, anulam e estornam em Contas a pagar e Reembolsos (Aprovador e Só leitura só olham).
 export const PERFIS_QUE_GRAVAM = ['ADMINISTRADOR', 'FINANCEIRO'];
 export async function gravaNoFinanceiro(user) {
   return user.permissoes.includes('financeiro') || user.adm ? PERFIS_QUE_GRAVAM.includes(await perfilDoUsuario(user)) : false;

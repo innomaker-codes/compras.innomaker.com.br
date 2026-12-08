@@ -1,10 +1,10 @@
 ﻿// Registro único das telas do Sistema Integrado Innomaker.
 import * as cadastros from './telas/cadastros.js';
 import { projetos, projeto, dashboard } from './telas/materiais.js';
-import { solicitar, aprovacoes, minhas, pedido, cotacoes, comprar, acompanhamento, calendario, inspecoes, minhasInspecoes, inspecoesGeral, consulta } from './telas/compras.js';
+import { solicitar, aprovacoes, minhas, pedido, cotacoes, comprar, acompanhamento, inspecoes, consulta } from './telas/compras.js';
 import { calendarioGeral } from './telas/calendario.js';
 import { estoque, estoqueItem, etiquetas } from './telas/estoque.js';
-import { reembolsos, vouchers, centrosGastos } from './telas/financeiro.js';
+import { reembolsos, centrosGastos } from './telas/financeiro.js';
 import { inicio, indicadores, emails } from './telas/painel.js';
 import { manual } from './telas/manual.js';
 import { emprestimosLava } from './telas/emprestimos.js';
@@ -21,19 +21,22 @@ import * as finCfg from './telas/fin-config.js';
 import * as finControles from './telas/fin-controles.js';
 import { contasPagar, caixaBancos, visaoAntiga } from './telas/financeiro-unificado.js';
 import { h, estado, pode } from './ui.js';
-import { navegacaoFinanceiroTeste, atalhoFinanceiro } from './financeiro-teste-nav.js';
+import { navegacaoFinanceiro, atalhoFinanceiro } from './financeiro-nav.js';
 
 // Financeiro oficial: compras e reembolsos preservam as telas e os registros de origem.
 const veFinanceiro = () => Boolean(estado.usuario?.adm || pode('financeiro'));
-const TOPO_FINANCEIRO = h`<div class="fin-teste-topo"><span data-perfil-fin></span></div>`;
+const TOPO_FINANCEIRO = h`<div class="fin-topo"><span data-perfil-fin></span></div>`;
 const financeiroOficial = (tela, rota) => ({
   ...tela, menu: atalhoFinanceiro(rota), ver: veFinanceiro,
   async montar(el, params) {
-    el.innerHTML = `${TOPO_FINANCEIRO}${navegacaoFinanceiroTeste(rota)}<div data-tela-teste></div>`;
+    el.innerHTML = `${TOPO_FINANCEIRO}${navegacaoFinanceiro(rota)}<div data-tela-fin></div>`;
     finCfg.barraPerfil(el.querySelector('[data-perfil-fin]'));
-    return tela.montar(el.querySelector("[data-tela-teste]"), params);
+    return tela.montar(el.querySelector('[data-tela-fin]'), params);
   },
 });
+// Endereço antigo de uma tela juntada a outra: o roteador leva à tela única (parametros: o que a antiga
+// já escolhia, como a aba "Minhas" das inspeções).
+const leva = (destino, parametros = '') => ({ titulo: '', redireciona: destino, parametros });
 // Cadastros financeiros administrados pelo ADM.
 const cadastroFinanceiro = (tela) => ({
   ...tela, adm: true,
@@ -48,15 +51,19 @@ export const PAGINAS = {
   'clientes-fornecedores': cadastroFinanceiro(finCfg.finPessoas),
   clientes: cadastroFinanceiro(finCfg.finPessoas),
   inicio, projetos, projeto, dashboard, solicitar, aprovacoes, minhas, pedido, cotacoes, comprar,
-  acompanhamento, calendario, inspecoes, 'minhas-inspecoes': minhasInspecoes, consulta,
-  // Telas únicas (juntam as repetidas). Por enquanto só para o ADM.
-  'calendario-geral': calendarioGeral, 'inspecoes-geral': inspecoesGeral,
+  acompanhamento, consulta,
+  // Uma tela por assunto, para todos (cada pessoa vê o que é seu ou de que cuida). Os endereços antigos levam a elas.
+  calendario: calendarioGeral, inspecoes,
+  'calendario-geral': leva('calendario'), 'manutencao-calendario': leva('calendario'),
+  'inspecoes-geral': leva('inspecoes'), 'minhas-inspecoes': leva('inspecoes', 'escopo=minhas'),
+  // Vouchers ficam em Centros de custo › Gastos, vouchers e tetos.
+  vouchers: leva('centros-gastos'),
   pagamentos: financeiroOficial(contasPagar, 'pagamentos'), reembolsos: financeiroOficial(reembolsos, 'reembolsos'),
   // Meus reembolsos agora é a aba Reembolsos de Solicitações; o endereço antigo continua abrindo.
-  'meus-reembolsos': minhas, vouchers, reembolso,
+  'meus-reembolsos': minhas, reembolso,
   estoque, 'estoque-item': estoqueItem, etiquetas, indicadores, emails, manual, faq,
   'emprestimos-lava': emprestimosLava,
-  'financeiro-teste': financeiroOficial(finRel.finPainel, 'fin-painel'),
+  'financeiro-teste': leva('financeiro'),
   'fin-painel': financeiroOficial(finRel.finPainel, 'fin-painel'),
   'fin-pagar': financeiroOficial(visaoAntiga(contasPagar, 'origem', 'todas'), 'pagamentos'),
   'fin-receber': financeiroOficial(fin.finReceber, 'fin-receber'),
@@ -84,15 +91,15 @@ export const PAGINAS = {
   'fin-cadastros': financeiroOficial(fin.finCadastros, 'fin-cadastros'),
   'fin-ativos': financeiroOficial(finAtivos, 'fin-ativos'),
   'fin-config': financeiroOficial(finCfg.finConfig, 'fin-config'),
-  centros: cadastros.centros, 'centros-gastos': centrosGastos, fornecedores: cadastros.fornecedores, locais: cadastros.locais,
+  // Centros de custo: uma tela com duas abas (Gastos, vouchers e tetos; Cadastro), no menu do Financeiro e do ADM.
+  centros: { ...cadastros.centros, menu: 'centros-gastos' }, 'centros-gastos': centrosGastos, fornecedores: cadastros.fornecedores, locais: cadastros.locais,
   listas: cadastros.listas, acessos: cadastros.acessos, configuracoes: cadastros.configuracoes,
-  // Clientes e fornecedores da simulação: menu ADM (só o ADM cadastra).
-  'clientes-fornecedores-teste': cadastroFinanceiro(finCfg.finPessoas),
+  'clientes-fornecedores-teste': leva('clientes'),
   auditoria: cadastros.auditoria,
   importacoes,
   // Manutenção
   'minhas-manutencoes': manutencao.minhasManutencoes, manutencao: manutencao.manutencaoOms, om: manutencao.om, equipamento: manutencao.equipamento,
-  'manutencao-ativos': manutencao.manutencaoAtivos, 'manutencao-calendario': manutencao.manutencaoCalendario, 'manutencao-planos': manutencao.manutencaoPlanos,
+  'manutencao-ativos': manutencao.manutencaoAtivos, 'manutencao-planos': manutencao.manutencaoPlanos,
   'manutencao-indicadores': manutencao.manutencaoIndicadores, 
   // FAQ e manual da manutenção viraram o FAQ e o Manual do site inteiro; os endereços antigos continuam abrindo.
   'manutencao-faq': faq, 'manutencao-manual': manual,

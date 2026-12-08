@@ -45,7 +45,7 @@ export async function contaOrcamento(q, contaId, campo = 'Conta') {
 export async function centroOrcamento(q, centroId, tipo, campo) {
   if (!centroId) return null;
   const c = (await q.query('select id, tipo, nome, area_padrao_id from fin_centros where id = $1', [centroId])).rows[0];
-  if (!c || c.tipo !== tipo) throw erro(400, `${campo}: escolha ${tipo === 'AREA' ? 'uma área' : 'um projeto'} do cadastro da simulação.`);
+  if (!c || c.tipo !== tipo) throw erro(400, `${campo}: escolha ${tipo === 'AREA' ? 'uma área' : 'um projeto'} do cadastro do Financeiro.`);
   return c;
 }
 
@@ -147,7 +147,7 @@ export async function conferirOrcamento(q, dados = {}) {
   const projetoId = dados.projeto_id ? Number(dados.projeto_id) : null;
   let areaId = dados.area_id ? Number(dados.area_id) : null;
   const projeto = projetoId ? (await q.query("select id, nome, area_padrao_id from fin_centros where id = $1 and tipo = 'PROJETO'", [projetoId])).rows[0] : null;
-  if (projetoId && !projeto) throw erro(400, 'Projeto não encontrado na simulação.');
+  if (projetoId && !projeto) throw erro(400, 'Projeto não encontrado no cadastro do Financeiro.');
   if (!areaId && projeto?.area_padrao_id) areaId = projeto.area_padrao_id;
   const configurada = await acaoConfigurada(q, { contaId, areaId, projetoId });
   const um = async (sql, params) => cent((await q.query(sql, params)).rows[0]?.v || 0);

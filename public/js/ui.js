@@ -180,6 +180,9 @@ export const situacao = (ativo) => (ativo ? h`<span class="selo">Ativo</span>` :
 export const pode = (...areas) => estado.usuario && (estado.usuario.adm || areas.some((a) => estado.usuario.permissoes.includes(a)));
 // Paga, anula, estorna e altera em Contas a pagar, Reembolsos e vouchers: perfil Administrador ou Financeiro.
 export const gravaFin = () => Boolean(estado.papeis?.fin_grava);
+// A pessoa abre a tela? O menu manda (a regra fica no roteador, em app.js). Usado para não mostrar
+// links que levariam a "Sem acesso".
+export const abre = (rota) => (estado.podeAbrir ? estado.podeAbrir(String(rota).split('?')[0]) : true);
 export const nomeArea = (id) => estado.areas.find((a) => a.id === id)?.nome || id;
 export const normal = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 

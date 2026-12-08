@@ -3,7 +3,7 @@
 import {
   estado, api, h, seguro, avisar, formulario, dialogoEnvio, painel, verHistorico, tabela, acoes, aoClicar, aoDigitar, gravaFin,
   cabecalho, abas, numeros, moeda, num, dataBR, dataHora, normal, selo, situacaoItem, selecionados, opcoesLista,
-  opcoesCentros, opcoesPessoas, opcoesResponsaveis, opcoesLocais, opcoesFornecedores, confirmar, pode, hojeISO, mesISO, enviarArquivo,
+  opcoesCentros, opcoesPessoas, opcoesResponsaveis, opcoesLocais, opcoesFornecedores, confirmar, pode, hojeISO, enviarArquivo,
   linkAnexo, dataCurta, ESTADOS_ITEM, COMPRA, TIPOS_ITEM, campoHtml, codigoPequeno, tituloPedido, ICONE_COPIAR, ICONE_LIXEIRA,
   ehServico, CATEGORIA_SERVICO, UNIDADE_SERVICO,
 } from '../ui.js';
@@ -13,7 +13,6 @@ import { criarFiltros, ORIGENS_ITEM, ROTULO_ORIGEM_ITEM, origemItem, ORIGENS_REE
 import {
   filtrosReembolso, leituraReembolso, abrirReembolso, decidirReembolso, meusReembolsos, SIT_REEMBOLSO,
 } from './financeiro.js';
-import { mesBR } from '../graficos.js';
 import { solicitarManutencao } from './manutencao.js';
 
 const ETAPA = {
@@ -1666,7 +1665,7 @@ function partesCorrigiveis(c) {
 
 export const acompanhamento = {
   titulo: 'Acompanhamento',
-  ver: () => pode('suprimentos', 'consulta'),
+  ver: () => pode('suprimentos'),
   entidades: ['compra', 'inspecao'],
   async montar(el) {
     let aba = 'andamento';
@@ -1850,67 +1849,23 @@ export const acompanhamento = {
 };
 
 // =====================================================================
-export const calendario = {
-  titulo: 'Calendário',
-  ver: () => pode('suprimentos', 'consulta'),
-  entidades: ['compra', 'pedido'],
-  async montar(el) {
-    let mes = mesISO();
-    const desenhar = async () => {
-      const { eventos } = await api(`/api/calendario?mes=${mes}`);
-      const [a, m] = mes.split('-').map(Number);
-      const primeiro = new Date(Date.UTC(a, m - 1, 1));
-      const dias = new Date(Date.UTC(a, m, 0)).getUTCDate();
-      const inicio = (primeiro.getUTCDay() + 6) % 7; // segunda primeiro
-      const porDia = {};
-      eventos.forEach((e) => { (porDia[e.data] ||= []).push(e); });
-      const celulas = [];
-      for (let i = 0; i < inicio; i++) celulas.push(h`<div class="dia vazio-dia"></div>`);
-      for (let d = 1; d <= dias; d++) {
-        const iso = `${mes}-${String(d).padStart(2, '0')}`;
-        const evs = porDia[iso] || [];
-        celulas.push(h`<div class="dia ${iso === hojeISO() ? 'hoje' : ''}"><span class="n">${d}</span>
-          ${evs.map((e) => h`<a href="#/pedido?id=${e.pedido_id}" class="evento ${e.tipo === 'ENTREGA' ? 'entrega' : 'desejada'}" title="${e.pedido_codigo} · ${e.nome}${e.fornecedor ? ` · ${e.fornecedor}` : ''}">${e.tipo === 'ENTREGA' ? '▸ ' : '◦ '}${e.nome}</a>`)}</div>`);
-      }
-      el.innerHTML = h`${cabecalho('Calendário', 'Previsões de entrega das compras e datas desejadas dos pedidos ainda não entregues.',
-        h`<button class="btn" data-acao="mes" data-id="-1">Anterior</button><strong class="mes-atual">${mesBR(mes)}</strong><button class="btn" data-acao="mes" data-id="1">Próximo</button>`)}
-        <div class="legenda"><span><i class="ev-entrega"></i>Previsão de entrega</span><span><i class="ev-desejada"></i>Data desejada</span></div>
-        <div class="calendario">${['seg', 'ter', 'qua', 'qui', 'sex', 'sáb', 'dom'].map((d) => h`<div class="dia-semana">${d}</div>`)}${celulas}</div>
-        ${eventos.length ? '' : h`<p class="vazio">Nada marcado neste mês.</p>`}`.toString();
-    };
-    aoClicar(el, {
-      mes: async (passo) => {
-        const [a, m] = mes.split('-').map(Number);
-        const d = new Date(Date.UTC(a, m - 1 + Number(passo), 1));
-        mes = d.toISOString().slice(0, 7);
-        await desenhar();
-      },
-    });
-    await desenhar();
-    return { recarregar: desenhar };
-  },
-};
-
-// =====================================================================
-// modo: 'minhas' (Minhas › Inspeções antiga), 'todas' (Suprimentos › Inspeções antiga) ou
-// 'geral' (Inspeções única: "Minhas" para todos e "Todas" para Suprimentos e Estoque). Por enquanto a única só para o ADM.
-const telaInspecoes = (modo) => ({
-  titulo: modo === 'minhas' ? 'Minhas inspeções' : 'Inspeções',
-  ...(modo === 'todas' ? { ver: () => pode('suprimentos', 'estoque') } : {}),
-  ...(modo === 'geral' ? { adm: true } : {}),
+// Inspeções (tela única, para todos): "Minhas" (atribuídas à pessoa) e, para Suprimentos e Estoque, "Todas".
+// Os endereços antigos (Minhas inspeções, Suprimentos › Inspeções) levam a esta tela.
+export const inspecoes = {
+  titulo: 'Inspeções',
   entidades: ['inspecao', 'compra'],
   async montar(el, params) {
-    const soMinhas = modo === 'minhas';
-    const veTodas = modo === 'geral' && pode('suprimentos', 'estoque');
+    const veTodas = pode('suprimentos', 'estoque');
     let aba = 'pendentes';
-    let escopo = modo === 'todas' ? 'todas' : (veTodas && (params?.get('escopo') === 'todas' || !estado.pendencias?.inspecoes) ? 'todas' : 'minhas');
+    const pedido = params?.get('escopo');
+    let escopo = veTodas && (pedido === 'todas' || (pedido !== 'minhas' && !estado.pendencias?.inspecoes)) ? 'todas' : 'minhas';
     let dados = [];
     const filtros = await criarFiltros({ busca: 'Item, pedido, fornecedor, inspetor ou centro de custo' });
     const ler = {
       texto: (x) => `${x.nome} ${x.pedido_codigo} ${x.fornecedor} ${x.inspetor_nome || ''} ${x.centro_codigo || ''} ${x.centro_nome}`,
       centro: (x) => x.centro_id, data: (x) => x.data_chegada,
     };
-    el.innerHTML = h`${cabecalho(soMinhas ? 'Minhas inspeções' : 'Inspeções', modo === 'geral' ? 'Inspeções atribuídas a você e, para Suprimentos e Estoque, todas as inspeções. Só a quantidade aprovada entra no estoque.' : soMinhas ? 'Inspeções atribuídas a você. Confira o que chegou: só a quantidade aprovada entra no estoque.' : 'Todas as inspeções. Só a quantidade aprovada entra no estoque; as unidades com defeito seguem a tratativa (troca, devolução ou nova cotação).',
+    el.innerHTML = h`${cabecalho('Inspeções', veTodas ? 'Inspeções atribuídas a você e todas as inspeções. Só a quantidade aprovada entra no estoque; as unidades com defeito seguem a tratativa (troca, devolução ou nova cotação).' : 'Inspeções atribuídas a você. Confira o que chegou: só a quantidade aprovada entra no estoque.',
       '')}
       <div data-abas></div><div data-filtros></div><div data-corpo></div>`.toString();
     const desenhar = () => {
@@ -1940,10 +1895,7 @@ const telaInspecoes = (modo) => ({
     await carregar();
     return { recarregar: carregar };
   },
-});
-export const inspecoes = telaInspecoes('todas');
-export const minhasInspecoes = telaInspecoes('minhas');
-export const inspecoesGeral = telaInspecoes('geral');
+};
 
 async function inspecionar(x, aoConcluir) {
   const [locais, projetos, todosCentros, responsaveis] = await Promise.all([opcoesLocais(), opcoesCentros('PROJETO'), opcoesCentros(), opcoesResponsaveis()]);
@@ -2295,7 +2247,7 @@ const consultaReembolsos = {
 
 export const consulta = {
   titulo: 'Consulta',
-  ver: () => pode('consulta', 'suprimentos', 'financeiro'),
+  ver: () => pode('consulta', 'suprimentos', 'financeiro') || Boolean(estado.papeis?.aprova),
   entidades: ['pedido', 'compra', 'reembolso'],
   async montar(el, params) {
     let aba = params?.get('aba') === 'reembolsos' ? 'reembolsos' : 'produtos';

@@ -7,6 +7,7 @@ import { obterBanco, comoSistema } from '../db/index.js';
 import { texto, id, erro } from '../lib/http.js';
 import {
   CUSTOS_SQL, projetoOu404, exigirVerProjeto, exigirAcessoProjeto, APROVADOR_REEMBOLSO_SQL, ITEM_AGUARDA_SQL, APROVADOR_ITEM_SQL, ESTADOS_APROVACAO_SQL,
+  AREAS_VEEM_PEDIDOS, PEDIDO_VISIVEL_SQL, acessaProjeto, cuidaDoCentro,
 } from '../lib/regras.js';
 import { SALDO_SQL, SALDO_TOTAL_SQL } from '../lib/estoque.js';
 import { SELECT_ITENS } from './pedidos.js';
@@ -71,7 +72,9 @@ rotasPainel.get('/painel', async (req, res) => {
     // Vencidas ou vencendo nos próximos 3 dias.
     p.vencendo = await n(`select count(*)::int as n from compras co where ${valorEmpresaSql('co')} > 0 and situacao <> 'CANCELADO' and pago_em is null and not pago_legado
         and vencimento <= current_date + 3`);
-    p.reembolsos_aprovar = await n(`select count(*)::int as n from reembolsos where estado = 'AGUARDANDO_APROVACAO'`);
+    // Só os que o Financeiro aprova (centro sem Gerente nem Diretor livre); os demais são do Gerente ou do Diretor.
+    p.reembolsos_aprovar = await n(`select count(*)::int as n from reembolsos r join centros_custo c on c.id = r.centro_id
+        where r.estado = 'AGUARDANDO_APROVACAO' and ${APROVADOR_REEMBOLSO_SQL} is null`);
     p.reembolsos_pagar = await n(`select count(*)::int as n from reembolsos where estado = 'APROVADO'`);
     p.estornos = await n(`select count(*)::int as n from reembolsos where estorno_pendente`);
     // Financeiro › Acertos: pagamentos sem banco, contas sem linha da DRE e o que não entrou.
@@ -131,27 +134,31 @@ rotasPainel.get('/busca', async (req, res) => {
   const like = `%${termo.toLowerCase()}%`;
   const u = req.user;
   const out = [];
+  // Pedidos: a mesma regra da lista e do pedido (quem vê todos; os demais, os seus e os dos centros de que cuidam).
   const pedidos = await db.query(
     `select distinct p.id, p.codigo, c.codigo as centro_codigo, c.nome as centro_nome, p.solicitante_id
        from pedidos p join centros_custo c on c.id = p.centro_id left join pedido_itens i on i.pedido_id = p.id
       where (lower(p.codigo) like $1 or lower(i.nome) like $1)
-        and ($2 or p.solicitante_id = $3 or $3 in (c.gerente_id, c.diretor_id))
-      order by p.id desc limit 10`, [like, pode(u, 'suprimentos', 'consulta', 'financeiro', 'estoque'), u.id],
+        and ($2 or ${PEDIDO_VISIVEL_SQL('p', '$3', '$4')})
+      order by p.id desc limit 10`, [like, pode(u, ...AREAS_VEEM_PEDIDOS), u.id, u.cuida || []],
   );
   pedidos.rows.forEach((p) => out.push({ tipo: 'Pedido', titulo: p.codigo, sub: p.centro_nome, link: `pedido?id=${p.id}` }));
+  // Materiais: só dos projetos que a pessoa abre (o link leva à lista do projeto).
   const mats = await db.query(
-    `select m.id, m.codigo, m.nome, m.centro_id from materiais m where lower(m.codigo) like $1 or lower(m.nome) like $1 order by m.codigo limit 10`, [like],
+    `select m.id, m.codigo, m.nome, m.centro_id, c.ativo, c.tipo, c.nome as centro_nome, c.grupo_acesso, c.gerente_id, c.diretor_id
+       from materiais m join centros_custo c on c.id = m.centro_id
+      where lower(m.codigo) like $1 or lower(m.nome) like $1 order by m.codigo limit 200`, [like],
   );
-  mats.rows.forEach((m) => out.push({ tipo: 'Material', titulo: m.codigo, sub: m.nome, link: `projeto?id=${m.centro_id}&material=${m.id}` }));
-  // CPF/CNPJ e razão social do fornecedor: só Suprimentos e Financeiro buscam e veem.
-  const veDocFornecedor = pode(u, 'suprimentos', 'financeiro');
-  const forn = await db.query(
-    veDocFornecedor
-      ? `select id, nome, documento from fornecedores where lower(nome) like $1 or lower(razao_social) like $1 or documento like $2 order by nome limit 8`
-      : `select id, nome, '' as documento from fornecedores where lower(nome) like $1 order by nome limit 8`,
-    veDocFornecedor ? [like, `%${termo.replace(/\D/g, '') || '§'}%`] : [like],
-  );
-  forn.rows.forEach((f) => out.push({ tipo: 'Fornecedor', titulo: f.nome, sub: f.documento, link: `fornecedores?q=${encodeURIComponent(f.nome)}` }));
+  mats.rows.filter((m) => acessaProjeto(u, { ...m, id: m.centro_id, nome: m.centro_nome }) || cuidaDoCentro(u, m.centro_id)).slice(0, 10)
+    .forEach((m) => out.push({ tipo: 'Material', titulo: m.codigo, sub: m.nome, link: `projeto?id=${m.centro_id}&material=${m.id}` }));
+  // Fornecedores: só para quem abre a tela Fornecedores (Suprimentos). CPF/CNPJ e razão social também.
+  if (pode(u, 'suprimentos')) {
+    const forn = await db.query(
+      `select id, nome, documento from fornecedores where lower(nome) like $1 or lower(razao_social) like $1 or documento like $2 order by nome limit 8`,
+      [like, `%${termo.replace(/\D/g, '') || '§'}%`],
+    );
+    forn.rows.forEach((f) => out.push({ tipo: 'Fornecedor', titulo: f.nome, sub: f.documento, link: `fornecedores?q=${encodeURIComponent(f.nome)}` }));
+  }
   if (pode(u, 'estoque', 'suprimentos', 'consulta')) {
     const est = await db.query(
       `select id, codigo, nome, serie from estoque_itens where lower(codigo) like $1 or lower(nome) like $1 or lower(serie) like $1 or lower(codigo_antigo) like $1 order by codigo limit 10`, [like],
@@ -182,9 +189,15 @@ rotasPainel.get('/busca', async (req, res) => {
 });
 
 // ---------------- Consulta: todos os produtos ----------------
-async function consultaItens(db, query) {
+// Consulta: Suprimentos, Consulta e Financeiro veem todos os itens; quem cuida de centros de custo
+// (Gerente, Diretor ou substituto), só os itens desses centros.
+async function consultaItens(db, query, user) {
   const params = [];
   const where = [];
+  if (user && !pode(user, 'consulta', 'suprimentos', 'financeiro')) {
+    params.push(user.cuida || []);
+    where.push(`i.centro_id = any($${params.length}::int[])`);
+  }
   const mes = (campo, valor) => {
     if (!/^\d{4}-\d{2}$/.test(valor || '')) return;
     params.push(valor);
@@ -205,9 +218,12 @@ async function consultaItens(db, query) {
   return r.rows;
 }
 
-rotasPainel.get('/consulta/itens', exigir('consulta', 'suprimentos', 'financeiro'), async (req, res) => {
+// Quem abre a Consulta: Suprimentos, Consulta, Financeiro e quem cuida de algum centro de custo.
+export const abreConsulta = (user) => pode(user, 'consulta', 'suprimentos', 'financeiro') || (user.cuida || []).length > 0;
+rotasPainel.get('/consulta/itens', async (req, res) => {
+  if (!abreConsulta(req.user)) throw erro(403, 'Você não tem permissão para esta ação.');
   const db = await obterBanco();
-  res.json(await consultaItens(db, req.query));
+  res.json(await consultaItens(db, req.query, req.user));
 });
 
 // ---------------- Indicadores (ADM) ----------------
@@ -369,8 +385,11 @@ export function csv(colunas, linhas) {
 
 const EXPORTS = {
   consulta: {
-    areas: ['consulta', 'suprimentos', 'financeiro'],
-    async dados(db, query) { return consultaItens(db, query); },
+    areas: null,
+    async dados(db, query, user) {
+      if (!abreConsulta(user)) throw erro(403, 'Você não tem permissão para esta exportação.');
+      return consultaItens(db, query, user);
+    },
     colunas: [['Pedido', 'pedido_codigo'], ['Centro de custo', 'centro_nome'], ['Código do centro', 'centro_codigo'], ['Material', 'material_codigo'],
       ['Produto', 'nome'], ['Categoria', 'categoria'], ['Quantidade', (l) => (l.quantidade == null ? '' : Number(l.quantidade))], ['Unidade', 'unidade'], ['Tipo', 'tipo'],
       ['Situação', 'estado'], ['Solicitante', 'solicitante_nome'], ['Fornecedor', (l) => l.compra_fornecedor || l.cotacao_fornecedor],
