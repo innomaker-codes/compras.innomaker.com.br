@@ -11,7 +11,7 @@ const GRUPOS = [
   ['Controle do mês', [['fin-controle-gastos', 'Controle de gastos'], ['fin-despesas-fixas', 'Despesas fixas'], ['fin-orcamento', 'Orçamento']]],
   ['Resultado', [['fin-dre', 'DRE'], ['fin-resultado', 'Resultado por projeto'], ['fin-controle-projetos', 'Recursos por projeto']]],
   ['Ajustes', [
-    ['fin-pessoas', 'Clientes e fornecedores'], ['fin-cadastros', 'Categorias, projetos e recorrências'], ['fin-config', 'Configurações'],
+    ['fin-cadastros', 'Categorias, projetos e recorrências'], ['fin-config', 'Configurações'],
     ['fin-transferencias', 'Transferências', OUTRA], ['fin-aprovacoes', 'Aprovações', OUTRA], ['fin-aging', 'Atrasos', OUTRA],
     ['fin-projetos', 'Orçado x gasto por projeto', OUTRA], ['fin-previsto', 'Previsto x realizado', OUTRA],
     ['fin-controle-receitas', 'Receitas entre anos', OUTRA], ['fin-regras', 'Regras do extrato', OUTRA],

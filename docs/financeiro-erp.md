@@ -188,7 +188,7 @@ Estas premissas valem até você corrigir.
 | P5 | **Estoque.** Item de estoque de consumo vai para o ativo Estoques e vira custo na saída, pelo custo médio. Equipamento com classificação `ATI` no inventário vai para o Imobilizado, com depreciação, quando o contador definir as taxas. Até lá: depreciação desligada, compra de ATI no ativo. |
 | P6 | **Tributos desligados.** A estrutura é parametrizável, mas fica desligada até o contador configurar. Até lá, o tributo apurado é lançado manualmente. |
 | P7 | **Centros de custo e projetos.** Na simulação, cadastrados em `fin_centros`; na virada passam a ser os de `centros_custo`. No sistema, os dois já existem em `centros_custo`: tipo `AREA` é centro de custo, tipo `PROJETO` é projeto. Um lançamento de resultado tem uma área obrigatória e um projeto opcional. Projeto sem área ganha uma **área padrão** (campo novo no projeto). Outras dimensões ficam genéricas. |
-| P8 | **Perfis.** Na simulação, quem testa escolhe com que perfil age (barra "Agindo como" no topo de cada tela): Administrador, Financeiro (operador), Aprovador/Diretoria, Solicitante e Consulta. O servidor aplica as permissões do perfil escolhido. O Financeiro (operador) não aprova pagamentos (separação de funções). Na virada, os perfis passam a vir dos grupos do site. |
+| P8 | **Perfis.** Na simulação, quem testa escolhe com que perfil age (barra "Agindo como" no topo de cada tela): Administrador, Financeiro (operador), Aprovador/Diretoria, Solicitante e Consulta. O ADM define o perfil de cada pessoa em ADM › Acessos. O servidor aplica as permissões do perfil escolhido. O Financeiro (operador) não aprova pagamentos (separação de funções). Na virada, os perfis passam a vir dos grupos do site. |
 | P9 | **Valores e datas.** Valores em `numeric(14,2)`. Competência e vencimento em `date`. Auditoria em `timestamptz`. Fuso America/Sao_Paulo. |
 | P10 | **Extrato.** Leitura de OFX e CSV em JavaScript próprio, sem dependência nova. Open Finance: camada pronta, ativada em Configurações › Integrações; na simulação não conecta a nada. |
 | P11 | **Nada sai da simulação.** Boleto, PIX, WhatsApp, e-mail, CNAB e webhooks estão implementados, mas na simulação só registram o envio como "simulado". Arquivos (anexos, comprovantes, extratos, XML, CNAB) ficam em `fin_arquivos`, não no repositório de documentos do site. A trilha de auditoria é própria (`fin_auditoria`), não o histórico do site. |
@@ -497,15 +497,25 @@ Nas tabelas, valor zero aparece como "—", e as grades de 12 meses mostram os m
 
 | Grupo | Telas |
 |---|---|
-| Grupo | Telas |
-|---|---|
 | Início | Visão geral (sem subabas): saldo disponível, a pagar e a receber em 30 dias, saldo projetado, gráfico do caixa nos próximos 30 dias, resultado do mês, vencimentos de hoje e saldo por conta bancária |
 | Contas | A pagar · A receber (detalhe: Dados, Parcelas, Pagamentos ou Recebimentos, Rateio, Anexos, Histórico) · Pagamentos e recebimentos |
 | Caixa | Contas bancárias · Fluxo de caixa (padrão: por semana) · Importar extrato · Conciliação |
 | Controle do mês | Controle de gastos · Despesas fixas · Orçamento |
 | Resultado | DRE · Resultado por projeto · Recursos por projeto |
-| Ajustes | Clientes e fornecedores (Dados, Contas, Adiantamentos, Cobranças enviadas, Histórico) · Categorias, projetos e recorrências (plano de contas filtrado por grupo) · Configurações (Geral, Usuários, Alçadas, Formas e condições, Dimensões, Fiscal, Integrações, Histórico) |
+| Ajustes | Categorias, projetos e recorrências (plano de contas filtrado por grupo) · Configurações (Geral, Alçadas, Formas e condições, Dimensões, Fiscal, Integrações, Histórico) |
 | Ajustes › Outras telas | Transferências · Aprovações · Atrasos · Orçado x gasto por projeto · Previsto x realizado · Receitas entre anos · Regras do extrato · Comprovantes · Bens e depreciação · Balancete e razão |
+
+**O que o ADM controla fica no menu ADM** (08/12/2026), fora das abas do Financeiro teste:
+
+- **ADM › Clientes e fornecedores (teste)** (`#/clientes-fornecedores-teste`): os clientes, fornecedores e
+  colaboradores fictícios da simulação (Dados, Contas, Adiantamentos, Cobranças enviadas, Histórico), com o
+  selo "Simulação". Não são os fornecedores de Suprimentos. Só o ADM do sistema cadastra e altera
+  (`POST`/`PUT /api/fin/pessoas`), seja qual for o perfil com que ele age na simulação; quem testa só
+  escolhe da lista ao lançar contas (`GET` continua livre na simulação).
+- **ADM › Acessos**: coluna **Financeiro teste** com o perfil de cada pessoa que entra na simulação, e o
+  campo **Perfil no Financeiro teste** em Editar (grava pelo `PUT /api/usuarios/:id`, campo `fin_perfil`,
+  com motivo e auditoria). A pessoa ainda pode trocar o próprio perfil na barra "Agindo como" para testar
+  outro perfil. As rotas `/api/fin/perfis-usuarios` saíram.
 
 **Lançar conta** (botão "Lançar conta a pagar" ou "Lançar conta a receber"): à vista ficam só fornecedor ou
 cliente, descrição, valor, vencimento, categoria e projeto. Marcando **"Já está pago"** ("Já foi recebido" na
@@ -532,9 +542,9 @@ categoria sempre para este fornecedor") fica recolhido em **Mais detalhes**.
 ### 8.2 Como configurar
 
 1. **Plano de contas:** Ajustes › Categorias, projetos e recorrências › Plano de contas. Só conta analítica recebe lançamento; conta nova herda tipo e linha da DRE do grupo. Uma categoria que faltar (ex.: Energia) entra como conta nova dentro do grupo Innomaker certo, e a DRE já a soma no grupo.
-2. **Categoria padrão de cada favorecido:** em Ajustes › Clientes e fornecedores › Dados, ou marcando "Usar esta categoria sempre para este fornecedor" (em Mais detalhes) ao lançar.
+2. **Categoria padrão de cada favorecido:** o ADM define em ADM › Clientes e fornecedores (teste), ou quem lança a conta marca "Usar esta categoria sempre para este fornecedor" (em Mais detalhes).
 3. **Áreas, projetos e dimensões:** no mesmo lugar (áreas e projetos, com área padrão do projeto) e em Ajustes › Configurações › Dimensões (contrato, unidade de negócio…, sem mudar o banco).
-4. **Perfis:** Ajustes › Configurações › Usuários e permissões (ou a barra "Agindo como").
+4. **Perfis:** ADM › Acessos › Editar › Perfil no Financeiro teste (ou a própria pessoa, na barra "Agindo como").
 5. **Alçadas:** Ajustes › Configurações › Alçadas. Pagamento, compra ou reembolso a partir do valor (geral ou por conta) vai para Aprovações (em Ajustes › Outras telas) antes de seguir.
 6. **Fechamento:** Ajustes › Configurações › Geral e fechamento.
 7. **Integrações:** Ajustes › Configurações › Integrações. Credenciais nunca voltam para a tela. Na simulação, nada é enviado.
@@ -542,7 +552,7 @@ categoria sempre para este fornecedor") fica recolhido em **Mais detalhes**.
 
 ### 8.3 Arquitetura
 
-- Rotas: `src/routes/fin.js` (núcleo), `fin-config.js`, `fin-bancos.js`, `fin-planejamento.js`, `fin-cobranca.js`, `fin-relatorios.js`, `fin-integracoes.js`. Todas sob `/api/fin`, com `guardaFin` (área `teste_financeiro` + perfil simulado).
+- Rotas: `src/routes/fin.js` (núcleo), `fin-config.js`, `fin-bancos.js`, `fin-planejamento.js`, `fin-cobranca.js`, `fin-relatorios.js`, `fin-integracoes.js`. Todas sob `/api/fin`, com `guardaFin` (área `teste_financeiro` + perfil simulado; gravação em `/fin/pessoas` só para o ADM do sistema).
 - Regras comuns: `src/lib/financeiro.js` (razão, títulos) e `src/lib/fin-base.js` (perfis, configuração, bloqueios, alçadas e aprovações com ganchos, arquivos, zerar).
 - Migrações 037 a 043. Convenção: `fin_cfg_*` é configuração (o zerar mantém), as demais `fin_*` são dados. Toda tabela `fin_*` tem RLS da área `teste_financeiro` e trigger de auditoria (`fin_auditar_tabela`).
 - Testes: `test/financeiro-erp.test.js`, `fin-config`, `fin-bancos`, `fin-planejamento`, `fin-cobranca`, `fin-relatorios`, `fin-integracoes`.

@@ -1176,3 +1176,5 @@ tr.linha-problema td { background: var(--ambar-fundo); }
 /* Seção recolhida dos formulários ("Mais detalhes"). */
 .campos-recolhidos > summary { cursor: pointer; font-weight: 600; color: var(--verde-forte); padding: 4px 0; }
 .campos-recolhidos > .campos { margin-top: 12px; }
+.perfis-fin { margin: 8px 0 0; padding-left: 18px; font-size: 14px; }
+.perfis-fin li + li { margin-top: 4px; }

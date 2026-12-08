@@ -5,6 +5,7 @@ import {
   passaSituacao, opcoesPessoas, opcoesLista, limparCache, numeros, selo, confirmar, codigoPequeno,
 } from '../ui.js';
 import { abasCentros } from './financeiro.js';
+import { PERFIS_TXT } from './fin-comum.js';
 
 const ENTIDADES = {
   centro_custo: 'Centro de custo', fornecedor: 'Fornecedor', local: 'Local', lista: 'Lista', usuario: 'Acesso',
@@ -577,7 +578,10 @@ export const acessos = {
     let dados = [];
     const f = { situacao: 'ativos', busca: '' };
     const opcoesAreas = estado.areas.map((a) => ({ valor: a.id, rotulo: a.nome }));
-    const { grupos: GRUPOS, modoTeste } = await api('/api/usuarios/grupos');
+    const { grupos: GRUPOS, modoTeste, perfisFin } = await api('/api/usuarios/grupos');
+    // Perfil no Financeiro teste (simulação): só faz sentido para quem entra lá (área Financeiro teste ou ADM).
+    const usaFinTeste = (u) => u.efetivas.includes('teste_financeiro') || u.efetivas.includes('adm');
+    const nomePerfilFin = (v) => perfisFin.find((p) => p.valor === v)?.rotulo || v;
     const areasDoGrupo = (g) => GRUPOS.find((x) => x.grupo.toLowerCase() === String(g).toLowerCase())?.areas || [];
     const topo = h`
       ${cabecalho('Acessos', 'As áreas vêm dos grupos do Authelia. Todo mundo precisa do grupo funcionarios para entrar; Gerentes e Diretores de centros de custo ganham Consulta. Aqui dá para liberar áreas extras, como Estoque.',
@@ -613,6 +617,7 @@ export const acessos = {
             const itens = u.aprova_em.split(', ');
             return itens.length > 4 ? h`${itens.slice(0, 4).join(', ')}<span class="sub">e mais ${itens.length - 4}</span>` : u.aprova_em;
           } },
+          { titulo: 'Financeiro teste', valor: (u) => (usaFinTeste(u) ? nomePerfilFin(u.fin_perfil) : '—') },
           { titulo: 'Último acesso', ordem: (u) => u.ultimo_acesso || '', valor: (u) => (u.ultimo_acesso ? dataHora(u.ultimo_acesso) : 'Ainda não entrou') },
           { titulo: 'Situação', valor: (u) => situacao(u.ativo) },
           { titulo: '', valor: (u) => acoes([{ acao: 'editar', id: u.id, rotulo: 'Editar' }], [
@@ -667,6 +672,10 @@ export const acessos = {
             ...(modoTeste ? [{ nome: 'grupos', rotulo: 'Grupos do Authelia (simulação do modo de teste)', tipo: 'checks', opcoes: GRUPOS.map((g) => ({ valor: g.grupo.toLowerCase(), rotulo: g.grupo })), ajuda: 'No servidor, os grupos vêm do Authelia e não são editados aqui.' }] : []),
             { nome: 'permissoes', rotulo: 'Áreas extras (além dos grupos do Authelia)', tipo: 'checks', opcoes: opcoesAreas,
               ajuda: `Pelos grupos: ${(u.grupos || []).flatMap(areasDoGrupo).map(nomeArea).join(', ') || 'nenhuma'}. Marque só o que faltar, por exemplo Estoque.` },
+            { nome: 'fin_perfil', rotulo: 'Perfil no Financeiro teste', tipo: 'select', vazio: false, opcoes: perfisFin, largo: true,
+              ajuda: 'Com que perfil a pessoa age na simulação. Vale para quem entra no Financeiro teste; lá ela ainda pode trocar na barra "Agindo como" para testar outro perfil.' },
+            { tipo: 'html', largo: true, html: h`<details class="campos-recolhidos"><summary>O que cada perfil pode</summary>
+              <ul class="perfis-fin">${perfisFin.map((p) => h`<li><strong>${p.rotulo}:</strong> ${PERFIS_TXT[p.valor]}</li>`)}</ul></details>` },
             { nome: 'ativo', rotulo: 'Acesso ativo', tipo: 'checkbox', largo: true },
           ],
           valores: { ...u, permissoes: u.extras, grupos: (u.grupos || []).map((g) => g.toLowerCase()) },

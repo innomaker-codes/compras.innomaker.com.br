@@ -40,6 +40,7 @@ async function chamar(email, metodo, url, dados) {
 }
 const ok = (r, status = 200) => { assert.equal(r.status, status, JSON.stringify(r.corpo)); return r.corpo; };
 const T = (m, u, d) => chamar(P.tst, m, `/api${u}`, d);
+const A = (m, u, d) => chamar(P.adm, m, `/api${u}`, d);
 const perfil = async (p) => ok(await T('POST', '/fin/perfil', { perfil: p }));
 const conta = async (codigo) => ok(await T('GET', '/fin/contas')).find((k) => k.codigo === codigo).id;
 const ctx = {};
@@ -47,17 +48,57 @@ const ctx = {};
 test('perfil simulado: começa Administrador; Consulta só lê; Aprovador não lança; Financeiro não configura', async () => {
   assert.equal(ok(await T('GET', '/fin/perfil')).perfil, 'ADMINISTRADOR');
   ctx.banco = ok(await T('POST', '/fin/contas-bancarias', { nome: 'Banco Sim', tipo: 'CORRENTE', abertura_data: '2026-11-01', saldo_inicial: 50000 }), 201).id;
-  ctx.forn = ok(await T('POST', '/fin/pessoas', { tipo: 'FORNECEDOR', nome: 'Fornecedor Config', banco: '001', agencia: '1234', conta: '99999-9' }), 201).id;
+  ctx.forn = ok(await A('POST', '/fin/pessoas', { tipo: 'FORNECEDOR', nome: 'Fornecedor Config', banco: '001', agencia: '1234', conta: '99999-9' }), 201).id;
 
   await perfil('CONSULTA');
   ok(await T('GET', '/fin/resumo'));
-  assert.equal((await T('POST', '/fin/pessoas', { tipo: 'CLIENTE', nome: 'x' })).status, 403);
+  assert.equal((await T('POST', '/fin/centros', { tipo: 'PROJETO', nome: 'x' })).status, 403);
   await perfil('APROVADOR');
-  assert.equal((await T('POST', '/fin/pessoas', { tipo: 'CLIENTE', nome: 'x' })).status, 403);
+  assert.equal((await T('POST', '/fin/centros', { tipo: 'PROJETO', nome: 'x' })).status, 403);
   await perfil('FINANCEIRO');
-  ok(await T('POST', '/fin/pessoas', { tipo: 'CLIENTE', nome: 'Cliente Config' }), 201);
+  ok(await T('POST', '/fin/centros', { tipo: 'PROJETO', nome: 'Projeto Config' }), 201);
   assert.equal((await T('PUT', '/fin/config', { conciliacao_tolerancia_dias: 5 })).status, 403);
   assert.equal((await T('POST', '/fin/zerar', { confirmacao: 'ZERAR' })).status, 403);
+  await perfil('ADMINISTRADOR');
+});
+
+test('clientes e fornecedores da simulação: só o ADM cadastra e altera; quem testa só lê a lista', async () => {
+  // Quem testa não cadastra, nem agindo como Administrador.
+  const negado = await T('POST', '/fin/pessoas', { tipo: 'CLIENTE', nome: 'x' });
+  assert.equal(negado.status, 403);
+  assert.match(negado.corpo.erro || JSON.stringify(negado.corpo), /Só o ADM/);
+  const f = ok(await T('GET', '/fin/pessoas?tipo=FORNECEDOR')).find((p) => p.id === ctx.forn);
+  assert.equal((await T('PUT', `/fin/pessoas/${f.id}`, { nome: 'Outro nome', versao: f.versao })).status, 403);
+  // O ADM cadastra e altera mesmo agindo como Consulta na simulação (o perfil simulado não vale no menu ADM).
+  ok(await A('POST', '/fin/perfil', { perfil: 'CONSULTA' }));
+  ok(await A('POST', '/fin/pessoas', { tipo: 'CLIENTE', nome: 'Cliente Config' }), 201);
+  ok(await A('PUT', `/fin/pessoas/${f.id}`, { telefone: '21 99999-0000', versao: f.versao }));
+  ok(await A('POST', '/fin/perfil', { perfil: 'ADMINISTRADOR' }));
+  assert.ok(ok(await T('GET', '/fin/pessoas?tipo=CLIENTE')).some((p) => p.nome === 'Cliente Config'));
+});
+
+test('perfil de cada pessoa no Financeiro teste: o ADM define em Acessos; a pessoa ainda troca em "Agindo como"', async () => {
+  const lista = () => chamar(P.adm, 'GET', '/api/usuarios');
+  const tst = ok(await lista()).find((u) => u.email === P.tst);
+  assert.equal(tst.fin_perfil, 'ADMINISTRADOR');
+  const grupos = ok(await chamar(P.adm, 'GET', '/api/usuarios/grupos'));
+  assert.deepEqual(grupos.perfisFin.map((p) => p.valor), ['ADMINISTRADOR', 'FINANCEIRO', 'APROVADOR', 'SOLICITANTE', 'CONSULTA']);
+  const dados = { nome: tst.nome, permissoes: tst.extras, ativo: true, versao: tst.versao, motivo: 'Testar como Consulta' };
+  assert.equal((await chamar(P.adm, 'PUT', `/api/usuarios/${tst.id}`, { ...dados, fin_perfil: 'CHEFE' })).status, 400);
+  // Só o ADM do sistema mexe em Acessos.
+  assert.equal((await chamar(P.tst, 'PUT', `/api/usuarios/${tst.id}`, { ...dados, fin_perfil: 'CONSULTA' })).status, 403);
+  assert.equal(ok(await chamar(P.adm, 'PUT', `/api/usuarios/${tst.id}`, { ...dados, fin_perfil: 'CONSULTA' })).fin_perfil, 'CONSULTA');
+  assert.equal(ok(await T('GET', '/fin/perfil')).perfil, 'CONSULTA');
+  assert.equal((await T('POST', '/fin/centros', { tipo: 'PROJETO', nome: 'y' })).status, 403);
+  assert.equal(ok(await lista()).find((u) => u.id === tst.id).fin_perfil, 'CONSULTA');
+  const aud = (await (await obterBanco()).query(`select antes, depois from auditoria where entidade = 'usuario' and entidade_id = $1 order by id desc limit 1`, [String(tst.id)])).rows[0];
+  assert.deepEqual([aud.antes.fin_perfil, aud.depois.fin_perfil], ['Administrador', 'Consulta']);
+  // Sem fin_perfil no pedido, o perfil fica como está.
+  const atual = ok(await lista()).find((u) => u.id === tst.id);
+  ok(await chamar(P.adm, 'PUT', `/api/usuarios/${tst.id}`, { ...dados, versao: atual.versao, motivo: 'Só o nome', nome: 'Testador Config' }));
+  assert.equal(ok(await T('GET', '/fin/perfil')).perfil, 'CONSULTA');
+  // A tela antiga de usuários do Financeiro teste não existe mais.
+  assert.equal((await chamar(P.adm, 'GET', '/api/fin/perfis-usuarios')).status, 404);
   await perfil('ADMINISTRADOR');
 });
 
@@ -146,7 +187,10 @@ test('tributos ficam desligados e parametrizáveis; integrações nunca devolvem
 
 test('auditoria registra quem mudou o quê e não pode ser apagada', async () => {
   const hist = ok(await T('GET', `/fin/auditoria?tabela=fin_pessoas&registro_id=${ctx.forn}`));
-  assert.ok(hist.some((a) => a.acao === 'INSERT' && a.usuario_nome === 'Testador Config'));
+  // O fornecedor foi cadastrado e alterado pelo ADM (menu ADM › Clientes e fornecedores).
+  const adm = (await (await obterBanco()).query('select id from usuarios where email = $1', [P.adm])).rows[0].id;
+  assert.ok(hist.some((a) => a.acao === 'INSERT' && a.usuario_id === adm));
+  assert.ok(hist.some((a) => a.acao === 'UPDATE' && a.usuario_id === adm && a.depois.telefone === '21 99999-0000'));
   const db = await obterBanco();
   await assert.rejects(db.query('delete from fin_auditoria'), /imutável/);
 });

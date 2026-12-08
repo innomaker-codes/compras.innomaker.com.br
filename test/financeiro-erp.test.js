@@ -78,7 +78,9 @@ test('T1: saldo inicial entra uma vez, por conta, e nunca como receita', async (
 });
 
 test('T2–T5: títulos de dezembro, baixas com movimento junto e saldos calculados', async () => {
-  const forn = ok(await chamar(P.tst, 'POST', '/api/fin/pessoas', { tipo: 'FORNECEDOR', nome: 'Fornecedor Simulado' }), 201).id;
+  // Clientes e fornecedores da simulação: só o ADM cadastra (menu ADM); quem testa escolhe da lista.
+  assert.equal((await chamar(P.tst, 'POST', '/api/fin/pessoas', { tipo: 'FORNECEDOR', nome: 'Fornecedor Simulado' })).status, 403);
+  const forn = ok(await chamar(P.adm, 'POST', '/api/fin/pessoas', { tipo: 'FORNECEDOR', nome: 'Fornecedor Simulado' }), 201).id;
   // Fornecedor real do sistema não serve na simulação.
   const real = ok(await chamar(P.adm, 'GET', '/api/fornecedores'))[0].id;
   assert.equal((await chamar(P.tst, 'POST', '/api/fin/titulos', { tipo: 'PAGAR', fornecedor_id: real + 1000, descricao: 'x', valor: 1, conta_id: await conta('4.20.03'), vencimento: '2026-12-10' })).status, 400);
@@ -93,7 +95,7 @@ test('T2–T5: títulos de dezembro, baixas com movimento junto e saldos calcula
   // Receita operacional exige projeto.
   const prj = ok(await chamar(P.tst, 'POST', '/api/fin/centros', { tipo: 'PROJETO', nome: 'Projeto Simulado' }), 201);
   for (const [nome, valor] of [['Cliente Alfa', 8000], ['Cliente Beta', 5000], ['Cliente Gama', 4000], ['Cliente Delta', 8000]]) {
-    const c = ok(await chamar(P.tst, 'POST', '/api/fin/pessoas', { tipo: 'CLIENTE', nome }), 201);
+    const c = ok(await chamar(P.adm, 'POST', '/api/fin/pessoas', { tipo: 'CLIENTE', nome }), 201);
     ctx.rec[nome] = await titulo({ tipo: 'RECEBER', cliente_id: c.id, descricao: `Serviços ${nome}`, valor, conta_id: await conta('3.10.03'), projeto_id: prj.id, emissao: '2026-12-01', competencia: '2026-12-01', vencimento: '2026-12-15' });
   }
   let r = await resumo();

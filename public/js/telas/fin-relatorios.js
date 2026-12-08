@@ -17,7 +17,7 @@ export const finPainel = {
       const r = await api('/api/fin/dashboard');
       el.innerHTML = h`${cabecalho('Visão geral', `Posição em ${dataBR(r.data)}.`,
         h`<a class="btn" href="#/fin-pagar?novo=1">Nova despesa</a><a class="btn btn-principal" href="#/fin-receber?novo=1">Nova receita</a>`)}
-        ${!r.contas.length ? h`<p class="fin-nota">Comece por <a href="#/fin-bancos">cadastrar uma conta bancária</a>, depois <a href="#/fin-pessoas">clientes e fornecedores</a> e <a href="#/fin-pagar">seus compromissos</a>.</p>` : ''}
+        ${!r.contas.length ? h`<p class="fin-nota">Comece por <a href="#/fin-bancos">cadastrar uma conta bancária</a> e depois <a href="#/fin-pagar">seus compromissos</a>. Clientes e fornecedores vêm do cadastro do ADM, em ADM › Clientes e fornecedores (teste).</p>` : ''}
         ${r.alertas.map((a) => h`<p class="fin-alerta" role="status">${a.mensagem} <a href="#/fin-fluxo">Ver projeção</a></p>`)}
         ${numeros([['Saldo disponível', moeda(r.caixa), 'Movimentos até hoje', 'fin-bancos'], ['A pagar em 30 dias', moeda(r.pagar.d30), `Vencido: ${moeda(r.pagar.vencido)}`, 'fin-pagar'],
           ['A receber em 30 dias', moeda(r.receber.d30), `Vencido: ${moeda(r.receber.vencido)}`, 'fin-receber'], ['Saldo projetado em 30 dias', moeda(r.projecao.saldo_30), `Mínimo: ${moeda(r.projecao.minimo.saldo)}`, 'fin-fluxo']])}

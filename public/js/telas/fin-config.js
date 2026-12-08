@@ -1,19 +1,13 @@
-// Financeiro teste · Configurações, Aprovações, Clientes e fornecedores e a barra de perfil simulado.
+// Financeiro teste · Configurações, Aprovações e a barra de perfil simulado; e Clientes e fornecedores da
+// simulação, que fica no menu ADM (só o ADM cadastra). O perfil de cada pessoa fica em ADM › Acessos.
 // Simulação isolada: nada daqui mexe no Financeiro de verdade; integrações nunca chamam serviços de fora.
 import {
   api, h, avisar, formulario, tabela, acoes, aoClicar, cabecalho, abas, moeda, dataBR, dataHora,
 } from '../ui.js';
 import {
-  STATUS, TIPOS_PESSOA, NOME_PESSOA, contasPlano, centrosSim, analiticas, opcoesDe, filtrosLista,
+  STATUS, TIPOS_PESSOA, NOME_PESSOA, PERFIS_TXT, contasPlano, centrosSim, analiticas, opcoesDe, filtrosLista,
 } from './fin-comum.js';
 
-const PERFIS_TXT = {
-  ADMINISTRADOR: 'Faz tudo, inclusive configurações e lançar em período fechado para operadores.',
-  FINANCEIRO: 'Lança e paga contas, cuida das contas bancárias e da conciliação. Não aprova pagamentos nem muda configurações.',
-  APROVADOR: 'Vê tudo e decide aprovações (pagamentos, compras e reembolsos).',
-  SOLICITANTE: 'Vê tudo e só registra documentos simulados (compras, reembolsos, manutenção).',
-  CONSULTA: 'Só vê.',
-};
 const SIT_APROV = { PENDENTE: ['Aguardando', 'alerta'], APROVADO: ['Aprovado', 'ok'], RECUSADO: ['Recusado', 'perigo'] };
 const TIPO_APROV = { PAGAMENTO: 'Pagamento', COMPRA: 'Compra', REEMBOLSO: 'Reembolso' };
 const seloDe = (mapa, k) => (mapa[k] ? h`<span class="selo ${mapa[k][1]}">${mapa[k][0]}</span>` : '');
@@ -143,7 +137,7 @@ export const finPessoas = {
         if (aba === 'cobrancas') det.envios = await api(`/api/fin/cobranca/envios?cliente_id=${p.id}`).catch(() => []);
         if (aba === 'historico') det.hist = await api(`/api/fin/auditoria?tabela=fin_pessoas&registro_id=${p.id}`);
       }
-      el.innerHTML = h`${cabecalho('Clientes e fornecedores', 'Cadastros próprios da simulação.')}
+      el.innerHTML = h`${cabecalho('Clientes e fornecedores do Financeiro teste', 'Só o ADM cadastra e altera. Quem testa escolhe desta lista ao lançar contas.')}
         ${p ? h`<p><button class="btn" data-acao="voltar">← Voltar à lista</button></p>
           <section class="bloco"><h2>${p.nome} <span class="sub">${NOME_PESSOA[p.tipo]}${p.ativo ? '' : ' · inativo'}</span></h2>
           ${abas([['dados', 'Dados'], ['titulos', 'Contas'], ['adiantamentos', 'Adiantamentos'], ...(p.tipo === 'CLIENTE' ? [['cobrancas', 'Cobranças enviadas']] : []), ['historico', 'Histórico']], aba)}
@@ -169,7 +163,7 @@ export const finPessoas = {
     : h`<div class="fin-barra-lista"><div class="segmentos"><div role="group" aria-label="Tipo de cadastro">${TIPOS_PESSOA.map(([v, r]) => h`<button type="button" class="segmento" data-acao="tipo" data-id="${v}" aria-pressed="${String(v === tipo)}">${r}</button>`)}</div></div>
           <button class="btn btn-principal" data-acao="novo">Novo ${NOME_PESSOA[tipo]}</button></div>
           ${tabela({ linhas: lista, vazio: `Nenhum ${NOME_PESSOA[tipo]} na simulação.`, colunas: [
-            { titulo: 'Nome', valor: (c) => h`<a href="#/fin-pessoas?id=${c.id}" data-acao="abrir" data-id="${c.id}"><strong>${c.nome}</strong></a>${c.ativo ? '' : h`<span class="sub">inativo</span>`}` },
+            { titulo: 'Nome', valor: (c) => h`<a href="#/clientes-fornecedores-teste?id=${c.id}" data-acao="abrir" data-id="${c.id}"><strong>${c.nome}</strong></a>${c.ativo ? '' : h`<span class="sub">inativo</span>`}` },
             { titulo: 'CPF/CNPJ', valor: (c) => c.documento || '—' }, { titulo: 'Contato', valor: (c) => [c.email, c.telefone].filter(Boolean).join(' · ') || '—' },
           ] })}`}`.toString();
     };
@@ -187,17 +181,18 @@ export const finPessoas = {
 };
 
 // ---------------- Configurações ----------------
-const ABAS_CFG = [['geral', 'Geral'], ['usuarios', 'Usuários'], ['alcadas', 'Alçadas'], ['pagamento', 'Formas e condições'],
+// O perfil de cada pessoa na simulação é definido pelo ADM em ADM › Acessos.
+const ABAS_CFG = [['geral', 'Geral'], ['alcadas', 'Alçadas'], ['pagamento', 'Formas e condições'],
   ['dimensoes', 'Dimensões'], ['fiscal', 'Fiscal'], ['integracoes', 'Integrações'], ['historico', 'Histórico']];
 
 export const finConfig = {
   titulo: 'Configurações', entidades: ['fin_teste'],
   async montar(el, params) {
     let aba = params?.get('aba') || 'geral';
+    if (!ABAS_CFG.some(([a]) => a === aba)) aba = 'geral';
     let d = {};
     const desenhar = async () => {
       if (aba === 'geral') d.cfg = await api('/api/fin/config');
-      if (aba === 'usuarios') [d.usuarios, d.perfil] = await Promise.all([api('/api/fin/perfis-usuarios'), api('/api/fin/perfil')]);
       if (aba === 'alcadas') d.alcadas = await api('/api/fin/alcadas');
       if (aba === 'pagamento') [d.formas, d.condicoes] = await Promise.all([api('/api/fin/formas'), api('/api/fin/condicoes')]);
       if (aba === 'dimensoes') d.dims = await api('/api/fin/dimensoes');
@@ -218,13 +213,6 @@ export const finConfig = {
             <div class="acoes-lista"><button class="btn btn-principal" data-acao="editarGeral">Alterar</button></div></section>
           <section class="bloco"><h2>Recomeçar a simulação</h2><p class="sub">Apaga os dados da simulação e volta ao plano de contas inicial. As configurações ficam.</p>
             <button class="btn btn-perigo" data-acao="zerar">Zerar simulação</button></section>` : ''}
-        ${aba === 'usuarios' ? h`<p>Na simulação, cada pessoa escolhe com que perfil age (na barra do topo) para testar o que cada um pode. O Administrador também pode definir o perfil de cada pessoa aqui.</p>
-          ${tabela({ linhas: d.perfil.perfis, colunas: [{ titulo: 'Perfil', valor: (p) => h`<strong>${p.rotulo}</strong>` }, { titulo: 'Pode', valor: (p) => PERFIS_TXT[p.valor] }] })}
-          <h2>Pessoas</h2>${tabela({ linhas: d.usuarios, vazio: 'Ninguém do grupo TesteFinanceiro ainda.', colunas: [
-            { titulo: 'Pessoa', valor: (u) => h`<strong>${u.nome}</strong><span class="sub">${u.email}</span>` },
-            { titulo: 'Perfil na simulação', valor: (u) => d.perfil.perfis.find((p) => p.valor === u.perfil)?.rotulo },
-            { titulo: '', valor: (u) => acoes([{ acao: 'perfilDe', id: u.id, rotulo: 'Trocar perfil' }]) },
-          ] })}` : ''}
         ${aba === 'alcadas' ? h`<p>Pagamentos, compras e reembolsos a partir do valor exigem aprovação (Aprovador ou Administrador) antes de seguir. Alçada de uma conta vale antes da geral.</p>
           <div class="acoes-lista"><button class="btn btn-principal" data-acao="novaAlcada">Nova alçada</button></div>
           ${tabela({ linhas: d.alcadas, vazio: 'Nenhuma alçada: nada precisa de aprovação.', colunas: [
@@ -288,10 +276,6 @@ export const finConfig = {
         botao: 'Zerar',
         aoEnviar: async (x, opId) => { const r = await api('/api/fin/zerar', { metodo: 'POST', opId, dados: x }); avisar('Simulação zerada.'); return recarregar(r); },
       }),
-      perfilDe: (idU) => { const u = d.usuarios.find((x) => String(x.id) === idU); return formulario({
-        titulo: `Perfil de ${u.nome}`, campos: [{ nome: 'perfil', rotulo: 'Perfil', tipo: 'select', vazio: false, opcoes: d.perfil.perfis }], valores: u,
-        aoEnviar: async (x, opId) => recarregar(await api(`/api/fin/perfis-usuarios/${u.id}`, { metodo: 'PUT', opId, dados: x })),
-      }); },
       novaAlcada: async () => formAlcada({}, await contasPlano(), recarregar),
       editarAlcada: async (i) => formAlcada(d.alcadas.find((a) => String(a.id) === i), await contasPlano(), recarregar),
       alternarForma: async (cod) => { const f = d.formas.find((x) => x.codigo === cod); await api(`/api/fin/formas/${cod}`, { metodo: 'PUT', dados: { ativo: !f.ativo } }); await desenhar(); },

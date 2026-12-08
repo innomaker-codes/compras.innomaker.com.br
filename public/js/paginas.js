@@ -33,6 +33,15 @@ const financeiroTeste = (tela, rota) => ({
     return tela.montar(el.querySelector("[data-tela-teste]"), params);
   },
 });
+// Cadastros da simulação que o ADM controla (menu ADM): mesmo selo de simulação, sem as abas do Financeiro teste.
+const TOPO_ADM_SIMULACAO = h`<div class="fin-teste-topo" role="note"><span class="fin-teste-selo">Simulação</span><span class="sub">Cadastros fictícios do Financeiro teste. Não são os fornecedores de Suprimentos.</span></div>`;
+const admSimulacao = (tela) => ({
+  ...tela, adm: true,
+  async montar(el, params) {
+    el.innerHTML = `${TOPO_ADM_SIMULACAO}<div data-tela-teste></div>`;
+    return tela.montar(el.querySelector('[data-tela-teste]'), params);
+  },
+});
 import { faq } from './telas/faq.js';
 
 export const PAGINAS = {
@@ -68,12 +77,13 @@ export const PAGINAS = {
   'fin-aging': financeiroTeste(finRel.finAging, 'fin-aging'),
   'fin-resultado': financeiroTeste(finRel.finResultado, 'fin-resultado'),
   'fin-razao': financeiroTeste(finRel.finRazao, 'fin-razao'),
-  'fin-pessoas': financeiroTeste(finCfg.finPessoas, 'fin-pessoas'),
   'fin-cadastros': financeiroTeste(fin.finCadastros, 'fin-cadastros'),
   'fin-ativos': financeiroTeste(finAtivos, 'fin-ativos'),
   'fin-config': financeiroTeste(finCfg.finConfig, 'fin-config'),
   centros: cadastros.centros, 'centros-gastos': centrosGastos, fornecedores: cadastros.fornecedores, locais: cadastros.locais,
   listas: cadastros.listas, acessos: cadastros.acessos, configuracoes: cadastros.configuracoes,
+  // Clientes e fornecedores da simulação: menu ADM (só o ADM cadastra).
+  'clientes-fornecedores-teste': admSimulacao(finCfg.finPessoas),
   auditoria: cadastros.auditoria,
   importacoes,
   // Manutenção

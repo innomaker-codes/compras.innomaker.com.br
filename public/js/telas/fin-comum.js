@@ -37,6 +37,14 @@ export const centrosSim = async (tipo) => (await api(`/api/fin/centros?tipo=${ti
 export const pessoasSim = async (tipo) => (await api(`/api/fin/pessoas?tipo=${tipo}`)).filter((p) => p.ativo).map((p) => ({ valor: p.id, rotulo: p.nome }));
 export const TIPOS_PESSOA = [['FORNECEDOR', 'Fornecedores'], ['CLIENTE', 'Clientes'], ['COLABORADOR', 'Colaboradores']];
 export const NOME_PESSOA = { FORNECEDOR: 'fornecedor', CLIENTE: 'cliente', COLABORADOR: 'colaborador' };
+// O que cada perfil simulado pode (barra "Agindo como" e ADM › Acessos).
+export const PERFIS_TXT = {
+  ADMINISTRADOR: 'Faz tudo, inclusive configurações e lançar em período fechado para operadores.',
+  FINANCEIRO: 'Lança e paga contas, cuida das contas bancárias e da conciliação. Não aprova pagamentos nem muda configurações.',
+  APROVADOR: 'Vê tudo e decide aprovações (pagamentos, compras e reembolsos).',
+  SOLICITANTE: 'Vê tudo e só registra documentos simulados (compras, reembolsos, manutenção).',
+  CONSULTA: 'Só vê.',
+};
 export const contasBancarias = () => api('/api/fin/contas-bancarias');
 // Contas analíticas ativas para um seletor, agrupadas pelo grupo do plano (o mesmo da DRE).
 export const analiticas = (lista, tipos) => {

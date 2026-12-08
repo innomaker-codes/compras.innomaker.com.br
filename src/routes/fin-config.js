@@ -6,7 +6,7 @@ import { mutacao, buscarOu404 } from '../lib/mutacao.js';
 import { obterBanco } from '../db/index.js';
 import { texto, textoLongo, id, idOpcional, bool, versao, opcao, decimal, dataISO, erro } from '../lib/http.js';
 import {
-  guardaFin, exigirPerfil, PERFIS, NOME_PERFIL, cfg, gravarCfg, ganchoDecisao, gravarArquivo,
+  guardaFin, exigirPerfil, PERFIS, NOME_PERFIL, gravarPerfil, cfg, gravarCfg, ganchoDecisao, gravarArquivo,
 } from '../lib/fin-base.js';
 
 export const rotasFinConfig = Router();
@@ -21,29 +21,12 @@ rotasFinConfig.get('/fin/perfil', async (req, res) => {
 // Cada pessoa troca o próprio perfil simulado ("agir como"), para testar o que cada perfil pode.
 rotasFinConfig.post('/fin/perfil', mutacao(async ({ q, user, avisar }, req) => {
   const perfil = opcao(req.body.perfil, PERFIS, 'Perfil');
-  await q.query(`insert into fin_cfg_perfis (usuario_id, perfil) values ($1, $2)
-    on conflict (usuario_id) do update set perfil = excluded.perfil, atualizado_em = now()`, [user.id, perfil]);
+  await gravarPerfil(q, user.id, perfil);
   avisar('fin_teste', user.id);
   return { corpo: { perfil, nome: NOME_PERFIL[perfil] } };
 }));
 
-// Usuários e permissões: quem usa a simulação e com que perfil.
-rotasFinConfig.get('/fin/perfis-usuarios', async (_req, res) => {
-  const db = await obterBanco();
-  res.json((await db.query(`select u.id, u.nome, u.email, coalesce(p.perfil, 'ADMINISTRADOR') as perfil
-    from usuarios u left join fin_cfg_perfis p on p.usuario_id = u.id
-    where u.ativo and ('TesteFinanceiro' = any(u.grupos) or p.usuario_id is not null)
-    order by u.nome`)).rows);
-});
-
-rotasFinConfig.put('/fin/perfis-usuarios/:id', adm, mutacao(async ({ q, avisar }, req) => {
-  const u = await buscarOu404(q, 'usuarios', id(req.params.id));
-  const perfil = opcao(req.body.perfil, PERFIS, 'Perfil');
-  await q.query(`insert into fin_cfg_perfis (usuario_id, perfil) values ($1, $2)
-    on conflict (usuario_id) do update set perfil = excluded.perfil, atualizado_em = now()`, [u.id, perfil]);
-  avisar('fin_teste', u.id);
-  return { corpo: { id: u.id, perfil } };
-}));
+// O perfil de cada pessoa é definido pelo ADM em ADM › Acessos (PUT /api/usuarios/:id, campo fin_perfil).
 
 // ---------------- Parâmetros gerais e datas de bloqueio ----------------
 const PARAMETROS = {

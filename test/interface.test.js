@@ -94,6 +94,13 @@ test('Financeiro teste reúne todas as telas em abas internas e mantém o acesso
   const ajustes = navegacaoFinanceiroTeste('fin-config').toString();
   assert.ok(ajustes.includes('Outras telas') && ajustes.includes('href="#/fin-razao" aria-current="false"'));
   assert.ok(navegacaoFinanceiroTeste('fin-razao').toString().includes('href="#/fin-razao" aria-current="page"'));
+  // O que o ADM controla fica no menu ADM: clientes e fornecedores da simulação saem das abas do Financeiro teste.
+  assert.ok(!ajustes.includes('Clientes e fornecedores'));
+  assert.match(app, /rota: 'clientes-fornecedores-teste', rotulo: 'Clientes e fornecedores \(teste\)', icone: 'pessoas', ver: \(\) => estado\.usuario\.adm/);
+  assert.equal(PAGINAS['clientes-fornecedores-teste'].adm, true);
+  assert.notEqual(PAGINAS['clientes-fornecedores-teste'].menu, 'financeiro-teste');
+  const cfg = await readFile(new URL('../public/js/telas/fin-config.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(cfg, /\['usuarios', 'Usuários'\]|perfis-usuarios/);
   Object.assign(estado, { usuario: { adm: false, permissoes: ['financeiro'] } });
   assert.equal(PAGINAS['financeiro-teste'].ver(), false);
   estado.usuario.permissoes = ['teste_financeiro'];

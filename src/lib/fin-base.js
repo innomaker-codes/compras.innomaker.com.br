@@ -23,9 +23,18 @@ const PODE_GRAVAR = {
   CONSULTA: () => false,
 };
 
+// Cadastros que o ADM do sistema controla (menu ADM): só o ADM grava, seja qual for o perfil simulado.
+// Quem testa só escolhe da lista.
+const SO_ADM = ['/fin/pessoas'];
+
 export async function perfilDe(db, usuarioId) {
   const r = (await db.query('select perfil from fin_cfg_perfis where usuario_id = $1', [usuarioId])).rows[0];
   return r?.perfil || 'ADMINISTRADOR';
+}
+
+export async function gravarPerfil(q, usuarioId, perfil) {
+  await q.query(`insert into fin_cfg_perfis (usuario_id, perfil) values ($1, $2)
+    on conflict (usuario_id) do update set perfil = excluded.perfil, atualizado_em = now()`, [usuarioId, perfil]);
 }
 
 // Middleware de todos os routers /fin: área teste_financeiro + perfil simulado em req.user.fin_perfil.
@@ -34,7 +43,9 @@ export function guardaFin(router) {
     try {
       if (!req.user.fin_perfil) req.user.fin_perfil = await perfilDe(await obterBanco(), req.user.id);
       const caminho = req.baseUrl.replace(/^\/api/, '') + req.path;
-      if (req.method !== 'GET' && !caminho.startsWith('/fin/perfil') && !PODE_GRAVAR[req.user.fin_perfil](caminho)) {
+      if (req.method !== 'GET' && SO_ADM.some((c) => caminho.startsWith(c))) {
+        if (!req.user.adm) throw erro(403, 'Só o ADM cadastra e altera clientes e fornecedores da simulação, no menu ADM › Clientes e fornecedores (teste).');
+      } else if (req.method !== 'GET' && !caminho.startsWith('/fin/perfil') && !PODE_GRAVAR[req.user.fin_perfil](caminho)) {
         throw erro(403, `Agindo como ${NOME_PERFIL[req.user.fin_perfil]}, você não pode fazer isto. Troque o perfil no topo da tela.`);
       }
       next();

@@ -82,6 +82,8 @@ const MENU = [
   { rota: 'vouchers', rotulo: 'Vouchers', icone: 'presente', ver: () => estado.usuario.adm },
   { rota: 'centros', rotulo: 'Centros de custo', icone: 'pizza', ver: () => estado.usuario.adm, n: ['centros_pendentes'], alerta: true },
   { rota: 'acessos', rotulo: 'Acessos', icone: 'acesso', ver: () => estado.usuario.adm },
+  // Clientes e fornecedores fictícios do Financeiro teste: só o ADM cadastra; quem testa escolhe da lista.
+  { rota: 'clientes-fornecedores-teste', rotulo: 'Clientes e fornecedores (teste)', icone: 'pessoas', ver: () => estado.usuario.adm },
   { rota: 'importacoes', rotulo: 'Importações', icone: 'enviar', ver: () => estado.usuario.adm },
   { rota: 'configuracoes', rotulo: 'Configurações', icone: 'ajustes', ver: () => estado.usuario.adm, n: ['emails_erro'], alerta: true },
   // Consulta é um link direto, sem grupo.

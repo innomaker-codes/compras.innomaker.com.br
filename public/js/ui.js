@@ -436,7 +436,7 @@ const ROTULOS = {
   etiqueta_obrigatoria: 'Etiqueta obrigatória', ativo: 'Situação', descricao: 'Descrição',
   razao_social: 'Razão social', documento: 'CPF/CNPJ', email: 'E-mail', telefone: 'Telefone', contato: 'Contato',
   categorias: 'Categorias', observacoes: 'Observações', url: 'Link', site: 'Site', sigla: 'Sigla', fracionavel: 'Aceita fração',
-  valor: 'Valor', ordem: 'Ordem', permissoes: 'Permissões', estado: 'Situação', quantidade: 'Quantidade', preco: 'Preço',
+  valor: 'Valor', ordem: 'Ordem', permissoes: 'Permissões', fin_perfil: 'Perfil no Financeiro teste', estado: 'Situação', quantidade: 'Quantidade', preco: 'Preço',
   frete: 'Frete', unidade: 'Unidade', categoria: 'Categoria', importacao: 'Importação', prioridade: 'Prioridade', link: 'Link',
   subproduto: 'Subproduto', lista: 'Lista', total: 'Total', itens: 'Itens', fornecedor: 'Fornecedor', unitario: 'Unitário',
   referencia: 'Modelo / referência', responsavel: 'Responsável', manual: 'Manual',
