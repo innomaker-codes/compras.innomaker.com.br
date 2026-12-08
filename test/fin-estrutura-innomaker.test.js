@@ -300,3 +300,28 @@ test('pagamentos e recebimentos trazem os projetos dos títulos baixados, para o
   assert.deepEqual((await get('/api/fin/baixas')).find((x) => x.itens.some((i) => i.titulo_id === semProjeto.id)).projetos, []);
   assert.ok(Array.isArray(await get('/api/fin/aprovacoes')));
 });
+
+test('"Já está pago" lança e paga numa só gravação; parcelado ou só previsto é recusado sem gravar nada', async () => {
+  const saldo = async () => Math.round(Number((await get('/api/fin/contas-bancarias')).find((c) => c.id === banco.id).saldo) * 100);
+  const quantos = async () => (await get('/api/fin/titulos')).length;
+  const base = { tipo: 'PAGAR', descricao: 'Conta já paga', conta_id: cid('4.20.03'), fornecedor_id: forn.id, valor: 12.5,
+    emissao: '2025-09-01', competencia: '2025-09-01', vencimento: '2025-09-10', rateio: [{ projeto_id: a.id, valor: 12.5 }] };
+  const [caixa, total] = [await saldo(), await quantos()];
+  const [t] = await post('/api/fin/titulos', { ...base, pago: { conta_bancaria_id: banco.id, data: '2025-09-08' } });
+  const pago = (await get('/api/fin/titulos')).find((x) => x.id === t.id);
+  assert.equal(pago.status, 'LIQUIDADO');
+  assert.equal(Number(pago.saldo), 0);
+  assert.equal(await saldo(), caixa - 1250);
+  const baixa = (await get('/api/fin/baixas')).find((x) => x.itens.some((i) => i.titulo_id === t.id));
+  assert.equal(baixa.data.slice(0, 10), '2025-09-08');
+
+  const [caixa2, total2] = [await saldo(), await quantos()];
+  assert.equal(total2, total + 1);
+  let r = await bruto('POST', '/api/fin/titulos', { ...base, valor: 20, rateio: [{ projeto_id: a.id, valor: 20 }],
+    parcelas: [{ vencimento: '2025-09-10', valor: 10 }, { vencimento: '2025-10-10', valor: 10 }], pago: { conta_bancaria_id: banco.id } });
+  assert.equal(r.status, 400); assert.match(r.corpo.erro, /parcelada/);
+  r = await bruto('POST', '/api/fin/titulos', { ...base, previsto: true, pago: { conta_bancaria_id: banco.id } });
+  assert.equal(r.status, 400); assert.match(r.corpo.erro, /prevista/);
+  assert.equal(await quantos(), total2);
+  assert.equal(await saldo(), caixa2);
+});

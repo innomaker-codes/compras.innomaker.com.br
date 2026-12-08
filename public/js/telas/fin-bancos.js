@@ -30,7 +30,7 @@ export const finBancos = {
         ] })}
         ${c ? h`<section class="bloco"><h2>Movimentos: ${c.nome}</h2>${tabela({ linhas: movs, vazio: 'Sem movimentos.', colunas: [
           { titulo: 'Data', valor: (m) => dataBR(m.data) },
-          { titulo: 'Descrição', valor: (m) => h`${m.descricao}<span class="sub">${{ ABERTURA: 'Saldo inicial', BAIXA: 'Baixa', AVULSO: `Avulso · ${m.conta_codigo} ${m.conta_nome}`, TRANSFERENCIA: 'Transferência', ESTORNO: 'Estorno' }[m.tipo]}${m.estornado ? ' · estornado' : ''}</span>` },
+          { titulo: 'Descrição', valor: (m) => h`${m.descricao}<span class="sub">${{ ABERTURA: 'Saldo inicial', BAIXA: 'Pagamento ou recebimento', AVULSO: `Avulso · ${m.conta_codigo} ${m.conta_nome}`, TRANSFERENCIA: 'Transferência', ESTORNO: 'Estorno' }[m.tipo]}${m.estornado ? ' · estornado' : ''}</span>` },
           { titulo: 'Valor', classe: 'num', valor: (m) => h`<span class="${Number(m.valor) < 0 ? 'texto-perigo' : ''}">${moeda(m.valor)}</span>` },
           { titulo: 'Saldo', classe: 'num', valor: (m) => moeda(m.saldo) },
           { titulo: '', valor: (m) => (m.tipo === 'AVULSO' && !m.estornado ? acoes([], [{ acao: 'estornarMov', id: m.id, rotulo: 'Estornar', perigo: true }]) : '') },
@@ -65,7 +65,7 @@ export const finBancos = {
       avulso: async () => {
         const [plano, areas, projetos] = await Promise.all([contasPlano(), centrosSim('AREA'), centrosSim('PROJETO')]);
         return formulario({
-          titulo: 'Lançamento avulso', descricao: 'Tarifa, rendimento, IOF… que não têm título. Sai ou entra no caixa e vai para a conta escolhida.',
+          titulo: 'Lançamento avulso', descricao: 'Tarifa, rendimento, IOF… que não têm conta a pagar ou a receber. Sai ou entra no caixa e vai para a conta escolhida.',
           campos: [
             { nome: 'conta_bancaria_id', rotulo: 'Conta bancária', tipo: 'select', vazio: false, opcoes: opcoesContas() },
             { nome: 'sentido', rotulo: 'Sentido', tipo: 'select', vazio: false, opcoes: opcoesDe([['SAIDA', 'Saída'], ['ENTRADA', 'Entrada']]) },
@@ -199,7 +199,7 @@ export const finConciliacao = {
         conciliar: ({ dados, recarregar }, id) => {
           const it = dados.itens.find((i) => String(i.id) === id);
           return dialogoEnvio({ titulo: `Conciliar: ${moeda(it.valor)}`, botao: 'Confirmar vínculo',
-            corpo: h`<p>${dataBR(it.data)} · ${it.descricao}</p><p>Selecione os movimentos cuja soma com sinal corresponde exatamente ao extrato. Se falta registrar um pagamento, faça a baixa em Contas a pagar ou receber e depois volte aqui.</p>
+            corpo: h`<p>${dataBR(it.data)} · ${it.descricao}</p><p>Selecione os movimentos cuja soma com sinal corresponde exatamente ao extrato. Se falta registrar um pagamento ou recebimento, registre em Contas a pagar ou a receber e depois volte aqui.</p>
               ${tabela({ linhas: dados.movimentos, vazio: 'Sem movimentos disponíveis. Registre o pagamento, recebimento ou lançamento avulso primeiro.', colunas: [
                 { titulo: 'Vincular', valor: (m) => h`<input type="checkbox" name="movimento_ids" value="${m.id}" aria-label="Vincular ${m.descricao}" ${it.sugestoes.length === 1 && it.sugestoes[0] === m.id ? seguro('checked') : ''}>` },
                 { titulo: 'Data', valor: (m) => dataBR(m.data) }, { titulo: 'Movimento', valor: (m) => m.descricao }, colunaMoeda('valor', 'Valor'),
@@ -232,7 +232,7 @@ export const finRegras = {
       valores: {}, carregar: obterRelatorio('regras'), acoes: h`<button class="btn btn-principal" data-acao="nova">Nova regra</button>`,
       renderizar: (r) => tabela({ linhas: r, vazio: 'Crie uma regra para reconhecer tarifas, rendimentos ou outras descrições recorrentes.', colunas: [
         { titulo: 'Regra', valor: (r) => h`<strong>${r.nome}</strong><span class="sub">Descrição contém: ${r.texto}</span>` },
-        { titulo: 'Categoria sugerida', valor: (r) => `${r.codigo || ''} ${r.conta_nome || 'Conferir título'}` },
+        { titulo: 'Categoria sugerida', valor: (r) => `${r.codigo || ''} ${r.conta_nome || 'Conferir a conta'}` },
         { titulo: 'Prioridade', classe: 'num', valor: (r) => r.prioridade }, { titulo: '', valor: (r) => h`<button class="btn btn-pequeno" data-acao="alternar" data-id="${r.id}">${r.ativo ? 'Desativar' : 'Ativar'}</button>` },
       ] }), linhasCSV: (r) => r, colunasCSV: [{ titulo: 'Regra', valor: (r) => r.nome }, { titulo: 'Trecho', valor: (r) => r.texto }, { titulo: 'Categoria', valor: (r) => r.conta_nome }],
       aoAcao: { nova: ({ recarregar }) => formulario({ titulo: 'Nova regra de identificação', campos: [
@@ -253,13 +253,13 @@ export const finComprovantes = {
   async montar(el) {
     return montarRelatorio(el, { titulo: 'Comprovantes de pagamentos e recebimentos', descricao: 'Arquivos anexados aos pagamentos e recebimentos.',
       valores: {}, carregar: obterRelatorio('baixas'),
-      lista: { busca: 'Código, conta, título ou favorecido', campos: {
+      lista: { busca: 'Código, conta bancária, descrição, fornecedor ou cliente', campos: {
         texto: (b) => `${b.codigo} ${b.conta_nome} ${(b.itens || []).map((i) => `${i.titulo || ''} ${i.favorecido || ''}`).join(' ')}`, centro: (b) => b.projetos || [], data: (b) => b.data } },
-      renderizar: (r, { filtrado }) => tabela({ linhas: r.filter((b) => b.comprovante_id), vazio: filtrado ? 'Nenhum comprovante com estes filtros.' : 'Nenhum comprovante anexado às baixas.', colunas: [
-        { titulo: 'Baixa', valor: (b) => b.codigo }, { titulo: 'Data', valor: (b) => dataBR(b.data) }, { titulo: 'Conta', valor: (b) => b.conta_nome }, colunaMoeda('valor', 'Valor'),
+      renderizar: (r, { filtrado }) => tabela({ linhas: r.filter((b) => b.comprovante_id), vazio: filtrado ? 'Nenhum comprovante com estes filtros.' : 'Nenhum comprovante anexado aos pagamentos e recebimentos.', colunas: [
+        { titulo: 'Código', valor: (b) => b.codigo }, { titulo: 'Data', valor: (b) => dataBR(b.data) }, { titulo: 'Conta bancária', valor: (b) => b.conta_nome }, colunaMoeda('valor', 'Valor'),
         { titulo: 'Arquivo', valor: (b) => linkArquivo(b.comprovante_id, 'Abrir comprovante') },
-        { titulo: 'Situação', valor: (b) => b.estornada_em ? 'Baixa estornada' : 'Registrado' },
-      ] }), linhasCSV: (r) => r.filter((b) => b.comprovante_id), colunasCSV: [{ titulo: 'Baixa', valor: (b) => b.codigo }, { titulo: 'Data', valor: (b) => b.data }, { titulo: 'Valor', valor: (b) => b.valor }],
+        { titulo: 'Situação', valor: (b) => b.estornada_em ? 'Estornado' : 'Registrado' },
+      ] }), linhasCSV: (r) => r.filter((b) => b.comprovante_id), colunasCSV: [{ titulo: 'Código', valor: (b) => b.codigo }, { titulo: 'Data', valor: (b) => b.data }, { titulo: 'Valor', valor: (b) => b.valor }],
     });
   },
 };

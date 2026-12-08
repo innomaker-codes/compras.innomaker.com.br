@@ -9,7 +9,7 @@ import {
 
 const PERFIS_TXT = {
   ADMINISTRADOR: 'Faz tudo, inclusive configurações e lançar em período fechado para operadores.',
-  FINANCEIRO: 'Opera títulos, baixas, bancos e conciliação. Não aprova pagamentos nem muda configurações.',
+  FINANCEIRO: 'Lança e paga contas, cuida das contas bancárias e da conciliação. Não aprova pagamentos nem muda configurações.',
   APROVADOR: 'Vê tudo e decide aprovações (pagamentos, compras e reembolsos).',
   SOLICITANTE: 'Vê tudo e só registra documentos simulados (compras, reembolsos, manutenção).',
   CONSULTA: 'Só vê.',
@@ -42,7 +42,7 @@ export const finAprovacoes = {
     let filtro = 'PENDENTE';
     let lista = [];
     // Busca, projeto (do título) e período pela data do pedido, no horário de Brasília.
-    const barra = await filtrosLista({ busca: 'Descrição, título ou quem pediu' });
+    const barra = await filtrosLista({ busca: 'Descrição, conta ou quem pediu' });
     const campos = { texto: (a) => `${TIPO_APROV[a.tipo] || ''} ${a.descricao} ${a.titulo_codigo || ''} ${a.solicitado_por_nome || ''}`,
       centro: (a) => a.projetos || [], data: (a) => new Date(a.criado_em).toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' }) };
     el.innerHTML = h`${cabecalho('Aprovações', 'Pagamentos, compras e reembolsos acima da alçada.')}
@@ -146,24 +146,24 @@ export const finPessoas = {
       el.innerHTML = h`${cabecalho('Clientes e fornecedores', 'Cadastros próprios da simulação.')}
         ${p ? h`<p><button class="btn" data-acao="voltar">← Voltar à lista</button></p>
           <section class="bloco"><h2>${p.nome} <span class="sub">${NOME_PESSOA[p.tipo]}${p.ativo ? '' : ' · inativo'}</span></h2>
-          ${abas([['dados', 'Dados'], ['titulos', 'Títulos'], ['adiantamentos', 'Adiantamentos'], ...(p.tipo === 'CLIENTE' ? [['cobrancas', 'Cobranças enviadas']] : []), ['historico', 'Histórico']], aba)}
+          ${abas([['dados', 'Dados'], ['titulos', 'Contas'], ['adiantamentos', 'Adiantamentos'], ...(p.tipo === 'CLIENTE' ? [['cobrancas', 'Cobranças enviadas']] : []), ['historico', 'Histórico']], aba)}
           ${aba === 'dados' ? h`<dl class="dados">
               <dt>CPF/CNPJ</dt><dd>${p.documento || '—'}</dd><dt>Contato</dt><dd>${[p.email, p.telefone].filter(Boolean).join(' · ') || '—'}</dd>
               <dt>Endereço</dt><dd>${p.endereco || '—'}</dd><dt>Banco</dt><dd>${[p.banco, p.agencia && `ag. ${p.agencia}`, p.conta && `c/c ${p.conta}`].filter(Boolean).join(' · ') || '—'}</dd>
               <dt>PIX</dt><dd>${p.pix || '—'}</dd><dt>Observações</dt><dd>${p.observacoes || '—'}</dd></dl>
               <div class="acoes-lista"><button class="btn btn-principal" data-acao="editar" data-id="${p.id}">Editar</button></div>` : ''}
-          ${aba === 'titulos' ? tabela({ linhas: det.titulos, vazio: 'Nenhum título.', colunas: [
-            { titulo: 'Título', valor: (t) => h`<strong>${t.codigo}</strong> ${t.descricao}` }, { titulo: 'Vencimento', valor: (t) => dataBR(t.vencimento) },
+          ${aba === 'titulos' ? tabela({ linhas: det.titulos, vazio: 'Nenhuma conta.', colunas: [
+            { titulo: 'Conta', valor: (t) => h`<strong>${t.codigo}</strong> ${t.descricao}` }, { titulo: 'Vencimento', valor: (t) => dataBR(t.vencimento) },
             { titulo: 'Valor', classe: 'num', valor: (t) => moeda(t.valor) }, { titulo: 'Saldo', classe: 'num', valor: (t) => moeda(t.saldo) },
             { titulo: 'Situação', valor: (t) => seloDe(STATUS, t.status) },
           ] }) : ''}
           ${aba === 'adiantamentos' ? tabela({ linhas: det.adiant, vazio: 'Nenhum adiantamento em aberto.', colunas: [
-            { titulo: 'Baixa', valor: (a) => h`${a.codigo}<span class="sub">${dataBR(a.data)}</span>` }, { titulo: 'Valor', classe: 'num', valor: (a) => moeda(a.principal) },
+            { titulo: 'Código', valor: (a) => h`${a.codigo}<span class="sub">${dataBR(a.data)}</span>` }, { titulo: 'Valor', classe: 'num', valor: (a) => moeda(a.principal) },
             { titulo: 'Saldo', classe: 'num', valor: (a) => moeda(a.saldo) },
           ] }) : ''}
           ${aba === 'cobrancas' ? tabela({ linhas: det.envios, vazio: 'Nenhuma cobrança enviada.', colunas: [
             { titulo: 'Quando', valor: (e) => dataHora(e.enviado_em || e.criado_em || e.data) }, { titulo: 'Canal', valor: (e) => e.canal || '—' },
-            { titulo: 'Título', valor: (e) => e.titulo_codigo || e.titulo_id || '—' }, { titulo: 'Etapa', valor: (e) => e.etapa || e.etapa_nome || '—' },
+            { titulo: 'Conta', valor: (e) => e.titulo_codigo || e.titulo_id || '—' }, { titulo: 'Etapa', valor: (e) => e.etapa || e.etapa_nome || '—' },
           ] }) : ''}
           ${aba === 'historico' ? tabelaHistorico(det.hist) : ''}</section>`
     : h`<div class="fin-barra-lista"><div class="segmentos"><div role="group" aria-label="Tipo de cadastro">${TIPOS_PESSOA.map(([v, r]) => h`<button type="button" class="segmento" data-acao="tipo" data-id="${v}" aria-pressed="${String(v === tipo)}">${r}</button>`)}</div></div>
@@ -242,7 +242,7 @@ export const finConfig = {
             { titulo: 'Parcelas (dias após a emissão)', valor: (x) => x.dias.join(' / ') },
             { titulo: '', valor: (x) => acoes([{ acao: 'editarCondicao', id: x.id, rotulo: 'Editar' }]) },
           ] })}</section>` : ''}
-        ${aba === 'dimensoes' ? h`<p>Área e projeto são fixos. Aqui você cria outras dimensões (ex.: contrato, unidade de negócio) sem mudar o banco; elas aparecem no rateio dos títulos e no razão.</p>
+        ${aba === 'dimensoes' ? h`<p>Área e projeto são fixos. Aqui você cria outras dimensões (ex.: contrato, unidade de negócio) sem mudar o banco; elas aparecem no rateio das contas e no razão.</p>
           <div class="acoes-lista"><button class="btn btn-principal" data-acao="novaDimensao">Nova dimensão</button></div>
           ${tabela({ linhas: d.dims, vazio: 'Nenhuma dimensão extra.', colunas: [
             { titulo: 'Dimensão', valor: (x) => h`<strong>${x.nome}</strong><span class="sub">${x.codigo}${x.ativo ? '' : ' · inativa'}</span>` },
@@ -283,7 +283,7 @@ export const finConfig = {
       }),
       zerar: () => formulario({
         titulo: 'Zerar simulação', perigo: true,
-        descricao: 'Apaga tudo o que foi cadastrado e lançado no Financeiro teste (contas bancárias, pessoas, áreas, projetos, títulos, baixas, razão, extratos, contratos, orçamento, documentos simulados) e volta ao plano de contas inicial. Não mexe em nada do sistema de verdade.',
+        descricao: 'Apaga tudo o que foi cadastrado e lançado no Financeiro teste (contas bancárias, pessoas, áreas, projetos, contas a pagar e a receber, pagamentos, razão, extratos, contratos, orçamento, documentos simulados) e volta ao plano de contas inicial. Não mexe em nada do sistema de verdade.',
         campos: [{ nome: 'confirmacao', rotulo: 'Digite ZERAR para confirmar', obrigatorio: true, max: 10 }],
         botao: 'Zerar',
         aoEnviar: async (x, opId) => { const r = await api('/api/fin/zerar', { metodo: 'POST', opId, dados: x }); avisar('Simulação zerada.'); return recarregar(r); },

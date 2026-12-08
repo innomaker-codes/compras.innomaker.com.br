@@ -1151,72 +1151,6 @@ tr.linha-problema td { background: var(--ambar-fundo); }
 .fin-pilha > * { min-width: 0; }
 .fin-planilha td.num, .fin-planilha th, .fin-planilha .fin-col-nome { white-space: nowrap; }
 @media (max-width: 900px) { .fin-planilha { grid-template-columns: minmax(0, 1fr); } }
-/* Visão geral do Financeiro teste como livro-caixa: uma folha só, com a régua do caixa (o nível do
-   saldo nos próximos 30 dias e, abaixo, o que entra e o que sai em cada dia), as tarefas do dia e
-   um demonstrativo curto com régua simples antes do subtotal e régua dupla sob o resultado. */
-.fin-folha { background: var(--superficie); border: 1px solid var(--linha); border-radius: var(--raio); padding: clamp(18px, 2.6vw, 32px); }
-.fin-negativo { color: var(--vermelho); }
-.fin-regua { margin: 0 0 36px; }
-.fin-regua-numeros { position: relative; display: flex; justify-content: space-between; align-items: flex-end; gap: 12px 24px; margin-bottom: 14px; }
-.fin-regua-num { margin: 0; display: grid; gap: 2px; }
-.fin-regua-num span { font-size: 14px; color: var(--tinta-2); }
-.fin-regua-num strong { font-family: var(--fonte-titulo); font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1.05; letter-spacing: -0.01em; white-space: nowrap; }
-.fin-regua-hoje strong { font-size: clamp(30px, 3.4vw, 38px); }
-.fin-regua-minimo { position: absolute; bottom: 0; transform: translateX(-50%); text-align: center; }
-.fin-regua-minimo strong { font-size: 21px; }
-.fin-regua-fim { text-align: right; }
-.fin-regua-fim strong { font-size: 28px; }
-.fin-regua-quadro { position: relative; }
-.fin-regua-nivel { display: block; width: 100%; height: 180px; overflow: visible; }
-.fin-regua-entrada .fin-regua-nivel { animation: fin-encher .9s cubic-bezier(.2, .7, .2, 1) both; }
-.fin-regua-zero-rotulo { position: absolute; right: 0; top: 100%; transform: translateY(-100%); padding-bottom: 2px; font-size: 12.5px; color: var(--tinta-2); }
-@keyframes fin-encher { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0 0 0 0); } }
-.fin-regua-agua { fill: color-mix(in srgb, var(--verde) 16%, transparent); }
-.fin-regua-agua.fin-regua-falta { fill: color-mix(in srgb, var(--vermelho) 14%, transparent); }
-.fin-regua-linha { fill: none; stroke: var(--verde-forte); stroke-width: 2.5px; vector-effect: non-scaling-stroke; }
-.fin-regua-linha.fin-regua-falta { stroke: var(--vermelho); }
-.fin-regua-zero { stroke: var(--linha-forte); stroke-width: 1px; stroke-dasharray: 4 4; vector-effect: non-scaling-stroke; }
-.fin-regua-dias { display: block; width: 100%; height: 64px; margin-top: 8px; }
-.fin-regua-eixo { stroke: var(--linha-forte); stroke-width: 1px; vector-effect: non-scaling-stroke; }
-.fin-regua-entra { fill: var(--verde-forte); }
-.fin-regua-sai { fill: var(--tinta-2); }
-.fin-regua-datas { position: relative; height: 18px; margin-top: 6px; font-size: 13px; color: var(--tinta-2); }
-.fin-regua-datas span { position: absolute; top: 0; transform: translateX(-50%); white-space: nowrap; }
-.fin-regua-datas span:first-child { transform: none; }
-.fin-regua-legenda { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; margin: 14px 0 0; font-size: 13.5px; color: var(--tinta-2); }
-.fin-regua-legenda a { margin-left: auto; }
-.fin-legenda-entra::before, .fin-legenda-sai::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 2px; background: var(--verde-forte); }
-.fin-legenda-sai::before { background: var(--tinta-2); }
-.fin-painel-grade { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 32px 56px; padding-top: 28px; border-top: 1px solid var(--linha); }
-.fin-folha > .fin-nota + .fin-painel-grade { margin-top: 24px; }
-.fin-painel-lateral { display: grid; gap: 32px; align-content: start; }
-.fin-painel-secao h2 { margin: 0 0 6px; padding-bottom: 8px; font-size: 21px; font-weight: 600; border-bottom: 1px solid var(--tinta); }
-.fin-tarefas { list-style: none; margin: 0; padding: 0; }
-.fin-tarefas li + li { border-top: 1px solid var(--linha); }
-.fin-tarefas a { display: flex; align-items: baseline; gap: 14px; padding: 11px 6px; color: var(--tinta); text-decoration: none; border-radius: 6px; }
-.fin-tarefas a:hover { background: var(--verde-claro); }
-.fin-tarefas a:focus-visible { outline: 2px solid var(--foco); outline-offset: 1px; }
-.fin-tarefa-verbo { flex: 0 0 7.5em; font-weight: 600; color: var(--verde-forte); }
-.fin-tarefa-texto { flex: 1; min-width: 0; }
-.fin-tarefa-valor { font-family: var(--fonte-titulo); font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.fin-demonstrativo { margin: 0; }
-.fin-demonstrativo > div { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; padding: 7px 0; }
-.fin-demonstrativo > div + div { border-top: 1px solid var(--linha); }
-.fin-demonstrativo dd { margin: 0; min-width: 8.5em; text-align: right; font-family: var(--fonte-titulo); font-size: 16.5px; font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.fin-demonstrativo dt a { color: var(--tinta); }
-.fin-demonstrativo > .fin-demonstrativo-subtotal, .fin-demonstrativo > .fin-demonstrativo-total { border-top: 0; }
-.fin-demonstrativo-subtotal dd, .fin-demonstrativo-total dd { border-top: 1px solid var(--tinta); padding-top: 6px; font-weight: 600; }
-.fin-demonstrativo-subtotal dt, .fin-demonstrativo-total dt { font-weight: 600; padding-top: 6px; }
-.fin-demonstrativo-total dd { font-size: 21px; padding-bottom: 3px; border-bottom: 3px double var(--tinta); }
-.fin-painel-nota, .fin-painel-vazio { margin: 10px 0 0; font-size: 14px; color: var(--tinta-2); }
-@media (max-width: 900px) { .fin-painel-grade { grid-template-columns: minmax(0, 1fr); } }
-@media (max-width: 640px) {
-  .fin-regua-numeros { flex-wrap: wrap; }
-  .fin-regua-minimo { position: static; transform: none; text-align: left; }
-  .fin-regua-nivel { height: 140px; }
-  .fin-tarefa-verbo { flex-basis: 6.5em; }
-}
-@media (prefers-reduced-motion: reduce) { .fin-regua-entrada .fin-regua-nivel { animation: none; } }
 /* Filtros do Financeiro teste no mesmo painel do Financeiro: "Limpar filtros" sempre no fim da linha,
    mesmo quando a tela tem poucos campos; "Mais filtros" abre dentro do painel. */
 [data-tela-teste] .filtros-barra > [data-limpar-filtros] { margin-left: auto; }
@@ -1225,3 +1159,17 @@ tr.linha-problema td { background: var(--ambar-fundo); }
    barra completa caber numa linha em telas de 1366 px; em telas largas tudo cresce igual. */
 [data-tela-teste] .filtros-barra .filtro-busca { flex-basis: 200px; }
 [data-tela-teste] .filtros-barra > label:has(input[type="date"]) { flex-basis: 145px; }
+/* "Outras telas" em Ajustes: as telas pouco usadas do Financeiro teste ficam recolhidas num menu. */
+.fin-outras-telas { position: relative; }
+.fin-outras-telas > summary { list-style: none; padding: 6px 14px; font-size: 13px; border: 1px dashed var(--linha-forte); border-radius: 999px; background: var(--superficie); color: var(--tinta-2); cursor: pointer; }
+.fin-outras-telas > summary::-webkit-details-marker { display: none; }
+.fin-outras-telas > summary::after { content: " ▾"; }
+.fin-outras-telas[open] > summary { border-style: solid; color: var(--tinta); }
+.fin-outras-telas > summary:focus-visible { outline: 2px solid var(--foco); outline-offset: 2px; }
+.fin-outras-telas > div { position: absolute; z-index: 20; top: calc(100% + 6px); left: 0; display: grid; min-width: 240px; max-width: calc(100vw - 32px); padding: 6px;
+  background: var(--superficie); border: 1px solid var(--linha); border-radius: var(--raio-controle); box-shadow: var(--sombra); }
+.fin-teste-subabas .fin-outras-telas a { border: 0; border-radius: 6px; padding: 8px 10px; font-size: 14px; }
+.fin-teste-subabas .fin-outras-telas a:hover { background: var(--verde-claro); }
+/* Seção recolhida dos formulários ("Mais detalhes"). */
+.campos-recolhidos > summary { cursor: pointer; font-weight: 600; color: var(--verde-forte); padding: 4px 0; }
+.campos-recolhidos > .campos { margin-top: 12px; }

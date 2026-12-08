@@ -19,11 +19,11 @@ export const finAtivos = {
       ] }),
       linhasCSV: (r) => r, colunasCSV: [{ titulo: 'Bem', valor: (a) => a.nome }, ...['valor_aquisicao', 'valor_residual', 'vida_util_meses', 'depreciado', 'valor_contabil'].map((k) => ({ titulo: k, valor: (a) => a[k] }))],
       aoAcao: {
-        novo: ({ recarregar }) => formulario({ titulo: 'Cadastrar bem', descricao: 'Compra confirmada: use o título de aquisição para não duplicar o ativo. Bem existente: registra abertura patrimonial, sem caixa ou receita. Informe vida útil e residual conforme a avaliação do bem.',
+        novo: ({ recarregar }) => formulario({ titulo: 'Cadastrar bem', descricao: 'Compra confirmada: escolha a conta a pagar da compra para não duplicar o bem. Bem existente: registra abertura patrimonial, sem caixa ou receita. Informe vida útil e residual conforme a avaliação do bem.',
           campos: [
             { nome: 'nome', rotulo: 'Nome', obrigatorio: true }, { nome: 'descricao', rotulo: 'Descrição', tipo: 'textarea', max: 500 },
             { nome: 'origem_aquisicao', rotulo: 'Origem', tipo: 'select', vazio: false, opcoes: [{ valor: 'TITULO', rotulo: 'Compra já registrada em Contas a pagar' }, { valor: 'ABERTURA', rotulo: 'Bem existente (abertura patrimonial)' }] },
-            { nome: 'titulo_id', rotulo: 'Título da compra (quando houver)', tipo: 'select', opcoes: titulos.filter((t) => !t.previsto && t.status !== 'CANCELADO' && plano.find((c) => c.id === t.conta_id)?.tipo === 'ATIVO').map((t) => ({ valor: t.id, rotulo: `${t.codigo} ${t.descricao} · ${moeda(t.valor)}` })) },
+            { nome: 'titulo_id', rotulo: 'Conta a pagar da compra (quando houver)', tipo: 'select', opcoes: titulos.filter((t) => !t.previsto && t.status !== 'CANCELADO' && plano.find((c) => c.id === t.conta_id)?.tipo === 'ATIVO').map((t) => ({ valor: t.id, rotulo: `${t.codigo} ${t.descricao} · ${moeda(t.valor)}` })) },
             { nome: 'data_aquisicao', rotulo: 'Data de aquisição', tipo: 'data', obrigatorio: true }, { nome: 'mes_inicio', rotulo: 'Início da depreciação (AAAA-MM)', obrigatorio: true },
             { nome: 'valor_aquisicao', rotulo: 'Valor de aquisição', tipo: 'moeda', obrigatorio: true }, { nome: 'valor_residual', rotulo: 'Valor residual estimado', tipo: 'moeda', obrigatorio: true },
             { nome: 'vida_util_meses', rotulo: 'Vida útil em meses', tipo: 'numero', min: 1, maxNum: 600, obrigatorio: true },
@@ -37,7 +37,7 @@ export const finAtivos = {
           aoEnviar: async (d, opId) => { const r = await api('/api/fin/ativos', { metodo: 'POST', opId, dados: d }); avisar('Bem cadastrado.'); await recarregar(); return r; },
         }),
         depreciar: ({ recarregar }, id) => formulario({ titulo: 'Depreciar um mês', descricao: 'Usa depreciação linear em centavos, respeitando residual e vida útil. Um mês já registrado não é duplicado.',
-          campos: [{ nome: 'mes', rotulo: 'Competência (AAAA-MM)', obrigatorio: true }], valores: { mes: hojeISO().slice(0, 7) },
+          campos: [{ nome: 'mes', rotulo: 'Mês (AAAA-MM)', obrigatorio: true }], valores: { mes: hojeISO().slice(0, 7) },
           aoEnviar: async (d, opId) => { const r = await api(`/api/fin/ativos/${id}/depreciar`, { metodo: 'POST', opId, dados: d }); avisar('Depreciação registrada.'); await recarregar(); return r; },
         }),
       },

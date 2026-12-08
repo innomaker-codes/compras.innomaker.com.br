@@ -85,7 +85,7 @@ export const finControleProjetos = {
       titulo: 'Recursos por projeto', descricao: 'Recurso recebido, gastos e saldo de cada projeto.', valores: { ano: ano() }, filtros: [['ano', 'Ano', 'number']],
       acoes: h`<a class="btn" href="#/fin-cadastros?aba=centros">Cadastrar projetos</a>`, carregar: obterRelatorio('controle-projetos'),
       renderizar: (r) => h`${numeros([['Saldo atribuído anterior', moeda(r.totais.saldo_inicial)], ['Recurso recebido no ano', moeda(r.totais.recebido)], ['Gasto no ano', moeda(r.totais.gasto)], ['Saldo atribuído final', moeda(r.totais.saldo_recursos)]])}
-        ${tabela({ linhas: r.linhas, vazio: 'Cadastre projetos e rateie seus títulos para acompanhar os recursos.', colunas: [
+        ${tabela({ linhas: r.linhas, vazio: 'Cadastre projetos e divida as contas entre eles (rateio) para acompanhar os recursos.', colunas: [
           { titulo: 'Projeto', classe: 'fin-col-nome', valor: (p) => p.nome }, colunaMoeda('saldo_inicial', 'Saldo anterior'), colunaMoeda('recebido', 'Recurso recebido'),
           colunaMoeda('planejado_total', 'Planejado no ano'), colunaMoeda('gasto', 'Gasto no ano'),
           { titulo: 'Saldo de recursos', classe: 'num', valor: (p) => h`<strong class="${Number(p.saldo_recursos) < 0 ? 'texto-perigo' : ''}">${moeda(p.saldo_recursos)}</strong>` },

@@ -23,7 +23,7 @@ class Saida {
 }
 globalThis.document = { addEventListener() {}, title: '' };
 const { PAGINAS } = await import('../public/js/paginas.js');
-const { estado, limparCache } = await import('../public/js/ui.js');
+const { estado, limparCache, campoHtml } = await import('../public/js/ui.js');
 const { gradeEtiquetas } = await import('../public/js/telas/estoque.js');
 const { criarServidor } = await import('../src/server.js');
 const { semear } = await import('../src/db/seed.js');
@@ -60,6 +60,16 @@ before(async () => {
 });
 after(async () => { globalThis.fetch = fetchOriginal; await new Promise((r) => server.close(r)); });
 
+test('campo de escolha mostra as opções com e sem grupo', () => {
+  const simples = campoHtml({ nome: 'p', rotulo: 'Projeto', tipo: 'select', vazio: 'Nenhum', opcoes: [{ valor: 1, rotulo: 'A & B' }, { valor: 2, rotulo: 'C' }] }, 2).toString();
+  assert.ok(simples.includes('<option value="1" >A &amp; B</option>'), simples);
+  assert.ok(simples.includes('<option value="2" selected>C</option>'), simples);
+  assert.ok(!simples.includes('&lt;option'), simples);
+  const grupos = campoHtml({ nome: 'c', rotulo: 'Categoria', tipo: 'select', opcoes: [{ valor: 1, rotulo: 'X', grupo: 'G1' }, { valor: 2, rotulo: 'Y' }] }).toString();
+  assert.ok(grupos.includes('<optgroup label="G1"><option value="1" >X</option></optgroup>'), grupos);
+  assert.ok(grupos.includes('<option value="2" >Y</option>') && !grupos.includes('&lt;option'), grupos);
+});
+
 test('todos os destinos do menu têm uma tela registrada', async () => {
   const app = await readFile(new URL('../public/js/app.js', import.meta.url), 'utf8');
   for (const [, rota] of app.matchAll(/rota: '([^']+)'/g)) assert.equal(typeof PAGINAS[rota]?.montar, 'function', rota);
@@ -79,7 +89,11 @@ test('Financeiro teste reúne todas as telas em abas internas e mantém o acesso
   }
   assert.deepEqual([...destinos].sort(), Object.keys(PAGINAS).filter((r) => r.startsWith('fin-')).sort());
   const nav = navegacaoFinanceiroTeste('fin-conciliacao').toString();
-  assert.ok(nav.includes('href="#/fin-bancos" aria-current="location">Bancos'));
+  assert.ok(nav.includes('href="#/fin-bancos" aria-current="location">Caixa'));
+  // Telas pouco usadas ficam em "Outras telas" e viram aba só quando abertas.
+  const ajustes = navegacaoFinanceiroTeste('fin-config').toString();
+  assert.ok(ajustes.includes('Outras telas') && ajustes.includes('href="#/fin-razao" aria-current="false"'));
+  assert.ok(navegacaoFinanceiroTeste('fin-razao').toString().includes('href="#/fin-razao" aria-current="page"'));
   Object.assign(estado, { usuario: { adm: false, permissoes: ['financeiro'] } });
   assert.equal(PAGINAS['financeiro-teste'].ver(), false);
   estado.usuario.permissoes = ['teste_financeiro'];

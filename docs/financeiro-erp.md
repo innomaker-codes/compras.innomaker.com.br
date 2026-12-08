@@ -453,7 +453,9 @@ item 8 (a pagar somando R$ 12.500 e a receber somando R$ 25.000, todos com venci
 ### 8.1 Mapa do menu (Financeiro teste)
 
 O menu lateral tem uma única entrada **Financeiro teste**. Dentro dela, os grupos
-abaixo são abas e cada tela é uma subaba do grupo (grupo de uma tela só não abre a segunda linha).
+abaixo são abas, organizadas pelas tarefas do dia a dia, e cada tela é uma subaba do grupo (grupo de uma
+tela só não abre a segunda linha). Telas de uso raro ficam em **Ajustes › Outras telas** (uma lista que
+abre ao clicar); quando uma delas está aberta, ela aparece como subaba normal.
 Os endereços `fin-*` continuam abrindo diretamente a tela correspondente, com o grupo e a subaba
 selecionados. Acima das abas fica uma linha só com o selo "Simulação" e o seletor "Agindo como".
 Explicações longas ficam recolhidas em "Como ler" / "Como é calculado", e filtros pouco usados
@@ -468,30 +470,48 @@ Nas tabelas, valor zero aparece como "—", e as grades de 12 meses mostram os m
 
 | Grupo | Telas |
 |---|---|
-| Visão geral | Painel do caixa (sem subabas) |
-| Movimento | Contas a pagar · Contas a receber (detalhe: Dados, Parcelas, Baixas, Rateio, Anexos, Histórico) · Pagamentos e recebimentos · Transferências · Aprovações |
-| Bancos | Contas bancárias · Importar extrato · Conciliação · Regras de identificação · Comprovantes |
-| Planejamento | Fluxo de caixa (padrão: por semana) · Orçamento · Previsto x realizado · Projetos |
-| Controles | Controle de gastos · Despesas fixas anuais · Recursos por projeto · Receitas entre anos |
-| Relatórios | DRE · Atrasos e vencimentos · Resultado por projeto · Balancete e razão |
-| Cadastros | Clientes e fornecedores (Dados, Títulos, Adiantamentos, Cobranças enviadas, Histórico) · Plano, áreas e recorrências (plano de contas filtrado por grupo) · Ativos e depreciação · Configurações (Geral, Usuários, Alçadas, Formas e condições, Dimensões, Fiscal, Integrações, Histórico) |
+| Grupo | Telas |
+|---|---|
+| Início | Visão geral (sem subabas): saldo disponível, a pagar e a receber em 30 dias, saldo projetado, gráfico do caixa nos próximos 30 dias, resultado do mês, vencimentos de hoje e saldo por conta bancária |
+| Contas | A pagar · A receber (detalhe: Dados, Parcelas, Pagamentos ou Recebimentos, Rateio, Anexos, Histórico) · Pagamentos e recebimentos |
+| Caixa | Contas bancárias · Fluxo de caixa (padrão: por semana) · Importar extrato · Conciliação |
+| Controle do mês | Controle de gastos · Despesas fixas · Orçamento |
+| Resultado | DRE · Resultado por projeto · Recursos por projeto |
+| Ajustes | Clientes e fornecedores (Dados, Contas, Adiantamentos, Cobranças enviadas, Histórico) · Categorias, projetos e recorrências (plano de contas filtrado por grupo) · Configurações (Geral, Usuários, Alçadas, Formas e condições, Dimensões, Fiscal, Integrações, Histórico) |
+| Ajustes › Outras telas | Transferências · Aprovações · Atrasos · Orçado x gasto por projeto · Previsto x realizado · Receitas entre anos · Regras do extrato · Comprovantes · Bens e depreciação · Balancete e razão |
 
-**Visão geral** (`public/js/telas/fin-painel.js`, dados de `GET /api/fin/dashboard`) é lida como um livro-caixa, numa folha só:
+**Lançar conta** (botão "Lançar conta a pagar" ou "Lançar conta a receber"): à vista ficam só fornecedor ou
+cliente, descrição, valor, vencimento, categoria e projeto. Marcando **"Já está pago"** ("Já foi recebido" na
+receber), aparecem a conta bancária e a data do pagamento, e a conta é lançada e paga numa só gravação
+(`POST /api/fin/titulos` com `pago: { conta_bancaria_id, data }`; se o pagamento falhar, nada é gravado).
+Conta parcelada ou só prevista não pode ser lançada já paga. O resto (nota fiscal, data do documento, mês da
+despesa, condição e parcelas, área, dimensões, forma de pagamento, "Só previsto", observações e "Usar esta
+categoria sempre para este fornecedor") fica recolhido em **Mais detalhes**.
 
-- **Régua do caixa:** o nível do saldo nos próximos 30 dias, em degraus, partindo do caixa real de hoje (o mesmo total de "Saldo por conta"). O zero sempre aparece; abaixo dele a área fica vermelha. Logo abaixo, uma barra por dia: para cima o que entra, para baixo o que sai (o atrasado conta hoje). Em cima, três números: caixa hoje, o dia em que o caixa fica negativo (ou, se nunca fica, o dia do menor saldo) e o saldo em 30 dias. A régua se desenha uma vez ao abrir (sem animação se o sistema pedir menos movimento).
-- **Para hoje:** cada linha começa pelo verbo (Pagar, Receber, Cobrar, Cobrir, Decidir, Reclassificar) e leva à tela onde se resolve. Inclui os títulos em categoria fora do plano.
-- **Resultado do mês** e **Saldo por conta:** demonstrativos curtos, com régua simples antes do total e régua dupla sob o lucro líquido.
+**Palavras nas telas:** a tela usa palavras do dia a dia; o código e este documento mantêm os termos técnicos.
+
+| Nas telas | No código e neste documento |
+|---|---|
+| Conta (a pagar ou a receber) | Título |
+| Pagamento ou recebimento; Pagar, Receber | Baixa; baixar |
+| Quitado | Liquidado |
+| Falta pagar, falta receber | Saldo do título |
+| Mês da despesa, mês da receita | Competência |
+| Data do documento | Emissão |
+| Fornecedor, cliente | Favorecido |
+| Trocar categoria | Reclassificar |
+| Contar pelo: mês da despesa ou receita / dia do pagamento ou recebimento (DRE) | Regime de competência / de caixa |
 
 ### 8.2 Como configurar
 
-1. **Plano de contas:** Cadastros › Plano, áreas e recorrências › Plano de contas. Só conta analítica recebe lançamento; conta nova herda tipo e linha da DRE do grupo. Uma categoria que faltar (ex.: Energia) entra como conta nova dentro do grupo Innomaker certo, e a DRE já a soma no grupo.
-2. **Categoria padrão de cada favorecido:** em Clientes e fornecedores › Dados, ou marcando "Usar esta categoria como padrão" ao lançar.
-3. **Áreas, projetos e dimensões:** no mesmo lugar (áreas e projetos, com área padrão do projeto) e em Configurações › Dimensões (contrato, unidade de negócio…, sem mudar o banco).
-4. **Perfis:** Configurações › Usuários e permissões (ou a barra "Agindo como").
-5. **Alçadas:** Configurações › Alçadas. Pagamento, compra ou reembolso a partir do valor (geral ou por conta) vai para Aprovações antes de seguir.
-6. **Fechamento:** Configurações › Geral e fechamento.
-7. **Integrações:** Configurações › Integrações. Credenciais nunca voltam para a tela. Na simulação, nada é enviado.
-8. **Tributos:** Configurações › Parâmetros fiscais, desligados até o contador validar.
+1. **Plano de contas:** Ajustes › Categorias, projetos e recorrências › Plano de contas. Só conta analítica recebe lançamento; conta nova herda tipo e linha da DRE do grupo. Uma categoria que faltar (ex.: Energia) entra como conta nova dentro do grupo Innomaker certo, e a DRE já a soma no grupo.
+2. **Categoria padrão de cada favorecido:** em Ajustes › Clientes e fornecedores › Dados, ou marcando "Usar esta categoria sempre para este fornecedor" (em Mais detalhes) ao lançar.
+3. **Áreas, projetos e dimensões:** no mesmo lugar (áreas e projetos, com área padrão do projeto) e em Ajustes › Configurações › Dimensões (contrato, unidade de negócio…, sem mudar o banco).
+4. **Perfis:** Ajustes › Configurações › Usuários e permissões (ou a barra "Agindo como").
+5. **Alçadas:** Ajustes › Configurações › Alçadas. Pagamento, compra ou reembolso a partir do valor (geral ou por conta) vai para Aprovações (em Ajustes › Outras telas) antes de seguir.
+6. **Fechamento:** Ajustes › Configurações › Geral e fechamento.
+7. **Integrações:** Ajustes › Configurações › Integrações. Credenciais nunca voltam para a tela. Na simulação, nada é enviado.
+8. **Tributos:** Ajustes › Configurações › Parâmetros fiscais, desligados até o contador validar.
 
 ### 8.3 Arquitetura
 

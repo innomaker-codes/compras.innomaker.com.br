@@ -3,7 +3,7 @@ import { api, h, esc, avisar } from '../ui.js';
 import { criarFiltros } from '../filtros.js';
 
 export const STATUS = {
-  PREVISTO: ['Previsto', 'off'], EM_ABERTO: ['Em aberto', 'info'], PARCIAL: ['Parcial', 'alerta'], LIQUIDADO: ['Liquidado', 'ok'],
+  PREVISTO: ['Previsto', 'off'], EM_ABERTO: ['Em aberto', 'info'], PARCIAL: ['Parcial', 'alerta'], LIQUIDADO: ['Quitado', 'ok'],
   VENCIDO: ['Vencido', 'perigo'], CANCELADO: ['Cancelado', 'off'], EXCEDENTE: ['Excedente – revisar', 'perigo'],
 };
 export const FORMAS = [['', '—'], ['BOLETO', 'Boleto'], ['PIX', 'PIX'], ['TED', 'TED'], ['CARTAO', 'Cartão'], ['DEBITO_AUTOMATICO', 'Débito automático'], ['DINHEIRO', 'Dinheiro']];

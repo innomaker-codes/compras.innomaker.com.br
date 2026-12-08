@@ -258,6 +258,11 @@ function campoHtml(c, valor) {
       <div class="marcas">${c.opcoes.map((o) => h`<label><input type="checkbox" name="${c.nome}" value="${o.valor}" ${marcados.has(o.valor) ? seguro('checked') : ''}${dis}> ${o.rotulo}</label>`)}</div></fieldset>`;
   }
   if (c.tipo === 'html') return h`<div class="campo largo">${c.html}</div>`;
+  // Seção recolhida ("Mais detalhes"): campos pouco usados ficam fechados; valor aqui é o objeto de valores do formulário.
+  if (c.tipo === 'recolhido') {
+    return h`<details class="campo largo campos-recolhidos"><summary>${c.rotulo}</summary>
+      <div class="campos">${c.campos.map((x) => campoHtml(x, valor?.[x.nome]))}</div></details>`;
+  }
   let controle;
   if (c.tipo === 'select') {
     const opcao = (o) => h`<option value="${o.valor}" ${String(o.valor) === String(valor ?? '') ? seguro('selected') : ''}>${o.rotulo}</option>`;
@@ -269,7 +274,7 @@ function campoHtml(c, valor) {
     }
     controle = h`<select name="${c.nome}" id="${idc}"${req}${dis}>
       ${c.vazio !== false ? h`<option value="">${c.vazio || 'Selecione'}</option>` : ''}
-      ${blocos.map((b) => (b.grupo ? h`<optgroup label="${b.grupo}">${b.opcoes.map(opcao)}</optgroup>` : b.opcoes.map(opcao)))}
+      ${blocos.map((b) => (b.grupo ? h`<optgroup label="${b.grupo}">${b.opcoes.map(opcao)}</optgroup>` : h`${b.opcoes.map(opcao)}`))}
     </select>`;
   } else if (c.tipo === 'textarea') {
     controle = h`<textarea name="${c.nome}" id="${idc}" maxlength="${c.max || 4000}"${req}${dis}>${valor ?? ''}</textarea>`;
@@ -361,6 +366,8 @@ export function formulario({ titulo, descricao, campos, valores = {}, pedirMotiv
   const todos = pedirMotivo
     ? [...campos, { nome: 'motivo', rotulo: typeof pedirMotivo === 'string' ? pedirMotivo : 'Motivo da alteração', tipo: 'texto', obrigatorio: true, largo: true, max: 500, ajuda: 'Fica registrado no histórico.' }]
     : campos;
+  // Campos dentro de seções recolhidas contam como campos do formulário (validação e leitura).
+  const planos = todos.flatMap((c) => (c.tipo === 'recolhido' ? c.campos : [c]));
   return dialogoEnvio({
     titulo,
     descricao,
@@ -368,17 +375,18 @@ export function formulario({ titulo, descricao, campos, valores = {}, pedirMotiv
     perigo,
     botao,
     aoMontar,
-    corpo: h`<div class="campos">${todos.map((c) => campoHtml(c, valores[c.nome]))}</div>`,
+    corpo: h`<div class="campos">${todos.map((c) => campoHtml(c, c.tipo === 'recolhido' ? valores : valores[c.nome]))}</div>`,
     validar: (form) => {
-      const faltando = todos.find((c) => c.obrigatorio && !c.desabilitado && !['checkbox', 'checks', 'html'].includes(c.tipo)
+      const faltando = planos.find((c) => c.obrigatorio && !c.desabilitado && !['checkbox', 'checks', 'html'].includes(c.tipo)
         && !(c.tipo === 'arquivo' ? form.elements[c.nome].files.length : String(form.elements[c.nome].value).trim()));
       if (faltando) {
+        form.elements[faltando.nome]?.closest('details')?.setAttribute('open', '');
         form.elements[faltando.nome]?.focus();
         return `Preencha o campo "${faltando.rotulo}".`;
       }
       return null;
     },
-    aoEnviar: async (form, opId) => aoEnviar(await lerFormulario(form, todos), opId),
+    aoEnviar: async (form, opId) => aoEnviar(await lerFormulario(form, planos), opId),
   });
 }
 

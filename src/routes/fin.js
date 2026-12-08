@@ -422,7 +422,20 @@ export async function criarTitulos({ q, user, avisar }, b, extra = {}) {
   return criados;
 }
 
-rotasFin.post('/fin/titulos', mutacao(async (ctx, req) => ({ status: 201, corpo: await criarTitulos(ctx, req.body) })));
+// "Já está pago" (pago: { conta_bancaria_id, data }): lança a conta e registra o pagamento ou o recebimento
+// na mesma operação. Se o pagamento não puder ser feito (ex.: aguarda aprovação), nada é gravado.
+rotasFin.post('/fin/titulos', mutacao(async (ctx, req) => {
+  const criados = await criarTitulos(ctx, req.body);
+  const pago = req.body.pago;
+  if (pago) {
+    if (criados.length > 1) throw erro(400, 'Conta parcelada não pode ser lançada como já paga: desmarque "Já está pago" e pague cada parcela quando vencer.');
+    const [t] = criados;
+    if (t.previsto) throw erro(400, 'Uma conta só prevista não pode estar paga: desmarque "Só previsto" ou "Já está pago".');
+    await registrarBaixa(ctx, { sentido: t.tipo === 'PAGAR' ? 'PAGAMENTO' : 'RECEBIMENTO', conta_bancaria_id: pago.conta_bancaria_id,
+      data: pago.data || t.vencimento, itens: [{ titulo_id: t.id, principal: t.valor }] });
+  }
+  return { status: 201, corpo: criados };
+}));
 
 async function tituloParaMexer(q, tituloId, versaoLida) {
   const t = (await q.query('select * from fin_titulos where id = $1 for update', [tituloId])).rows[0];
