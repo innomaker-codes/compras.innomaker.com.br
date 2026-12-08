@@ -20,12 +20,30 @@ a DRE e o fluxo daquele período. O saldo inicial bancário precisa corresponder
 
 ## Procedimento no servidor
 
+Para incluir **todo o histórico disponível**, use `--todo-historico` no lugar de `--inicio=AAAA-MM-DD`.
+O script escolhe automaticamente a data mais antiga das compras, pagamentos e despesas de reembolso.
+Pagamentos legados sem data continuam preservados no histórico original e abatem a dívida; não se inventa
+uma data para incluí-los no caixa. Confira os saldos iniciais das contas para não contar novamente um
+saldo que já inclui essas movimentações históricas.
+
+Prévia de todo o histórico:
+
+```sh
+docker compose exec app node scripts/financeiro-oficial.js --todo-historico
+```
+
+Depois de conferir a prévia, os saldos e o backup:
+
+```sh
+docker compose exec app node scripts/financeiro-oficial.js --todo-historico --aplicar
+```
+
 1. Programar uma janela de manutenção e parar as gravações de usuários. Fazer backup completo
    do PostgreSQL **e dos arquivos de documentos**, e guardar uma cópia recuperável fora do servidor.
    Conferir o procedimento de restauração antes de prosseguir.
 2. Publicar o código e aplicar as migrações normalmente, preservando o volume do PostgreSQL.
    Não usar `docker compose down -v`, seed de demonstração ou rotinas de limpeza.
-3. Em Financeiro › Ajustes › Configurações › Compras e reembolsos, definir a conta bancária de
+3. Em Financeiro › Ajustes › Compras e reembolsos, definir a conta bancária de
    cada forma de pagamento e revisar as categorias da DRE. Cadastrar as contas e saldos de abertura.
 4. Identificar lançamentos já existentes no antigo módulo de teste. **Nada é apagado automaticamente.**
    O procedimento bloqueia por padrão se já houver títulos; revisar sua origem e possíveis

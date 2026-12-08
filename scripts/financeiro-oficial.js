@@ -1,18 +1,24 @@
 // Prévia por padrão: executa a importação em transação e desfaz tudo ao final.
 // Executar em manutenção, após backup completo e configuração das contas bancárias.
 import { obterBanco } from '../src/db/index.js';
-import { ativarPreservando } from '../src/lib/fin-virada.js';
+import { ativarPreservando, inicioDoHistorico } from '../src/lib/fin-virada.js';
 
 const args = process.argv.slice(2);
-const inicio = args.find((a) => a.startsWith('--inicio='))?.slice(9);
+let inicio = args.find((a) => a.startsWith('--inicio='))?.slice(9);
+const todoHistorico = args.includes('--todo-historico');
 const aplicar = args.includes('--aplicar');
 const manterLancamentos = args.includes('--manter-lancamentos');
 const db = await obterBanco();
 const previa = new Error('PREVIA');
 let resultado;
 try {
-  if (args.some((a) => !a.startsWith('--inicio=') && !['--aplicar', '--manter-lancamentos'].includes(a))) throw new Error('Argumento desconhecido. Use --inicio=AAAA-MM-DD [--aplicar] [--manter-lancamentos].');
+  if (args.some((a) => !a.startsWith('--inicio=') && !['--todo-historico', '--aplicar', '--manter-lancamentos'].includes(a))) throw new Error('Argumento desconhecido. Use --todo-historico ou --inicio=AAAA-MM-DD [--aplicar] [--manter-lancamentos].');
+  if (todoHistorico && inicio) throw new Error('Escolha --todo-historico ou --inicio, sem combinar os dois.');
   await db.tx(async (q) => {
+    if (todoHistorico) {
+      await q.query('lock table compras, pagamentos, reembolsos, reembolso_despesas in share row exclusive mode');
+      inicio = await inicioDoHistorico(q);
+    }
     resultado = await ativarPreservando(q, inicio, { manterLancamentos });
     if (!aplicar) throw previa;
   });

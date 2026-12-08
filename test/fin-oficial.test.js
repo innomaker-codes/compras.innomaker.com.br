@@ -8,7 +8,7 @@ process.env.PGLITE_DIR = 'memory://';
 process.env.ROTINAS = 'off';
 const { semear } = await import('../src/db/seed.js');
 const { obterBanco } = await import('../src/db/index.js');
-const { ativarPreservando, resumoFontes } = await import('../src/lib/fin-virada.js');
+const { ativarPreservando, resumoFontes, inicioDoHistorico } = await import('../src/lib/fin-virada.js');
 const { enfileirarTudo, sincronizarPendentes } = await import('../src/lib/fin-real.js');
 const { lancarAbertura } = await import('../src/lib/financeiro.js');
 after(async () => (await obterBanco()).fechar());
@@ -26,6 +26,7 @@ test('prévia reverte, ativação preserva histórico e comprovantes e reprocess
   await db.query("insert into pagamentos(compra_id,valor,data,forma,comprovante_id) values($1,10,'2025-12-31','PIX',$2)", [compra, documento]);
   const reembolso = (await db.query("insert into reembolsos(codigo,centro_id,solicitante_id,favorecido_id,estado) values('REE-VIRADA',$1,$2,$2,'APROVADO') returning id", [centro, usuario])).rows[0].id;
   await db.query("insert into reembolso_despesas(reembolso_id,data,descricao,categoria,valor,documento_id) values($1,'2025-12-15','Despesa existente','Transporte',25,$2)", [reembolso, documento]);
+  assert.equal(await inicioDoHistorico(db), '2025-12-15');
   const fontes = await resumoFontes(db);
   // Sem conta bancária definida, a ativação falha e a transação inteira é desfeita.
   await assert.rejects(db.tx((q) => ativarPreservando(q, '2026-01-01')), /conta bancária/);

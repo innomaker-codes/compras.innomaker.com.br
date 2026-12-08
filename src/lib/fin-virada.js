@@ -1,6 +1,15 @@
 // Ativação sem limpeza: as fontes continuam intactas e os espelhos usam as chaves da origem.
 import { finReal, ligarFinanceiroReal, pendencias } from './fin-real.js';
 
+export async function inicioDoHistorico(q) {
+  return (await q.query(`select coalesce(min(data), current_date)::text as inicio from (
+    select coalesce(data_compra, criado_em::date) as data from compras
+    union all select data from pagamentos where data is not null
+    union all select data from reembolso_despesas
+    union all select criado_em::date from reembolsos
+  ) datas`)).rows[0].inicio;
+}
+
 export async function resumoFontes(q) {
   const resumo = {};
   for (const tabela of ['compras', 'pagamentos', 'reembolsos', 'reembolso_despesas', 'documentos']) {

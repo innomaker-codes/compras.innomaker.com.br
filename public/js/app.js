@@ -77,7 +77,7 @@ const MENU = [
   { rota: 'fin-fluxo', rotulo: 'Caixa e bancos', icone: 'cartao', ver: verFinanceiro },
   { rota: 'fin-controle-gastos', rotulo: 'Planejamento', icone: 'calendario', ver: verFinanceiro },
   { rota: 'fin-dre', rotulo: 'DRE e relatórios', icone: 'barras', ver: verFinanceiro },
-  { rota: 'fin-config', rotulo: 'Configurações financeiras', icone: 'ajustes', ver: verFinanceiro },
+  { rota: 'fin-config', rotulo: 'Ajustes', icone: 'ajustes', ver: verFinanceiro },
   // Centros de custo do Financeiro: abre no acompanhamento (gasto x voucher x teto); o cadastro é a outra aba.
   // O Financeiro propõe mudanças no cadastro; quem decide é o ADM (a tela fica no grupo ADM para ele).
   { rota: 'centros-gastos', rotulo: 'Centros de custo', icone: 'pizza', ver: () => pode('financeiro') && !estado.usuario.adm },

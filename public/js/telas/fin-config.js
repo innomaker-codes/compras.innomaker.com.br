@@ -178,7 +178,7 @@ const ABAS_CFG = [['geral', 'Geral'], ['real', 'Compras e reembolsos'], ['alcada
   ['dimensoes', 'Dimensões'], ['fiscal', 'Fiscal'], ['integracoes', 'Integrações'], ['historico', 'Histórico']];
 
 export const finConfig = {
-  titulo: 'Configurações', entidades: ['fin'],
+  titulo: 'Ajustes', entidades: ['fin'],
   async montar(el, params) {
     let aba = params?.get('aba') || 'geral';
     if (!ABAS_CFG.some(([a]) => a === aba)) aba = 'geral';
@@ -193,7 +193,7 @@ export const finConfig = {
       if (aba === 'integracoes') d.integ = await api('/api/fin/integracoes');
       if (aba === 'historico') d.hist = await api('/api/fin/auditoria');
       const c = d.cfg || {};
-      el.innerHTML = h`${cabecalho('Configurações', 'Parâmetros do Financeiro.')}
+      el.innerHTML = h`${cabecalho('Ajustes', 'Parâmetros do Financeiro.')}
         ${abas(ABAS_CFG, aba)}
         ${aba === 'real' ? h`<section class="bloco"><h2>Compras e reembolsos</h2>
           <p>${d.real.ativo ? `Integração ativa desde ${dataBR(d.real.inicio)}.` : 'Integração ainda não ativada. O histórico de Contas a pagar e Reembolsos continua preservado. A ativação é feita pelo procedimento de migração, após conferir a prévia e o backup.'}</p>

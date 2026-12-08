@@ -20,8 +20,8 @@ const GRUPOS = [
     ['fin-dre', 'DRE'], ['fin-resultado', 'Resultado por projeto'], ['fin-controle-projetos', 'Recursos por projeto'],
     ['fin-controle-receitas', 'Receitas entre anos', OUTRA], ['fin-razao', 'Balancete e razão', OUTRA],
   ]],
-  ['Configurações', 'fin-config', [
-    ['fin-config', 'Configurações'], ['fin-cadastros', 'Categorias e recorrências'], ['fin-ativos', 'Bens e depreciação', OUTRA],
+  ['Ajustes', 'fin-config', [
+    ['fin-config', 'Ajustes'], ['fin-cadastros', 'Categorias e recorrências'], ['fin-ativos', 'Bens e depreciação', OUTRA],
   ]],
 ];
 
