@@ -24,14 +24,14 @@ export async function barraPerfil(el) {
 // ---------------- Aprovações ----------------
 export const finAprovacoes = {
   titulo: 'Aprovações', entidades: ['fin'],
-  async montar(el) {
+  async montar(el, _params, { embutido = false } = {}) {
     let filtro = 'PENDENTE';
     let lista = [];
     // Busca, projeto (do título) e período pela data do pedido, no horário de Brasília.
     const barra = await filtrosLista({ busca: 'Descrição, conta ou quem pediu' });
     const campos = { texto: (a) => `${TIPO_APROV[a.tipo] || ''} ${a.descricao} ${a.titulo_codigo || ''} ${a.solicitado_por_nome || ''}`,
       centro: (a) => a.projetos || [], data: (a) => new Date(a.criado_em).toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' }) };
-    el.innerHTML = h`${cabecalho('Aprovações', 'Pagamentos, compras e reembolsos acima da alçada.')}
+    el.innerHTML = h`${embutido ? '' : cabecalho('Aprovações', 'Pagamentos, compras e reembolsos acima da alçada.')}
       <div data-abas></div><div data-filtros></div><div data-corpo></div>`.toString();
     const pintar = () => {
       el.querySelector('[data-abas]').innerHTML = h`${abas([['PENDENTE', 'Aguardando'], ['APROVADO', 'Aprovadas'], ['RECUSADO', 'Recusadas'], ['', 'Todas']], filtro)}`.toString();
@@ -86,7 +86,8 @@ async function formPessoa(p, aoConcluir) {
   const [condicoes, plano, areas, projetos] = await Promise.all([api('/api/fin/condicoes'), contasPlano(), centrosSim('AREA'), centrosSim('PROJETO')]);
   return formulario({
     titulo: p.id ? `Editar ${p.nome}` : `Novo ${NOME_PESSOA[p.tipo]}`, largo: true,
-    campos: camposPessoa(condicoes, plano, areas, projetos, Boolean(p.id)), valores: p,
+    descricao: p.fornecedor_ref ? 'Identificação e contato são alterados no cadastro de fornecedores de Suprimentos.' : p.usuario_ref ? 'Identificação do colaborador é alterada em ADM › Acessos.' : '',
+    campos: camposPessoa(condicoes, plano, areas, projetos, Boolean(p.id)).filter((c) => !(p.fornecedor_ref || p.usuario_ref) || !['nome', 'documento', 'email', 'telefone', 'ativo'].includes(c.nome)), valores: p,
     aoEnviar: async (d, opId) => {
       const r = await api(p.id ? `/api/fin/pessoas/${p.id}` : '/api/fin/pessoas', { metodo: p.id ? 'PUT' : 'POST', opId, dados: { ...d, tipo: p.tipo, versao: p.versao } });
       avisar('Cadastro salvo.'); await aoConcluir?.(r); return r;
@@ -108,9 +109,10 @@ export const tabelaHistorico = (linhas) => tabela({ linhas, vazio: 'Sem históri
 ] });
 
 export const finPessoas = {
-  titulo: 'Clientes e fornecedores', entidades: ['fin'],
+  titulo: 'Clientes', menu: 'clientes', entidades: ['fin', 'fornecedor', 'usuario'],
   async montar(el, params) {
     let tipo = params?.get('tipo') || 'CLIENTE';
+    if (!TIPOS_PESSOA.some(([v]) => v === tipo)) tipo = 'CLIENTE';
     let selecionado = params?.get('id') || '';
     let aba = 'dados';
     let lista = [];
@@ -126,13 +128,12 @@ export const finPessoas = {
           det.titulos = todos.filter((t) => String(t[campoFav]) === String(p.id));
         }
         if (aba === 'adiantamentos') det.adiant = (await api('/api/fin/adiantamentos')).filter((a) => String(a[campoFav]) === String(p.id));
-        if (aba === 'cobrancas') det.envios = await api(`/api/fin/cobranca/envios?cliente_id=${p.id}`).catch(() => []);
         if (aba === 'historico') det.hist = await api(`/api/fin/auditoria?tabela=fin_pessoas&registro_id=${p.id}`);
       }
-      el.innerHTML = h`${cabecalho('Clientes e fornecedores', 'Só o ADM cadastra e altera. Cadastros vinculados são atualizados pela origem.')}
+      el.innerHTML = h`${cabecalho(tipo === 'CLIENTE' ? 'Clientes' : 'Dados financeiros de favorecidos', '')}
         ${p ? h`<p><button class="btn" data-acao="voltar">← Voltar à lista</button></p>
           <section class="bloco"><h2>${p.nome} <span class="sub">${NOME_PESSOA[p.tipo]}${p.ativo ? '' : ' · inativo'}</span></h2>
-          ${abas([['dados', 'Dados'], ['titulos', 'Contas'], ['adiantamentos', 'Adiantamentos'], ...(p.tipo === 'CLIENTE' ? [['cobrancas', 'Cobranças enviadas']] : []), ['historico', 'Histórico']], aba)}
+          ${abas([['dados', 'Dados'], ['titulos', 'Contas'], ['adiantamentos', 'Adiantamentos'], ['historico', 'Histórico']], aba)}
           ${aba === 'dados' ? h`<dl class="dados">
               <dt>CPF/CNPJ</dt><dd>${p.documento || '—'}</dd><dt>Contato</dt><dd>${[p.email, p.telefone].filter(Boolean).join(' · ') || '—'}</dd>
               <dt>Endereço</dt><dd>${p.endereco || '—'}</dd><dt>Banco</dt><dd>${[p.banco, p.agencia && `ag. ${p.agencia}`, p.conta && `c/c ${p.conta}`].filter(Boolean).join(' · ') || '—'}</dd>
@@ -147,17 +148,16 @@ export const finPessoas = {
             { titulo: 'Código', valor: (a) => h`${a.codigo}<span class="sub">${dataBR(a.data)}</span>` }, { titulo: 'Valor', classe: 'num', valor: (a) => moeda(a.principal) },
             { titulo: 'Saldo', classe: 'num', valor: (a) => moeda(a.saldo) },
           ] }) : ''}
-          ${aba === 'cobrancas' ? tabela({ linhas: det.envios, vazio: 'Nenhuma cobrança enviada.', colunas: [
-            { titulo: 'Quando', valor: (e) => dataHora(e.enviado_em || e.criado_em || e.data) }, { titulo: 'Canal', valor: (e) => e.canal || '—' },
-            { titulo: 'Conta', valor: (e) => e.titulo_codigo || e.titulo_id || '—' }, { titulo: 'Etapa', valor: (e) => e.etapa || e.etapa_nome || '—' },
-          ] }) : ''}
           ${aba === 'historico' ? tabelaHistorico(det.hist) : ''}</section>`
-    : h`<div class="fin-barra-lista"><div class="segmentos"><div role="group" aria-label="Tipo de cadastro">${TIPOS_PESSOA.map(([v, r]) => h`<button type="button" class="segmento" data-acao="tipo" data-id="${v}" aria-pressed="${String(v === tipo)}">${r}</button>`)}</div></div>
-          <button class="btn btn-principal" data-acao="novo">Novo ${NOME_PESSOA[tipo]}</button></div>
+    : h`<div class="fin-barra-lista">${tipo === 'CLIENTE' ? h`<button class="btn btn-principal" data-acao="novo">Novo cliente</button>` : ''}</div>
           ${tabela({ linhas: lista, vazio: `Nenhum ${NOME_PESSOA[tipo]} cadastrado.`, colunas: [
-            { titulo: 'Nome', valor: (c) => h`<a href="#/clientes-fornecedores-teste?id=${c.id}" data-acao="abrir" data-id="${c.id}"><strong>${c.nome}</strong></a>${c.ativo ? '' : h`<span class="sub">inativo</span>`}` },
+            { titulo: 'Nome', valor: (c) => h`<a href="#/clientes?id=${c.id}" data-acao="abrir" data-id="${c.id}"><strong>${c.nome}</strong></a>${c.ativo ? '' : h`<span class="sub">inativo</span>`}` },
             { titulo: 'CPF/CNPJ', valor: (c) => c.documento || '—' }, { titulo: 'Contato', valor: (c) => [c.email, c.telefone].filter(Boolean).join(' · ') || '—' },
-          ] })}`}`.toString();
+          ] })}
+          <details><summary>Dados financeiros de outros favorecidos</summary>
+            <p><a href="#/fornecedores">Cadastro de fornecedores</a> · <a href="#/acessos">Cadastro de colaboradores</a></p>
+            <p><a href="#/clientes?tipo=FORNECEDOR">Contas e dados de pagamento dos fornecedores</a> · <a href="#/clientes?tipo=COLABORADOR">Contas e dados de pagamento dos colaboradores</a> · <a href="#/clientes">Clientes</a></p>
+          </details>`}`.toString();
     };
     aoClicar(el, {
       tipo: async (t) => { tipo = t; await desenhar(); },

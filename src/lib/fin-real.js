@@ -78,7 +78,7 @@ async function atualizarCentro(q, centroId) {
   }
 }
 
-async function fornecedorLigado(q, fornecedorId) {
+export async function fornecedorLigado(q, fornecedorId) {
   const ja = (await q.query('select id from fin_pessoas where fornecedor_ref = $1', [fornecedorId])).rows[0];
   if (ja) return ja.id;
   const f = (await q.query('select * from fornecedores where id = $1', [fornecedorId])).rows[0];

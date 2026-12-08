@@ -792,10 +792,13 @@ async function abrirSubstitutos() {
 
 export const aprovacoes = {
   titulo: 'Aprovações',
-  entidades: ['pedido', 'fechamento', 'reembolso'],
+  entidades: ['pedido', 'fechamento', 'reembolso', 'fin'],
   async montar(el, params) {
-    // Duas abas (Compras e Reembolsos) e, em cada uma, "Para aprovar" ou "Já decidi".
-    let tipo = params?.get('tipo') === 'reembolsos' ? 'reembolsos' : 'compras';
+    // Central única: compras, reembolsos e, para o Financeiro, alçadas de pagamentos.
+    const vePagamentos = pode('financeiro');
+    let tipo = params?.get('tipo') === 'pagamentos' && vePagamentos ? 'pagamentos' : params?.get('tipo') === 'reembolsos' ? 'reembolsos' : 'compras';
+    let visaoPagamentos = null;
+    let geracao = 0;
     let modo = 'pendentes';
     let dados = { itens: [], fechamentos: [], decididos: [], reembolsos: [], reembolsos_decididos: [] };
     const [fCompras, fReembolsos] = await Promise.all([
@@ -818,12 +821,13 @@ export const aprovacoes = {
       situacao: () => 'LISTA', origem: () => 'PLANILHA',
     };
     const lerReeDecidido = { ...leituraReembolso, data: (r) => r.data };
-    el.innerHTML = h`${cabecalho('Aprovações', 'O que depende da sua decisão como Gerente ou Diretor: compras (item a item, ou marque vários e decida de uma vez) e reembolsos dos seus centros de custo. Também o que você aprova como substituto de alguém.',
+    el.innerHTML = h`${cabecalho('Aprovações', vePagamentos ? 'Decisões de compras, reembolsos e alçadas de pagamentos em um só lugar.' : 'O que depende da sua decisão como Gerente ou Diretor: compras (item a item, ou marque vários e decida de uma vez) e reembolsos dos seus centros de custo. Também o que você aprova como substituto de alguém.',
       h`<button class="btn" data-acao="substitutos">Substituto nas férias</button>`)}
       <div data-abas></div><div class="segmentos" data-modo></div><div data-filtros></div><div data-corpo></div>`.toString();
     // Cada aba monta o seu filtro numa caixa nova: na mesma caixa, os campos de uma aba (Situação,
     // Origem) continuavam ligados ao filtro da outra e escondiam itens sem mostrar o motivo.
     const montarFiltros = () => {
+      if (tipo === 'pagamentos') return;
       let caixa = el.querySelector('[data-filtros]');
       if (caixa.replaceWith) {
         const nova = caixa.cloneNode(false);
@@ -832,11 +836,27 @@ export const aprovacoes = {
       }
       filtros().montar(caixa, desenhar);
     };
-    const desenhar = () => {
+    const desenhar = async () => {
+      const rodada = ++geracao;
       el.querySelector('[data-abas]').innerHTML = abas([
         ['compras', 'Compras', dados.itens.length + dados.fechamentos.length],
         ['reembolsos', 'Reembolsos', dados.reembolsos.length],
+        ...(vePagamentos ? [['pagamentos', 'Pagamentos']] : []),
       ], tipo).toString();
+      el.querySelector('[data-modo]').hidden = tipo === 'pagamentos';
+      el.querySelector('[data-filtros]').hidden = tipo === 'pagamentos';
+      if (tipo === 'pagamentos') {
+        const corpo = el.querySelector('[data-corpo]');
+        corpo.innerHTML = '<div data-aprovacoes-pagamentos></div>';
+        const alvo = corpo.querySelector('[data-aprovacoes-pagamentos]');
+        // As abas de situação da fila financeira pertencem apenas a ela.
+        alvo.addEventListener('click', (ev) => ev.stopPropagation());
+        const { finAprovacoes } = await import('./fin-config.js');
+        const handle = await finAprovacoes.montar(alvo, params, { embutido: true });
+        if (rodada === geracao) visaoPagamentos = handle;
+        return;
+      }
+      visaoPagamentos = null;
       const nPend = tipo === 'compras' ? dados.itens.length + dados.fechamentos.length : dados.reembolsos.length;
       el.querySelector('[data-modo]').innerHTML = h`<div role="group" aria-label="Situação">
         <button type="button" class="segmento" data-acao="modo" data-id="pendentes" aria-pressed="${String(modo === 'pendentes')}">Para aprovar${nPend ? h` <span class="cont">${nPend}</span>` : ''}</button>
@@ -900,7 +920,11 @@ export const aprovacoes = {
       corpo.innerHTML = (fech || itens ? h`${fech}${itens}` : f.ativo() ? h`<div class="bloco vazio-grande">Nenhuma aprovação com esses filtros.</div>`
         : h`<div class="bloco vazio-grande"><strong>Nada esperando por você.</strong><p>Quando um pedido ou uma lista precisar da sua decisão, ele aparece aqui e você recebe um aviso.</p></div>`).toString();
     };
-    const carregar = async () => { dados = await api('/api/aprovacoes'); desenhar(); };
+    const carregar = async () => {
+      if (tipo === 'pagamentos' && visaoPagamentos) return visaoPagamentos.recarregar();
+      dados = await api('/api/aprovacoes');
+      await desenhar();
+    };
     montarFiltros();
     el.addEventListener('change', () => {
       const n = selecionados(el).length;
@@ -924,7 +948,7 @@ export const aprovacoes = {
       },
     });
     aoClicar(el, {
-      aba: (a) => { tipo = a; montarFiltros(); desenhar(); },
+      aba: async (a) => { tipo = a; montarFiltros(); await desenhar(); },
       modo: (m) => { modo = m; desenhar(); },
       substitutos: () => abrirSubstitutos(),
       reeVer: (id) => abrirReembolso(id, carregar),

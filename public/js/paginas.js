@@ -4,7 +4,7 @@ import { projetos, projeto, dashboard } from './telas/materiais.js';
 import { solicitar, aprovacoes, minhas, pedido, cotacoes, comprar, acompanhamento, calendario, inspecoes, minhasInspecoes, inspecoesGeral, consulta } from './telas/compras.js';
 import { calendarioGeral } from './telas/calendario.js';
 import { estoque, estoqueItem, etiquetas } from './telas/estoque.js';
-import { pagamentos, reembolsos, vouchers, centrosGastos } from './telas/financeiro.js';
+import { reembolsos, vouchers, centrosGastos } from './telas/financeiro.js';
 import { inicio, indicadores, emails } from './telas/painel.js';
 import { manual } from './telas/manual.js';
 import { emprestimosLava } from './telas/emprestimos.js';
@@ -18,6 +18,7 @@ import * as finRel from './telas/fin-relatorios.js';
 import { finAtivos } from './telas/fin-ativos.js';
 import * as finCfg from './telas/fin-config.js';
 import * as finControles from './telas/fin-controles.js';
+import { contasPagar, caixaBancos, visaoAntiga } from './telas/financeiro-unificado.js';
 import { h, estado, pode } from './ui.js';
 import { navegacaoFinanceiroTeste, atalhoFinanceiro } from './financeiro-teste-nav.js';
 
@@ -33,12 +34,10 @@ const financeiroOficial = (tela, rota) => ({
   },
 });
 // Cadastros financeiros administrados pelo ADM.
-const TOPO_ADM_FINANCEIRO = h`<div class="fin-teste-topo"><span class="fin-teste-selo">Financeiro</span><span class="sub">Clientes e fornecedores. Cadastros vinculados a Suprimentos mantêm a origem.</span></div>`;
 const cadastroFinanceiro = (tela) => ({
   ...tela, adm: true,
   async montar(el, params) {
-    el.innerHTML = `${TOPO_ADM_FINANCEIRO}<div data-tela-teste></div>`;
-    return tela.montar(el.querySelector('[data-tela-teste]'), params);
+    return tela.montar(el, params);
   },
 });
 import { faq } from './telas/faq.js';
@@ -46,27 +45,28 @@ import { faq } from './telas/faq.js';
 export const PAGINAS = {
   financeiro: financeiroOficial(finRel.finPainel, 'fin-painel'),
   'clientes-fornecedores': cadastroFinanceiro(finCfg.finPessoas),
+  clientes: cadastroFinanceiro(finCfg.finPessoas),
   inicio, projetos, projeto, dashboard, solicitar, aprovacoes, minhas, pedido, cotacoes, comprar,
   acompanhamento, calendario, inspecoes, 'minhas-inspecoes': minhasInspecoes, consulta,
   // Telas únicas (juntam as repetidas). Por enquanto só para o ADM.
   'calendario-geral': calendarioGeral, 'inspecoes-geral': inspecoesGeral,
-  pagamentos: financeiroOficial(pagamentos, 'pagamentos'), reembolsos: financeiroOficial(reembolsos, 'reembolsos'),
+  pagamentos: financeiroOficial(contasPagar, 'pagamentos'), reembolsos: financeiroOficial(reembolsos, 'reembolsos'),
   // Meus reembolsos agora é a aba Reembolsos de Solicitações; o endereço antigo continua abrindo.
   'meus-reembolsos': minhas, vouchers, reembolso,
   estoque, 'estoque-item': estoqueItem, etiquetas, indicadores, emails, manual, faq,
   'emprestimos-lava': emprestimosLava,
   'financeiro-teste': financeiroOficial(finRel.finPainel, 'fin-painel'),
   'fin-painel': financeiroOficial(finRel.finPainel, 'fin-painel'),
-  'fin-pagar': financeiroOficial(fin.finPagar, 'fin-pagar'),
+  'fin-pagar': financeiroOficial(visaoAntiga(contasPagar, 'origem', 'todas'), 'pagamentos'),
   'fin-receber': financeiroOficial(fin.finReceber, 'fin-receber'),
-  'fin-baixas': financeiroOficial(fin.finBaixas, 'fin-baixas'),
+  'fin-baixas': financeiroOficial(visaoAntiga(caixaBancos, 'visao', 'liquidacoes'), 'fin-bancos'),
   'fin-transferencias': financeiroOficial(finBancos.finTransferencias, 'fin-transferencias'),
-  'fin-aprovacoes': financeiroOficial(finCfg.finAprovacoes, 'fin-aprovacoes'),
-  'fin-bancos': financeiroOficial(finBancos.finBancos, 'fin-bancos'),
+  'fin-aprovacoes': { ...visaoAntiga(aprovacoes, 'tipo', 'pagamentos'), menu: 'aprovacoes', ver: veFinanceiro },
+  'fin-bancos': financeiroOficial(caixaBancos, 'fin-bancos'),
   'fin-extrato': financeiroOficial(finBancos.finExtrato, 'fin-extrato'),
   'fin-conciliacao': financeiroOficial(finBancos.finConciliacao, 'fin-conciliacao'),
   'fin-regras': financeiroOficial(finBancos.finRegras, 'fin-regras'),
-  'fin-comprovantes': financeiroOficial(finBancos.finComprovantes, 'fin-comprovantes'),
+  'fin-comprovantes': financeiroOficial(visaoAntiga(caixaBancos, 'visao', 'arquivos'), 'fin-bancos'),
   'fin-fluxo': financeiroOficial(finPlan.finFluxo, 'fin-fluxo'),
   'fin-projetos': financeiroOficial(finPlan.finProjetos, 'fin-projetos'),
   'fin-orcamento': financeiroOficial(finPlan.finOrcamento, 'fin-orcamento'),

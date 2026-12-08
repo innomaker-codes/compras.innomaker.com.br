@@ -85,15 +85,19 @@ test('Financeiro oficial reúne todas as telas em abas internas e mantém o aces
   }
   const { navegacaoFinanceiroTeste } = await import('../public/js/financeiro-teste-nav.js');
   const destinos = new Set();
+  const consolidadas = new Set(['fin-painel', 'fin-pagar', 'fin-aprovacoes', 'fin-baixas', 'fin-comprovantes']);
   for (const rota of Object.keys(PAGINAS).filter((r) => r.startsWith('fin-'))) {
     assert.ok(atalhos.has(PAGINAS[rota].menu), `${rota}: atalho lateral inexistente`);
     const nav = navegacaoFinanceiroTeste(rota).toString();
-    if (rota === 'fin-painel') assert.equal(nav, '');
+    if (consolidadas.has(rota)) assert.equal(nav, '');
     else assert.ok(nav.includes(`href="#/${rota}" aria-current="page"`), rota);
     assert.ok([...nav.matchAll(/<nav\b/g)].length <= 1, `${rota}: navegação repetida`);
     for (const [, destino] of nav.matchAll(/href="#\/([^"]+)"/g)) destinos.add(destino);
   }
-  assert.deepEqual([...destinos].sort(), [...Object.keys(PAGINAS).filter((r) => r.startsWith('fin-') && r !== 'fin-painel'), 'pagamentos', 'reembolsos'].sort());
+  assert.deepEqual([...destinos].sort(), Object.keys(PAGINAS).filter((r) => r.startsWith('fin-') && !consolidadas.has(r)).sort());
+  assert.equal(navegacaoFinanceiroTeste('pagamentos'), '');
+  assert.equal(navegacaoFinanceiroTeste('reembolsos'), '');
+  assert.equal(PAGINAS['fin-aprovacoes'].menu, 'aprovacoes');
   const nav = navegacaoFinanceiroTeste('fin-conciliacao').toString();
   assert.equal(PAGINAS['fin-conciliacao'].menu, 'fin-fluxo');
   assert.equal(PAGINAS.reembolsos.menu, 'reembolsos');
@@ -104,7 +108,7 @@ test('Financeiro oficial reúne todas as telas em abas internas e mantém o aces
   assert.ok(navegacaoFinanceiroTeste('fin-razao').toString().includes('href="#/fin-razao" aria-current="page"'));
   // O que o ADM controla fica no menu ADM: clientes e fornecedores da simulação saem das abas do Financeiro teste.
   assert.ok(!ajustes.includes('Clientes e fornecedores'));
-  assert.match(app, /rota: 'clientes-fornecedores', rotulo: 'Clientes e fornecedores'/);
+  assert.match(app, /rota: 'clientes', rotulo: 'Clientes'/);
   assert.equal(PAGINAS['clientes-fornecedores-teste'].adm, true);
   assert.notEqual(PAGINAS['clientes-fornecedores-teste'].menu, 'financeiro');
   const cfg = await readFile(new URL('../public/js/telas/fin-config.js', import.meta.url), 'utf8');
@@ -143,6 +147,14 @@ test('configurações exibem a integração real sem oferecer limpeza', async ()
   assert.doesNotMatch(el.texto(), /role="alert"|data-acao="zerar"/);
 });
 
+test('clientes não repetem o cadastro de fornecedores nem a legenda financeira', async () => {
+  const el = new Saida();
+  await PAGINAS.clientes.montar(el, new URLSearchParams());
+  assert.match(el.texto(), /Novo cliente/);
+  assert.doesNotMatch(el.texto(), /Cadastros vinculados a Suprimentos mantêm a origem|fin-teste-selo|Novo fornecedor|Cobranças enviadas/);
+  assert.match(el.texto(), /href="#\/fornecedores"/);
+});
+
 test('abas de pagamentos e reembolsos carregam as filas correspondentes', async () => {
   for (const rota of ['pagamentos', 'reembolsos']) {
     const el = new Saida();
@@ -150,10 +162,45 @@ test('abas de pagamentos e reembolsos carregam as filas correspondentes', async 
     const destino = rota === 'pagamentos' ? 'pagas' : 'a_pagar';
     const botao = { dataset: { id: destino } };
     const ev = { target: { closest: (s) => s.includes('aba') ? botao : null } };
-    for (const fn of el.querySelector('[data-tela-teste]').eventos.get('click') || []) await fn(ev);
+    let corpo = el.querySelector('[data-tela-teste]');
+    if (rota === 'pagamentos') corpo = corpo.querySelector('[data-conteudo-fin]');
+    for (const fn of corpo.eventos.get('click') || []) await fn(ev);
     // O carregamento do manipulador retorna a promessa da consulta.
-    assert.ok(el.querySelector('[data-tela-teste]').querySelector('[data-abas]').innerHTML.includes(`data-id="${destino}" aria-selected="true"`));
+    assert.ok(corpo.querySelector('[data-abas]').innerHTML.includes(`data-id="${destino}" aria-selected="true"`));
   }
+});
+
+test('aprovações financeiras ficam na central, com um único cabeçalho e sem abas de navegação financeira', async () => {
+  const el = new Saida();
+  await PAGINAS.aprovacoes.montar(el, new URLSearchParams({ tipo: 'pagamentos' }));
+  assert.match(el.texto(), /data-aprovacoes-pagamentos/);
+  assert.equal([...el.texto().matchAll(/<h1\b/g)].length, 1);
+  assert.doesNotMatch(el.texto(), /fin-teste-navegacao/);
+  const antigo = new Saida();
+  await PAGINAS['fin-aprovacoes'].montar(antigo, new URLSearchParams());
+  assert.match(antigo.texto(), /data-aprovacoes-pagamentos/);
+});
+
+test('contas avulsas e arquivos abrem dentro das páginas canônicas', async () => {
+  const avulsas = new Saida();
+  await PAGINAS.pagamentos.montar(avulsas, new URLSearchParams({ origem: 'avulsas' }));
+  assert.match(avulsas.texto(), /Contas avulsas e recorrentes/);
+  assert.doesNotMatch(avulsas.texto(), /Títulos a pagar|href="#\/fin-aprovacoes"|Mais opções/);
+  const arquivos = new Saida();
+  await PAGINAS['fin-bancos'].montar(arquivos, new URLSearchParams({ visao: 'arquivos' }));
+  assert.match(arquivos.texto(), /data-visao-fin/);
+  assert.match(arquivos.texto(), /Comprovantes de pagamentos e recebimentos/);
+});
+
+test('a central não oferece a fila financeira para quem não tem acesso ao Financeiro', async () => {
+  const anterior = estado.usuario;
+  try {
+    estado.usuario = { ...anterior, adm: false, permissoes: ['solicitacao', 'minhas'] };
+    const el = new Saida();
+    await PAGINAS.aprovacoes.montar(el, new URLSearchParams({ tipo: 'pagamentos' }));
+    assert.doesNotMatch(el.texto(), /data-aprovacoes-pagamentos|data-id="pagamentos"/);
+    assert.equal(PAGINAS['fin-aprovacoes'].ver(), false);
+  } finally { estado.usuario = anterior; }
 });
 
 test('visões do cliente e subprodutos renderizam os materiais do projeto', async () => {

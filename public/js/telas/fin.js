@@ -24,6 +24,17 @@ async function novoTitulo(tipo, aoConcluir) {
   const favorecidos = pagar
     ? [...fornecedores.map((p) => ({ valor: `f:${p.valor}`, rotulo: p.rotulo })), ...colaboradores.map((p) => ({ valor: `u:${p.valor}`, rotulo: `Colaborador: ${p.rotulo}` }))]
     : clientes.map((p) => ({ valor: `c:${p.valor}`, rotulo: p.rotulo }));
+  if (pagar) {
+    const fontes = (await api('/api/fornecedores')).filter((f) => f.ativo);
+    // Prefere a origem; os cadastros financeiros antigos continuam acessíveis sem serem apagados.
+    const nomes = new Set(fontes.map((f) => f.nome.trim().toLowerCase()));
+    const documentos = new Set(fontes.map((f) => f.documento).filter(Boolean));
+    for (let i = favorecidos.length - 1; i >= 0; i--) {
+      const p = pessoasTodas.find((p) => `f:${p.id}` === String(favorecidos[i].valor));
+      if (p && (p.fornecedor_ref || nomes.has(p.nome.trim().toLowerCase()) || (p.documento && documentos.has(p.documento)))) favorecidos.splice(i, 1);
+    }
+    favorecidos.unshift(...fontes.map((f) => ({ valor: `s:${f.id}`, rotulo: f.nome })));
+  }
   const contasAtivas = bancos.filter((c) => c.ativo).map((c) => ({ valor: c.id, rotulo: `${c.nome} · saldo ${moeda(c.saldo)}` }));
   // Seis campos à vista; "Já está pago" lança e paga de uma vez; o resto fica em "Mais detalhes".
   return formulario({
@@ -32,7 +43,7 @@ async function novoTitulo(tipo, aoConcluir) {
     largo: true,
     campos: [
       { nome: 'favorecido', rotulo: pagar ? 'Fornecedor ou colaborador' : 'Cliente', tipo: 'select', vazio: 'Nenhum', opcoes: favorecidos, largo: true,
-        ajuda: 'Não está na lista? Peça ao ADM para cadastrar em ADM › Clientes e fornecedores (teste).' },
+        ajuda: pagar ? 'Fornecedores vêm de Suprimentos › Fornecedores. Colaboradores vêm de ADM › Acessos.' : 'Clientes são cadastrados em ADM › Clientes.' },
       { nome: 'descricao', rotulo: 'Descrição', obrigatorio: true, max: 200, largo: true },
       { nome: 'valor', rotulo: 'Valor', tipo: 'moeda', obrigatorio: true },
       { nome: 'vencimento', rotulo: 'Vencimento', tipo: 'data', obrigatorio: true },
@@ -80,8 +91,8 @@ async function novoTitulo(tipo, aoConcluir) {
       form.elements.pago?.addEventListener('change', mostrarPago);
       if (form.elements.pago) mostrarPago();
       form.elements.favorecido?.addEventListener('change', () => {
-        const [, fid] = String(form.elements.favorecido.value || ':').split(':');
-        const p = pessoasTodas.find((x) => String(x.id) === fid);
+        const [origem, fid] = String(form.elements.favorecido.value || ':').split(':');
+        const p = pessoasTodas.find((x) => String(origem === 's' ? x.fornecedor_ref : x.id) === fid);
         if (!p) return;
         const categoria = [p.conta_padrao_id, p.ultima_conta_id].find((c) => c && disponivel(c));
         for (const [campo, valor] of [['conta_id', categoria], ['area_id', p.centro_padrao_id], ['projeto_id', p.projeto_padrao_id], ['condicao_id', p.condicao_id]]) {
@@ -100,7 +111,7 @@ async function novoTitulo(tipo, aoConcluir) {
       const r = await api('/api/fin/titulos', {
         metodo: 'POST', opId,
         dados: {
-          tipo, fornecedor_id: k === 'f' ? fid : '', colaborador_id: k === 'u' ? fid : '', cliente_id: k === 'c' ? fid : '', descricao: d.descricao, documento: d.documento,
+          tipo, fornecedor_ref: k === 's' ? fid : '', fornecedor_id: k === 'f' ? fid : '', colaborador_id: k === 'u' ? fid : '', cliente_id: k === 'c' ? fid : '', descricao: d.descricao, documento: d.documento,
           conta_id: d.conta_id, valor: d.valor, emissao: d.emissao, competencia: d.competencia, vencimento: d.vencimento, parcelas,
           area_id: d.area_id, projeto_id: d.projeto_id, forma: d.forma, previsto: d.previsto, observacoes: d.observacoes, condicao_id: d.condicao_id, dimensoes, salvar_padrao: d.salvar_padrao,
           pago: d.pago ? { conta_bancaria_id: d.conta_bancaria_id, data: d.data_pagamento || d.vencimento } : undefined,
@@ -225,7 +236,7 @@ async function detalheTitulo(t, aoConcluir) {
 }
 
 const telaTitulos = (tipo) => ({
-  titulo: tipo === 'PAGAR' ? 'Títulos a pagar' : 'Contas a receber', entidades: ['fin'],
+  titulo: tipo === 'PAGAR' ? 'Contas a pagar' : 'Contas a receber', entidades: ['fin'],
   async montar(el, params) {
     const pagar = tipo === 'PAGAR';
     let dados = [];
@@ -234,6 +245,7 @@ const telaTitulos = (tipo) => ({
     const barra = await filtrosLista({ busca: pagar ? 'Código, fornecedor ou descrição' : 'Código, cliente ou descrição' });
     const campos = { texto: (x) => `${x.codigo} ${x.descricao} ${x.favorecido_nome} ${x.documento} ${x.conta_nome}`, centro: projetosDoRateio, data: (x) => x.vencimento };
     const abertos = (t) => ['EM_ABERTO', 'PARCIAL', 'VENCIDO', 'EXCEDENTE'].includes(t.status);
+    const daOrigem = (t) => ['COMPRA', 'REEMBOLSO'].includes(t.origem);
     const desenhar = () => {
       const base = dados.filter((x) => barra.passa(x, campos));
       const linhas = base.filter((x) => filtro === 'todos' || (filtro === 'abertos' ? abertos(x) : x.status === filtro));
@@ -246,7 +258,7 @@ const telaTitulos = (tipo) => ({
         <div class="segmentos"><div role="group" aria-label="Situação">${[['abertos', 'Em aberto'], ['VENCIDO', 'Vencidos'], ['PREVISTO', 'Previstos'], ['LIQUIDADO', 'Quitados'], ['CANCELADO', 'Cancelados'], ['todos', 'Todos']]
           .map(([v, r]) => h`<button type="button" class="segmento" data-acao="filtro" data-id="${v}" aria-pressed="${String(filtro === v)}">${r}</button>`)}</div></div>
         ${tabela({
-          linhas, vazio: barra.ativo() ? 'Nenhuma conta com estes filtros.' : 'Nenhuma conta aqui.', selecionar: { habilitado: abertos },
+          linhas, vazio: barra.ativo() ? 'Nenhuma conta com estes filtros.' : 'Nenhuma conta aqui.', selecionar: { habilitado: (t) => abertos(t) && !daOrigem(t) },
           colunas: [
             { titulo: 'Descrição', valor: (x) => h`<button type="button" class="link" data-acao="ver" data-id="${x.id}"><strong>${x.codigo}</strong></button><span class="sub">${x.descricao}${x.parcelas > 1 ? ` · ${x.parcela}/${x.parcelas}` : ''}</span>` },
             { titulo: pagar ? 'Fornecedor' : 'Cliente', valor: (x) => x.favorecido_nome || '—' },
@@ -256,23 +268,31 @@ const telaTitulos = (tipo) => ({
             { titulo: pagar ? 'Falta pagar' : 'Falta receber', classe: 'num', valor: (x) => moeda(x.saldo) },
             { titulo: 'Situação', valor: (x) => h`${selo(STATUS, x.status)}${x.aprovacao && x.aprovacao !== 'APROVADO' ? h` ${selo(SIT_APROV, x.aprovacao)}` : ''}` },
             { titulo: '', valor: (x) => acoes(
-              [abertos(x) && !['PENDENTE', 'RECUSADO'].includes(x.aprovacao) && { acao: 'baixar', id: x.id, rotulo: pagar ? 'Pagar' : 'Receber', principal: true }, x.status === 'PREVISTO' && { acao: 'confirmar', id: x.id, rotulo: 'Confirmar' }],
+              [daOrigem(x) ? { acao: 'origem', id: x.id, rotulo: x.origem === 'COMPRA' ? 'Abrir compra' : 'Abrir reembolso' } : abertos(x) && !['PENDENTE', 'RECUSADO'].includes(x.aprovacao) && { acao: 'baixar', id: x.id, rotulo: pagar ? 'Pagar' : 'Receber', principal: true }, x.status === 'PREVISTO' && { acao: 'confirmar', id: x.id, rotulo: 'Confirmar' }],
               [{ acao: 'ver', id: x.id, rotulo: pagar ? 'Detalhes e pagamentos' : 'Detalhes e recebimentos' }, x.status !== 'CANCELADO' && { acao: 'reclassificar', id: x.id, rotulo: 'Trocar categoria' },
-                x.status !== 'CANCELADO' && { acao: 'renegociar', id: x.id, rotulo: 'Renegociar' },
-                x.status !== 'CANCELADO' && { acao: 'cancelar', id: x.id, rotulo: 'Cancelar', perigo: true }],
+                !daOrigem(x) && x.status !== 'CANCELADO' && { acao: 'renegociar', id: x.id, rotulo: 'Renegociar' },
+                !daOrigem(x) && x.status !== 'CANCELADO' && { acao: 'cancelar', id: x.id, rotulo: 'Cancelar', perigo: true }],
             ) },
           ],
         })}`.toString();
     };
-    el.innerHTML = h`${cabecalho(pagar ? 'Títulos a pagar' : 'Contas a receber', pagar ? 'Todos os títulos, incluindo compras, reembolsos e contas lançadas aqui. Compras e reembolsos são pagos nas respectivas telas de origem.' : 'Para receber várias de uma vez, marque as contas e use "Receber selecionados".',
+    el.innerHTML = h`${cabecalho(pagar ? 'Contas a pagar' : 'Contas a receber', pagar ? (params?.get('origem') === 'avulsas' ? 'Contas avulsas e recorrentes.' : 'Visão consolidada das contas vinculadas ao Financeiro. Compras e reembolsos são pagos e alterados nos respectivos registros de origem.') : 'Para receber várias de uma vez, marque as contas e use "Receber selecionados".',
       h`<button class="btn" data-acao="lote">${pagar ? 'Pagar selecionados' : 'Receber selecionados'}</button><button class="btn btn-principal" data-acao="novo">${pagar ? 'Lançar conta a pagar' : 'Lançar conta a receber'}</button>`)}
       <div data-filtros></div>
       <div data-corpo></div>`.toString();
     barra.montar(el.querySelector('[data-filtros]'), () => desenhar());
-    const carregar = async () => { dados = await api(`/api/fin/titulos?tipo=${tipo}`); desenhar(); };
+    const carregar = async () => {
+      dados = await api(`/api/fin/titulos?tipo=${tipo}`);
+      if (pagar && params?.get('origem') === 'avulsas') dados = dados.filter((t) => !daOrigem(t));
+      desenhar();
+    };
     const titulo = (idT) => dados.find((x) => String(x.id) === idT);
     aoClicar(el, {
       filtro: (f) => { filtro = f; desenhar(); },
+      origem: (idT) => {
+        const t = titulo(idT);
+        window.location.hash = t.origem === 'COMPRA' ? '#/pagamentos?origem=compras' : `#/reembolsos?id=${t.origem_id}`;
+      },
       novo: () => novoTitulo(tipo, carregar),
       ver: (idT) => detalheTitulo(titulo(idT), carregar),
       baixar: (idT) => baixar([titulo(idT)], tipo, carregar),
@@ -416,10 +436,10 @@ export const finCadastros = {
           { titulo: 'DRE', valor: (k) => k.linha_dre || '—' },
           { titulo: '', valor: (k) => acoes([], [!k.analitica && { acao: 'novaConta', id: k.id, rotulo: 'Nova conta dentro' }, !k.bancaria && { acao: 'editarConta', id: k.id, rotulo: 'Renomear / desativar' }]) },
         ] })}` : ''}
-        ${aba === 'centros' ? h`<div class="acoes-lista"><button class="btn" data-acao="novoCentro" data-id="PROJETO">Novo projeto</button><button class="btn btn-principal" data-acao="novoCentro" data-id="AREA">Nova área</button></div>${tabela({ linhas: dados.centros, vazio: 'Nenhuma área ou projeto na simulação.', colunas: [
+        ${aba === 'centros' ? h`<p><a href="#/centros">Cadastrar ou alterar áreas e projetos em Centros de custo</a></p>${tabela({ linhas: dados.centros, vazio: 'Nenhuma área ou projeto usado no Financeiro.', colunas: [
           { titulo: 'Nome', valor: (c) => h`<strong>${c.nome}</strong>${c.ativo ? '' : h`<span class="sub">inativo</span>`}` },
           { titulo: 'Tipo', valor: (c) => (c.tipo === 'AREA' ? 'Área (centro de custo)' : 'Projeto') },
-          { titulo: '', valor: (c) => acoes([{ acao: 'editarCentro', id: c.id, rotulo: 'Editar' }]) },
+          { titulo: '', valor: (c) => acoes([(c.tipo === 'PROJETO' || !c.centro_ref) && { acao: 'editarCentro', id: c.id, rotulo: c.centro_ref ? 'Padrão financeiro' : 'Editar cadastro anterior' }]) },
         ] })}` : ''}
         ${aba === 'recorrencias' ? h`<div class="acoes-lista"><button class="btn" data-acao="gerar">Gerar contas previstas até…</button><button class="btn btn-principal" data-acao="novaRec">Nova recorrência</button></div>${tabela({ linhas: dados.rec, vazio: 'Nenhuma recorrência.', colunas: [
           { titulo: 'Descrição', valor: (r) => h`<strong>${r.descricao}</strong><span class="sub">${r.tipo === 'PAGAR' ? 'A pagar' : 'A receber (contrato)'} · ${r.favorecido_nome || '—'}</span>` },
@@ -432,10 +452,10 @@ export const finCadastros = {
     };
     const centro = async (c) => formulario({
       titulo: c.id ? `Editar ${c.nome}` : (c.tipo === 'AREA' ? 'Nova área' : 'Novo projeto'),
-      campos: [{ nome: 'nome', rotulo: 'Nome', obrigatorio: true, max: 120, largo: true },
+      campos: [...(c.centro_ref ? [] : [{ nome: 'nome', rotulo: 'Nome', obrigatorio: true, max: 120, largo: true }]),
         ...(c.tipo === 'PROJETO' ? [{ nome: 'area_padrao_id', rotulo: 'Área padrão', tipo: 'select', vazio: 'Nenhuma', opcoes: await centrosSim('AREA'),
           ajuda: 'Lançamento neste projeto sem área usa esta.' }] : []),
-        ...(c.id ? [{ nome: 'ativo', rotulo: 'Ativo', tipo: 'checkbox' }] : [])],
+        ...(c.id && !c.centro_ref ? [{ nome: 'ativo', rotulo: 'Ativo', tipo: 'checkbox' }] : [])],
       valores: c,
       aoEnviar: async (d, opId) => { const r = await api(c.id ? `/api/fin/centros/${c.id}` : '/api/fin/centros', { metodo: c.id ? 'PUT' : 'POST', opId, dados: { ...d, tipo: c.tipo, versao: c.versao } }); avisar('Salvo.'); await desenhar(); return r; },
     });
@@ -451,7 +471,6 @@ export const finCadastros = {
         titulo: `${k.codigo} ${k.nome}`, campos: [{ nome: 'nome', rotulo: 'Nome', obrigatorio: true, max: 120, largo: true }, { nome: 'ativo', rotulo: 'Ativa', tipo: 'checkbox' }],
         valores: k, aoEnviar: async (d, opId) => { const r = await api(`/api/fin/contas/${k.id}`, { metodo: 'PUT', opId, dados: { ...d, versao: k.versao } }); await desenhar(); return r; },
       }); },
-      novoCentro: (t) => centro({ tipo: t }),
       editarCentro: (idC) => centro(dados.centros.find((c) => String(c.id) === idC)),
       novaRec: async () => {
         const [plano, areas, projetos, fornecedores, clientes] = await Promise.all([contasPlano(), centrosSim('AREA'), centrosSim('PROJETO'), pessoasSim('FORNECEDOR'), pessoasSim('CLIENTE')]);

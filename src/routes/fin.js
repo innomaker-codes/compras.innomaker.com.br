@@ -10,6 +10,7 @@ import { Router } from 'express';
 import { guardaFin, pedirAprovacao } from '../lib/fin-base.js';
 import { mutacao, buscarOu404 } from '../lib/mutacao.js';
 import { TIPOS_COM_PROJETO } from '../lib/fin-innomaker.js';
+import { fornecedorLigado } from '../lib/fin-real.js';
 import { obterBanco } from '../db/index.js';
 import { texto, textoLongo, id, idOpcional, bool, versao, opcao, decimal, dataISO, documento, erro, hojeISO, motivo } from '../lib/http.js';
 import {
@@ -130,10 +131,14 @@ const TIPOS_PESSOA = ['FORNECEDOR', 'CLIENTE', 'COLABORADOR'];
 rotasFin.get('/fin/pessoas', async (req, res) => {
   const db = await obterBanco();
   const tipo = req.query.tipo ? opcao(req.query.tipo, TIPOS_PESSOA, 'Tipo') : null;
-  res.json((await db.query(`select p.*, (select t.conta_id from fin_titulos t
+  res.json((await db.query(`select p.*, coalesce(f.nome, u.nome, p.nome) as nome,
+      coalesce(f.documento, p.documento) as documento, coalesce(f.email, u.email, p.email) as email,
+      coalesce(f.telefone, p.telefone) as telefone, p.ativo and coalesce(f.ativo, u.ativo, true) as ativo,
+      (select t.conta_id from fin_titulos t
       where (t.fornecedor_id = p.id or t.cliente_id = p.id or t.colaborador_id = p.id) and t.cancelado_em is null
       order by t.id desc limit 1) as ultima_conta_id
-    from fin_pessoas p where ($1::text is null or p.tipo = $1) order by p.ativo desc, p.nome`, [tipo])).rows);
+    from fin_pessoas p left join fornecedores f on f.id = p.fornecedor_ref left join usuarios u on u.id = p.usuario_ref
+    where ($1::text is null or p.tipo = $1) order by p.ativo desc, p.nome`, [tipo])).rows);
 });
 
 // Dados fiscais, contato, dados bancários/PIX e padrões (condição, conta, área e projeto) do favorecido.
@@ -154,11 +159,31 @@ async function lerPessoa(q, b) {
 }
 const CAMPOS_PESSOA = ['nome', 'documento', 'email', 'telefone', 'endereco', 'pix', 'observacoes', 'banco', 'agencia', 'conta', 'condicao_id', 'conta_padrao_id', 'centro_padrao_id', 'projeto_padrao_id'];
 
-rotasFin.post('/fin/pessoas', mutacao(async ({ q, avisar }, req) => {
+rotasFin.post('/fin/pessoas', mutacao(async ({ q, avisar, auditar }, req) => {
   const tipo = opcao(req.body.tipo, TIPOS_PESSOA, 'Tipo');
   const d = await lerPessoa(q, req.body);
   if (d.documento && (await q.query('select 1 from fin_pessoas where tipo = $1 and documento = $2', [tipo, d.documento])).rows[0]) {
     throw erro(409, 'Já existe um cadastro desse tipo com este CPF/CNPJ.');
+  }
+  // Compatibilidade com clientes antigos da API: cadastrar fornecedor aqui usa o cadastro único.
+  // A interface nova direciona a criação para Suprimentos.
+  if (tipo === 'FORNECEDOR') {
+    let fonte = (await q.query(`select * from fornecedores where ($1 <> '' and documento = $1) or lower(nome) = lower($2)
+      order by (documento = $1 and $1 <> '') desc limit 1`, [d.documento, d.nome])).rows[0];
+    if (fonte && d.documento && fonte.documento && fonte.documento !== d.documento) throw erro(409, 'O nome já existe com outro CPF/CNPJ em Suprimentos. Confira o cadastro de fornecedores.');
+    if (!fonte) {
+      fonte = (await q.query(`insert into fornecedores(nome, documento, email, telefone) values ($1,$2,$3,$4) returning *`,
+        [texto(d.nome, 'Nome', { max: 140, obrigatorio: true }), d.documento, d.email, d.telefone])).rows[0];
+      await auditar('fornecedor', fonte.id, 'Fornecedor cadastrado', null, fonte);
+      avisar('fornecedor', fonte.id);
+    }
+    const ja = (await q.query('select id from fin_pessoas where fornecedor_ref=$1', [fonte.id])).rows[0];
+    if (ja) throw erro(409, 'Este fornecedor já está vinculado ao Financeiro. Use o cadastro existente.');
+    const pessoaId = await fornecedorLigado(q, fonte.id);
+    const extras = CAMPOS_PESSOA.filter((k) => !['nome', 'documento', 'email', 'telefone'].includes(k));
+    const c = (await q.query(`update fin_pessoas set ${extras.map((k, i) => `${k}=$${i + 2}`).join(', ')} where id=$1 returning *`, [pessoaId, ...extras.map((k) => d[k])])).rows[0];
+    avisar('fin', c.id);
+    return { status: 201, corpo: c };
   }
   const c = (await q.query(`insert into fin_pessoas (tipo, ${CAMPOS_PESSOA.join(', ')}) values ($1, ${CAMPOS_PESSOA.map((_, i) => `$${i + 2}`).join(', ')}) returning *`,
     [tipo, ...CAMPOS_PESSOA.map((k) => d[k])])).rows[0];
@@ -215,13 +240,14 @@ rotasFin.put('/fin/centros/:id', mutacao(async ({ q, avisar }, req) => {
 const SELECT_TITULOS = `select t.*, ${STATUS_SQL('t')} as status, ${LIQUIDADO_SQL('t')} as liquidado,
     t.valor - ${LIQUIDADO_SQL('t')} as saldo,
     (select ap.status from fin_aprovacoes ap where ap.entidade = 'fin_titulos' and ap.entidade_id = t.id) as aprovacao,
-    coalesce(f.nome, cl.nome, u.nome, '') as favorecido_nome, k.codigo as conta_codigo, k.nome as conta_nome,
+    coalesce(fs.nome, f.nome, cl.nome, us.nome, u.nome, '') as favorecido_nome, k.codigo as conta_codigo, k.nome as conta_nome,
     (select json_agg(json_build_object('area_id', r.area_id, 'projeto_id', r.projeto_id, 'valor', r.valor,
         'area', a.nome, 'projeto', p.nome) order by r.id)
        from fin_titulo_rateios r left join fin_centros a on a.id = r.area_id left join fin_centros p on p.id = r.projeto_id
       where r.titulo_id = t.id) as rateio
   from fin_titulos t join fin_contas k on k.id = t.conta_id
-  left join fin_pessoas f on f.id = t.fornecedor_id left join fin_pessoas cl on cl.id = t.cliente_id left join fin_pessoas u on u.id = t.colaborador_id`;
+  left join fin_pessoas f on f.id = t.fornecedor_id left join fin_pessoas cl on cl.id = t.cliente_id left join fin_pessoas u on u.id = t.colaborador_id
+  left join fornecedores fs on fs.id = f.fornecedor_ref left join usuarios us on us.id = u.usuario_ref`;
 
 rotasFin.get('/fin/titulos', async (req, res) => {
   const db = await obterBanco();
@@ -336,6 +362,12 @@ async function pedirAprovacaoPagamento(q, user, t) {
 // Cria o título (ou as parcelas). b.parcelas: [{ vencimento, valor }]; sem isso, uma parcela só.
 export async function criarTitulos({ q, user, avisar }, b, extra = {}) {
   const tipo = opcao(b.tipo, ['PAGAR', 'RECEBER'], 'Tipo');
+  if (b.fornecedor_ref) {
+    if (tipo !== 'PAGAR' || b.fornecedor_id || b.colaborador_id || b.cliente_id) throw erro(400, 'Escolha somente um fornecedor ou favorecido.');
+    const fonte = (await q.query('select id, ativo from fornecedores where id=$1', [id(b.fornecedor_ref, 'Fornecedor')])).rows[0];
+    if (!fonte?.ativo) throw erro(400, 'Fornecedor não encontrado ou desativado em Suprimentos.');
+    b = { ...b, fornecedor_id: await fornecedorLigado(q, fonte.id) };
+  }
   const fav = await lerFavorecido(q, b, tipo);
   const conta = await contaAnalitica(q, id(b.conta_id, 'Conta'), tipo === 'PAGAR' ? CONTAS_RESULTADO_PAGAR : CONTAS_RESULTADO_RECEBER);
   const emissao = dataISO(b.emissao || hojeISO(), 'Emissão');

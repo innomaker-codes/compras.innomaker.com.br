@@ -5,10 +5,8 @@ import { h } from './ui.js';
 const OUTRA = true;
 const GRUPOS = [
   ['Início', 'financeiro', [['fin-painel', 'Visão geral']]],
-  ['Contas a pagar', 'pagamentos', [
-    ['pagamentos', 'Compras'], ['reembolsos', 'Reembolsos'], ['fin-pagar', 'Títulos a pagar'],
-    ['fin-baixas', 'Pagamentos e recebimentos', OUTRA], ['fin-aprovacoes', 'Aprovações', OUTRA], ['fin-comprovantes', 'Comprovantes', OUTRA],
-  ]],
+  ['Contas a pagar', 'pagamentos', [['pagamentos', 'Contas a pagar']]],
+  ['Reembolsos', 'reembolsos', [['reembolsos', 'Reembolsos']]],
   ['Contas a receber', 'fin-receber', [['fin-receber', 'Contas a receber'], ['fin-aging', 'Atrasos', OUTRA]]],
   ['Caixa', 'fin-fluxo', [
     ['fin-fluxo', 'Fluxo de caixa'], ['fin-bancos', 'Contas bancárias'], ['fin-extrato', 'Importar extrato'], ['fin-conciliacao', 'Conciliação'],
@@ -40,6 +38,9 @@ function subabas([nome, , telas], rota) {
 const grupoDe = (rota) => GRUPOS.find(([, , telas]) => telas.some(([destino]) => destino === rota)) || GRUPOS[0];
 
 export function atalhoFinanceiro(rota) {
+  if (rota === 'fin-aprovacoes') return 'aprovacoes';
+  if (rota === 'fin-pagar') return 'pagamentos';
+  if (['fin-baixas', 'fin-comprovantes'].includes(rota)) return 'fin-fluxo';
   return rota === 'reembolsos' ? 'reembolsos' : grupoDe(rota)[1];
 }
 

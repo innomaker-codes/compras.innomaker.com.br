@@ -1,6 +1,8 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 process.env.AUTH_MODE = 'dev';
+process.env.ADMIN_EMAILS = 'rebecacarvalho.innomaker@gmail.com';
 process.env.DB_DRIVER = 'pglite';
 process.env.PGLITE_DIR = 'memory://';
 process.env.ROTINAS = 'off';
@@ -54,4 +56,45 @@ test('prévia reverte, ativação preserva histórico e comprovantes e reprocess
   assert.equal((await db.query('select count(*)::int as n from fin_baixas')).rows[0].n, baixas);
   assert.deepEqual(await resumoFontes(db), fontes);
   await assert.rejects(db.tx((q) => ativarPreservando(q, '2026-01-01')), /já está ativa/);
+});
+
+test('Financeiro usa fornecedor de Suprimentos sem duplicar e mantém a origem atualizada', async () => {
+  const { criarServidor } = await import('../src/server.js');
+  const { server } = await criarServidor();
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const chamar = async (metodo, caminho, dados, email = 'rebecacarvalho.innomaker@gmail.com') => {
+    const r = await fetch(base + caminho, { method: metodo, headers: { Cookie: `dev_email=${email}`,
+      Accept: 'application/json', 'Content-Type': 'application/json', 'X-Request-Id': crypto.randomUUID() }, body: dados ? JSON.stringify(dados) : undefined });
+    return { status: r.status, corpo: await r.json() };
+  };
+  try {
+    const db = await obterBanco();
+    const fonte = await chamar('POST', '/api/fornecedores', { nome: 'Fornecedor único de Suprimentos' });
+    assert.equal(fonte.status, 201, JSON.stringify(fonte.corpo));
+    const conta = (await db.query("select id from fin_contas where codigo='4.20.08'")).rows[0].id;
+    const titulo = { tipo: 'PAGAR', fornecedor_ref: fonte.corpo.id, descricao: 'Conta direta', valor: 20, conta_id: conta, vencimento: '2026-12-20' };
+    for (let i = 0; i < 2; i++) {
+      const r = await chamar('POST', '/api/fin/titulos', titulo, i === 0 ? 'financeiro.teste@innomaker.test' : undefined);
+      assert.equal(r.status, 201, JSON.stringify(r.corpo));
+    }
+    const ligados = (await db.query('select id from fin_pessoas where fornecedor_ref=$1', [fonte.corpo.id])).rows;
+    assert.equal(ligados.length, 1);
+    assert.equal((await db.query('select count(*)::int as n from fin_titulos where fornecedor_id=$1', [ligados[0].id])).rows[0].n, 2);
+    const alterado = await chamar('PUT', `/api/fornecedores/${fonte.corpo.id}`, { ...fonte.corpo, nome: 'Nome atualizado na origem', motivo: 'Atualizar contato' });
+    assert.equal(alterado.status, 200, JSON.stringify(alterado.corpo));
+    const pessoas = await chamar('GET', '/api/fin/pessoas?tipo=FORNECEDOR');
+    assert.equal(pessoas.corpo.find((p) => p.id === ligados[0].id).nome, 'Nome atualizado na origem');
+    const titulos = await chamar('GET', '/api/fin/titulos');
+    assert.ok(titulos.corpo.filter((t) => t.fornecedor_id === ligados[0].id).every((t) => t.favorecido_nome === 'Nome atualizado na origem'));
+    assert.equal((await chamar('POST', '/api/fin/pessoas', { tipo: 'FORNECEDOR', nome: 'Nome atualizado na origem' })).status, 409);
+    const compat = await chamar('POST', '/api/fin/pessoas', { tipo: 'FORNECEDOR', nome: 'Fornecedor de cliente antigo da API', pix: 'contato@exemplo.test' });
+    assert.equal(compat.status, 201, JSON.stringify(compat.corpo));
+    assert.ok(compat.corpo.fornecedor_ref);
+    assert.equal((await db.query('select count(*)::int as n from fornecedores where id=$1', [compat.corpo.fornecedor_ref])).rows[0].n, 1);
+    assert.equal(compat.corpo.pix, 'contato@exemplo.test');
+    // O Financeiro não deve aceitar pagamentos novos para um fornecedor desativado na origem.
+    await db.query('update fornecedores set ativo=false where id=$1', [fonte.corpo.id]);
+    assert.equal((await chamar('POST', '/api/fin/titulos', titulo)).status, 400);
+  } finally { await new Promise((r) => server.close(r)); }
 });

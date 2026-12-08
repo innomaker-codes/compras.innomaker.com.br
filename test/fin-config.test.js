@@ -76,7 +76,7 @@ test('clientes e fornecedores da simulação: só o ADM cadastra e altera; quem 
   // O ADM cadastra e altera mesmo agindo como Consulta na simulação (o perfil simulado não vale no menu ADM).
   assert.equal((await A('POST', '/fin/perfil', { perfil: 'CONSULTA' })).status, 404);
   ok(await A('POST', '/fin/pessoas', { tipo: 'CLIENTE', nome: 'Cliente Config' }), 201);
-  ok(await A('PUT', `/fin/pessoas/${f.id}`, { telefone: '21 99999-0000', versao: f.versao }));
+  ok(await A('PUT', `/fin/pessoas/${f.id}`, { pix: '21 99999-0000', versao: f.versao }));
   assert.equal((await A('POST', '/fin/perfil', { perfil: 'ADMINISTRADOR' })).status, 404);
   assert.ok(ok(await T('GET', '/fin/pessoas?tipo=CLIENTE')).some((p) => p.nome === 'Cliente Config'));
 });
@@ -194,7 +194,7 @@ test('auditoria registra quem mudou o quê e não pode ser apagada', async () =>
   // O fornecedor foi cadastrado e alterado pelo ADM (menu ADM › Clientes e fornecedores).
   const adm = (await (await obterBanco()).query('select id from usuarios where email = $1', [P.adm])).rows[0].id;
   assert.ok(hist.some((a) => a.acao === 'INSERT' && a.usuario_id === adm));
-  assert.ok(hist.some((a) => a.acao === 'UPDATE' && a.usuario_id === adm && a.depois.telefone === '21 99999-0000'));
+  assert.ok(hist.some((a) => a.acao === 'UPDATE' && a.usuario_id === adm && a.depois.pix === '21 99999-0000'));
   const db = await obterBanco();
   await assert.rejects(db.query('delete from fin_auditoria'), /imutável/);
 });
