@@ -20,8 +20,39 @@ rotasFinIntegracoes.get('/fin/ativos', async (_req, res) => {
     a.valor_aquisicao - coalesce((select sum(d.valor) from fin_ativo_depreciacoes d where d.ativo_id = a.id and d.estornada_em is null),0) as valor_contabil
     from fin_ativos a join fin_contas k on k.id = a.conta_ativo_id left join fin_centros p on p.id = a.projeto_id order by a.id desc`)).rows);
 });
+// Bens = itens do Inventário marcados como Ativo / Bem permanente ou equipamento de manutenção (os mesmos
+// do Painel de ativos). O Financeiro completa valor, data e vida útil dos que vão depreciar.
+rotasFinIntegracoes.get('/fin/ativos/inventario', async (_req, res) => {
+  res.json((await (await obterBanco()).query(`select e.id, e.codigo, e.nome, e.categoria, e.serie, e.unitario, e.prefixo, e.situacao,
+      e.criado_em::date::text as entrada, l.caminho as local_nome,
+      a.id as ativo_id, a.codigo as ativo_codigo, a.valor_aquisicao, a.valor_residual, a.vida_util_meses, a.inicio_depreciacao::text as inicio_depreciacao,
+      coalesce((select sum(d.valor) from fin_ativo_depreciacoes d where d.ativo_id = a.id and d.estornada_em is null), 0) as depreciado
+    from estoque_itens e left join locais l on l.id = e.local_id left join fin_ativos a on a.estoque_item_id = e.id
+    where e.ativo and (e.prefixo = 'ATI' or e.manutencao) order by e.nome, e.codigo`)).rows);
+});
+
+async function itemDoInventario(q, itemId) {
+  const e = (await q.query("select id, nome, codigo from estoque_itens where id = $1 and ativo and (prefixo = 'ATI' or manutencao)", [itemId])).rows[0];
+  if (!e) throw erro(400, 'Escolha um bem do Inventário (Ativo / Bem permanente ou equipamento de manutenção).');
+  const ja = (await q.query('select codigo from fin_ativos where estoque_item_id = $1', [e.id])).rows[0];
+  if (ja) throw erro(409, `${e.codigo} ${e.nome} já tem os dados de depreciação (${ja.codigo}).`);
+  return e;
+}
+
+// Bem cadastrado só no Financeiro (antes desta regra): liga ao item do Inventário correspondente.
+rotasFinIntegracoes.post('/fin/ativos/:id/ligar', mutacao(async ({ q, avisar }, req) => {
+  const a = (await q.query('select * from fin_ativos where id = $1 for update', [id(req.params.id)])).rows[0];
+  if (!a) throw erro(404, 'Bem não encontrado.');
+  if (a.estoque_item_id) throw erro(400, `${a.codigo} já está ligado a um item do Inventário.`);
+  const e = await itemDoInventario(q, id(req.body.estoque_item_id, 'Item do Inventário'));
+  const novo = (await q.query('update fin_ativos set estoque_item_id = $2, atualizado_em = now(), versao = versao + 1 where id = $1 returning *', [a.id, e.id])).rows[0];
+  avisar('fin', a.id);
+  return { corpo: novo };
+}));
+
 rotasFinIntegracoes.post('/fin/ativos', mutacao(async ({ q, user, avisar }, req) => {
   const b = req.body;
+  const item = b.estoque_item_id ? await itemDoInventario(q, id(b.estoque_item_id, 'Item do Inventário')) : null;
   const ativo = await contaAnalitica(q, id(b.conta_ativo_id), ['ATIVO']);
   if (!/^1\.5(?:0)?\./.test(ativo.codigo) || ativo.natureza !== 'D') throw erro(400, 'Escolha uma conta de aquisição de imobilizado.');
   const despesa = await contaAnalitica(q, id(b.conta_despesa_id), ['DESPESA']);
@@ -45,10 +76,10 @@ rotasFinIntegracoes.post('/fin/ativos', mutacao(async ({ q, user, avisar }, req)
     if (cid && !(await q.query('select 1 from fin_centros where id = $1 and tipo = $2 and ativo', [cid, tipo])).rows[0]) throw erro(400, 'Área ou projeto inválido.');
   }
   const a = (await q.query(`insert into fin_ativos (codigo,nome,descricao,data_aquisicao,valor_aquisicao,valor_residual,vida_util_meses,inicio_depreciacao,
-    conta_ativo_id,conta_despesa_id,conta_acumulada_id,area_id,projeto_id,origem_aquisicao,titulo_id,criado_por)
-    values (gen_random_uuid()::text,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) returning *`,
-  [texto(b.nome, 'Nome do bem', { obrigatorio: true }), texto(b.descricao, 'Descrição', { max: 500 }), data, reais(valor), reais(residual),
-    inteiro(b.vida_util_meses, 'Vida útil em meses', { min: 1, max: 600 }), inicio, ativo.id, despesa.id, acumulada.id, area, projeto, origem, tituloId, user.id])).rows[0];
+    conta_ativo_id,conta_despesa_id,conta_acumulada_id,area_id,projeto_id,origem_aquisicao,titulo_id,criado_por,estoque_item_id)
+    values (gen_random_uuid()::text,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) returning *`,
+  [item ? `${item.codigo} ${item.nome}`.slice(0, 200) : texto(b.nome, 'Nome do bem', { obrigatorio: true }), texto(b.descricao, 'Descrição', { max: 500 }), data, reais(valor), reais(residual),
+    inteiro(b.vida_util_meses, 'Vida útil em meses', { min: 1, max: 600 }), inicio, ativo.id, despesa.id, acumulada.id, area, projeto, origem, tituloId, user.id, item?.id || null])).rows[0];
   a.codigo = `ATI-${String(a.id).padStart(5, '0')}`;
   await q.query('update fin_ativos set codigo = $2 where id = $1', [a.id, a.codigo]);
   if (origem === 'ABERTURA') {

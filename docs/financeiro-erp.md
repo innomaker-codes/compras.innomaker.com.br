@@ -5,6 +5,12 @@ limpar só os lançamentos de teste, ligar a partir de 01/01/2026) está em [fin
 com o script `deploy/importacao/financeiro-real.sh`. As referências à simulação nas especificações abaixo
 documentam fases anteriores. A ligação com compras e reembolsos fica em `src/lib/fin-real.js`.
 
+Regras de 08/12/2026 (migração 051): quem paga escolhe o banco (cada conta bancária diz as formas que
+aceita) e a linha da DRE de cada compra ou despesa de reembolso (`fin_classificacoes`); a categoria do
+item é de quem compra e não decide a DRE. O que ficou sem banco ou sem linha é resolvido em lote em
+**Financeiro › Acertos** (`src/routes/fin-acertos.js`). Os bens vêm do Inventário (`fin_ativos.estoque_item_id`).
+A tela de integrações externas foi retirada (a tabela antiga fica guardada, sem uso).
+
 # Financeiro ERP: projeto da expansão
 
 Projeto da expansão do Financeiro: decisão, premissas, modelo de dados, regras, plano de contas,
@@ -509,7 +515,8 @@ Nas tabelas, valor zero aparece como "—", e as grades de 12 meses mostram os m
 | Caixa | Contas bancárias · Fluxo de caixa (padrão: por semana) · Importar extrato · Conciliação |
 | Controle do mês | Controle de gastos · Despesas fixas · Orçamento |
 | Resultado | DRE · Resultado por projeto · Recursos por projeto |
-| Ajustes | Categorias, projetos e recorrências (plano de contas filtrado por grupo) · Configurações (Geral, Alçadas, Formas e condições, Dimensões, Fiscal, Integrações, Histórico) |
+| Acertos | Pagamentos sem banco · Contas sem linha da DRE · Não entraram no Financeiro (ações em lote) |
+| Ajustes | Categorias, projetos e recorrências (plano de contas filtrado por grupo) · Configurações (Geral, Alçadas, Formas e condições, Dimensões, Fiscal, Histórico) |
 | Ajustes › Outras telas | Transferências · Aprovações · Atrasos · Orçado x gasto por projeto · Previsto x realizado · Receitas entre anos · Regras do extrato · Comprovantes · Bens e depreciação · Balancete e razão |
 
 **O que o ADM controla fica no menu ADM** (08/12/2026), fora das abas do Financeiro teste:
@@ -554,7 +561,7 @@ categoria sempre para este fornecedor") fica recolhido em **Mais detalhes**.
 4. **Perfis:** ADM › Acessos › Editar › Perfil no Financeiro teste (ou a própria pessoa, na barra "Agindo como").
 5. **Alçadas:** Ajustes › Configurações › Alçadas. Pagamento, compra ou reembolso a partir do valor (geral ou por conta) vai para Aprovações (em Ajustes › Outras telas) antes de seguir.
 6. **Fechamento:** Ajustes › Configurações › Geral e fechamento.
-7. **Integrações:** Ajustes › Configurações › Integrações. Credenciais nunca voltam para a tela. Na simulação, nada é enviado.
+7. **Formas de cada banco:** Caixa e bancos › editar a conta › Formas de pagamento que a conta aceita.
 8. **Tributos:** Ajustes › Configurações › Parâmetros fiscais, desligados até o contador validar.
 
 ### 8.3 Arquitetura

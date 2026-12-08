@@ -178,15 +178,13 @@ test('dimensão genérica vai do rateio ao razão', async () => {
   assert.deepEqual(linhas[0].dimensoes, { contrato: v.id });
 });
 
-test('tributos ficam desligados e parametrizáveis; integrações nunca devolvem credenciais', async () => {
+test('tributos ficam desligados e parametrizáveis; a tela de integrações saiu', async () => {
   const tr = ok(await T('GET', '/fin/tributos-param'));
   assert.equal(tr.ativo, false);
   const novo = ok(await T('PUT', '/fin/tributos-param', { versao: tr.versao, regime: 'SIMPLES', aliquotas: { ISS: '5' }, retencoes: { irrf: 1.5 } }));
   assert.deepEqual(novo.aliquotas, { ISS: 5 });
   assert.deepEqual(novo.retencoes, { IRRF: 1.5 });
-  const i = ok(await T('PUT', '/fin/integracoes/PIX', { ativo: true, credenciais: { chave_api: 'segredo-123' } }));
-  assert.equal(i.credenciais.chave_api, '••••');
-  assert.ok(!JSON.stringify(ok(await T('GET', '/fin/integracoes'))).includes('segredo-123'));
+  assert.equal((await T('GET', '/fin/integracoes')).status, 404);
 });
 
 test('auditoria registra quem mudou o quê e não pode ser apagada', async () => {

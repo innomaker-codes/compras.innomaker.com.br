@@ -1,8 +1,12 @@
 // Financeiro de verdade (docs/financeiro-erp.md, "Como ligar o Financeiro de verdade").
 // Liga o que acontece no resto do sistema ao razão do Financeiro, a partir da data de início (fin_real):
 //  - compra paga pela Empresa → conta a pagar ao fornecedor (chave compra:ID);
-//  - reembolso aprovado → conta a pagar ao colaborador, uma por categoria (chave reembolso:ID:categoria);
-//  - pagamento registrado em Contas a pagar ou Reembolsos → baixa na conta bancária (chave pagamento:ID);
+//  - reembolso aprovado → conta a pagar ao colaborador, uma por despesa (chave reembolso:ID:dDESPESA);
+//  - pagamento registrado em Contas a pagar ou Reembolsos → baixa no banco escolhido por quem pagou
+//    (chave pagamento:ID; trocar o banco depois estorna a baixa e lança outra, pagamento:ID:N). Pagamento
+//    sem banco (histórico) não entra no caixa: aparece em Financeiro › Acertos para escolher o banco;
+//  - linha da DRE: a que quem paga escolheu (fin_classificacoes); sem escolha, projeto vai para Custos de
+//    projetos e área fica "a classificar" (Financeiro › Acertos);
 //  - pagamento anulado → estorno da baixa; devolução do fornecedor depois de pago e estorno de reembolso
 //    recebido → entrada no banco que desfaz a despesa.
 // Fornecedores, colaboradores, áreas e projetos ganham um cadastro ligado (fin_pessoas e fin_centros com
@@ -10,10 +14,8 @@
 //
 // Os gatilhos da migração 049 anotam em fin_sync_pendentes o que mudou; toda gravação (mutacao.js)
 // chama sincronizarPendentes no fim da mesma transação. Erro de um pagamento da própria gravação
-// impede a gravação (ex.: falta dizer a conta bancária); qualquer outro erro vira pendência, mostrada em
-// Financeiro › Configurações › Compras e reembolsos, com "Tentar de novo".
+// impede a gravação; qualquer outro erro vira pendência, mostrada em Financeiro › Acertos, com "Tentar de novo".
 import { erro, hojeISO } from './http.js';
-import { cfg } from './fin-base.js';
 import {
   cent, reais, contaPorCodigo, lancar, lancarTitulo, estornarLancamento, chaveTitulo, codificar, dividir,
   registrarBaixa, estornarBaixa, LIQUIDADO_SQL, lancarAbertura,
@@ -25,6 +27,41 @@ export const CONTA_A_CLASSIFICAR = '4.99.01';
 // Formas de pagamento das telas Contas a pagar e Reembolsos (LEGADO = pagamentos importados do histórico).
 export const FORMAS_REAIS = ['PIX', 'BOLETO', 'TRANSFERENCIA', 'CARTAO', 'DINHEIRO', 'LEGADO'];
 export const NOME_FORMA = { PIX: 'Pix', BOLETO: 'Boleto', TRANSFERENCIA: 'Transferência', CARTAO: 'Cartão', DINHEIRO: 'Dinheiro', LEGADO: 'Histórico importado' };
+// Formas que uma conta bancária pode aceitar (fin_contas_bancarias.formas).
+export const FORMAS_BANCO = ['PIX', 'BOLETO', 'TRANSFERENCIA', 'CARTAO', 'DINHEIRO'];
+// Início do Financeiro real enquanto ele não foi ligado (Acertos já lista os pagamentos sem banco desde aí).
+export const INICIO_PADRAO = '2026-01-01';
+// Linhas que quem paga pode escolher para uma compra ou despesa de reembolso: despesas, custos e bens
+// (imobilizado), menos a própria "a classificar".
+export const LINHAS_DRE_SQL = `k.analitica and k.ativo and k.codigo <> '${CONTA_A_CLASSIFICAR}' and (k.tipo in ('DESPESA', 'CUSTO') or k.codigo like '1.50.%')`;
+
+export async function linhaDreValida(q, contaId, rotulo = 'Linha da DRE') {
+  const k = (await q.query(`select k.id, k.codigo, k.nome from fin_contas k where k.id = $1 and ${LINHAS_DRE_SQL}`, [contaId])).rows[0];
+  if (!k) throw erro(400, `${rotulo}: escolha uma despesa, um custo ou um bem ativo do plano de contas.`);
+  return k;
+}
+
+// Guarda a linha da DRE escolhida por quem paga (origem 'compra' ou 'despesa'). O gatilho refaz a conta a pagar.
+export async function classificar(q, user, origem, origemId, contaId) {
+  await q.query(`insert into fin_classificacoes (origem, origem_id, conta_id, definido_por) values ($1, $2, $3, $4)
+    on conflict (origem, origem_id) do update set conta_id = excluded.conta_id, definido_por = excluded.definido_por, definido_em = now()
+    where fin_classificacoes.conta_id <> excluded.conta_id`, [origem, origemId, contaId, user?.id || null]);
+}
+
+// Banco do pagamento: obrigatório quando o Financeiro tem contas bancárias ativas; precisa aceitar a forma.
+export async function bancoDoPagamento(q, contaId, forma) {
+  if (!contaId) {
+    if ((await q.query('select 1 from fin_contas_bancarias where ativo limit 1')).rows[0]) throw erro(400, 'Escolha o banco de onde saiu o dinheiro.');
+    return null;
+  }
+  const b = (await q.query('select nome, ativo, formas from fin_contas_bancarias where id = $1', [contaId])).rows[0];
+  if (!b) throw erro(400, 'Banco não encontrado.');
+  if (!b.ativo) throw erro(400, `${b.nome} está desativado: escolha outro banco.`);
+  if (forma !== 'LEGADO' && !(b.formas || []).includes(forma)) {
+    throw erro(400, `${b.nome} não aceita ${NOME_FORMA[forma] || forma}. Escolha outro banco ou outra forma (as formas de cada banco ficam em Financeiro › Caixa e bancos).`);
+  }
+  return contaId;
+}
 
 export async function finReal(q) {
   return (await q.query('select inicio::text as inicio, ativado_em from fin_real')).rows[0] || null;
@@ -143,18 +180,15 @@ async function atualizarColaborador(q, usuarioId) {
   [ja.id, u.nome.slice(0, 160), u.email.slice(0, 160), String(b.banco || ja.banco).slice(0, 60), String(b.pix || ja.pix).slice(0, 120)]);
 }
 
-// ---------------- Categoria (conta do plano) ----------------
-// Projeto: Custos de projetos. Área: a tabela de categorias (categoria do material → conta);
-// sem categoria na tabela, "a classificar" (aparece na DRE para trocar).
-async function contaDaCategoria(ctx, centroTipo, categoria) {
+// ---------------- Linha da DRE (conta do plano) ----------------
+// A que quem paga escolheu (fin_classificacoes). Sem escolha: projeto vai para Custos de projetos;
+// área fica "a classificar" (aparece em Acertos e na DRE até alguém escolher).
+async function contaClassificada(ctx, origem, origemId, centroTipo) {
   const { q } = ctx;
-  if (centroTipo === 'PROJETO') return contaPorCodigo(q, CONTA_PROJETO);
-  const chave = Object.keys(ctx.categorias).find((k) => k.trim().toLowerCase() === String(categoria || '').trim().toLowerCase());
-  if (chave) {
-    const k = (await q.query('select * from fin_contas where codigo = $1 and ativo and analitica', [ctx.categorias[chave]])).rows[0];
-    if (k) return k;
-  }
-  return contaPorCodigo(q, CONTA_A_CLASSIFICAR);
+  const k = (await q.query(`select k.* from fin_classificacoes c join fin_contas k on k.id = c.conta_id
+    where c.origem = $1 and c.origem_id = $2 and k.ativo and k.analitica`, [origem, origemId])).rows[0];
+  if (k) return k;
+  return contaPorCodigo(q, centroTipo === 'PROJETO' ? CONTA_PROJETO : CONTA_A_CLASSIFICAR);
 }
 
 // ---------------- Títulos ----------------
@@ -196,8 +230,8 @@ async function garantirTitulo(ctx, a) {
     }
     return null;
   }
-  // O Financeiro trocou a categoria: a escolha dele vale; senão, segue a regra.
-  const conta = t.conta_id !== t.conta_origem_id && t.conta_origem_id ? t.conta_id : a.conta.id;
+  // A linha vem sempre da escolha de quem paga (Reclassificar também grava em fin_classificacoes).
+  const conta = a.conta.id;
   // Depois de pago, o favorecido do título não muda (o pagamento já saiu para ele).
   const fav = liquidado > 0 ? { fornecedor_id: t.fornecedor_id, colaborador_id: t.colaborador_id } : { fornecedor_id: a.fornecedor_id || null, colaborador_id: a.colaborador_id || null };
   const rateio = (await q.query('select area_id, projeto_id, valor from fin_titulo_rateios where titulo_id = $1', [t.id])).rows;
@@ -287,7 +321,7 @@ export async function sincronizarCompra(ctx, compraId) {
   const t = await garantirTitulo(ctx, {
     chave, origem: 'COMPRA', origemId: co.id, fornecedor_id: await fornecedorDaCompra(q, co),
     descricao: `${co.pedido_codigo} ${co.item_nome}`, documento: co.pedido_codigo, competencia, vencimento: iso(co.vencimento) || competencia,
-    valor: alvo, conta: await contaDaCategoria(ctx, co.centro_tipo, co.categoria),
+    valor: alvo, conta: await contaClassificada(ctx, 'compra', co.id, co.centro_tipo),
     area_id: centro.tipo === 'AREA' ? centro.id : null, projeto_id: centro.tipo === 'PROJETO' ? centro.id : null,
     motivo: cancelada ? 'Compra cancelada' : 'Nada a pagar pela Empresa',
   });
@@ -313,17 +347,9 @@ export async function sincronizarReembolso(ctx, reembolsoId) {
   if (!r) return;
   const existentes = (await q.query("select * from fin_titulos where chave like $1 order by id", [`reembolso:${r.id}:%`])).rows;
   const elegivel = ['APROVADO', 'PAGO'].includes(r.estado);
-  const despesas = (await q.query('select data::text as data, categoria, valor from reembolso_despesas where reembolso_id = $1 order by id', [r.id])).rows;
-  // Grupos: projeto = um título só; área = um por categoria (cada uma vai para a sua conta).
-  const grupos = new Map();
-  for (const d of despesas) {
-    const k = r.centro_tipo === 'PROJETO' ? 'projeto' : (String(d.categoria || '').trim().toLowerCase() || 'sem categoria');
-    const g = grupos.get(k) || { chave: k, categoria: d.categoria, total: 0, competencia: null };
-    g.total += cent(d.valor);
-    if (d.data && (!g.competencia || d.data > g.competencia)) g.competencia = d.data;
-    grupos.set(k, g);
-  }
-  const lista = [...grupos.values()].sort((a, b) => a.chave.localeCompare(b.chave));
+  // Uma conta a pagar por despesa: cada uma tem a sua linha da DRE, escolhida por quem paga.
+  const lista = (await q.query('select id, data::text as data, descricao, valor from reembolso_despesas where reembolso_id = $1 order by id', [r.id])).rows
+    .map((d) => ({ id: d.id, chave: `d${d.id}`, descricao: d.descricao, total: cent(d.valor), competencia: d.data }));
   const total = lista.reduce((s, g) => s + g.total, 0);
   const alvo = elegivel ? total - cent(r.devolvido) - await pagosAntes(ctx, 'reembolso_id', r.id) : 0;
   if (!existentes.length && alvo <= 0) return;
@@ -343,14 +369,14 @@ export async function sincronizarReembolso(ctx, reembolsoId) {
     const competencia = g.competencia || r.criado_dia;
     const t = await garantirTitulo(ctx, {
       ...base, chave, valor: partes[i], competencia, vencimento: r.aprovado_em || competencia,
-      descricao: `${r.codigo} Reembolso a ${r.favorecido_nome}${lista.length > 1 ? ` (${g.categoria || 'sem categoria'})` : ''}`,
-      conta: await contaDaCategoria(ctx, r.centro_tipo, g.categoria),
+      descricao: `${r.codigo} Reembolso a ${r.favorecido_nome}${lista.length > 1 ? `: ${g.descricao}` : ''}`,
+      conta: await contaClassificada(ctx, 'despesa', g.id, r.centro_tipo),
     });
     if (t) titulos.push(t);
   }
-  // Categoria que saiu do reembolso: o título dela fica só com o que já foi pago (ou é cancelado).
+  // Despesa que saiu do reembolso: a conta dela fica só com o que já foi pago (ou é cancelada).
   for (const t of existentes.filter((x) => !usadas.has(x.chave))) {
-    const k = (await q.query('select * from fin_contas where id = $1', [t.conta_origem_id || t.conta_id])).rows[0];
+    const k = (await q.query('select * from fin_contas where id = $1', [t.conta_id])).rows[0];
     const x = await garantirTitulo(ctx, { ...base, chave: t.chave, valor: 0, competencia: iso(t.competencia), vencimento: iso(t.vencimento), descricao: t.descricao, conta: k });
     if (x) titulos.push(x);
   }
@@ -383,16 +409,22 @@ export async function sincronizarPagamento(ctx, pagamentoId) {
   const { q, user } = ctx;
   const pg = (await q.query('select *, data::text as dia from pagamentos where id = $1', [pagamentoId])).rows[0];
   if (!pg) return;
-  const baixa = (await q.query('select * from fin_baixas where chave = $1', [`pagamento:${pg.id}`])).rows[0];
+  const baixas = (await q.query('select * from fin_baixas where chave = $1 or chave like $2 order by id', [`pagamento:${pg.id}`, `pagamento:${pg.id}:%`])).rows;
+  const vigente = baixas.find((b) => !b.estornada_em);
   if (pg.anulado) {
-    if (baixa && !baixa.estornada_em) {
+    if (vigente) {
       const hoje = hojeISO();
-      await estornarBaixa(q, user, baixa.id, { motivo: `Pagamento anulado${pg.motivo_anulacao ? `: ${pg.motivo_anulacao}` : ''}`.slice(0, 500), data: hoje > iso(baixa.data) ? hoje : iso(baixa.data) });
+      await estornarBaixa(q, user, vigente.id, { motivo: `Pagamento anulado${pg.motivo_anulacao ? `: ${pg.motivo_anulacao}` : ''}`.slice(0, 500), data: hoje > iso(vigente.data) ? hoje : iso(vigente.data) });
       await sincronizarOrigem(ctx, pg);
     }
     return;
   }
-  if (baixa || !pg.dia || pg.dia < ctx.real.inicio) return;
+  if (!pg.dia || pg.dia < ctx.real.inicio) return;
+  if (vigente && vigente.conta_bancaria_id === pg.conta_bancaria_id && iso(vigente.data) === pg.dia && cent(vigente.valor) === cent(pg.valor)) return;
+  // Banco, data ou valor corrigidos: a baixa anterior é estornada na data dela e outra é lançada.
+  if (vigente) await estornarBaixa(q, user, vigente.id, { motivo: 'Pagamento corrigido (banco, data ou valor).', data: iso(vigente.data) });
+  // Sem banco (histórico de antes da virada): espera em Financeiro › Acertos.
+  if (!pg.conta_bancaria_id) return;
   await sincronizarOrigem(ctx, pg);
   const titulos = await titulosDaOrigem(q, pg);
   const origem = pg.compra_id ? 'compra' : 'reembolso';
@@ -400,10 +432,7 @@ export async function sincronizarPagamento(ctx, pagamentoId) {
     const pend = (await q.query('select erro from fin_sync_pendentes where entidade = $1 and registro_id = $2', [origem, pg.compra_id || pg.reembolso_id])).rows[0];
     throw erro(400, `O pagamento não entrou no Financeiro: ${origem === 'compra' ? 'a compra' : 'o reembolso'} não tem conta a pagar lá${pend?.erro ? ` (${pend.erro})` : ''}.`);
   }
-  const conta = pg.conta_bancaria_id || Number(ctx.formas[pg.forma]) || null;
-  if (!conta) {
-    throw erro(400, `Escolha a conta bancária de onde saiu o pagamento (${NOME_FORMA[pg.forma] || pg.forma}). O Administrador do Financeiro diz a conta de cada forma de pagamento em Financeiro › Ajustes › Configurações › Compras e reembolsos.`);
-  }
+  const conta = pg.conta_bancaria_id;
   let resta = cent(pg.valor);
   const itens = [];
   for (const t of titulos) {
@@ -415,7 +444,7 @@ export async function sincronizarPagamento(ctx, pagamentoId) {
   await registrarBaixa({ q, user, avisar: ctx.avisar }, {
     sentido: 'PAGAMENTO', conta_bancaria_id: conta, data: pg.dia, itens,
     observacao: `Pagamento registrado em ${origem === 'compra' ? 'Contas a pagar' : 'Reembolsos'} (${NOME_FORMA[pg.forma] || pg.forma}).`,
-  }, { real: true, chave: `pagamento:${pg.id}`, comprovanteLegadoId: pg.comprovante_id, descricao: titulos[0].descricao });
+  }, { real: true, chave: baixas.length ? `pagamento:${pg.id}:${baixas.length + 1}` : `pagamento:${pg.id}`, comprovanteLegadoId: pg.comprovante_id, descricao: titulos[0].descricao });
 }
 
 // ---------------- Fila ----------------
@@ -447,11 +476,7 @@ export async function sincronizarPendentes({ q, user = null, avisar = () => {} }
   if (!real) return { feitos: 0, erros: 0 };
   const tx = String((await q.query('select txid_current()::text as t')).rows[0].t);
   return comAreaFinanceiro(q, async () => {
-    const ctx = {
-      q, user, avisar, real,
-      formas: await cfg(q, 'conta_por_forma', {}) || {},
-      categorias: await cfg(q, 'categoria_dre', {}) || {},
-    };
+    const ctx = { q, user, avisar, real };
     let feitos = 0;
     let erros = 0;
     for (let volta = 0; volta < 1000; volta++) {
@@ -525,7 +550,7 @@ export async function pendencias(q) {
 // conciliações, transferências, aprovações, depreciações e documentos simulados). O script salva antes
 // um backup completo do banco e uma cópia de todas as tabelas do Financeiro (deploy/importacao/financeiro-real.sh).
 export const TABELAS_MANTIDAS = ['fin_contas', 'fin_contas_bancarias', 'fin_pessoas', 'fin_centros', 'fin_recorrencias', 'fin_orcamentos',
-  'fin_regras', 'fin_ativos', 'fin_arquivos', 'fin_comprovantes', 'fin_auditoria'];
+  'fin_regras', 'fin_ativos', 'fin_arquivos', 'fin_comprovantes', 'fin_classificacoes', 'fin_auditoria'];
 export const TABELAS_LANCAMENTOS = ['fin_conciliacoes', 'fin_conciliacao_fechamentos', 'fin_checkpoints', 'fin_extrato_itens', 'fin_extratos',
   'fin_alocacoes', 'fin_baixa_itens', 'fin_movimentos', 'fin_baixas', 'fin_titulo_rateios', 'fin_sim_tributos', 'fin_titulos', 'fin_transferencias',
   'fin_aprovacoes', 'fin_compromissos', 'fin_ativo_depreciacoes', 'fin_lancamento_linhas', 'fin_lancamentos', 'fin_sim_os_pecas',
@@ -566,20 +591,9 @@ export async function limparLancamentosDeTeste(q) {
   for (const b of (await q.query('select * from fin_contas_bancarias order by id')).rows) {
     await lancarAbertura(q, null, { ...b, abertura_data: iso(b.abertura_data) }, `v${b.versao}`);
   }
-  await conferirFormas(q);
   const depois = await contarTabelas(q, [...TABELAS_MANTIDAS, 'fin_cfg']);
   for (const t of [...TABELAS_MANTIDAS, 'fin_cfg']) {
     if (depois[t] < antes[t]) throw new Error(`${t} perderia registros (${antes[t]} → ${depois[t]}). Nada foi alterado.`);
   }
   return { antes, depois };
-}
-
-// Os ids de conta por forma continuam valendo (as contas bancárias ficam); só confere que existem.
-async function conferirFormas(q) {
-  const atual = (await q.query("select valor from fin_cfg where chave = 'conta_por_forma'")).rows[0]?.valor || {};
-  const validas = {};
-  for (const [forma, contaId] of Object.entries(atual)) {
-    if ((await q.query('select 1 from fin_contas_bancarias where id = $1', [Number(contaId)])).rows[0]) validas[forma] = Number(contaId);
-  }
-  await q.query("insert into fin_cfg (chave, valor) values ('conta_por_forma', $1::jsonb) on conflict (chave) do update set valor = excluded.valor, atualizado_em = now()", [JSON.stringify(validas)]);
 }

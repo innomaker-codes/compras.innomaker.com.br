@@ -85,7 +85,8 @@ test('Financeiro oficial reúne todas as telas em abas internas e mantém o aces
   }
   const { navegacaoFinanceiroTeste } = await import('../public/js/financeiro-teste-nav.js');
   const destinos = new Set();
-  const consolidadas = new Set(['fin-painel', 'fin-pagar', 'fin-aprovacoes', 'fin-baixas', 'fin-comprovantes']);
+  // Consolidadas em outras telas, ou telas sozinhas no menu (Acertos), não têm abas internas.
+  const consolidadas = new Set(['fin-painel', 'fin-pagar', 'fin-aprovacoes', 'fin-baixas', 'fin-comprovantes', 'fin-acertos']);
   for (const rota of Object.keys(PAGINAS).filter((r) => r.startsWith('fin-'))) {
     assert.ok(atalhos.has(PAGINAS[rota].menu), `${rota}: atalho lateral inexistente`);
     const nav = navegacaoFinanceiroTeste(rota).toString();
@@ -139,14 +140,16 @@ test('todas as telas renderizam com os dados reais do servidor', async (t) => {
   });
 });
 
-test('configurações exibem a integração real sem oferecer limpeza', async () => {
+test('Acertos lista o que falta; Ajustes não tem mais integrações nem a tabela de categorias', async () => {
   const el = new Saida();
-  await PAGINAS['fin-config'].montar(el, new URLSearchParams({ aba: 'real' }));
-  assert.match(el.texto(), /Ainda não ligado/);
-  assert.match(el.texto(), /De qual conta sai o dinheiro/);
-  assert.match(el.texto(), /Linha da DRE de cada categoria/);
-  assert.doesNotMatch(el.texto(), /Reprocessar|aguardando processamento|Integração/);
-  assert.doesNotMatch(el.texto(), /role="alert"|data-acao="zerar"/);
+  await PAGINAS['fin-acertos'].montar(el, new URLSearchParams());
+  assert.match(el.texto(), /Pagamentos sem banco|Nada para acertar/);
+  assert.doesNotMatch(el.texto(), /role="alert"|\[object Object\]/);
+  const cfg = new Saida();
+  // A aba antiga (aba=real) cai na aba Geral.
+  await PAGINAS['fin-config'].montar(cfg, new URLSearchParams({ aba: 'real' }));
+  assert.match(cfg.texto(), /Fechamento de período/);
+  assert.doesNotMatch(cfg.texto(), /Integrações|Simulação|De qual conta sai o dinheiro|Linha da DRE de cada categoria|data-acao="zerar"/);
 });
 
 test('clientes não repetem o cadastro de fornecedores nem a legenda financeira', async () => {

@@ -32,6 +32,7 @@ import { rotasFaq } from './routes/faq.js';
 import { rotasCalendario } from './routes/calendario.js';
 import { rotasFin } from './routes/fin.js';
 import { rotasFinConfig } from './routes/fin-config.js';
+import { rotasFinAcertos } from './routes/fin-acertos.js';
 import { rotasFinBancos } from './routes/fin-bancos.js';
 import { rotasFinPlanejamento } from './routes/fin-planejamento.js';
 import { rotasFinCobranca } from './routes/fin-cobranca.js';
@@ -152,6 +153,7 @@ export async function criarServidor() {
   api.use(rotasCalendario);
   api.use(rotasFin);
   api.use(rotasFinConfig);
+  api.use(rotasFinAcertos);
   api.use(rotasFinBancos);
   api.use(rotasFinPlanejamento);
   api.use(rotasFinControles);

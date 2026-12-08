@@ -9,6 +9,13 @@ import { lerArquivo, linkArquivo } from './fin-comum.js';
 import { montarRelatorio, obterRelatorio, colunaMoeda } from './fin-visuais.js';
 
 // ---------------- Contas bancárias e movimentos ----------------
+// Formas de pagamento que cada conta aceita. Ao pagar, quem paga escolhe o banco e depois a forma (só as aceitas).
+const FORMAS_ACEITAS = [['PIX', 'Pix'], ['BOLETO', 'Boleto'], ['TRANSFERENCIA', 'Transferência'], ['CARTAO', 'Cartão'], ['DINHEIRO', 'Dinheiro']];
+const NOME_ACEITA = Object.fromEntries(FORMAS_ACEITAS);
+const PADRAO_FORMAS = { CAIXA: ['DINHEIRO'], CARTAO: ['CARTAO'] };
+const campoFormas = { nome: 'formas', rotulo: 'Formas de pagamento que a conta aceita', tipo: 'checks', opcoes: opcoesDe(FORMAS_ACEITAS),
+  ajuda: 'Ao registrar um pagamento, só aparecem as formas marcadas aqui para esta conta.' };
+
 export const finBancos = {
   titulo: 'Contas bancárias', entidades: ['fin'],
   async montar(el, params) {
@@ -24,6 +31,7 @@ export const finBancos = {
         h`<button class="btn" data-acao="transferir">Transferência</button><button class="btn" data-acao="avulso">Lançamento avulso</button><button class="btn btn-principal" data-acao="nova">Nova conta</button>`)}
         ${tabela({ linhas: contas, vazio: 'Nenhuma conta ainda.', classeLinha: (x) => (String(x.id) === contaId ? 'selecionada' : ''), colunas: [
           { titulo: 'Conta', valor: (x) => h`<button type="button" class="link" data-acao="abrir" data-id="${x.id}"><strong>${x.nome}</strong></button><span class="sub">${TIPOS_CONTA[x.tipo]} · ${x.conta_codigo}${x.banco ? ` · ${x.banco} ${x.agencia} ${x.numero}` : ''}${x.ativo ? '' : ' · desativada'}</span>` },
+          { titulo: 'Aceita', valor: (x) => (x.formas || []).map((f) => NOME_ACEITA[f] || f).join(', ') || '—' },
           { titulo: 'Saldo inicial', classe: 'num', valor: (x) => h`${moeda(x.saldo_inicial)}<span class="sub">${dataBR(x.abertura_data)}</span>` },
           { titulo: 'Saldo atual', classe: 'num', valor: (x) => moeda(x.saldo) },
           { titulo: '', valor: (x) => acoes([], [{ acao: 'editar', id: x.id, rotulo: 'Editar / corrigir saldo inicial' }]) },
@@ -45,8 +53,16 @@ export const finBancos = {
           { nome: 'nome', rotulo: 'Nome', obrigatorio: true, max: 120, largo: true }, { nome: 'tipo', rotulo: 'Tipo', tipo: 'select', vazio: false, opcoes: opcoesDe(Object.entries(TIPOS_CONTA)) },
           { nome: 'banco', rotulo: 'Banco', max: 80 }, { nome: 'agencia', rotulo: 'Agência', max: 20 }, { nome: 'numero', rotulo: 'Conta', max: 30 },
           { nome: 'abertura_data', rotulo: 'Data de abertura no sistema', tipo: 'data', obrigatorio: true }, { nome: 'saldo_inicial', rotulo: 'Saldo inicial nessa data', tipo: 'moeda' },
+          campoFormas,
         ],
-        valores: { abertura_data: hojeISO(), tipo: 'CORRENTE' },
+        valores: { abertura_data: hojeISO(), tipo: 'CORRENTE', formas: ['PIX', 'BOLETO', 'TRANSFERENCIA'] },
+        aoMontar: (dlg) => {
+          // Trocar o tipo marca as formas de costume (caixa: dinheiro; cartão: cartão; demais: pix, boleto e transferência).
+          dlg.querySelector('[name="tipo"]')?.addEventListener('change', (e) => {
+            const marcar = PADRAO_FORMAS[e.target.value] || ['PIX', 'BOLETO', 'TRANSFERENCIA'];
+            dlg.querySelectorAll('input[name="formas"]').forEach((i) => { i.checked = marcar.includes(i.value); });
+          });
+        },
         aoEnviar: async (d, opId) => { const r = await api('/api/fin/contas-bancarias', { metodo: 'POST', opId, dados: { ...d, saldo_inicial: d.saldo_inicial || 0 } }); contaId = String(r.id); avisar('Conta criada.'); await desenhar(); return r; },
       }),
       editar: (idC) => {
@@ -56,6 +72,7 @@ export const finBancos = {
           campos: [
             { nome: 'nome', rotulo: 'Nome', obrigatorio: true, max: 120, largo: true }, { nome: 'banco', rotulo: 'Banco', max: 80 }, { nome: 'agencia', rotulo: 'Agência', max: 20 }, { nome: 'numero', rotulo: 'Conta', max: 30 },
             { nome: 'abertura_data', rotulo: 'Data de abertura', tipo: 'data', obrigatorio: true }, { nome: 'saldo_inicial', rotulo: 'Saldo inicial', tipo: 'moeda' },
+            campoFormas,
             { nome: 'ativo', rotulo: 'Conta ativa', tipo: 'checkbox' }, { nome: 'motivo', rotulo: 'Motivo (obrigatório se mudar saldo ou data)', max: 500, largo: true },
           ],
           valores: x,

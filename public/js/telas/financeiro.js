@@ -12,29 +12,67 @@ const MOTIVOS_CORRECAO = [
 ];
 const saldo = (r) => Math.max(0, Number(r.total ?? r.valor_total) - Number(r.devolvido || 0) - Number(r.pago || 0));
 
+// Quem paga escolhe o banco, depois a forma (só as que o banco aceita; vem marcada a que quem comprou
+// escolheu) e a linha da DRE (a categoria do item é de quem comprou e não decide a DRE). No reembolso,
+// cada despesa tem a sua linha.
 async function pagar(r, reembolso, aoConcluir) {
-  // Com o Financeiro ligado, o pagamento sai de uma conta bancária (vem preenchida pela forma).
-  const banco = await api('/api/financeiro/contas-pagamento').catch(() => ({ ligado: false, contas: [], por_forma: {} }));
-  const contaDaForma = (forma) => (banco.por_forma?.[forma] ? String(banco.por_forma[forma]) : '');
-  const forma = FORMAS.some((f) => f.valor === r.forma_pagamento) ? r.forma_pagamento : 'PIX';
-  const campoConta = banco.ligado ? [{
-    nome: 'conta_bancaria_id', rotulo: 'Conta bancária', tipo: 'select', obrigatorio: true, ajuda: 'De onde saiu o dinheiro.',
-    vazio: 'Escolha a conta', opcoes: banco.contas.map((c) => ({ valor: String(c.id), rotulo: c.nome })),
-  }] : [];
+  const cfg = await api('/api/financeiro/contas-pagamento')
+    .catch(() => ({ exige_banco: false, exige_linha: false, contas: [], linhas_dre: [], linha_projeto_id: null }));
+  const bancos = cfg.contas || [];
+  const formaCompra = FORMAS.some((f) => f.valor === r.forma_pagamento) ? r.forma_pagamento : 'PIX';
+  const aceitam = bancos.filter((b) => (b.formas || []).includes(formaCompra));
+  const linhas = (cfg.linhas_dre || []).map((k) => ({ valor: String(k.id), rotulo: `${k.codigo} ${k.nome}` }));
+  const sugestao = (atual) => String(atual || (r.centro_tipo === 'PROJETO' && cfg.linha_projeto_id) || '');
+  const despesas = reembolso ? (r.despesas || []) : [];
+  const ajudaLinha = 'Onde entra na DRE. A categoria do item é de quem comprou.';
+  const camposLinha = !linhas.length ? [] : reembolso
+    ? despesas.map((d, i) => ({
+      nome: `linha_${d.id}`, rotulo: despesas.length > 1 ? `Linha da DRE: ${d.descricao} (${moeda(d.valor)})` : 'Linha da DRE', tipo: 'select',
+      vazio: 'Escolha a linha', opcoes: linhas, obrigatorio: cfg.exige_linha,
+      ajuda: i ? '' : despesas.length > 1 ? `${ajudaLinha} Mudar a primeira muda as outras que estavam iguais.` : ajudaLinha,
+    }))
+    : [{ nome: 'linha_dre_id', rotulo: 'Linha da DRE', tipo: 'select', vazio: 'Escolha a linha', opcoes: linhas, obrigatorio: cfg.exige_linha, ajuda: ajudaLinha }];
+  const valores = { valor: saldo(r), data: hojeISO(), forma: formaCompra, conta_bancaria_id: aceitam.length === 1 ? String(aceitam[0].id) : '', linha_dre_id: sugestao(r.linha_dre_id) };
+  for (const d of despesas) valores[`linha_${d.id}`] = sugestao(d.linha_dre_id);
   await formulario({ titulo: reembolso ? `Pagar reembolso de ${r.favorecido_nome}` : `Registrar pagamento: ${r.nome}`, descricao: `${reembolso ? `${r.codigo}. ` : ''}Valor pendente: ${moeda(saldo(r))}. Anexe o comprovante do pagamento realizado.`,
-    valores: { valor: saldo(r), data: hojeISO(), forma, conta_bancaria_id: contaDaForma(forma) }, botao: 'Registrar pagamento', campos: [
+    valores, botao: 'Registrar pagamento', largo: despesas.length > 1, campos: [
       { nome: 'valor', rotulo: 'Valor pago', tipo: 'moeda', obrigatorio: true }, { nome: 'data', rotulo: 'Data do pagamento', tipo: 'data', obrigatorio: true },
-      { nome: 'forma', rotulo: 'Forma de pagamento', tipo: 'select', opcoes: FORMAS, obrigatorio: true },
-      ...campoConta,
+      ...(bancos.length ? [{ nome: 'conta_bancaria_id', rotulo: 'Banco', tipo: 'select', vazio: 'Escolha o banco', obrigatorio: cfg.exige_banco,
+        ajuda: 'De onde saiu o dinheiro.', opcoes: bancos.map((b) => ({ valor: String(b.id), rotulo: b.nome })) }] : []),
+      { nome: 'forma', rotulo: 'Forma de pagamento', tipo: 'select', vazio: false, opcoes: FORMAS, obrigatorio: true,
+        ajuda: reembolso ? '' : `Quem comprou escolheu ${FORMAS.find((f) => f.valor === formaCompra).rotulo}. Pode trocar.` },
+      ...camposLinha,
       { nome: 'comprovante_id', rotulo: 'Comprovante', tipo: 'arquivo', docTipo: 'COMPROVANTE', obrigatorio: true },
     ], aoMontar: (_dlg, form) => {
-      if (!banco.ligado) return;
-      form.elements.forma.addEventListener('change', () => {
-        const conta = contaDaForma(form.elements.forma.value);
-        if (conta) form.elements.conta_bancaria_id.value = conta;
-      });
+      // A forma mostra só o que o banco escolhido aceita.
+      const banco = form.elements.conta_bancaria_id;
+      const forma = form.elements.forma;
+      const filtrar = () => {
+        const b = bancos.find((x) => String(x.id) === banco.value);
+        const pode = FORMAS.filter((f) => !b || (b.formas || []).includes(f.valor));
+        const atual = forma.value;
+        forma.replaceChildren(...pode.map((f) => new Option(f.rotulo, f.valor)));
+        forma.value = pode.some((f) => f.valor === atual) ? atual : (pode[0]?.valor || '');
+      };
+      if (banco) { banco.addEventListener('change', filtrar); filtrar(); }
+      if (despesas.length > 1) {
+        const primeira = form.elements[`linha_${despesas[0].id}`];
+        let antes = primeira.value;
+        primeira.addEventListener('change', () => {
+          for (const d of despesas.slice(1)) {
+            const s = form.elements[`linha_${d.id}`];
+            if (s.value === antes) s.value = primeira.value;
+          }
+          antes = primeira.value;
+        });
+      }
     }, aoEnviar: async (d, opId) => {
-      const retorno = await api(`/api/${reembolso ? 'reembolsos' : 'compras'}/${r.id}/pagamentos`, { metodo: 'POST', dados: { ...d, versao: r.versao }, opId });
+      const dados = { ...d, versao: r.versao };
+      if (reembolso) {
+        dados.linhas = Object.fromEntries(despesas.map((x) => [x.id, d[`linha_${x.id}`] || null]));
+        for (const x of despesas) delete dados[`linha_${x.id}`];
+      }
+      const retorno = await api(`/api/${reembolso ? 'reembolsos' : 'compras'}/${r.id}/pagamentos`, { metodo: 'POST', dados, opId });
       avisar('Pagamento registrado.'); await aoConcluir(); return retorno;
     },
   });

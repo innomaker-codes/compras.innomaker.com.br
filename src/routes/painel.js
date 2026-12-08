@@ -8,6 +8,7 @@ import { texto, id, erro } from '../lib/http.js';
 import { CUSTOS_SQL, projetoOu404, exigirVerProjeto, exigirAcessoProjeto, APROVADOR_REEMBOLSO_SQL } from '../lib/regras.js';
 import { SALDO_SQL, SALDO_TOTAL_SQL } from '../lib/estoque.js';
 import { SELECT_ITENS } from './pedidos.js';
+import { contarAcertos } from './fin-acertos.js';
 import { processarFilaEmails } from '../lib/email.js';
 import { valorEmpresaSql } from '../lib/despesas.js';
 import { papelManutencao } from '../lib/manutencao.js';
@@ -71,6 +72,9 @@ rotasPainel.get('/painel', async (req, res) => {
     p.reembolsos_aprovar = await n(`select count(*)::int as n from reembolsos where estado = 'AGUARDANDO_APROVACAO'`);
     p.reembolsos_pagar = await n(`select count(*)::int as n from reembolsos where estado = 'APROVADO'`);
     p.estornos = await n(`select count(*)::int as n from reembolsos where estorno_pendente`);
+    // Financeiro › Acertos: pagamentos sem banco, contas sem linha da DRE e o que não entrou.
+    const ac = await contarAcertos(db);
+    p.fin_acertos = ac.sem_banco + ac.sem_linha + ac.pendencias;
   }
   if (u.adm) {
     p.emails_erro = await n(`select count(*)::int as n from fila_emails where estado = 'ERRO'`);

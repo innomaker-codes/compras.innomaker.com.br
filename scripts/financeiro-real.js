@@ -65,16 +65,15 @@ async function lancamentosAMao(q) {
 
 async function contasBancarias(q, inicioData) {
   const vespera = new Date(Date.parse(`${inicioData}T00:00:00Z`) - 86400000).toISOString().slice(0, 10);
-  const linhas = (await q.query('select id, nome, ativo, abertura_data::text as abertura, saldo_inicial from fin_contas_bancarias order by ativo desc, nome')).rows;
+  const linhas = (await q.query('select id, nome, ativo, abertura_data::text as abertura, saldo_inicial, formas from fin_contas_bancarias order by ativo desc, nome')).rows;
   return { vespera, linhas };
 }
 
-async function formasSemConta(q, inicioData) {
-  const mapa = (await q.query("select valor from fin_cfg where chave = 'conta_por_forma'")).rows[0]?.valor || {};
-  const usadas = (await q.query(`select forma, count(*)::int as n, coalesce(sum(valor), 0) as valor from pagamentos
+// Pagamentos desde o início sem dizer de qual banco saiu o dinheiro: entram no caixa quando o banco for escolhido
+// em Financeiro › Acertos (não impedem a ligação).
+async function pagamentosSemBanco(q, inicioData) {
+  return (await q.query(`select forma, count(*)::int as n, coalesce(sum(valor), 0) as valor from pagamentos
       where not anulado and data >= $1 and conta_bancaria_id is null group by forma order by forma`, [inicioData])).rows;
-  const bancos = Object.fromEntries((await q.query('select id, nome from fin_contas_bancarias')).rows.map((b) => [String(b.id), b.nome]));
-  return usadas.map((u) => ({ ...u, conta: mapa[u.forma] ? bancos[String(mapa[u.forma])] || null : null }));
 }
 
 async function resultadoDaLigacao(q) {
@@ -112,15 +111,16 @@ function imprimirBancos(b) {
   for (const c of b.linhas) {
     const aviso = c.ativo && c.abertura !== b.vespera ? `   <- a data do saldo inicial deveria ser ${dataBR(b.vespera)}` : '';
     console.log(`   ${c.nome}${c.ativo ? '' : ' (desativada)'}: ${reais(c.saldo_inicial)} em ${dataBR(c.abertura)}${aviso}`);
+    console.log(`     aceita: ${(c.formas || []).map((x) => NOME_FORMA[x] || x).join(', ') || 'nenhuma forma marcada'}`);
   }
 }
 
-function imprimirFormas(formas) {
-  console.log('\n3. De qual conta saíram os pagamentos já feitos');
-  if (!formas.length) console.log('   Nenhum pagamento no período.');
-  for (const f of formas) {
-    console.log(`   ${NOME_FORMA[f.forma] || f.forma}: ${f.n} pagamento(s), ${reais(f.valor)} -> ${f.conta || 'SEM CONTA (escolha em Financeiro › Ajustes › Compras e reembolsos)'}`);
-  }
+function imprimirSemBanco(formas) {
+  console.log('\n3. Pagamentos já feitos sem banco');
+  if (!formas.length) { console.log('   Nenhum: todos dizem de qual banco saiu o dinheiro.'); return; }
+  for (const f of formas) console.log(`   ${NOME_FORMA[f.forma] || f.forma}: ${f.n} pagamento(s), ${reais(f.valor)}`);
+  console.log('   Eles entram no caixa depois de escolher o banco em Financeiro › Acertos (dá para marcar vários de uma vez).');
+  console.log('   Isso não impede ligar.');
 }
 
 function imprimirResultado(r) {
@@ -128,7 +128,7 @@ function imprimirResultado(r) {
   const t = Object.fromEntries(r.titulos.map((x) => [x.origem, x]));
   console.log(`   Contas a pagar de compras: ${t.COMPRA?.n || 0} (${reais(t.COMPRA?.valor)})`);
   console.log(`   Contas de reembolsos: ${t.REEMBOLSO?.n || 0} (${reais(t.REEMBOLSO?.valor)})`);
-  if (r.classificar.n) console.log(`   Sem linha da DRE (a classificar): ${r.classificar.n} (${reais(r.classificar.valor)})`);
+  if (r.classificar.n) console.log(`   Sem linha da DRE (a classificar): ${r.classificar.n} (${reais(r.classificar.valor)}), para escolher em Financeiro › Acertos`);
   console.log('   Pagamentos que entram no caixa, por mês:');
   if (!r.porMes.length) console.log('     nenhum');
   for (const m of r.porMes) console.log(`     ${MESES[Number(m.mes.slice(5)) - 1]}/${m.mes.slice(0, 4)}: ${m.n} (${reais(m.valor)})`);
@@ -160,7 +160,7 @@ async function conferir() {
     imprimirLimpeza(antes, mao);
     if (mao.total) await limparLancamentosDeTeste(q);
     imprimirBancos(await contasBancarias(q, inicio));
-    imprimirFormas(await formasSemConta(q, inicio));
+    imprimirSemBanco(await pagamentosSemBanco(q, inicio));
     await ligarFinanceiroReal(q, inicio);
     imprimirResultado(await resultadoDaLigacao(q));
     const lista = await pendencias(q);

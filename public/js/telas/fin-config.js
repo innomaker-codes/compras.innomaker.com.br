@@ -1,5 +1,4 @@
 // Financeiro: configurações, aprovações e cadastros. O perfil de cada pessoa é definido pelo ADM em Acessos.
-// Integrações externas continuam demonstrativas.
 import {
   api, h, avisar, formulario, tabela, acoes, aoClicar, cabecalho, abas, moeda, dataBR, dataHora,
 } from '../ui.js';
@@ -17,7 +16,7 @@ export async function barraPerfil(el) {
   try {
     const p = await api('/api/fin/perfil');
     el.innerHTML = h`<span class="barra-perfil-fin">Perfil: ${p.nome || PERFIS_TXT[p.perfil]}</span>
-      ${p.integracao_ativa === false ? h`<a href="#/fin-config?aba=real">Compras e reembolsos ainda não ligados ao Financeiro</a>` : ''}`.toString();
+      ${p.integracao_ativa === false ? h`<a href="#/fin-acertos">Compras e reembolsos ainda não ligados ao Financeiro</a>` : ''}`.toString();
   } catch { el.innerHTML = ''; }
 }
 
@@ -173,53 +172,9 @@ export const finPessoas = {
 };
 
 // ---------------- Configurações ----------------
-// Aba "Compras e reembolsos": como as compras e os reembolsos entram no Financeiro, em palavras simples.
-function abaCompras(r) {
-  const banco = Object.fromEntries(r.contas_bancarias.map((b) => [String(b.id), b.nome]));
-  const linha = Object.fromEntries(r.contas_plano.map((k) => [k.codigo, `${k.codigo} ${k.nome}`]));
-  const resumo = (origem, nome) => {
-    const x = r.resumo[origem];
-    if (!x) return h`<dt>${nome}</dt><dd>nenhuma</dd>`;
-    return h`<dt>${nome}</dt><dd>${x.n} (${moeda(x.valor)})${x.a_classificar ? h`<span class="sub alerta">${x.a_classificar} sem linha da DRE (${moeda(x.valor_a_classificar)})</span>` : ''}</dd>`;
-  };
-  return h`<section class="bloco"><h2>Como funciona</h2>
-      ${r.ativo
-        ? h`<p>Ligado desde ${dataBR(r.inicio)}. Cada compra e cada reembolso aprovado vira uma conta a pagar no Financeiro.
-          O pagamento continua sendo feito em <a href="#/pagamentos">Contas a pagar</a> e <a href="#/reembolsos">Reembolsos</a>, e entra sozinho no caixa e na DRE.</p>
-          <dl class="dados">${resumo('COMPRA', 'Contas de compras')}${resumo('REEMBOLSO', 'Contas de reembolsos')}</dl>`
-        : h`<p>Ainda não ligado. <a href="#/pagamentos">Contas a pagar</a> e <a href="#/reembolsos">Reembolsos</a> funcionam normalmente e nada se perde.
-          A ligação é feita uma única vez, no servidor, depois de um backup. Antes disso, deixe pronto o que está abaixo.</p>`}
-    </section>
-    <section class="bloco"><h2>De qual conta sai o dinheiro</h2>
-      <p class="sub">Para cada forma de pagamento, a conta bancária usada nos pagamentos já feitos e sugerida nos novos.</p>
-      ${tabela({ linhas: r.formas, colunas: [
-        { titulo: 'Forma', valor: (f) => f.nome },
-        { titulo: 'Conta bancária', valor: (f) => (f.conta_bancaria_id ? banco[String(f.conta_bancaria_id)] || '—'
-          : h`<span class="sub">${f.forma === 'LEGADO' ? 'Não definida' : 'Escolher em cada pagamento'}</span>`) },
-      ] })}
-      <div class="acoes-lista"><button class="btn" data-acao="formasReais">Alterar contas</button></div>
-    </section>
-    <section class="bloco"><h2>Linha da DRE de cada categoria</h2>
-      <p class="sub">Compras e reembolsos de projetos vão para Custos de projetos. Os de áreas seguem a categoria do item.</p>
-      ${tabela({ linhas: r.categorias, vazio: 'Nenhuma categoria cadastrada.', colunas: [
-        { titulo: 'Categoria', valor: (c) => h`${c.categoria}${c.na_lista ? '' : h`<span class="sub">não está mais na lista de categorias</span>`}` },
-        { titulo: 'Linha da DRE', valor: (c) => (c.conta_codigo ? linha[c.conta_codigo] || c.conta_codigo : h`<span class="sub">A classificar</span>`) },
-      ] })}
-      <div class="acoes-lista"><button class="btn" data-acao="categoriasReais">Alterar linhas</button></div>
-    </section>
-    ${r.pendencias.length || r.aguardando ? h`<section class="bloco"><h2>Para resolver</h2>
-      ${r.pendencias.length ? h`<p class="sub">Estes registros não entraram no Financeiro. Corrija o motivo e clique em Tentar de novo.</p>
-        ${tabela({ linhas: r.pendencias, colunas: [
-          { titulo: 'Registro', valor: (p) => (p.link ? h`<a href="#/${p.link}">${p.rotulo || '—'}</a>` : p.rotulo || '—') },
-          { titulo: 'Motivo', valor: (p) => p.erro },
-        ] })}` : ''}
-      ${r.aguardando ? h`<p class="sub">${r.aguardando} registro(s) na fila. Eles entram na próxima gravação ou ao clicar em Tentar de novo.</p>` : ''}
-      <div class="acoes-lista"><button class="btn btn-principal" data-acao="tentarReal">Tentar de novo</button></div>
-    </section>` : ''}`;
-}
-
-const ABAS_CFG = [['geral', 'Geral'], ['real', 'Compras e reembolsos'], ['alcadas', 'Alçadas'], ['pagamento', 'Formas e condições'],
-  ['dimensoes', 'Dimensões'], ['fiscal', 'Fiscal'], ['integracoes', 'Integrações'], ['historico', 'Histórico']];
+// Compras e reembolsos sem banco ou sem linha da DRE ficam em Financeiro › Acertos (fin-acertos.js).
+const ABAS_CFG = [['geral', 'Geral'], ['alcadas', 'Alçadas'], ['pagamento', 'Formas e condições'],
+  ['dimensoes', 'Dimensões'], ['fiscal', 'Fiscal'], ['historico', 'Histórico']];
 
 export const finConfig = {
   titulo: 'Ajustes', entidades: ['fin'],
@@ -229,17 +184,14 @@ export const finConfig = {
     let d = {};
     const desenhar = async () => {
       if (aba === 'geral') d.cfg = await api('/api/fin/config');
-      if (aba === 'real') d.real = await api('/api/fin/real');
       if (aba === 'alcadas') d.alcadas = await api('/api/fin/alcadas');
       if (aba === 'pagamento') [d.formas, d.condicoes] = await Promise.all([api('/api/fin/formas'), api('/api/fin/condicoes')]);
       if (aba === 'dimensoes') d.dims = await api('/api/fin/dimensoes');
       if (aba === 'fiscal') d.trib = await api('/api/fin/tributos-param');
-      if (aba === 'integracoes') d.integ = await api('/api/fin/integracoes');
       if (aba === 'historico') d.hist = await api('/api/fin/auditoria');
       const c = d.cfg || {};
       el.innerHTML = h`${cabecalho('Ajustes', 'Parâmetros do Financeiro.')}
         ${abas(ABAS_CFG, aba)}
-        ${aba === 'real' ? abaCompras(d.real) : ''}
         ${aba === 'geral' ? h`<section class="bloco"><h2>Fechamento de período</h2>
             <p class="sub">Até a 1ª data, só o Administrador lança; até a 2ª, ninguém. Depois do fechamento, corrija por estorno com data posterior.</p>
             <dl class="dados"><dt>Bloqueio para operadores</dt><dd>${c.bloqueio_operador ? dataBR(c.bloqueio_operador) : 'Aberto'}</dd>
@@ -280,13 +232,6 @@ export const finConfig = {
               <dt>Retenções</dt><dd>${Object.entries(d.trib.retencoes || {}).map(([k, v]) => `${k} ${v}%`).join(' · ') || '—'}</dd>
               <dt>Observações</dt><dd>${d.trib.observacoes || '—'}</dd></dl>
             <div class="acoes-lista"><button class="btn btn-principal" data-acao="editarFiscal">Alterar</button></div></section>` : ''}
-        ${aba === 'integracoes' ? h`<p><strong>Simulação:</strong> mesmo ativas, as integrações não chamam bancos, WhatsApp, e-mail ou Open Finance de verdade; os envios ficam registrados como simulados. As credenciais nunca voltam para a tela.</p>
-          ${tabela({ linhas: d.integ, colunas: [
-            { titulo: 'Integração', valor: (i) => h`<strong>${i.nome}</strong><span class="sub">${i.observacoes || ''}</span>` },
-            { titulo: 'Situação', valor: (i) => (i.ativo ? h`<span class="selo ok">Ativa (simulada)</span>` : h`<span class="selo off">Desligada</span>`) },
-            { titulo: 'Credenciais', valor: (i) => Object.keys(i.credenciais || {}).join(', ') || '—' },
-            { titulo: '', valor: (i) => acoes([{ acao: 'editarIntegracao', id: i.codigo, rotulo: 'Configurar' }]) },
-          ] })}` : ''}
         ${aba === 'historico' ? h`<p>Trilha imutável de tudo o que muda nas tabelas do Financeiro: quem, quando, valor anterior e novo (últimas 500).</p>${tabelaHistorico(d.hist)}` : ''}`.toString();
     };
     const recarregar = async (r) => { await desenhar(); return r; };
@@ -304,23 +249,6 @@ export const finConfig = {
         ],
         valores: d.cfg,
         aoEnviar: async (x, opId) => recarregar(await api('/api/fin/config', { metodo: 'PUT', opId, dados: x })),
-      }),
-      tentarReal: async () => recarregar(await api('/api/fin/real/tentar', { metodo: 'POST', dados: {} })),
-      formasReais: () => formulario({
-        titulo: 'De qual conta sai o dinheiro',
-        descricao: 'Vale para os pagamentos já feitos desde o início e vem marcada nos pagamentos novos (dá para trocar na hora).',
-        campos: d.real.formas.map((f) => ({ nome: f.forma, rotulo: f.nome, tipo: 'select', vazio: f.forma === 'LEGADO' ? 'Não definida' : 'Nenhuma: escolher em cada pagamento',
-          opcoes: d.real.contas_bancarias.filter((b) => b.ativo).map((b) => ({ valor: b.id, rotulo: b.nome })) })),
-        valores: Object.fromEntries(d.real.formas.map((f) => [f.forma, f.conta_bancaria_id || ''])),
-        aoEnviar: async (x, opId) => recarregar(await api('/api/fin/real/formas', { metodo: 'PUT', opId, dados: { formas: x } })),
-      }),
-      categoriasReais: () => formulario({
-        titulo: 'Linha da DRE de cada categoria', largo: true,
-        descricao: 'Só para compras e reembolsos de áreas. Os de projetos vão sempre para Custos de projetos. As contas que você já trocou à mão não mudam.',
-        campos: d.real.categorias.map((c, i) => ({ nome: `categoria_${i}`, rotulo: c.categoria, tipo: 'select', vazio: 'A classificar (decidir depois)',
-          opcoes: d.real.contas_plano.map((k) => ({ valor: k.codigo, rotulo: `${k.codigo} ${k.nome}` })) })),
-        valores: Object.fromEntries(d.real.categorias.map((c, i) => [`categoria_${i}`, c.conta_codigo])),
-        aoEnviar: async (x, opId) => recarregar(await api('/api/fin/real/categorias', { metodo: 'PUT', opId, dados: { categorias: Object.fromEntries(d.real.categorias.map((c, i) => [c.categoria, x[`categoria_${i}`]])) } })),
       }),
       novaAlcada: async () => formAlcada({}, await contasPlano(), recarregar),
       editarAlcada: async (i) => formAlcada(d.alcadas.find((a) => String(a.id) === i), await contasPlano(), recarregar),
@@ -348,21 +276,6 @@ export const finConfig = {
         valores: { ...d.trib, aliquotas: paraLinhas(d.trib.aliquotas), retencoes: paraLinhas(d.trib.retencoes) },
         aoEnviar: async (x, opId) => recarregar(await api('/api/fin/tributos-param', { metodo: 'PUT', opId, dados: { ...x, aliquotas: deLinhas(x.aliquotas), retencoes: deLinhas(x.retencoes), versao: d.trib.versao } })),
       }),
-      editarIntegracao: (cod) => { const i = d.integ.find((x) => x.codigo === cod); return formulario({
-        titulo: i.nome, largo: true,
-        descricao: 'Na simulação nada é enviado para fora. Credenciais: uma por linha, NOME=valor. Deixe uma credencial existente fora da lista para mantê-la; escreva NOME= (vazio) para apagar.',
-        campos: [{ nome: 'ativo', rotulo: 'Ativa', tipo: 'checkbox' }, { nome: 'credenciais', rotulo: 'Credenciais novas ou trocadas', tipo: 'textarea', max: 4000 },
-          { nome: 'observacoes', rotulo: 'Observações', tipo: 'textarea', max: 1000 }],
-        valores: { ativo: i.ativo, observacoes: i.observacoes, credenciais: '' },
-        aoEnviar: async (x, opId) => {
-          const cred = {};
-          for (const l of String(x.credenciais || '').split('\n')) {
-            const k = l.indexOf('=');
-            if (k > 0) cred[l.slice(0, k).trim()] = l.slice(k + 1).trim() === '' ? null : l.slice(k + 1).trim();
-          }
-          return recarregar(await api(`/api/fin/integracoes/${cod}`, { metodo: 'PUT', opId, dados: { ativo: x.ativo, observacoes: x.observacoes, credenciais: cred } }));
-        },
-      }); },
     });
     await desenhar();
     return { recarregar: desenhar };

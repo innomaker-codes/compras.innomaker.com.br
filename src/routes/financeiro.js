@@ -14,6 +14,7 @@ import {
 } from '../lib/regras.js';
 import { vouchersDosProjetos } from '../lib/voucher.js';
 import { valorEmpresaSql } from '../lib/despesas.js';
+import { bancoDoPagamento, linhaDreValida, classificar, LINHAS_DRE_SQL, CONTA_PROJETO, finReal } from '../lib/fin-real.js';
 
 export const rotasFinanceiro = Router();
 
@@ -27,25 +28,26 @@ function dataNaoFutura(valor, campo) {
 const fmt = (v) => `R$ ${Number(v || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const FORMAS = ['PIX', 'BOLETO', 'CARTAO', 'TRANSFERENCIA', 'DINHEIRO'];
 
-// Conta bancária de onde saiu o pagamento (Financeiro › Caixa). Com o Financeiro ligado, vale ela;
-// sem ela, a conta configurada para a forma de pagamento (src/lib/fin-real.js).
-async function contaBancariaDoPagamento(q, valor) {
-  const contaId = idOpcional(valor, 'Conta bancária');
-  if (!contaId) return null;
-  const b = (await q.query('select nome, ativo from fin_contas_bancarias where id = $1', [contaId])).rows[0];
-  if (!b) throw erro(400, 'Conta bancária não encontrada.');
-  if (!b.ativo) throw erro(400, `${b.nome} está desativada: escolha outra conta bancária.`);
-  return contaId;
-}
-
-// Para o formulário de pagamento: as contas bancárias e a conta de cada forma.
+// Para o formulário de pagamento: os bancos (com as formas que cada um aceita) e as linhas da DRE.
+// Quem paga escolhe o banco, a forma e a linha da DRE (projeto vem marcado com Custos de projetos).
 rotasFinanceiro.get('/financeiro/contas-pagamento', exigir('financeiro'), async (_req, res) => {
   const db = await obterBanco();
-  const ligado = Boolean((await db.query('select 1 from fin_real')).rows[0]);
-  const contas = (await db.query('select id, nome from fin_contas_bancarias where ativo order by nome')).rows;
-  const porForma = (await db.query("select valor from fin_cfg where chave = 'conta_por_forma'")).rows[0]?.valor || {};
-  res.json({ ligado, contas, por_forma: porForma });
+  const ligado = Boolean(await finReal(db));
+  const contas = (await db.query('select id, nome, formas from fin_contas_bancarias where ativo order by nome')).rows;
+  const linhas = (await db.query(`select k.id, k.codigo, k.nome from fin_contas k where ${LINHAS_DRE_SQL} order by string_to_array(k.codigo, '.')::int[]`)).rows;
+  const projeto = (await db.query('select id from fin_contas where codigo = $1', [CONTA_PROJETO])).rows[0]?.id || null;
+  res.json({ ligado, exige_banco: contas.length > 0, exige_linha: ligado, contas, linhas_dre: linhas, linha_projeto_id: projeto });
 });
+
+// Linha da DRE do pagamento: obrigatória com o Financeiro ligado; vazia antes disso.
+async function linhaDoPagamento(q, valor, rotulo) {
+  const contaId = idOpcional(valor, rotulo);
+  if (!contaId) {
+    if (await finReal(q)) throw erro(400, `${rotulo}: escolha a linha da DRE.`);
+    return null;
+  }
+  return (await linhaDreValida(q, contaId, rotulo)).id;
+}
 
 async function documentoLivre(q, docId, userId, tipos, rotulo) {
   const d = (await q.query('select * from documentos where id = $1', [docId])).rows[0];
@@ -59,7 +61,8 @@ rotasFinanceiro.get('/financeiro/compras', exigir('financeiro'), async (req, res
   const db = await obterBanco();
   const pagas = req.query.aba === 'pagas';
   const r = await db.query(`
-    select co.*, i.nome, i.categoria, i.centro_id, p.codigo as pedido_codigo, p.id as pedido_id, c.codigo as centro_codigo, c.nome as centro_nome,
+    select co.*, i.nome, i.categoria, i.centro_id, p.codigo as pedido_codigo, p.id as pedido_id, c.codigo as centro_codigo, c.nome as centro_nome, c.tipo as centro_tipo,
+           (select fc.conta_id from fin_classificacoes fc where fc.origem = 'compra' and fc.origem_id = co.id) as linha_dre_id,
            coalesce(f.nome, co.fornecedor_nome) as fornecedor, f.documento as fornecedor_documento,
            (select coalesce(sum(valor), 0) from pagamentos pg where pg.compra_id = co.id and not pg.anulado) as pago,
            ${valorEmpresaSql('co')} as total,
@@ -117,9 +120,13 @@ rotasFinanceiro.post('/compras/:id/pagamentos', exigir('financeiro'), mutacao(as
        from compras co where co.id = $1`, [co.id],
   )).rows[0].devido;
   if (valor > Number(devido) + 0.009) throw erro(400, `O valor passa do devido (${fmt(devido)}).`);
+  // Quem paga escolhe o banco (que precisa aceitar a forma) e a linha da DRE da compra.
+  const banco = await bancoDoPagamento(q, idOpcional(req.body.conta_bancaria_id, 'Banco'), forma);
+  const linha = await linhaDoPagamento(q, req.body.linha_dre_id, 'Linha da DRE');
+  if (linha) await classificar(q, user, 'compra', co.id, linha);
   const pg = (await q.query(
     `insert into pagamentos (compra_id, valor, data, forma, comprovante_id, registrado_por, conta_bancaria_id) values ($1, $2, $3, $4, $5, $6, $7) returning *`,
-    [co.id, valor, data, forma, comprovante.id, user.id, await contaBancariaDoPagamento(q, req.body.conta_bancaria_id)],
+    [co.id, valor, data, forma, comprovante.id, user.id, banco],
   )).rows[0];
   await q.query(`update documentos set entidade = 'pagamento', entidade_id = $2 where id = $1`, [comprovante.id, pg.id]);
   const quitado = valor >= Number(devido) - 0.009;
@@ -211,7 +218,7 @@ rotasFinanceiro.post('/pagamentos/:id/anular', exigir('financeiro'), mutacao(asy
 
 // ---------------- Reembolsos ----------------
 export const SELECT_REEMBOLSOS = `
-  select r.*, c.codigo as centro_codigo, c.nome as centro_nome, c.gerente_id, c.diretor_id,
+  select r.*, c.codigo as centro_codigo, c.nome as centro_nome, c.tipo as centro_tipo, c.gerente_id, c.diretor_id,
          s.nome as solicitante_nome, f.nome as favorecido_nome,
          ${APROVADOR_REEMBOLSO_SQL} as aprovador_id,
          (select u.nome from usuarios u where u.id = ${APROVADOR_REEMBOLSO_SQL}) as aprovador_nome,
@@ -405,7 +412,9 @@ rotasFinanceiro.get('/reembolsos/:id', async (req, res) => {
   const banco = (await db.query('select banco, pix from dados_bancarios where usuario_id = $1', [r.favorecido_id])).rows[0];
   r.banco_favorecido = textoBanco(banco, pode(req.user, 'financeiro') || r.favorecido_id === req.user.id);
   r.despesas = (await db.query(
-    `select d.*, doc.nome as documento_nome from reembolso_despesas d left join documentos doc on doc.id = d.documento_id
+    `select d.*, doc.nome as documento_nome,
+            (select fc.conta_id from fin_classificacoes fc where fc.origem = 'despesa' and fc.origem_id = d.id) as linha_dre_id
+       from reembolso_despesas d left join documentos doc on doc.id = d.documento_id
       where d.reembolso_id = $1 order by d.data, d.id`, [r.id],
   )).rows;
   // Reembolso de compra: quem paga o reembolso vê tudo o que foi anexado à compra (comprovantes, notas, boletos).
@@ -527,10 +536,18 @@ rotasFinanceiro.post('/reembolsos/:id/pagamentos', exigir('financeiro'), mutacao
   )).rows[0].devido;
   const valor = decimal(req.body.valor ?? devido, 'Valor pago', { min: 0.01 });
   if (valor > Number(devido) + 0.009) throw erro(400, `O valor passa do devido (${fmt(devido)}).`);
+  const forma = opcao(req.body.forma || 'PIX', FORMAS, 'Forma');
+  const banco = await bancoDoPagamento(q, idOpcional(req.body.conta_bancaria_id, 'Banco'), forma);
+  // Linha da DRE de cada despesa, escolhida por quem paga.
+  const linhas = req.body.linhas && typeof req.body.linhas === 'object' ? req.body.linhas : {};
+  const despesas = (await q.query('select id, descricao from reembolso_despesas where reembolso_id = $1 order by id', [r.id])).rows;
+  for (const d of despesas) {
+    const linha = await linhaDoPagamento(q, linhas[d.id], `Linha da DRE de "${d.descricao}"`);
+    if (linha) await classificar(q, user, 'despesa', d.id, linha);
+  }
   const pg = (await q.query(
     `insert into pagamentos (reembolso_id, valor, data, forma, comprovante_id, registrado_por, conta_bancaria_id) values ($1, $2, $3, $4, $5, $6, $7) returning *`,
-    [r.id, valor, dataISO(req.body.data || hojeISO(), 'Data'), opcao(req.body.forma || 'PIX', FORMAS, 'Forma'), comprovante.id, user.id,
-      await contaBancariaDoPagamento(q, req.body.conta_bancaria_id)],
+    [r.id, valor, dataISO(req.body.data || hojeISO(), 'Data'), forma, comprovante.id, user.id, banco],
   )).rows[0];
   await q.query(`update documentos set entidade = 'pagamento', entidade_id = $2 where id = $1`, [comprovante.id, pg.id]);
   const quitado = valor >= Number(devido) - 0.009;

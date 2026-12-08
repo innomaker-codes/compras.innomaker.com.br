@@ -1,6 +1,5 @@
 // Financeiro · Configurações: perfil, parâmetros, bloqueios, alçadas, aprovações, condições, formas,
-// dimensões, tributos, integrações, auditoria, arquivos e a ligação com compras e reembolsos.
-// Integrações nunca chamam serviços de fora.
+// dimensões, tributos, auditoria e arquivos. (As integrações externas foram retiradas: a tabela antiga fica guardada, sem uso.)
 import { Router } from 'express';
 import { mutacao, buscarOu404 } from '../lib/mutacao.js';
 import { obterBanco } from '../db/index.js';
@@ -8,7 +7,7 @@ import { texto, textoLongo, id, idOpcional, bool, versao, opcao, decimal, dataIS
 import {
   guardaFin, exigirPerfil, PERFIS, NOME_PERFIL, cfg, gravarCfg, ganchoDecisao, gravarArquivo,
 } from '../lib/fin-base.js';
-import { finReal, pendencias, FORMAS_REAIS, NOME_FORMA, CONTA_A_CLASSIFICAR } from '../lib/fin-real.js';
+import { finReal } from '../lib/fin-real.js';
 
 export const rotasFinConfig = Router();
 guardaFin(rotasFinConfig);
@@ -22,83 +21,7 @@ rotasFinConfig.get('/fin/perfil', async (req, res) => {
     perfis: PERFIS.map((p) => ({ valor: p, rotulo: NOME_PERFIL[p] })) });
 });
 
-// ---------------- Compras e reembolsos (ligação com o resto do sistema) ----------------
-// Conta bancária de cada forma de pagamento, categoria da DRE de cada categoria de material (compras e
-// reembolsos de área) e o que não conseguiu entrar no Financeiro (pendências, com "Tentar de novo").
-const CONTAS_DA_TABELA_SQL = "k.analitica and k.ativo and (k.tipo = 'DESPESA' or k.codigo like '1.50.%')";
-
-rotasFinConfig.get('/fin/real', async (_req, res) => {
-  const db = await obterBanco();
-  const real = await finReal(db);
-  const formas = (await cfg(db, 'conta_por_forma', {})) || {};
-  const categorias = (await cfg(db, 'categoria_dre', {})) || {};
-  const nomesLista = (await db.query("select valor from listas where tipo = 'CATEGORIA' and ativo order by ordem, valor")).rows.map((r) => r.valor);
-  const todas = [...new Set([...nomesLista, ...Object.keys(categorias)])];
-  const [contas, plano, resumo, aguardando] = await Promise.all([
-    db.query('select id, nome, ativo from fin_contas_bancarias order by ativo desc, nome'),
-    db.query(`select k.codigo, k.nome from fin_contas k where ${CONTAS_DA_TABELA_SQL} order by string_to_array(k.codigo, '.')::int[]`),
-    db.query(`select t.origem, count(*)::int as n, coalesce(sum(t.valor), 0) as valor,
-        count(*) filter (where k.codigo = $1)::int as a_classificar, coalesce(sum(t.valor) filter (where k.codigo = $1), 0) as valor_a_classificar
-      from fin_titulos t join fin_contas k on k.id = t.conta_id where t.origem in ('COMPRA', 'REEMBOLSO') and t.cancelado_em is null group by t.origem`, [CONTA_A_CLASSIFICAR]),
-    db.query("select count(*)::int as n from fin_sync_pendentes where erro = ''"),
-  ]);
-  const lista = await pendencias(db);
-  res.json({
-    ativo: Boolean(real), inicio: real?.inicio || null, ativado_em: real?.ativado_em || null,
-    formas: FORMAS_REAIS.map((forma) => ({ forma, nome: NOME_FORMA[forma], conta_bancaria_id: Number(formas[forma]) || null })),
-    categorias: todas.map((categoria) => ({ categoria, conta_codigo: categorias[categoria] || '', na_lista: nomesLista.includes(categoria) })),
-    contas_bancarias: contas.rows, contas_plano: plano.rows,
-    resumo: Object.fromEntries(resumo.rows.map((r) => [r.origem, r])),
-    pendencias: lista.filter((p) => p.erro), aguardando: aguardando.rows[0].n,
-  });
-});
-
-rotasFinConfig.put('/fin/real/formas', adm, mutacao(async ({ q, avisar }, req) => {
-  const entrada = req.body.formas && typeof req.body.formas === 'object' ? req.body.formas : {};
-  const formas = {};
-  for (const forma of FORMAS_REAIS) {
-    const contaId = idOpcional(entrada[forma], `Conta de ${NOME_FORMA[forma]}`);
-    if (!contaId) continue;
-    const b = (await q.query('select nome, ativo from fin_contas_bancarias where id = $1', [contaId])).rows[0];
-    if (!b) throw erro(400, `${NOME_FORMA[forma]}: conta bancária não encontrada.`);
-    if (!b.ativo) throw erro(400, `${NOME_FORMA[forma]}: ${b.nome} está desativada.`);
-    formas[forma] = contaId;
-  }
-  await gravarCfg(q, 'conta_por_forma', formas);
-  // Pagamentos que pararam por falta de conta tentam de novo nesta mesma gravação.
-  await q.query("update fin_sync_pendentes set erro = '' where entidade = 'pagamento' and erro <> ''");
-  avisar('fin', 0);
-  return { corpo: { formas } };
-}));
-
-rotasFinConfig.put('/fin/real/categorias', adm, mutacao(async ({ q, avisar }, req) => {
-  const entrada = req.body.categorias && typeof req.body.categorias === 'object' ? req.body.categorias : {};
-  const categorias = {};
-  for (const [nome, codigo] of Object.entries(entrada)) {
-    const categoria = texto(nome, 'Categoria', { max: 60 });
-    if (!categoria || !codigo) continue;
-    const k = (await q.query(`select k.codigo from fin_contas k where k.codigo = $1 and ${CONTAS_DA_TABELA_SQL}`, [String(codigo)])).rows[0];
-    if (!k) throw erro(400, `${categoria}: escolha uma despesa (ou bem material) ativa do plano de contas.`);
-    categorias[categoria] = k.codigo;
-  }
-  await gravarCfg(q, 'categoria_dre', categorias);
-  // Contas que seguem a regra (não reclassificadas à mão) passam para a categoria nova nesta mesma gravação.
-  if (await finReal(q)) {
-    await q.query(`insert into fin_sync_pendentes (entidade, registro_id)
-      select distinct case t.origem when 'COMPRA' then 'compra' else 'reembolso' end, t.origem_id from fin_titulos t
-       where t.origem in ('COMPRA', 'REEMBOLSO') and t.conta_id = t.conta_origem_id
-      on conflict (entidade, registro_id) do update set erro = '', tentativas = 0`);
-  }
-  avisar('fin', 0);
-  return { corpo: { categorias } };
-}));
-
-// Tenta de novo tudo o que ficou pendente (depois de corrigir a causa).
-rotasFinConfig.post('/fin/real/tentar', mutacao(async ({ q, avisar }) => {
-  const n = (await q.query("update fin_sync_pendentes set erro = '' where erro <> ''")).rowCount;
-  avisar('fin', 0);
-  return { corpo: { tentando: n } };
-}));
+// Compras e reembolsos: o que precisa de ajuste fica em Financeiro › Acertos (src/routes/fin-acertos.js).
 
 // ---------------- Parâmetros gerais e datas de bloqueio ----------------
 const PARAMETROS = {
@@ -312,30 +235,6 @@ rotasFinConfig.put('/fin/tributos-param', adm, mutacao(async ({ q, avisar }, req
     JSON.stringify(lerPercentuais(b.aliquotas, 'Alíquota')), JSON.stringify(lerPercentuais(b.retencoes, 'Retenção')), textoLongo(b.observacoes, 'Observações', { max: 2000 })])).rows[0];
   avisar('fin', 1);
   return { corpo: novo };
-}));
-
-// ---------------- Integrações (credenciais nunca voltam para a tela) ----------------
-const semSegredo = (i) => ({ ...i, credenciais: Object.fromEntries(Object.keys(i.credenciais || {}).map((k) => [k, '••••'])) });
-
-rotasFinConfig.get('/fin/integracoes', async (_req, res) => {
-  const db = await obterBanco();
-  res.json((await db.query('select * from fin_cfg_integracoes order by nome')).rows.map(semSegredo));
-});
-
-rotasFinConfig.put('/fin/integracoes/:codigo', adm, mutacao(async ({ q, avisar }, req) => {
-  const i = (await q.query('select * from fin_cfg_integracoes where codigo = $1 for update', [String(req.params.codigo)])).rows[0];
-  if (!i) throw erro(404, 'Integração não encontrada.');
-  const cred = { ...(i.credenciais || {}) };
-  for (const [k, v] of Object.entries(req.body.credenciais || {})) {
-    const chave = String(k).trim().slice(0, 60);
-    if (!chave) continue;
-    if (v === null) delete cred[chave];
-    else if (String(v) !== '' && String(v) !== '••••') cred[chave] = String(v).slice(0, 500);
-  }
-  const novo = (await q.query(`update fin_cfg_integracoes set ativo = $2, credenciais = $3, observacoes = $4, atualizado_em = now() where codigo = $1 returning *`,
-    [i.codigo, req.body.ativo === undefined ? i.ativo : bool(req.body.ativo), JSON.stringify(cred), textoLongo(req.body.observacoes ?? i.observacoes, 'Observações', { max: 1000 })])).rows[0];
-  avisar('fin', 0);
-  return { corpo: semSegredo(novo) };
 }));
 
 // ---------------- Histórico de alterações (auditoria) ----------------

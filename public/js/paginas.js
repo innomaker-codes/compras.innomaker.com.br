@@ -16,6 +16,7 @@ import * as finBancos from './telas/fin-bancos.js';
 import * as finPlan from './telas/fin-planejamento.js';
 import * as finRel from './telas/fin-relatorios.js';
 import { finAtivos } from './telas/fin-ativos.js';
+import { finAcertos } from './telas/fin-acertos.js';
 import * as finCfg from './telas/fin-config.js';
 import * as finControles from './telas/fin-controles.js';
 import { contasPagar, caixaBancos, visaoAntiga } from './telas/financeiro-unificado.js';
@@ -59,6 +60,7 @@ export const PAGINAS = {
   'fin-painel': financeiroOficial(finRel.finPainel, 'fin-painel'),
   'fin-pagar': financeiroOficial(visaoAntiga(contasPagar, 'origem', 'todas'), 'pagamentos'),
   'fin-receber': financeiroOficial(fin.finReceber, 'fin-receber'),
+  'fin-acertos': financeiroOficial(finAcertos, 'fin-acertos'),
   'fin-baixas': financeiroOficial(visaoAntiga(caixaBancos, 'visao', 'liquidacoes'), 'fin-bancos'),
   'fin-transferencias': financeiroOficial(finBancos.finTransferencias, 'fin-transferencias'),
   'fin-aprovacoes': { ...visaoAntiga(aprovacoes, 'tipo', 'pagamentos'), menu: 'aprovacoes', ver: veFinanceiro },

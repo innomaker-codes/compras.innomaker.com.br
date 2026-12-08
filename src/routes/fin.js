@@ -10,7 +10,7 @@ import { Router } from 'express';
 import { guardaFin, pedirAprovacao } from '../lib/fin-base.js';
 import { mutacao, buscarOu404 } from '../lib/mutacao.js';
 import { TIPOS_COM_PROJETO } from '../lib/fin-innomaker.js';
-import { fornecedorLigado } from '../lib/fin-real.js';
+import { fornecedorLigado, classificar, FORMAS_BANCO, NOME_FORMA } from '../lib/fin-real.js';
 import { obterBanco } from '../db/index.js';
 import { texto, textoLongo, id, idOpcional, bool, versao, opcao, decimal, dataISO, documento, erro, hojeISO, motivo } from '../lib/http.js';
 import {
@@ -67,6 +67,15 @@ rotasFin.put('/fin/contas/:id', mutacao(async ({ q }, req) => {
 // ---------------- Contas bancárias ----------------
 const SALDO_BANCARIA = (b, ate = null) => `coalesce((select sum(m.valor) from fin_movimentos m where m.conta_bancaria_id = ${b}.id${ate ? ` and m.data <= ${ate}` : ''}), 0)`;
 
+// Formas de pagamento que a conta aceita (no pagamento, escolhe-se o banco e depois uma destas).
+const FORMAS_POR_TIPO = { CAIXA: ['DINHEIRO'], CARTAO: ['CARTAO'] };
+function lerFormas(valor, padrao) {
+  if (valor === undefined) return padrao;
+  const lista = [...new Set((Array.isArray(valor) ? valor : [valor]).filter(Boolean).map((x) => opcao(x, FORMAS_BANCO, 'Forma de pagamento')))];
+  if (!lista.length) throw erro(400, `Marque ao menos uma forma de pagamento que a conta aceita (${FORMAS_BANCO.map((x) => NOME_FORMA[x]).join(', ')}).`);
+  return lista;
+}
+
 rotasFin.get('/fin/contas-bancarias', async (req, res) => {
   const db = await obterBanco();
   const ate = req.query.data ? dataISO(req.query.data, 'Data') : null;
@@ -83,10 +92,11 @@ rotasFin.post('/fin/contas-bancarias', mutacao(async ({ q, user, avisar }, req) 
   const k = (await q.query(`insert into fin_contas (codigo, nome, pai_id, tipo, natureza, analitica, sistema) values ($1, $2, $3, 'ATIVO', 'D', true, true) returning id`,
     [`${grupo.codigo}.${String(Math.max(0, ...irmas) + 1).padStart(2, '0')}`, nome, grupo.id])).rows[0];
   const nova = (await q.query(
-    `insert into fin_contas_bancarias (nome, tipo, banco, agencia, numero, conta_contabil_id, abertura_data, saldo_inicial)
-     values ($1, $2, $3, $4, $5, $6, $7, $8) returning *`,
+    `insert into fin_contas_bancarias (nome, tipo, banco, agencia, numero, conta_contabil_id, abertura_data, saldo_inicial, formas)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9) returning *`,
     [nome, tipo, texto(b.banco, 'Banco', { max: 80 }), texto(b.agencia, 'Agência', { max: 20 }), texto(b.numero, 'Conta', { max: 30 }), k.id,
-      dataISO(b.abertura_data, 'Data de abertura no sistema'), decimal(b.saldo_inicial ?? 0, 'Saldo inicial', { min: -999999999, obrigatorio: false }) ?? 0],
+      dataISO(b.abertura_data, 'Data de abertura no sistema'), decimal(b.saldo_inicial ?? 0, 'Saldo inicial', { min: -999999999, obrigatorio: false }) ?? 0,
+      lerFormas(b.formas, FORMAS_POR_TIPO[tipo] || ['PIX', 'BOLETO', 'TRANSFERENCIA'])],
   )).rows[0];
   await lancarAbertura(q, user, nova, 'v1');
   avisar('fin', nova.id);
@@ -102,10 +112,10 @@ rotasFin.put('/fin/contas-bancarias/:id', mutacao(async ({ q, user, avisar }, re
   const abertura = d.abertura_data === undefined ? String(b.abertura_data).slice(0, 10) : dataISO(d.abertura_data, 'Data de abertura');
   const novo = (await q.query(
     `update fin_contas_bancarias set nome = $2, banco = $3, agencia = $4, numero = $5, ativo = $6, saldo_inicial = $7, abertura_data = $8,
-       atualizado_em = now(), versao = versao + 1 where id = $1 returning *`,
+       formas = $9, atualizado_em = now(), versao = versao + 1 where id = $1 returning *`,
     [b.id, texto(d.nome ?? b.nome, 'Nome', { max: 120, obrigatorio: true }), texto(d.banco ?? b.banco, 'Banco', { max: 80 }),
       texto(d.agencia ?? b.agencia, 'Agência', { max: 20 }), texto(d.numero ?? b.numero, 'Conta', { max: 30 }),
-      d.ativo === undefined ? b.ativo : bool(d.ativo), reais(cent(saldo)), abertura],
+      d.ativo === undefined ? b.ativo : bool(d.ativo), reais(cent(saldo)), abertura, lerFormas(d.formas, b.formas)],
   )).rows[0];
   if (cent(saldo) !== cent(b.saldo_inicial) || abertura !== String(b.abertura_data).slice(0, 10)) {
     const mot = motivo(d.motivo);
@@ -494,6 +504,10 @@ rotasFin.post('/fin/titulos/:id/reclassificar', mutacao(async ({ q, user, avisar
   }
   exigirProjeto(conta, rateios.every((r) => r.projeto_id) || (projetoId && rateios.length === 1));
   const nota = texto(req.body.motivo, 'Motivo', { max: 300 });
+  // Conta de compra ou de despesa de reembolso: a escolha fica guardada (vale nas próximas atualizações).
+  if (t.origem === 'COMPRA') await classificar(q, user, 'compra', t.origem_id, conta.id);
+  const despesa = t.origem === 'REEMBOLSO' && /:d(\d+)$/.exec(t.chave || '');
+  if (despesa) await classificar(q, user, 'despesa', Number(despesa[1]), conta.id);
   const novo = (await q.query('update fin_titulos set conta_id = $2, atualizado_em = now(), versao = versao + 1 where id = $1 returning *', [t.id, conta.id])).rows[0];
   if (!t.previsto) {
     const historico = `Reclassificação do ${t.codigo}: ${anterior} → ${conta.nome}${nota ? ` (${nota})` : ''}`;

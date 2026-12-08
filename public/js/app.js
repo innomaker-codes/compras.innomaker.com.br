@@ -73,6 +73,7 @@ const MENU = [
   { rota: 'financeiro', rotulo: 'Visão geral', icone: 'barras', ver: verFinanceiro },
   { rota: 'pagamentos', rotulo: 'Contas a pagar', icone: 'cartao', ver: () => pode('financeiro'), n: ['a_pagar'] },
   { rota: 'reembolsos', rotulo: 'Reembolsos', icone: 'dinheiro', ver: () => pode('financeiro'), n: ['reembolsos_pagar', 'estornos'] },
+  { rota: 'fin-acertos', rotulo: 'Acertos', icone: 'lista', ver: verFinanceiro, n: ['fin_acertos'] },
   { rota: 'fin-receber', rotulo: 'Contas a receber', icone: 'dinheiro', ver: verFinanceiro },
   { rota: 'fin-fluxo', rotulo: 'Caixa e bancos', icone: 'cartao', ver: verFinanceiro },
   { rota: 'fin-controle-gastos', rotulo: 'Planejamento', icone: 'calendario', ver: verFinanceiro },
