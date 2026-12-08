@@ -2,8 +2,8 @@
 // O usuário vê títulos, baixas e saldos; por baixo, todo evento vira um lançamento imutável que fecha
 // (débito = crédito, conferido também pelo banco) e tem chave de idempotência única.
 // Baixa, movimento de caixa e lançamento nascem juntos, na mesma transação.
-import { erro, hojeISO } from './http.js';
-import { conferirBloqueio } from './fin-base.js';
+import { erro, hojeISO, opcao, dataISO, id, idOpcional, decimal, textoLongo } from './http.js';
+import { conferirBloqueio, situacaoAprovacao } from './fin-base.js';
 
 // ---------------- Dinheiro em centavos (nunca float acumulado) ----------------
 export const cent = (v) => Math.round(Number(v || 0) * 100);
@@ -156,4 +156,145 @@ export function somarMeses(iso, meses, dia) {
   const ultimo = new Date(Date.UTC(alvo.getUTCFullYear(), alvo.getUTCMonth() + 1, 0)).getUTCDate();
   alvo.setUTCDate(Math.min(dia, ultimo));
   return alvo.toISOString().slice(0, 10);
+}
+
+// ---------------- Saldo inicial da conta bancária ----------------
+// Movimento de abertura e lançamento contra Saldos de abertura (2.9.01).
+export async function lancarAbertura(q, user, b, sufixo) {
+  const v = cent(b.saldo_inicial);
+  if (!v) return;
+  await q.query(`insert into fin_movimentos (conta_bancaria_id, data, valor, tipo, descricao, criado_por) values ($1, $2, $3, 'ABERTURA', 'Saldo inicial', $4)`,
+    [b.id, b.abertura_data, reais(v), user?.id || null]);
+  const pl = await contaPorCodigo(q, '2.9.01');
+  const banco = { conta_id: b.conta_contabil_id, conta_bancaria_id: b.id };
+  await lancar(q, user, {
+    data: b.abertura_data, evento: 'SALDO_INICIAL', origem: 'fin_contas_bancarias', origemId: b.id, chave: `abertura:${b.id}:${sufixo}`,
+    historico: `Saldo inicial de ${b.nome}`,
+    linhas: v > 0 ? [{ ...banco, debito: v }, { conta_id: pl.id, credito: v }] : [{ ...banco, credito: -v }, { conta_id: pl.id, debito: -v }],
+  });
+}
+
+// ---------------- Favorecidos ----------------
+// Cada favorecido precisa ser uma pessoa do cadastro (fin_pessoas), do tipo certo.
+export async function conferirPessoas(q, f) {
+  for (const [campo, tipo, nome] of [['fornecedor_id', 'FORNECEDOR', 'Fornecedor'], ['cliente_id', 'CLIENTE', 'Cliente'], ['colaborador_id', 'COLABORADOR', 'Colaborador']]) {
+    if (!f[campo]) continue;
+    const p = (await q.query('select tipo from fin_pessoas where id = $1', [f[campo]])).rows[0];
+    if (!p || p.tipo !== tipo) throw erro(400, `${nome}: escolha um ${nome.toLowerCase()} do cadastro.`);
+  }
+}
+
+// Contas a pagar que vêm de compras e reembolsos são pagas nas telas Contas a pagar e Reembolsos
+// (com comprovante); o pagamento de lá vira a baixa daqui (src/lib/fin-real.js).
+export const ORIGENS_REAIS = ['COMPRA', 'REEMBOLSO'];
+export const MSG_PAGAR_NA_ORIGEM = (t) => `O ${t.codigo} é ${t.origem === 'COMPRA' ? 'de uma compra' : 'de um reembolso'}: registre o pagamento em Financeiro › Contas › ${t.origem === 'COMPRA' ? 'Contas a pagar' : 'Reembolsos'}, com o comprovante.`;
+
+// ---------------- Baixas ----------------
+// itens: [{ titulo_id, principal, juros, multa, desconto, tarifa }] ou adiantamento: [{ fornecedor_id|cliente_id|colaborador_id, principal }].
+// Principal acima do saldo do título: a sobra vira adiantamento do mesmo favorecido.
+// Baixa, movimento e lançamento nascem juntos.
+// opcoes.real: baixa gerada por um pagamento de Contas a pagar ou Reembolsos (chave pagamento:ID e
+// comprovante do sistema). Só por esse caminho um título de compra ou reembolso é baixado.
+export async function registrarBaixa({ q, user, avisar }, b, opcoes = {}) {
+  const sentido = opcao(b.sentido, ['PAGAMENTO', 'RECEBIMENTO'], 'Sentido');
+  const data = dataISO(b.data, 'Data');
+  const conta = (await q.query('select * from fin_contas_bancarias where id = $1', [id(b.conta_bancaria_id, 'Conta bancária')])).rows[0];
+  if (!conta) throw erro(404, 'Conta bancária não encontrada.');
+  if (!conta.ativo) throw erro(400, `${conta.nome} está desativada.`);
+  if (!Array.isArray(b.itens) || !b.itens.length) throw erro(400, 'Escolha ao menos um título (ou informe o adiantamento).');
+  const itens = [];
+  for (const [i, x] of b.itens.entries()) {
+    const n = `Item ${i + 1}`;
+    const v = {
+      principal: cent(decimal(x.principal, `${n}: valor`, { min: 0 })), juros: cent(decimal(x.juros ?? 0, `${n}: juros`)),
+      multa: cent(decimal(x.multa ?? 0, `${n}: multa`)), desconto: cent(decimal(x.desconto ?? 0, `${n}: desconto`)), tarifa: cent(decimal(x.tarifa ?? 0, `${n}: tarifa`)),
+    };
+    const tituloId = idOpcional(x.titulo_id, 'Título');
+    if (tituloId) {
+      const t = (await q.query('select * from fin_titulos where id = $1 for update', [tituloId])).rows[0];
+      if (!t) throw erro(404, `${n}: título não encontrado.`);
+      if (!opcoes.real && ORIGENS_REAIS.includes(t.origem)) throw erro(400, MSG_PAGAR_NA_ORIGEM(t));
+      if (t.cancelado_em) throw erro(400, `O ${t.codigo} está cancelado.`);
+      if (t.previsto) throw erro(400, `O ${t.codigo} ainda é previsto: confirme antes de baixar.`);
+      if ((t.tipo === 'PAGAR') !== (sentido === 'PAGAMENTO')) throw erro(400, `O ${t.codigo} não é ${sentido === 'PAGAMENTO' ? 'a pagar' : 'a receber'}.`);
+      if (!opcoes.real) {
+        const aprov = await situacaoAprovacao(q, 'fin_titulos', t.id);
+        if (aprov === 'PENDENTE') throw erro(409, `O ${t.codigo} está acima da alçada e aguarda aprovação: só pode ser pago depois de aprovado.`);
+        if (aprov === 'RECUSADO') throw erro(409, `O pagamento do ${t.codigo} foi recusado pelo aprovador.`);
+      }
+      const saldo = await saldoTitulo(q, t.id) - itens.filter((y) => y.titulo?.id === t.id).reduce((s, y) => s + y.principal, 0);
+      if (saldo <= 0) throw erro(400, `O ${t.codigo} já está liquidado.`);
+      if (v.principal > saldo) {
+        itens.push({ ...v, principal: saldo, titulo: t });
+        itens.push({ principal: v.principal - saldo, juros: 0, multa: 0, desconto: 0, tarifa: 0, fav: favorecido(t) });
+      } else itens.push({ ...v, titulo: t });
+    } else {
+      const fav = { fornecedor_id: idOpcional(x.fornecedor_id, 'Fornecedor'), cliente_id: idOpcional(x.cliente_id, 'Cliente'), colaborador_id: idOpcional(x.colaborador_id, 'Colaborador') };
+      if ([fav.fornecedor_id, fav.cliente_id, fav.colaborador_id].filter(Boolean).length !== 1) throw erro(400, `${n}: adiantamento precisa de um favorecido.`);
+      if (sentido === 'RECEBIMENTO' && !fav.cliente_id) throw erro(400, `${n}: adiantamento recebido é de um cliente.`);
+      if (sentido === 'PAGAMENTO' && fav.cliente_id) throw erro(400, `${n}: adiantamento pago é a fornecedor ou colaborador.`);
+      if (!v.principal) throw erro(400, `${n}: informe o valor do adiantamento.`);
+      await conferirPessoas(q, fav);
+      itens.push({ ...v, fav });
+    }
+  }
+  const pag = sentido === 'PAGAMENTO';
+  // Valor no banco: pagamento = principal + juros + multa − desconto + tarifa; recebimento = … − tarifa.
+  const banco = itens.reduce((s, x) => s + x.principal + x.juros + x.multa - x.desconto + (pag ? x.tarifa : -x.tarifa), 0);
+  if (banco <= 0) throw erro(400, 'O valor que passa pelo banco precisa ser maior que zero.');
+  const baixa = (await q.query(
+    `insert into fin_baixas (codigo, sentido, data, conta_bancaria_id, valor, comprovante_id, comprovante_legado_id, observacao, chave, criado_por)
+     values ('?', $1, $2, $3, $4, $5, $6, $7, $8, $9) returning *`,
+    [sentido, data, conta.id, reais(banco), idOpcional(b.comprovante_id, 'Comprovante'), opcoes.comprovanteLegadoId || null,
+      textoLongo(b.observacao, 'Observação', { max: 1000 }), opcoes.chave || null, user?.id || null],
+  )).rows[0];
+  baixa.codigo = await codificar(q, 'fin_baixas', baixa.id, pag ? 'BXP' : 'BXR');
+  const [jurosPag, tarifa, descObtido, jurosRec, descConcedido, adiantForn, adiantCli] = await Promise.all(
+    ['5.2.01', '5.2.02', '5.1.03', '5.1.02', '5.2.04', '1.3.01', '2.5.01'].map((c) => contaPorCodigo(q, c)),
+  );
+  const linhas = [];
+  for (const x of itens) {
+    const fav = x.titulo ? favorecido(x.titulo) : x.fav;
+    await q.query(
+      `insert into fin_baixa_itens (baixa_id, titulo_id, fornecedor_id, cliente_id, colaborador_id, principal, juros, multa, desconto, tarifa)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+      [baixa.id, x.titulo?.id || null, x.titulo ? null : fav.fornecedor_id, x.titulo ? null : fav.cliente_id, x.titulo ? null : fav.colaborador_id,
+        reais(x.principal), reais(x.juros), reais(x.multa), reais(x.desconto), reais(x.tarifa)],
+    );
+    const contraPrincipal = x.titulo ? (await contaDoFavorecido(q, x.titulo)).id : (pag ? adiantForn.id : adiantCli.id);
+    if (pag) {
+      linhas.push({ conta_id: contraPrincipal, debito: x.principal, ...fav });
+      linhas.push({ conta_id: jurosPag.id, debito: x.juros + x.multa });
+      linhas.push({ conta_id: tarifa.id, debito: x.tarifa });
+      linhas.push({ conta_id: descObtido.id, credito: x.desconto });
+    } else {
+      linhas.push({ conta_id: contraPrincipal, credito: x.principal, ...fav });
+      linhas.push({ conta_id: jurosRec.id, credito: x.juros + x.multa });
+      linhas.push({ conta_id: tarifa.id, debito: x.tarifa });
+      linhas.push({ conta_id: descConcedido.id, debito: x.desconto });
+    }
+  }
+  linhas.push({ conta_id: conta.conta_contabil_id, conta_bancaria_id: conta.id, ...(pag ? { credito: banco } : { debito: banco }) });
+  const descricao = opcoes.descricao ? `${baixa.codigo} ${opcoes.descricao}` : `${baixa.codigo} ${itens.map((x) => x.titulo?.codigo || 'adiantamento').join(', ')}`;
+  await q.query(`insert into fin_movimentos (conta_bancaria_id, data, valor, tipo, descricao, baixa_id, criado_por) values ($1, $2, $3, 'BAIXA', $4, $5, $6)`,
+    [conta.id, data, reais(pag ? -banco : banco), descricao.slice(0, 300), baixa.id, user?.id || null]);
+  await lancar(q, user, { data, evento: pag ? 'BAIXA_PAGAMENTO' : 'BAIXA_RECEBIMENTO', origem: 'fin_baixas', origemId: baixa.id, chave: `baixa:${baixa.id}`, historico: descricao.slice(0, 300), linhas });
+  avisar?.('fin', baixa.id);
+  return baixa;
+}
+
+// Estorno da baixa: movimento inverso, lançamento de estorno; o título reabre (status calculado).
+export async function estornarBaixa(q, user, baixaId, { motivo: mot, data }) {
+  const b = (await q.query('select * from fin_baixas where id = $1 for update', [baixaId])).rows[0];
+  if (!b) throw erro(404, 'Baixa não encontrada.');
+  if (b.estornada_em) throw erro(400, `A ${b.codigo} já foi estornada.`);
+  const usados = (await q.query(`select 1 from fin_alocacoes a join fin_baixa_itens bi on bi.id = a.baixa_item_id
+    where bi.baixa_id = $1 and a.estornada_em is null limit 1`, [b.id])).rows[0];
+  if (usados) throw erro(400, `O adiantamento da ${b.codigo} já foi usado num título: estorne a alocação antes.`);
+  await q.query('update fin_baixas set estornada_em = now(), motivo_estorno = $2 where id = $1', [b.id, mot]);
+  const mov = (await q.query("select * from fin_movimentos where baixa_id = $1 and tipo = 'BAIXA'", [b.id])).rows[0];
+  await q.query(`insert into fin_movimentos (conta_bancaria_id, data, valor, tipo, descricao, baixa_id, estorno_de, criado_por) values ($1, $2, $3, 'ESTORNO', $4, $5, $6, $7)`,
+    [b.conta_bancaria_id, data, reais(-cent(mov.valor)), `Estorno da ${b.codigo}: ${mot}`.slice(0, 300), b.id, mov.id, user?.id || null]);
+  await estornarLancamento(q, user, `baixa:${b.id}`, { data, historico: `Estorno da ${b.codigo}: ${mot}` });
+  return b;
 }

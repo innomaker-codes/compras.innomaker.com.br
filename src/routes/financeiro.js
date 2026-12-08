@@ -494,7 +494,8 @@ rotasFinanceiro.post('/reembolsos/:id/decisao', mutacao(async ({ q, user, audita
 
 rotasFinanceiro.post('/reembolsos/:id/pagamentos', exigir('financeiro'), mutacao(async ({ q, user, auditar, avisar, notificar }, req) => {
   const r = await buscarOu404(q, 'reembolsos', id(req.params.id));
-  conferirSemConflito(user, r, 'registrar o pagamento dele');
+  // Por enquanto o ADM registra o pagamento de reembolso dele mesmo (a aprovação continua com outra pessoa).
+  if (!user.adm) conferirSemConflito(user, r, 'registrar o pagamento dele');
   if (r.estado !== 'APROVADO') throw erro(409, 'Só reembolsos aprovados podem ser pagos.');
   if (r.versao !== versao(req.body.versao)) throw erro(409, 'Outra pessoa alterou este reembolso. A tela foi atualizada.');
   const comprovante = await documentoLivre(q, id(req.body.comprovante_id, 'Comprovante'), user.id, ['COMPROVANTE'], 'Comprovante');

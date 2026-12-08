@@ -255,7 +255,9 @@ export function decidirReembolso(r, resultado, aoConcluir) {
 export async function abrirReembolso(id, aoConcluir) {
   const r = await api(`/api/reembolsos/${id}`);
   const conflito = [r.solicitante_id, r.favorecido_id].includes(estado.usuario.id);
-  const paga = pode('financeiro') && !conflito;
+  // Por enquanto o ADM registra o pagamento de reembolso dele mesmo (aprovar e pedir correção, não).
+  const paga = pode('financeiro') && (!conflito || estado.usuario.adm);
+  const pedeCorrecao = paga && !conflito;
   // Correção pedida pelo Financeiro: quem pediu (ou o ADM) corrige e reenvia.
   const corrige = r.estado === 'CORRECAO' && (r.solicitante_id === estado.usuario.id || estado.usuario.adm);
   const pedidoCorrecao = [...r.decisoes].reverse().find((d) => d.resultado === 'CORRECAO');
@@ -266,12 +268,12 @@ export async function abrirReembolso(id, aoConcluir) {
     ${r.compra_id ? h`<p class="nota">Reembolso vinculado à compra ${r.compra_id}${r.estado === 'CANCELADO' ? ', que foi cancelada' : ''}.</p>` : ''}
     ${r.estorno_pendente ? h`<p class="efeitos">A compra foi cancelada depois do pagamento: ${r.favorecido_nome} precisa devolver ${moeda(r.estorno_valor)} à empresa.</p>` : ''}
     ${r.estorno_recebido_em ? h`<p class="nota">Estorno de ${moeda(r.estorno_valor)} recebido em ${dataBR(r.estorno_recebido_em)}.</p>` : ''}
-    ${conflito && pode('financeiro') ? h`<p class="nota">Quem solicitou ou vai receber este reembolso não pode aprová-lo nem registrar seu pagamento.</p>` : ''}
+    ${conflito && pode('financeiro') ? h`<p class="nota">${estado.usuario.adm ? 'Este reembolso é seu: você pode registrar o pagamento, mas não aprovar nem pedir correção.' : 'Quem solicitou ou vai receber este reembolso não pode aprová-lo nem registrar seu pagamento.'}</p>` : ''}
     ${r.estado === 'CORRECAO' && pedidoCorrecao ? h`<div class="nota nota-alerta"><strong>${pedidoCorrecao.usuario_nome || 'O Financeiro'} pediu correção em ${dataHora(pedidoCorrecao.data)}.</strong><br>${pedidoCorrecao.motivo}${corrige ? h`<br>${pedidoCorrecao.destino === 'DUPLICADA' ? 'Se for mesmo repetido, cancele este reembolso. Senão, corrija e reenvie.' : 'Corrija o que foi apontado e reenvie: o reembolso volta para aprovação.'}` : ''}</div>` : ''}
     <div class="acoes">${r.pode_aprovar ? h`<button class="btn btn-principal" data-acao="aprovar">Aprovar</button><button class="btn btn-perigo" data-acao="recusar">Recusar</button>` : ''}
     ${paga && r.estado === 'APROVADO' ? h`<button class="btn btn-principal" data-acao="pagar">Registrar pagamento</button>` : ''}
     ${corrige ? h`<button class="btn btn-principal" data-acao="corrigir">Corrigir e reenviar</button>` : ''}
-    ${paga && !r.compra_id && ['AGUARDANDO_APROVACAO', 'APROVADO'].includes(r.estado) && !r.pagamentos.some((p) => !p.anulado) ? h`<button class="btn" data-acao="pedirCorrecao">Pedir correção</button>` : ''}
+    ${pedeCorrecao && !r.compra_id && ['AGUARDANDO_APROVACAO', 'APROVADO'].includes(r.estado) && !r.pagamentos.some((p) => !p.anulado) ? h`<button class="btn" data-acao="pedirCorrecao">Pedir correção</button>` : ''}
     ${pode('financeiro') && r.estorno_pendente ? h`<button class="btn btn-principal" data-acao="estorno">Registrar estorno recebido</button>` : ''}
     ${!r.compra_id && ((['AGUARDANDO_APROVACAO', 'CORRECAO'].includes(r.estado) && r.solicitante_id === estado.usuario.id) || (estado.usuario.adm && ['AGUARDANDO_APROVACAO', 'APROVADO', 'CORRECAO'].includes(r.estado))) ? h`<button class="btn btn-perigo" data-acao="cancelar">Cancelar reembolso</button>` : ''}</div>
     <h3>Despesas</h3>${tabela({ linhas: r.despesas, colunas: [

@@ -6,7 +6,7 @@ import { mutacao, atualizarComVersao, buscarOu404 } from '../lib/mutacao.js';
 import { obterBanco } from '../db/index.js';
 import { texto, id, idOpcional, inteiro, bool, email, motivo, versao, opcao, erro } from '../lib/http.js';
 import { acessaProjeto } from '../lib/regras.js';
-import { PERFIS, NOME_PERFIL, perfilDe, gravarPerfil } from '../lib/fin-base.js';
+import { PERFIS, NOME_PERFIL, perfilDe, gravarPerfil, perfilPadrao } from '../lib/fin-base.js';
 
 // ---------------- Acessos ----------------
 export const rotasUsuarios = Router();
@@ -23,12 +23,16 @@ rotasUsuarios.get('/', exigir('adm'), async (_req, res) => {
     select u.*,
       (select string_agg(c.nome, ', ' order by c.tipo desc, c.nome) from centros_custo c
         where c.ativo and (c.gerente_id = u.id or c.diretor_id = u.id)) as aprova_em,
-      b.banco, b.pix, coalesce(fp.perfil, 'ADMINISTRADOR') as fin_perfil
+      b.banco, b.pix, fp.perfil as fin_perfil_salvo
     from usuarios u left join dados_bancarios b on b.usuario_id = u.id left join fin_cfg_perfis fp on fp.usuario_id = u.id
     where not u.excluido order by u.ativo desc, u.nome`);
   // Áreas efetivas: grupos do Authelia + extras + Consulta para quem aprova.
-  // fin_perfil: com que perfil a pessoa age no Financeiro teste (sem registro = Administrador).
-  res.json(r.rows.map((u) => ({ ...u, efetivas: permissoesEfetivas(u, Boolean(u.aprova_em)), extras: u.permissoes })));
+  // fin_perfil: o que a pessoa pode fazer no Financeiro (sem escolha: ADM = Administrador, demais = Financeiro).
+  res.json(r.rows.map(({ fin_perfil_salvo: salvo, ...u }) => {
+    const efetivas = permissoesEfetivas(u, Boolean(u.aprova_em));
+    const perfil = salvo === 'SOLICITANTE' ? 'CONSULTA' : salvo;
+    return { ...u, efetivas, extras: u.permissoes, fin_perfil: PERFIS.includes(perfil) ? perfil : perfilPadrao(efetivas.includes('adm')) };
+  }));
 });
 
 // Grupos do Authelia que o sistema reconhece e o que cada um libera.
@@ -98,12 +102,12 @@ rotasUsuarios.put('/:id', exigir('adm'), mutacao(async ({ q, auditar, avisar }, 
     }
   }
   const novo = await atualizarComVersao(q, 'usuarios', usuarioId, versao(req.body.versao), { nome, permissoes, ativo, grupos });
-  // Perfil no Financeiro teste (simulação): só grava quando muda.
-  const perfilAntes = await perfilDe(q, usuarioId);
-  const perfil = req.body.fin_perfil ? opcao(req.body.fin_perfil, PERFIS, 'Perfil no Financeiro teste') : perfilAntes;
+  // Perfil no Financeiro: só grava quando muda.
+  const perfilAntes = await perfilDe(q, usuarioId, permissoesEfetivas(atual).includes('adm'));
+  const perfil = req.body.fin_perfil ? opcao(req.body.fin_perfil, PERFIS, 'Perfil no Financeiro') : perfilAntes;
   if (perfil !== perfilAntes) {
     await gravarPerfil(q, usuarioId, perfil);
-    avisar('fin_teste', usuarioId);
+    avisar('fin', usuarioId);
   }
   await auditar('usuario', usuarioId, 'Acesso alterado', { ...atual, fin_perfil: NOME_PERFIL[perfilAntes] }, { ...novo, fin_perfil: NOME_PERFIL[perfil] }, m);
   avisar('usuario', usuarioId);

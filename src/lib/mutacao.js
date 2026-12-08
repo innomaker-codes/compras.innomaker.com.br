@@ -3,7 +3,8 @@
 //     (duplo clique, falha de rede) devolva o mesmo resultado sem gravar de novo;
 //  2. roda tudo numa transação: ou grava tudo, ou nada;
 //  3. registra auditoria com o antes e o depois;
-//  4. depois de gravar, avisa as telas abertas (tempo real).
+//  4. leva ao Financeiro o que mudou em compras, reembolsos e pagamentos (src/lib/fin-real.js);
+//  5. depois de gravar, avisa as telas abertas (tempo real).
 import crypto from 'node:crypto';
 import { obterBanco } from '../db/index.js';
 import { erro } from './http.js';
@@ -11,6 +12,7 @@ import { emitir, emitirPara } from './realtime.js';
 import { notificar } from './avisos.js';
 import { acordarFilaEmails } from './email.js';
 import { conferirTetos } from './teto.js';
+import { sincronizarPendentes } from './fin-real.js';
 
 const IGNORAR_NA_AUDITORIA = new Set(['atualizado_em', 'versao', 'criado_em']);
 
@@ -42,6 +44,8 @@ export function mutacao(handler) {
         notificar: async (ids, msg) => { avisados.push(...await notificar(q, ids, { excetoId: req.user.id, ...msg })); },
       };
       const r = (await handler(ctx, req)) || {};
+      // Financeiro: compras, reembolsos e pagamentos que esta gravação mudou entram nas contas e no caixa.
+      await sincronizarPendentes(ctx);
       // Teto de gastos: se esta gravação fez algum projeto passar do teto, avisa (não bloqueia).
       avisados.push(...await conferirTetos(q));
       const status = r.status || 200;

@@ -1,35 +1,37 @@
-// Financeiro teste (simulação): peças comuns a todos os módulos /fin (docs/financeiro-erp.md).
-// - Perfil simulado: quem testa "age como" Administrador, Financeiro, Aprovador, Solicitante ou Consulta.
+// Financeiro: peças comuns a todos os módulos /fin (docs/financeiro-erp.md).
+// - Acesso: área financeiro (grupo Compras_Financeiro) e ADM. Dentro dele, o perfil de cada pessoa
+//   (ADM › Acessos) diz o que ela pode gravar: Administrador, Financeiro, Aprovador ou Consulta.
 // - Configuração (fin_cfg), datas de bloqueio, alçadas e aprovações (com ganchos por entidade).
-// - Arquivos da simulação (fin_arquivos) e "Zerar simulação".
+// - Arquivos enviados ao Financeiro (fin_arquivos).
 import { exigir } from './auth.js';
 import { obterBanco } from '../db/index.js';
 import { erro } from './http.js';
-import { CONTAS_GENERICAS_SQL } from './fin-innomaker.js';
 
-export const PERFIS = ['ADMINISTRADOR', 'FINANCEIRO', 'APROVADOR', 'SOLICITANTE', 'CONSULTA'];
+export const PERFIS = ['ADMINISTRADOR', 'FINANCEIRO', 'APROVADOR', 'CONSULTA'];
 export const NOME_PERFIL = {
-  ADMINISTRADOR: 'Administrador', FINANCEIRO: 'Financeiro (operador)', APROVADOR: 'Aprovador / Diretoria',
-  SOLICITANTE: 'Solicitante', CONSULTA: 'Consulta',
+  ADMINISTRADOR: 'Administrador', FINANCEIRO: 'Financeiro (operador)', APROVADOR: 'Aprovador / Diretoria', CONSULTA: 'Consulta',
+  SOLICITANTE: 'Consulta',
 };
 
-// O que cada perfil pode gravar (GET é livre para todos os perfis da simulação).
+// O que cada perfil pode gravar (consultar é livre para todos os perfis).
 // Rotas de configuração usam exigirPerfil('ADMINISTRADOR') por cima disto.
 const PODE_GRAVAR = {
   ADMINISTRADOR: () => true,
   FINANCEIRO: () => true,
   APROVADOR: (p) => p.startsWith('/fin/aprovacoes'),
-  SOLICITANTE: (p) => p.startsWith('/fin/sim/'),
   CONSULTA: () => false,
 };
 
-// Cadastros que o ADM do sistema controla (menu ADM): só o ADM grava, seja qual for o perfil simulado.
-// Quem testa só escolhe da lista.
+// Cadastros que o ADM do sistema controla (menu ADM): só o ADM grava, seja qual for o perfil.
 const SO_ADM = ['/fin/pessoas'];
 
-export async function perfilDe(db, usuarioId) {
+// Sem perfil escolhido em ADM › Acessos: o ADM é Administrador; quem é do Financeiro é operador.
+export const perfilPadrao = (adm) => (adm ? 'ADMINISTRADOR' : 'FINANCEIRO');
+
+export async function perfilDe(db, usuarioId, adm = false) {
   const r = (await db.query('select perfil from fin_cfg_perfis where usuario_id = $1', [usuarioId])).rows[0];
-  return r?.perfil || 'ADMINISTRADOR';
+  const p = r?.perfil === 'SOLICITANTE' ? 'CONSULTA' : r?.perfil;
+  return PERFIS.includes(p) ? p : perfilPadrao(adm);
 }
 
 export async function gravarPerfil(q, usuarioId, perfil) {
@@ -37,16 +39,16 @@ export async function gravarPerfil(q, usuarioId, perfil) {
     on conflict (usuario_id) do update set perfil = excluded.perfil, atualizado_em = now()`, [usuarioId, perfil]);
 }
 
-// Middleware de todos os routers /fin: área teste_financeiro + perfil simulado em req.user.fin_perfil.
+// Middleware de todos os routers /fin: área financeiro (ou ADM) + perfil em req.user.fin_perfil.
 export function guardaFin(router) {
-  router.use('/fin', exigir('teste_financeiro'), async (req, _res, next) => {
+  router.use('/fin', exigir('financeiro'), async (req, _res, next) => {
     try {
-      if (!req.user.fin_perfil) req.user.fin_perfil = await perfilDe(await obterBanco(), req.user.id);
+      if (!req.user.fin_perfil) req.user.fin_perfil = await perfilDe(await obterBanco(), req.user.id, req.user.adm);
       const caminho = req.baseUrl.replace(/^\/api/, '') + req.path;
       if (req.method !== 'GET' && SO_ADM.some((c) => caminho.startsWith(c))) {
-        if (!req.user.adm) throw erro(403, 'Só o ADM cadastra e altera clientes e fornecedores da simulação, no menu ADM › Clientes e fornecedores (teste).');
-      } else if (req.method !== 'GET' && !caminho.startsWith('/fin/perfil') && !PODE_GRAVAR[req.user.fin_perfil](caminho)) {
-        throw erro(403, `Agindo como ${NOME_PERFIL[req.user.fin_perfil]}, você não pode fazer isto. Troque o perfil no topo da tela.`);
+        if (!req.user.adm) throw erro(403, 'Só o ADM cadastra e altera clientes e fornecedores, no menu ADM › Clientes e fornecedores.');
+      } else if (req.method !== 'GET' && !PODE_GRAVAR[req.user.fin_perfil](caminho)) {
+        throw erro(403, `Seu perfil no Financeiro é ${NOME_PERFIL[req.user.fin_perfil]}: você pode consultar, mas não fazer isto. O ADM muda o perfil em ADM › Acessos.`);
       }
       next();
     } catch (e) {
@@ -57,7 +59,7 @@ export function guardaFin(router) {
 
 export const exigirPerfil = (...perfis) => (req, _res, next) => {
   if (perfis.includes(req.user.fin_perfil)) return next();
-  next(erro(403, `Só ${perfis.map((p) => NOME_PERFIL[p]).join(' ou ')} faz isto. Você está agindo como ${NOME_PERFIL[req.user.fin_perfil]}.`));
+  next(erro(403, `Só quem tem o perfil ${perfis.map((p) => NOME_PERFIL[p]).join(' ou ')} no Financeiro faz isto. O seu é ${NOME_PERFIL[req.user.fin_perfil]}.`));
 };
 
 // ---------------- Configuração ----------------
@@ -139,40 +141,4 @@ export async function gravarArquivo(q, user, { nome, conteudo, entidade = '', en
      values ($1, $2, $3, $4, $5, $6, $7, $8) returning id, nome, mime, tamanho, sha256, entidade, entidade_id, criado_em`,
     [String(nome || 'arquivo').slice(0, 200), mime, buf.length, sha, buf, entidade, entidadeId, user?.id || null],
   )).rows[0];
-}
-
-// ---------------- Zerar simulação ----------------
-// Apaga os dados de todas as tabelas fin_* que não são configuração (fin_cfg_*, fin_cfg) e volta o
-// plano de contas ao inicial. Ordem descoberta tentando: o que falha por chave estrangeira tenta de novo.
-export async function zerarSimulacao(q) {
-  await q.query("select set_config('fin.zerando', 'on', true)");
-  const tabelas = (await q.query(
-    `select table_name as t from information_schema.tables
-      where table_schema = current_schema() and table_type = 'BASE TABLE' and table_name like 'fin\\_%'
-        and table_name not like 'fin\\_cfg%' and table_name <> 'fin_contas'`,
-  )).rows.map((r) => r.t);
-  await q.query("update fin_cfg_alcadas set conta_id = null where conta_id in (select id from fin_contas where not semente)");
-  const apagados = {};
-  let faltam = [...tabelas];
-  for (let volta = 0; faltam.length && volta < 20; volta++) {
-    const ainda = [];
-    for (const t of faltam) {
-      await q.query('savepoint zerar');
-      try {
-        apagados[t] = (await q.query(`delete from ${t}`)).rowCount;
-        await q.query('release savepoint zerar');
-      } catch {
-        await q.query('rollback to savepoint zerar');
-        ainda.push(t);
-      }
-    }
-    faltam = ainda;
-  }
-  if (faltam.length) throw erro(500, `Não consegui zerar: ${faltam.join(', ')}.`);
-  await q.query('delete from fin_contas where not semente');
-  await q.query('update fin_contas set ativo = true where semente');
-  // O plano genérico duplicado continua fora (migração 048): a simulação usa só a estrutura Innomaker.
-  await q.query(`update fin_contas set ativo = false where semente and (${CONTAS_GENERICAS_SQL})`);
-  await q.query("select set_config('fin.zerando', 'off', true)");
-  return apagados;
 }
