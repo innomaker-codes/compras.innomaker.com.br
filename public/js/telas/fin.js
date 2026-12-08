@@ -5,11 +5,11 @@
 // Simulação isolada: os cadastros (fornecedores, clientes, colaboradores, áreas, projetos) são próprios
 // da simulação, vindos de /api/fin/pessoas e /api/fin/centros. Nada do sistema real aparece aqui.
 import {
-  api, h, avisar, formulario, dialogoEnvio, tabela, acoes, aoClicar, aoDigitar, cabecalho, abas, numeros, moeda, dataBR, normal,
+  api, h, avisar, formulario, dialogoEnvio, tabela, acoes, aoClicar, cabecalho, abas, numeros, moeda, dataBR,
   selo, confirmar, campoHtml, selecionados, hojeISO,
 } from '../ui.js';
 import { TIPO_CONTA_NOME, nivelConta, STATUS, FORMAS, TIPOS_CONTA, opcoesDe, somaMeses, centavos, contasPlano, centrosSim, pessoasSim, TIPOS_PESSOA, NOME_PESSOA, contasBancarias, analiticas, TIPOS_COM_PROJETO } from './fin-comum.js';
-import { lerArquivo, linkArquivo } from './fin-comum.js';
+import { lerArquivo, linkArquivo, filtrosLista, projetosDoRateio } from './fin-comum.js';
 import { tabelaHistorico } from './fin-config.js';
 
 // ---------------- Títulos ----------------
@@ -207,22 +207,23 @@ const telaTitulos = (tipo) => ({
     const pagar = tipo === 'PAGAR';
     let dados = [];
     let filtro = 'abertos';
-    let busca = '';
+    // Busca, projeto (do rateio) e período pelo vencimento; os totais do topo seguem os mesmos filtros.
+    const barra = await filtrosLista({ busca: 'Código, favorecido ou descrição' });
+    const campos = { texto: (x) => `${x.codigo} ${x.descricao} ${x.favorecido_nome} ${x.documento} ${x.conta_nome}`, centro: projetosDoRateio, data: (x) => x.vencimento };
     const abertos = (t) => ['EM_ABERTO', 'PARCIAL', 'VENCIDO', 'EXCEDENTE'].includes(t.status);
     const desenhar = () => {
-      const t = normal(busca);
-      const linhas = dados.filter((x) => (filtro === 'todos' || (filtro === 'abertos' ? abertos(x) : x.status === filtro))
-        && (!t || normal(`${x.codigo} ${x.descricao} ${x.favorecido_nome} ${x.documento} ${x.conta_nome}`).includes(t)));
-      const somaAberto = dados.filter(abertos).reduce((s, x) => s + Number(x.saldo), 0);
+      const base = dados.filter((x) => barra.passa(x, campos));
+      const linhas = base.filter((x) => filtro === 'todos' || (filtro === 'abertos' ? abertos(x) : x.status === filtro));
+      const somaAberto = base.filter(abertos).reduce((s, x) => s + Number(x.saldo), 0);
       const hoje = hojeISO();
-      const faixa = (de, ate) => dados.filter(abertos).filter((x) => { const dias = (Date.parse(x.vencimento) - Date.parse(hoje)) / 86400000; return dias >= de && dias <= ate; })
+      const faixa = (de, ate) => base.filter(abertos).filter((x) => { const dias = (Date.parse(x.vencimento) - Date.parse(hoje)) / 86400000; return dias >= de && dias <= ate; })
         .reduce((s, x) => s + Number(x.saldo), 0);
       el.querySelector('[data-corpo]').innerHTML = h`
         ${numeros([['Em aberto', moeda(somaAberto)], ['Vencido', moeda(faixa(-99999, -1))], ['Próximos 7 dias', moeda(faixa(0, 7))], ['8 a 30 dias', moeda(faixa(8, 30))]])}
         <div class="segmentos"><div role="group" aria-label="Situação">${[['abertos', 'Em aberto'], ['VENCIDO', 'Vencidos'], ['PREVISTO', 'Previstos'], ['LIQUIDADO', 'Liquidados'], ['CANCELADO', 'Cancelados'], ['todos', 'Todos']]
           .map(([v, r]) => h`<button type="button" class="segmento" data-acao="filtro" data-id="${v}" aria-pressed="${String(filtro === v)}">${r}</button>`)}</div></div>
         ${tabela({
-          linhas, vazio: 'Nada aqui.', selecionar: { habilitado: abertos },
+          linhas, vazio: barra.ativo() ? 'Nenhum título com estes filtros.' : 'Nada aqui.', selecionar: { habilitado: abertos },
           colunas: [
             { titulo: 'Título', valor: (x) => h`<button type="button" class="link" data-acao="ver" data-id="${x.id}"><strong>${x.codigo}</strong></button><span class="sub">${x.descricao}${x.parcelas > 1 ? ` · ${x.parcela}/${x.parcelas}` : ''}</span>` },
             { titulo: pagar ? 'Favorecido' : 'Cliente', valor: (x) => x.favorecido_nome || '—' },
@@ -242,11 +243,11 @@ const telaTitulos = (tipo) => ({
     };
     el.innerHTML = h`${cabecalho(pagar ? 'Contas a pagar' : 'Contas a receber', 'Marque vários títulos para baixar em lote.',
       h`<button class="btn" data-acao="lote">${pagar ? 'Pagar selecionados' : 'Receber selecionados'}</button><button class="btn btn-principal" data-acao="novo">Novo título</button>`)}
-      <div class="filtros"><label class="busca-grande">Buscar<input type="search" data-filtro="busca" placeholder="Código, descrição, favorecido, documento"></label></div>
+      <div data-filtros></div>
       <div data-corpo></div>`.toString();
+    barra.montar(el.querySelector('[data-filtros]'), () => desenhar());
     const carregar = async () => { dados = await api(`/api/fin/titulos?tipo=${tipo}`); desenhar(); };
     const titulo = (idT) => dados.find((x) => String(x.id) === idT);
-    aoDigitar(el, (_c, v) => { busca = v; desenhar(); });
     aoClicar(el, {
       filtro: (f) => { filtro = f; desenhar(); },
       novo: () => novoTitulo(tipo, carregar),
@@ -308,33 +309,49 @@ export const finBaixas = {
   titulo: 'Baixas', entidades: ['fin_teste'],
   async montar(el) {
     let aba = 'baixas';
-    const desenhar = async () => {
-      const [baixas, adiant] = await Promise.all([api('/api/fin/baixas'), api('/api/fin/adiantamentos')]);
-      el.innerHTML = h`${cabecalho('Pagamentos e recebimentos', 'Registrados nas contas. O estorno reabre o título.')}
-        ${abas([['baixas', 'Registrados'], ['adiantamentos', 'Adiantamentos em aberto', adiant.length]], aba)}
-        ${aba === 'baixas' ? tabela({ linhas: baixas, vazio: 'Nenhuma baixa ainda.', colunas: [
+    let dados = { baixas: [], adiant: [] };
+    // Busca, projeto (dos títulos baixados) e período pela data do pagamento ou recebimento.
+    const barra = await filtrosLista({ busca: 'Código, conta, título ou favorecido' });
+    const campos = {
+      baixas: { texto: (b) => `${b.codigo} ${b.conta_nome} ${(b.itens || []).map((i) => `${i.titulo || ''} ${i.descricao || ''} ${i.favorecido || ''}`).join(' ')}`,
+        centro: (b) => b.projetos || [], data: (b) => b.data },
+      adiant: { texto: (a) => `${a.codigo} ${a.favorecido_nome}`, centro: () => [], data: (a) => a.data },
+    };
+    el.innerHTML = h`${cabecalho('Pagamentos e recebimentos', 'Registrados nas contas. O estorno reabre o título.')}
+      <div data-abas></div><div data-filtros></div><div data-corpo></div>`.toString();
+    const pintar = () => {
+      const baixas = dados.baixas.filter((b) => barra.passa(b, campos.baixas));
+      const adiant = dados.adiant.filter((a) => barra.passa(a, campos.adiant));
+      el.querySelector('[data-abas]').innerHTML = h`${abas([['baixas', 'Registrados'], ['adiantamentos', 'Adiantamentos em aberto', dados.adiant.length]], aba)}`.toString();
+      el.querySelector('[data-corpo]').innerHTML = h`
+        ${aba === 'baixas' ? tabela({ linhas: baixas, vazio: barra.ativo() ? 'Nenhum pagamento ou recebimento com estes filtros.' : 'Nenhuma baixa ainda.', colunas: [
           { titulo: 'Baixa', valor: (b) => h`<strong>${b.codigo}</strong>${b.estornada_em ? h`<span class="sub texto-perigo">estornada: ${b.motivo_estorno}</span>` : ''}` },
           { titulo: 'Data', valor: (b) => dataBR(b.data) },
           { titulo: 'Conta', valor: (b) => b.conta_nome },
           { titulo: 'Títulos', valor: (b) => h`${(b.itens || []).map((i) => h`<span class="sub">${i.titulo || 'Adiantamento'} · ${i.favorecido || ''} · ${moeda(i.principal)}</span>`)}` },
           { titulo: 'No banco', classe: 'num', valor: (b) => h`${b.sentido === 'PAGAMENTO' ? '−' : '+'}${moeda(b.valor)}` },
           { titulo: '', valor: (b) => (b.estornada_em ? '' : acoes([], [{ acao: 'estornar', id: b.id, rotulo: 'Estornar', perigo: true }])) },
-        ] }) : tabela({ linhas: adiant, vazio: 'Nenhum adiantamento com saldo.', colunas: [
+        ] }) : tabela({ linhas: adiant, vazio: barra.ativo() ? 'Nenhum adiantamento com estes filtros.' : 'Nenhum adiantamento com saldo.', colunas: [
           { titulo: 'Origem', valor: (a) => h`${a.codigo}<span class="sub">${dataBR(a.data)} · ${a.sentido === 'PAGAMENTO' ? 'pago a' : 'recebido de'} ${a.favorecido_nome}</span>` },
           { titulo: 'Saldo', classe: 'num', valor: (a) => moeda(a.saldo) },
           { titulo: '', valor: (a) => acoes([{ acao: 'alocar', id: a.id, rotulo: 'Usar num título', principal: true }]) },
         ] })}`.toString();
-      el._dados = { baixas, adiant };
     };
+    const desenhar = async () => {
+      const [baixas, adiant] = await Promise.all([api('/api/fin/baixas'), api('/api/fin/adiantamentos')]);
+      dados = { baixas, adiant };
+      pintar();
+    };
+    barra.montar(el.querySelector('[data-filtros]'), pintar);
     aoClicar(el, {
-      aba: async (a) => { aba = a; await desenhar(); },
+      aba: (a) => { aba = a; pintar(); },
       estornar: (idB) => {
-        const b = el._dados.baixas.find((x) => String(x.id) === idB);
+        const b = dados.baixas.find((x) => String(x.id) === idB);
         return confirmar({ titulo: `Estornar ${b.codigo}`, descricao: `Devolve ${moeda(b.valor)} ao caixa e reabre os títulos.`, perigo: true, motivo: true, botao: 'Estornar',
           aoEnviar: async (m, opId) => { const r = await api(`/api/fin/baixas/${b.id}/estornar`, { metodo: 'POST', opId, dados: { motivo: m } }); avisar('Baixa estornada.'); await desenhar(); return r; } });
       },
       alocar: async (idA) => {
-        const a = el._dados.adiant.find((x) => String(x.id) === idA);
+        const a = dados.adiant.find((x) => String(x.id) === idA);
         const tipo = a.sentido === 'PAGAMENTO' ? 'PAGAR' : 'RECEBER';
         const titulos = (await api(`/api/fin/titulos?tipo=${tipo}`)).filter((t) => ['EM_ABERTO', 'PARCIAL', 'VENCIDO'].includes(t.status)
           && (t.fornecedor_id || null) === (a.fornecedor_id || null) && (t.cliente_id || null) === (a.cliente_id || null) && (t.colaborador_id || null) === (a.colaborador_id || null));

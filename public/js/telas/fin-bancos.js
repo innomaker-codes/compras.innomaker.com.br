@@ -102,7 +102,9 @@ export const finTransferencias = {
     return montarRelatorio(el, {
       titulo: 'Transferências', descricao: 'Entre contas próprias: não é receita nem despesa.', valores: {},
       acoes: h`<button class="btn btn-principal" data-acao="nova">Nova transferência</button>`, carregar: obterRelatorio('transferencias'),
-      renderizar: (r) => tabela({ linhas: r, vazio: 'Nenhuma transferência. Cadastre pelo menos duas contas para começar.', colunas: [
+      // Transferência é entre contas próprias: não tem projeto.
+      lista: { busca: 'Conta ou descrição', projeto: false, campos: { texto: (t) => `${t.origem_nome} ${t.destino_nome} ${t.descricao}`, data: (t) => t.data } },
+      renderizar: (r, { filtrado }) => tabela({ linhas: r, vazio: filtrado ? 'Nenhuma transferência com estes filtros.' : 'Nenhuma transferência. Cadastre pelo menos duas contas para começar.', colunas: [
         { titulo: 'Data', valor: (t) => dataBR(t.data) }, { titulo: 'De', valor: (t) => t.origem_nome }, { titulo: 'Para', valor: (t) => t.destino_nome },
         { titulo: 'Descrição', valor: (t) => t.descricao }, colunaMoeda('valor', 'Valor'),
         { titulo: 'Situação', valor: (t) => t.estornada_em ? 'Estornada' : 'Registrada' },
@@ -251,7 +253,9 @@ export const finComprovantes = {
   async montar(el) {
     return montarRelatorio(el, { titulo: 'Comprovantes de pagamentos e recebimentos', descricao: 'Arquivos anexados aos pagamentos e recebimentos.',
       valores: {}, carregar: obterRelatorio('baixas'),
-      renderizar: (r) => tabela({ linhas: r.filter((b) => b.comprovante_id), vazio: 'Nenhum comprovante anexado às baixas.', colunas: [
+      lista: { busca: 'Código, conta, título ou favorecido', campos: {
+        texto: (b) => `${b.codigo} ${b.conta_nome} ${(b.itens || []).map((i) => `${i.titulo || ''} ${i.favorecido || ''}`).join(' ')}`, centro: (b) => b.projetos || [], data: (b) => b.data } },
+      renderizar: (r, { filtrado }) => tabela({ linhas: r.filter((b) => b.comprovante_id), vazio: filtrado ? 'Nenhum comprovante com estes filtros.' : 'Nenhum comprovante anexado às baixas.', colunas: [
         { titulo: 'Baixa', valor: (b) => b.codigo }, { titulo: 'Data', valor: (b) => dataBR(b.data) }, { titulo: 'Conta', valor: (b) => b.conta_nome }, colunaMoeda('valor', 'Valor'),
         { titulo: 'Arquivo', valor: (b) => linkArquivo(b.comprovante_id, 'Abrir comprovante') },
         { titulo: 'Situação', valor: (b) => b.estornada_em ? 'Baixa estornada' : 'Registrado' },

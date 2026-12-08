@@ -4,7 +4,7 @@ import {
   api, h, avisar, formulario, tabela, acoes, aoClicar, cabecalho, abas, moeda, dataBR, dataHora,
 } from '../ui.js';
 import {
-  STATUS, TIPOS_PESSOA, NOME_PESSOA, contasPlano, centrosSim, analiticas, opcoesDe,
+  STATUS, TIPOS_PESSOA, NOME_PESSOA, contasPlano, centrosSim, analiticas, opcoesDe, filtrosLista,
 } from './fin-comum.js';
 
 const PERFIS_TXT = {
@@ -41,11 +41,16 @@ export const finAprovacoes = {
   async montar(el) {
     let filtro = 'PENDENTE';
     let lista = [];
-    const desenhar = async () => {
-      lista = await api(`/api/fin/aprovacoes${filtro ? `?status=${filtro}` : ''}`);
-      el.innerHTML = h`${cabecalho('Aprovações', 'Pagamentos, compras e reembolsos acima da alçada.')}
-        ${abas([['PENDENTE', 'Aguardando'], ['APROVADO', 'Aprovadas'], ['RECUSADO', 'Recusadas'], ['', 'Todas']], filtro)}
-        ${tabela({ linhas: lista, vazio: filtro === 'PENDENTE' ? 'Nada aguardando aprovação.' : 'Nenhuma aprovação.', colunas: [
+    // Busca, projeto (do título) e período pela data do pedido, no horário de Brasília.
+    const barra = await filtrosLista({ busca: 'Descrição, título ou quem pediu' });
+    const campos = { texto: (a) => `${TIPO_APROV[a.tipo] || ''} ${a.descricao} ${a.titulo_codigo || ''} ${a.solicitado_por_nome || ''}`,
+      centro: (a) => a.projetos || [], data: (a) => new Date(a.criado_em).toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' }) };
+    el.innerHTML = h`${cabecalho('Aprovações', 'Pagamentos, compras e reembolsos acima da alçada.')}
+      <div data-abas></div><div data-filtros></div><div data-corpo></div>`.toString();
+    const pintar = () => {
+      el.querySelector('[data-abas]').innerHTML = h`${abas([['PENDENTE', 'Aguardando'], ['APROVADO', 'Aprovadas'], ['RECUSADO', 'Recusadas'], ['', 'Todas']], filtro)}`.toString();
+      el.querySelector('[data-corpo]').innerHTML = h`
+        ${tabela({ linhas: lista.filter((a) => barra.passa(a, campos)), vazio: barra.ativo() ? 'Nenhuma aprovação com estes filtros.' : filtro === 'PENDENTE' ? 'Nada aguardando aprovação.' : 'Nenhuma aprovação.', colunas: [
           { titulo: 'O quê', valor: (a) => h`<strong>${TIPO_APROV[a.tipo]}</strong> · ${a.descricao}${a.titulo_vencimento ? h`<span class="sub">Vence ${dataBR(a.titulo_vencimento)}</span>` : ''}${a.aviso ? h`<span class="sub alerta">${a.aviso}</span>` : ''}` },
           { titulo: 'Valor', classe: 'num', valor: (a) => moeda(a.valor) },
           { titulo: 'Pedido', valor: (a) => h`${dataHora(a.criado_em)}<span class="sub">${a.solicitado_por_nome || '—'}</span>` },
@@ -53,6 +58,11 @@ export const finAprovacoes = {
           { titulo: '', valor: (a) => (a.status === 'PENDENTE' ? acoes([{ acao: 'aprovar', id: a.id, rotulo: 'Aprovar', classe: 'btn-principal' }], [{ acao: 'recusar', id: a.id, rotulo: 'Recusar' }]) : '') },
         ] })}`.toString();
     };
+    const desenhar = async () => {
+      lista = await api(`/api/fin/aprovacoes${filtro ? `?status=${filtro}` : ''}`);
+      pintar();
+    };
+    barra.montar(el.querySelector('[data-filtros]'), pintar);
     const decidir = (idA, decisao) => {
       const a = lista.find((x) => String(x.id) === idA);
       return formulario({

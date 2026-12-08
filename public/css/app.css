@@ -1217,3 +1217,11 @@ tr.linha-problema td { background: var(--ambar-fundo); }
   .fin-tarefa-verbo { flex-basis: 6.5em; }
 }
 @media (prefers-reduced-motion: reduce) { .fin-regua-entrada .fin-regua-nivel { animation: none; } }
+/* Filtros do Financeiro teste no mesmo painel do Financeiro: "Limpar filtros" sempre no fim da linha,
+   mesmo quando a tela tem poucos campos; "Mais filtros" abre dentro do painel. */
+[data-tela-teste] .filtros-barra > [data-limpar-filtros] { margin-left: auto; }
+.filtros-barra .fin-mais-filtros > .filtros { margin-bottom: 0; }
+/* A área do Financeiro teste é mais estreita (navegação + abas): busca e datas começam menores para a
+   barra completa caber numa linha em telas de 1366 px; em telas largas tudo cresce igual. */
+[data-tela-teste] .filtros-barra .filtro-busca { flex-basis: 200px; }
+[data-tela-teste] .filtros-barra > label:has(input[type="date"]) { flex-basis: 145px; }

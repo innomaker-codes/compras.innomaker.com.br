@@ -289,3 +289,14 @@ test('visão geral: cada dia da régua do caixa separa o que entra e o que sai, 
   await post(`/api/fin/titulos/${antigo.id}/reclassificar`, { conta_id: cid('4.20.03'), versao: antigo.versao });
   assert.equal((await get('/api/fin/dashboard')).fora_do_plano.PAGAR, antes);
 });
+
+test('pagamentos e recebimentos trazem os projetos dos títulos baixados, para o filtro por projeto', async () => {
+  const t = await titulo('PAGAR', '4.20.03', 25, '10', b.id);
+  await baixar(t, 25, '2025-10-20');
+  const baixa = (await get('/api/fin/baixas')).find((x) => x.itens.some((i) => i.titulo_id === t.id));
+  assert.deepEqual(baixa.projetos, [b.id]);
+  const semProjeto = await titulo('PAGAR', '4.20.03', 5, '10', '');
+  await baixar(semProjeto, 5, '2025-10-21');
+  assert.deepEqual((await get('/api/fin/baixas')).find((x) => x.itens.some((i) => i.titulo_id === semProjeto.id)).projetos, []);
+  assert.ok(Array.isArray(await get('/api/fin/aprovacoes')));
+});

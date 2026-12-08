@@ -1,7 +1,7 @@
 // Peças compartilhadas dos relatórios: filtros explícitos, exportação e gráficos
 // calculados a partir da mesma resposta que alimenta as tabelas.
 import { api, h, seguro, cabecalho, aoClicar, avisar, moeda, dataBR } from '../ui.js';
-import { baixarCSV, imprimirPDF } from './fin-comum.js';
+import { baixarCSV, imprimirPDF, filtrosLista } from './fin-comum.js';
 
 export const percentual = (v) => v == null ? '—' : `${Number(v).toLocaleString('pt-BR', { maximumFractionDigits: 1 })}%`;
 // Zero vira traço: a tabela destaca só o que tem valor.
@@ -39,14 +39,23 @@ export function graficoSaldo(serie, titulo = 'Evolução do saldo') {
 // O recarregamento não refaz os campos nem perde o foco. Respostas antigas não
 // substituem um filtro mais recente; erros mantêm a navegação e os filtros úteis.
 // avancados: nomes dos filtros que ficam em "Mais filtros" (fechado, com a contagem dos que estão em uso).
-export async function montarRelatorio(el, { titulo, descricao, filtros = [], avancados = [], valores, carregar, renderizar, linhasCSV, colunasCSV, acoes = '', aoAcao = {} }) {
+// Os filtros ficam num painel, como no Financeiro, com "Limpar filtros" (volta ao padrão da tela).
+// lista: telas que são listas ganham a barra completa do Financeiro (busca, projeto, período, De/Até),
+//   filtrando no navegador a resposta (um array): { busca, projeto: false para esconder, campos: { texto, centro, data } }.
+//   O renderizar recebe as linhas filtradas e { filtrado } para trocar a mensagem de lista vazia.
+export async function montarRelatorio(el, { titulo, descricao, filtros = [], avancados = [], valores, carregar, renderizar, linhasCSV, colunasCSV, acoes = '', aoAcao = {}, lista = null }) {
   let dados, parametrosEmitidos, requisicao = 0;
   const iniciais = { ...valores };
+  const barra = lista ? await filtrosLista({ busca: lista.busca, projeto: lista.projeto !== false }) : null;
+  const filtrar = (resposta) => (barra && Array.isArray(resposta) ? resposta.filter((x) => barra.passa(x, lista.campos)) : resposta);
+  const desenharCorpo = (resposta) => renderizar(filtrar(resposta), { filtrado: Boolean(barra?.ativo()) }).toString();
   const extras = filtros.filter(([n]) => avancados.includes(n));
   const resumoExtras = () => { const n = extras.filter(([c]) => String(valores[c] ?? '') !== String(iniciais[c] ?? '')).length; return `Mais filtros${n ? ` (${n} em uso)` : ''}`; };
   const campo = ([n, r, t, ops]) => campoFiltro(n, r, t, valores[n], ops);
   el.innerHTML = h`${cabecalho(titulo, descricao, h`${acoes}<button class="btn" data-acao="exportarFin">Excel</button><button class="btn" data-acao="imprimirFin">PDF</button>`)}
-    ${filtros.length ? h`<form class="filtros fin-filtros" data-fin-filtros>${filtros.filter(([n]) => !avancados.includes(n)).map(campo)}
+    ${barra ? h`<div data-fin-lista-filtros></div>` : ''}
+    ${filtros.length ? h`<form class="filtros filtros-barra fin-filtros" data-fin-filtros>${filtros.filter(([n]) => !avancados.includes(n)).map(campo)}
+      <button type="button" class="btn btn-pequeno" data-limpar-filtros data-acao="limparFiltrosFin">Limpar filtros</button>
       ${extras.length ? h`<details class="fin-mais-filtros"><summary data-resumo-filtros>${resumoExtras()}</summary><div class="filtros">${extras.map(campo)}</div></details>` : ''}</form>` : ''}
     <div data-fin-relatorio aria-live="polite"></div>`.toString();
   const corpo = el.querySelector('[data-fin-relatorio]');
@@ -61,7 +70,7 @@ export async function montarRelatorio(el, { titulo, descricao, filtros = [], ava
       if (visita !== requisicao) return;
       dados = resposta;
       parametrosEmitidos = parametros;
-      corpo.innerHTML = renderizar(resposta).toString();
+      corpo.innerHTML = desenharCorpo(resposta);
     } catch (e) {
       if (visita === requisicao) {
         dados = null;
@@ -82,11 +91,13 @@ export async function montarRelatorio(el, { titulo, descricao, filtros = [], ava
   form?.addEventListener('submit', (ev) => { ev.preventDefault(); clearTimeout(espera); aplicar(); });
   // Espera um instante: datas digitadas disparam "change" a cada número.
   form?.addEventListener('change', () => { clearTimeout(espera); espera = setTimeout(aplicar, 350); });
+  // A barra das listas só filtra o que já veio: redesenha sem buscar de novo.
+  if (barra) barra.montar(el.querySelector('[data-fin-lista-filtros]'), () => { if (dados) corpo.innerHTML = desenharCorpo(dados); });
   aoClicar(el, {
     exportarFin: () => {
       if (!dados) return avisar('Aplique os filtros para carregar o relatório.', 'erro');
       const colunas = typeof colunasCSV === 'function' ? colunasCSV(dados) : colunasCSV;
-      baixarCSV(titulo, linhasCSV(dados), [
+      baixarCSV(titulo, linhasCSV(filtrar(dados)), [
         ...filtros.map(([n, rotulo, tipo, opcoes]) => ({ titulo: `Filtro: ${rotulo}`, valor: () => tipo === 'select' ? opcoes.find(([v]) => String(v) === String(parametrosEmitidos[n]))?.[1] ?? parametrosEmitidos[n] : parametrosEmitidos[n] })),
         ...colunas,
       ]);
@@ -96,6 +107,14 @@ export async function montarRelatorio(el, { titulo, descricao, filtros = [], ava
       const carimbo = new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' });
       const filtrosTexto = filtros.map(([n, rotulo, tipo, opcoes]) => `${rotulo}: ${tipo === 'select' ? opcoes.find(([v]) => String(v) === String(parametrosEmitidos[n]))?.[1] ?? parametrosEmitidos[n] : parametrosEmitidos[n]}`).join(' · ');
       imprimirPDF({ innerHTML: h`<header class="fin-emissao"><h1>Innomaker · ${titulo}</h1><p>Financeiro teste · simulação</p><p>${filtrosTexto}</p><p>Emitido em ${carimbo} (horário de Brasília)</p></header>${seguro(corpo.innerHTML)}`.toString() }, titulo);
+    },
+    limparFiltrosFin: () => {
+      for (const [n] of filtros) {
+        valores[n] = iniciais[n];
+        if (form.elements[n]) form.elements[n].value = iniciais[n] ?? '';
+      }
+      clearTimeout(espera);
+      aplicar();
     },
     ...Object.fromEntries(Object.entries(aoAcao).map(([nome, fn]) => [nome, (...args) => fn({ dados, recarregar, valores }, ...args)])),
   });

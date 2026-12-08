@@ -32,8 +32,10 @@ function limiteMeses(n) {
 }
 
 // inativos: o filtro de projeto mostra também os centros desativados (marcados), para consultar o histórico.
-export async function criarFiltros({ busca = 'Buscar', projeto = true, periodo = true, extras = [], inativos = false } = {}) {
-  const centros = projeto ? (await opcoesCentros(undefined, { inativos })).map((c) => ({ ...c, rotulo: c.ativo ? c.rotulo : `${c.rotulo} (inativo)` })) : [];
+// centros: a lista de projetos já pronta ({ valor, rotulo }), no lugar dos centros de custo do sistema
+// (o Financeiro teste passa os projetos da simulação).
+export async function criarFiltros({ busca = 'Buscar', projeto = true, periodo = true, extras = [], inativos = false, centros: lista = null } = {}) {
+  const centros = !projeto ? [] : lista || (await opcoesCentros(undefined, { inativos })).map((c) => ({ ...c, rotulo: c.ativo ? c.rotulo : `${c.rotulo} (inativo)` }));
   const v = { busca: '', projeto: '', periodo: '', de: '', ate: '' };
   for (const e of extras) v[e.nome] = e.inicial ?? '';
   const sel = (nome, rotulo, opcoes, todos) => h`<label>${rotulo}<select data-f="${nome}">

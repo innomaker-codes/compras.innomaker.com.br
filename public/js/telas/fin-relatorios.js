@@ -17,12 +17,14 @@ export { finPainel } from './fin-painel.js';
 export const finRazao = {
   titulo: 'Balancete e razão', entidades: ['fin_teste'],
   async montar(el) {
-    const f = { de: `${hojeISO().slice(0, 7)}-01`, ate: hojeISO() };
+    const padrao = () => ({ de: `${hojeISO().slice(0, 7)}-01`, ate: hojeISO() });
+    const f = padrao();
     let aba = 'balancete';
     const desenhar = async () => {
       const [bal, razao] = await Promise.all([api(`/api/fin/balancete?de=${f.de}&ate=${f.ate}`), aba === 'razao' ? api(`/api/fin/razao?de=${f.de}&ate=${f.ate}`) : []]);
       el.innerHTML = h`${cabecalho('Balancete e razão', 'Débitos e créditos de cada lançamento. Correção só por estorno.')}
-        <div class="filtros"><label>De<input type="date" data-filtro="de" value="${f.de}"></label><label>Até<input type="date" data-filtro="ate" value="${f.ate}"></label></div>
+        <div class="filtros filtros-barra"><label>De<input type="date" data-filtro="de" value="${f.de}"></label><label>Até<input type="date" data-filtro="ate" value="${f.ate}"></label>
+          <button type="button" class="btn btn-pequeno" data-limpar-filtros data-acao="limparRazao">Limpar filtros</button></div>
         <p>${bal.fecha ? h`<span class="selo ok">Fecha</span>` : h`<span class="selo perigo">Não fecha</span>`} Débitos ${moeda(bal.total_debito)} · Créditos ${moeda(bal.total_credito)}</p>
         ${abas([['balancete', 'Balancete'], ['razao', 'Lançamentos']], aba)}
         ${aba === 'balancete' ? tabela({ linhas: bal.contas, vazio: 'Nada lançado no período.', colunas: [
@@ -37,7 +39,7 @@ export const finRazao = {
         ] })}`.toString();
     };
     aoDigitar(el, async (campo, v) => { if (v) { f[campo] = v; await desenhar(); } });
-    aoClicar(el, { aba: async (a) => { aba = a; await desenhar(); } });
+    aoClicar(el, { aba: async (a) => { aba = a; await desenhar(); }, limparRazao: async () => { Object.assign(f, padrao()); await desenhar(); } });
     await desenhar();
     return { recarregar: desenhar };
   },

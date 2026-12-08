@@ -1,5 +1,6 @@
 // Financeiro teste (simulação): constantes e ajudas comuns às telas /fin (fin.js, fin-*.js).
 import { api, h, esc, avisar } from '../ui.js';
+import { criarFiltros } from '../filtros.js';
 
 export const STATUS = {
   PREVISTO: ['Previsto', 'off'], EM_ABERTO: ['Em aberto', 'info'], PARCIAL: ['Parcial', 'alerta'], LIQUIDADO: ['Liquidado', 'ok'],
@@ -24,6 +25,14 @@ export const centavos = (v) => {
 };
 
 export const contasPlano = () => api('/api/fin/contas');
+// Barra de filtros das listas: a mesma do Financeiro (busca, projeto, período, De/Até e Limpar filtros),
+// mas com os projetos da simulação (os inativos marcados), nunca os centros de custo do sistema.
+export async function filtrosLista(opcoes = {}) {
+  const centros = opcoes.projeto === false ? [] : (await api('/api/fin/centros?tipo=PROJETO'))
+    .map((c) => ({ valor: c.id, rotulo: c.ativo ? c.nome : `${c.nome} (inativo)` }));
+  return criarFiltros({ ...opcoes, centros });
+}
+export const projetosDoRateio = (t) => (t.rateio || []).map((r) => r.projeto_id).filter(Boolean);
 export const centrosSim = async (tipo) => (await api(`/api/fin/centros?tipo=${tipo}`)).filter((c) => c.ativo).map((c) => ({ valor: c.id, rotulo: c.nome }));
 export const pessoasSim = async (tipo) => (await api(`/api/fin/pessoas?tipo=${tipo}`)).filter((p) => p.ativo).map((p) => ({ valor: p.id, rotulo: p.nome }));
 export const TIPOS_PESSOA = [['FORNECEDOR', 'Fornecedores'], ['CLIENTE', 'Clientes'], ['COLABORADOR', 'Colaboradores']];

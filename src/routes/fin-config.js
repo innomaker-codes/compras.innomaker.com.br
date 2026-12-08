@@ -115,7 +115,9 @@ rotasFinConfig.get('/fin/aprovacoes', async (req, res) => {
   const db = await obterBanco();
   const status = req.query.status ? opcao(req.query.status, ['PENDENTE', 'APROVADO', 'RECUSADO'], 'Situação') : null;
   res.json((await db.query(`select a.*, s.nome as solicitado_por_nome, d.nome as decidido_por_nome,
-      t.codigo as titulo_codigo, t.vencimento as titulo_vencimento
+      t.codigo as titulo_codigo, t.vencimento as titulo_vencimento,
+      (select coalesce(json_agg(distinct r.projeto_id), '[]'::json) from fin_titulo_rateios r
+        where r.titulo_id = t.id and r.projeto_id is not null) as projetos
     from fin_aprovacoes a left join usuarios s on s.id = a.solicitado_por left join usuarios d on d.id = a.decidido_por
     left join fin_titulos t on a.entidade = 'fin_titulos' and t.id = a.entidade_id
     where ($1::text is null or a.status = $1) order by (a.status = 'PENDENTE') desc, a.criado_em desc limit 500`, [status])).rows);

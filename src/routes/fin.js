@@ -520,7 +520,10 @@ rotasFin.get('/fin/baixas', async (_req, res) => {
          from fin_baixa_itens bi left join fin_titulos t on t.id = bi.titulo_id
          left join fin_pessoas f on f.id = bi.fornecedor_id left join fin_pessoas cl on cl.id = bi.cliente_id left join fin_pessoas us on us.id = bi.colaborador_id
          left join fin_pessoas tf on tf.id = t.fornecedor_id left join fin_pessoas tc on tc.id = t.cliente_id left join fin_pessoas tu on tu.id = t.colaborador_id
-        where bi.baixa_id = b.id) as itens
+        where bi.baixa_id = b.id) as itens,
+      (select coalesce(json_agg(distinct r.projeto_id), '[]'::json) from fin_baixa_itens bi
+         join fin_titulo_rateios r on r.titulo_id = bi.titulo_id and r.projeto_id is not null
+        where bi.baixa_id = b.id) as projetos
     from fin_baixas b join fin_contas_bancarias cb on cb.id = b.conta_bancaria_id left join usuarios u on u.id = b.criado_por
     order by b.data desc, b.id desc limit 1000`)).rows);
 });
