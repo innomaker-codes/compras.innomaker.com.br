@@ -194,7 +194,8 @@ function abaCompras(r) {
       <p class="sub">Para cada forma de pagamento, a conta bancária usada nos pagamentos já feitos e sugerida nos novos.</p>
       ${tabela({ linhas: r.formas, colunas: [
         { titulo: 'Forma', valor: (f) => f.nome },
-        { titulo: 'Conta bancária', valor: (f) => (f.conta_bancaria_id ? banco[String(f.conta_bancaria_id)] || '—' : h`<span class="sub">Escolher em cada pagamento</span>`) },
+        { titulo: 'Conta bancária', valor: (f) => (f.conta_bancaria_id ? banco[String(f.conta_bancaria_id)] || '—'
+          : h`<span class="sub">${f.forma === 'LEGADO' ? 'Não definida' : 'Escolher em cada pagamento'}</span>`) },
       ] })}
       <div class="acoes-lista"><button class="btn" data-acao="formasReais">Alterar contas</button></div>
     </section>
@@ -308,7 +309,7 @@ export const finConfig = {
       formasReais: () => formulario({
         titulo: 'De qual conta sai o dinheiro',
         descricao: 'Vale para os pagamentos já feitos desde o início e vem marcada nos pagamentos novos (dá para trocar na hora).',
-        campos: d.real.formas.map((f) => ({ nome: f.forma, rotulo: f.nome, tipo: 'select', vazio: 'Nenhuma: escolher em cada pagamento',
+        campos: d.real.formas.map((f) => ({ nome: f.forma, rotulo: f.nome, tipo: 'select', vazio: f.forma === 'LEGADO' ? 'Não definida' : 'Nenhuma: escolher em cada pagamento',
           opcoes: d.real.contas_bancarias.filter((b) => b.ativo).map((b) => ({ valor: b.id, rotulo: b.nome })) })),
         valores: Object.fromEntries(d.real.formas.map((f) => [f.forma, f.conta_bancaria_id || ''])),
         aoEnviar: async (x, opId) => recarregar(await api('/api/fin/real/formas', { metodo: 'PUT', opId, dados: { formas: x } })),

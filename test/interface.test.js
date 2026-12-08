@@ -142,8 +142,10 @@ test('todas as telas renderizam com os dados reais do servidor', async (t) => {
 test('configurações exibem a integração real sem oferecer limpeza', async () => {
   const el = new Saida();
   await PAGINAS['fin-config'].montar(el, new URLSearchParams({ aba: 'real' }));
-  assert.match(el.texto(), /Integração ainda não ativada/);
-  assert.match(el.texto(), /Contas a pagar de compras/);
+  assert.match(el.texto(), /Ainda não ligado/);
+  assert.match(el.texto(), /De qual conta sai o dinheiro/);
+  assert.match(el.texto(), /Linha da DRE de cada categoria/);
+  assert.doesNotMatch(el.texto(), /Reprocessar|aguardando processamento|Integração/);
   assert.doesNotMatch(el.texto(), /role="alert"|data-acao="zerar"/);
 });
 
