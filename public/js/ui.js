@@ -178,6 +178,8 @@ export const codigoPequeno = (codigo, link = '') => (link
 export const tituloPedido = (nome, n) => (nome ? `${nome}${n > 1 ? ` e mais ${n - 1} ${n - 1 === 1 ? 'item' : 'itens'}` : ''}` : 'Pedido sem itens');
 export const situacao = (ativo) => (ativo ? h`<span class="selo">Ativo</span>` : h`<span class="selo off">Desativado</span>`);
 export const pode = (...areas) => estado.usuario && (estado.usuario.adm || areas.some((a) => estado.usuario.permissoes.includes(a)));
+// Paga, anula, estorna e altera em Contas a pagar, Reembolsos e vouchers: perfil Administrador ou Financeiro.
+export const gravaFin = () => Boolean(estado.papeis?.fin_grava);
 export const nomeArea = (id) => estado.areas.find((a) => a.id === id)?.nome || id;
 export const normal = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 

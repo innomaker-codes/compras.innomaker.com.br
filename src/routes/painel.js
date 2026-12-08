@@ -5,13 +5,16 @@ import { exigir, pode } from '../lib/auth.js';
 import { mutacao } from '../lib/mutacao.js';
 import { obterBanco, comoSistema } from '../db/index.js';
 import { texto, id, erro } from '../lib/http.js';
-import { CUSTOS_SQL, projetoOu404, exigirVerProjeto, exigirAcessoProjeto, APROVADOR_REEMBOLSO_SQL } from '../lib/regras.js';
+import {
+  CUSTOS_SQL, projetoOu404, exigirVerProjeto, exigirAcessoProjeto, APROVADOR_REEMBOLSO_SQL, ITEM_AGUARDA_SQL, APROVADOR_ITEM_SQL, ESTADOS_APROVACAO_SQL,
+} from '../lib/regras.js';
 import { SALDO_SQL, SALDO_TOTAL_SQL } from '../lib/estoque.js';
 import { SELECT_ITENS } from './pedidos.js';
 import { contarAcertos } from './fin-acertos.js';
 import { processarFilaEmails } from '../lib/email.js';
 import { valorEmpresaSql } from '../lib/despesas.js';
 import { papelManutencao } from '../lib/manutencao.js';
+import { gravaNoFinanceiro } from '../lib/fin-base.js';
 import { assuntosQueCuida } from '../lib/faq.js';
 
 export const rotasPainel = Router();
@@ -23,8 +26,7 @@ rotasPainel.get('/painel', async (req, res) => {
   const n = async (sql, params = []) => Number((await db.query(sql, params)).rows[0].n);
   const p = {
     aprovacoes: await n(`select count(*)::int as n from pedido_itens i join centros_custo c on c.id = i.centro_id
-        where (i.estado in ('AGUARDANDO_NECESSIDADE', 'AGUARDANDO_GESTOR') and pode_aprovar_por(c.gerente_id, $1))
-           or (i.estado in ('AGUARDANDO_DIRETOR_NECESSIDADE', 'AGUARDANDO_DIRETOR') and pode_aprovar_por(c.diretor_id, $1))`, [u.id])
+        join pedidos p on p.id = i.pedido_id where not p.cancelado and ${ITEM_AGUARDA_SQL('$1', '$2')}`, [u.id, u.adm])
       + await n(`select count(*)::int as n from fechamentos f join centros_custo c on c.id = f.centro_id
         where (f.estado = 'AGUARDANDO_GERENTE' and pode_aprovar_por(c.gerente_id, $1)) or (f.estado = 'AGUARDANDO_DIRETOR' and pode_aprovar_por(c.diretor_id, $1))`, [u.id]),
     // Reembolsos que esperam a decisão desta pessoa (Gerente do centro, Diretor ou, sem eles, o Financeiro).
@@ -103,6 +105,8 @@ rotasPainel.get('/painel', async (req, res) => {
     ultimo_aviso: ultimo,
     papeis: {
       aprova: Boolean(papeis.aprova), edita_lista: Boolean(papeis.edita_lista), pede_reembolso: Boolean(papeis.pede_reembolso) || u.adm,
+      // Paga, anula e estorna em Contas a pagar e Reembolsos (perfil Administrador ou Financeiro).
+      fin_grava: await gravaNoFinanceiro(u),
       manutencao: { gestor: man.gestor, tecnico: man.tecnico, diretor: man.diretor, gestao: man.gestao, ve_tudo: man.ve_tudo },
     },
   });
@@ -273,9 +277,9 @@ rotasPainel.get('/indicadores', exigir('adm'), async (req, res) => {
                group by 1 order by 3 desc nulls last limit 12`),
     db.query(`select u.nome, u.email, count(*)::int as pendentes, min(i.aguardando_desde) as mais_antiga,
                      floor(extract(epoch from now() - min(i.aguardando_desde)) / 86400)::int as dias
-                from pedido_itens i join centros_custo c on c.id = i.centro_id
-                join usuarios u on u.id = case when i.estado in ('AGUARDANDO_NECESSIDADE', 'AGUARDANDO_GESTOR') then c.gerente_id else c.diretor_id end
-               where i.estado in ('AGUARDANDO_NECESSIDADE', 'AGUARDANDO_GESTOR', 'AGUARDANDO_DIRETOR_NECESSIDADE', 'AGUARDANDO_DIRETOR')
+                from pedido_itens i join centros_custo c on c.id = i.centro_id join pedidos p on p.id = i.pedido_id
+                join usuarios u on u.id = ${APROVADOR_ITEM_SQL}
+               where i.estado in ${ESTADOS_APROVACAO_SQL}
                group by 1, 2 order by 5 desc, 3 desc`),
     db.query(`select coalesce(f.nome, co.fornecedor_nome) as nome, count(*)::int as n
                 from compras co left join fornecedores f on f.id = co.fornecedor_id

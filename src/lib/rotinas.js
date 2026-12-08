@@ -12,7 +12,7 @@ import { rodarPreventivas } from './manutencao.js';
 import { auditar } from './mutacao.js';
 import { idsComArea } from './auth.js';
 import { enviarAvisosEmprestimos } from './emprestimos.js';
-import { comSubstitutos } from './regras.js';
+import { comSubstitutos, APROVADOR_ITEM_SQL, QUEM_APROVA_ITEM_SQL, ESTADOS_APROVACAO_SQL } from './regras.js';
 
 const agoraBrasilia = () => new Date(Date.now() - 3 * 3600 * 1000);
 const diaBrasilia = () => agoraBrasilia().toISOString().slice(0, 10);
@@ -66,10 +66,11 @@ export async function enviarLembretes() {
   await db.tx(async (q) => {
     const adms = await idsComArea(q, 'adm');
     const itens = (await q.query(`
-      select i.id, i.nome, i.estado, i.aguardando_desde, i.lembretes, p.codigo, p.solicitante_id, c.gerente_id, c.diretor_id
+      select i.id, i.nome, i.estado, i.aguardando_desde, i.lembretes, p.codigo, p.solicitante_id, c.gerente_id, c.diretor_id,
+             ${APROVADOR_ITEM_SQL} as aprovador, ${QUEM_APROVA_ITEM_SQL} = 'A' as do_adm
         from pedido_itens i join pedidos p on p.id = i.pedido_id join centros_custo c on c.id = i.centro_id
-       where i.estado in ('AGUARDANDO_NECESSIDADE', 'AGUARDANDO_GESTOR', 'AGUARDANDO_DIRETOR_NECESSIDADE', 'AGUARDANDO_DIRETOR')`)).rows
-      .map((x) => ({ ...x, tabela: 'pedido_itens', aprovador: ['AGUARDANDO_NECESSIDADE', 'AGUARDANDO_GESTOR'].includes(x.estado) ? x.gerente_id : x.diretor_id, dono: x.solicitante_id }));
+       where not p.cancelado and i.estado in ${ESTADOS_APROVACAO_SQL}`)).rows
+      .map((x) => ({ ...x, tabela: 'pedido_itens', dono: x.solicitante_id }));
     const fechs = (await q.query(`
       select f.id, 'Lista prevista' as nome, f.estado, f.aguardando_desde, f.lembretes, c.nome as codigo, f.enviado_por, c.gerente_id, c.diretor_id
         from fechamentos f join centros_custo c on c.id = f.centro_id
@@ -79,7 +80,9 @@ export async function enviarLembretes() {
       const dias = diasUteisDesde(x.aguardando_desde);
       if (dias < intervalo * (x.lembretes + 1)) continue;
       if (x.lembretes < maximo) {
-        let ids = await notificar(q, await comSubstitutos(q, [x.aprovador]), {
+        // Quem pediu nunca aprova o próprio pedido: quando a etapa sobe para o ADM, o lembrete vai para ele.
+        const destino = x.do_adm ? adms.filter((a) => a !== x.dono) : (await comSubstitutos(q, [x.aprovador])).filter((a) => a !== x.dono);
+        let ids = await notificar(q, destino, {
           titulo: `Lembrete: ${x.codigo} ${x.nome} aguarda sua aprovação há ${dias} dias úteis`, link: 'aprovacoes',
         });
         // Aprovador desativado ou não cadastrado no centro: avisa o ADM em vez de contar um lembrete que ninguém recebeu.
@@ -109,9 +112,9 @@ export async function enviarPendenciasSemana() {
   if (!(await config(db, 'pendencias_semanais', true))) return;
   await db.tx(async (q) => {
     const aprovadores = (await q.query(`
-      select u.id, count(*)::int as n from pedido_itens i join centros_custo c on c.id = i.centro_id
-        join usuarios u on u.id = case when i.estado in ('AGUARDANDO_NECESSIDADE', 'AGUARDANDO_GESTOR') then c.gerente_id else c.diretor_id end
-       where i.estado in ('AGUARDANDO_NECESSIDADE', 'AGUARDANDO_GESTOR', 'AGUARDANDO_DIRETOR_NECESSIDADE', 'AGUARDANDO_DIRETOR')
+      select u.id, count(*)::int as n from pedido_itens i join centros_custo c on c.id = i.centro_id join pedidos p on p.id = i.pedido_id
+        join usuarios u on u.id = ${APROVADOR_ITEM_SQL}
+       where not p.cancelado and i.estado in ${ESTADOS_APROVACAO_SQL}
        group by u.id`)).rows;
     for (const a of aprovadores) await notificar(q, [a.id], { titulo: `Pendências da semana: ${a.n} itens aguardam sua aprovação`, link: 'aprovacoes' });
     const solic = (await q.query(`

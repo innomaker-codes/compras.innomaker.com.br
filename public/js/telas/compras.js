@@ -1,7 +1,7 @@
 // Módulo Compras: solicitação, aprovações, minhas solicitações, pedido, cotações, comprar,
 // acompanhamento, calendário, inspeções e consulta.
 import {
-  estado, api, h, seguro, avisar, formulario, dialogoEnvio, painel, verHistorico, tabela, acoes, aoClicar, aoDigitar,
+  estado, api, h, seguro, avisar, formulario, dialogoEnvio, painel, verHistorico, tabela, acoes, aoClicar, aoDigitar, gravaFin,
   cabecalho, abas, numeros, moeda, num, dataBR, dataHora, normal, selo, situacaoItem, selecionados, opcoesLista,
   opcoesCentros, opcoesPessoas, opcoesResponsaveis, opcoesLocais, opcoesFornecedores, confirmar, pode, hojeISO, mesISO, enviarArquivo,
   linkAnexo, dataCurta, ESTADOS_ITEM, COMPRA, TIPOS_ITEM, campoHtml, codigoPequeno, tituloPedido, ICONE_COPIAR, ICONE_LIXEIRA,
@@ -193,7 +193,7 @@ export async function detalheItem(id) {
     const i = await api(`/api/itens/${id}`);
     dlg.querySelector('.dlg-topo h2').textContent = i.nome;
     // Suprimentos e Financeiro anexam NFe ou boleto mesmo com a compra já entregue.
-    const podeAnexar = (c) => c.situacao !== 'CANCELADO' && pode('suprimentos', 'financeiro');
+    const podeAnexar = (c) => c.situacao !== 'CANCELADO' && (pode('suprimentos') || gravaFin());
     const passos = [
       ...i.decisoes.map((d) => ({ data: d.data, titulo: `${NOME_ETAPA[d.etapa] || d.etapa}${RESULTADO[d.resultado] ? `: ${RESULTADO[d.resultado]}` : d.resultado && !RESULTADO[d.resultado] && d.resultado !== 'ENVIADO' ? `: ${d.resultado}` : ''}`, quem: d.usuario_nome, texto: d.motivo })),
       ...i.recebimentos.map((r) => ({ data: r.criado_em, titulo: Number(r.quantidade) > 0 ? `Chegada de ${num(r.quantidade)} ${i.unidade}` : "Chegada registrada (quantidade não informada na planilha)", quem: '', texto: r.inspecao_estado === 'CONCLUIDA' ? `Inspeção: ${num(r.aprovada)} aprovada(s)${Number(r.reprovada) ? `, ${num(r.reprovada)} reprovada(s) (${r.tratativa?.toLowerCase()})` : ''}` : `Inspeção pendente com ${r.inspetor_nome || '—'}` })),
@@ -1003,7 +1003,7 @@ export const minhas = {
       { nome: 'situacao', rotulo: 'Situação', opcoes: Object.entries(GRUPOS_PEDIDO), todos: 'Todas' },
     ] });
     el.innerHTML = h`${cabecalho('Minhas solicitações', 'Seus pedidos de compra e seus reembolsos, com a situação de cada um.',
-      h`<button class="btn" data-acao="fluxo">Fluxo de compra</button><a class="btn" href="#/reembolso">Solicitar reembolso</a><button class="btn" data-acao="manutencao">Solicitar manutenção</button><button class="btn btn-principal" data-acao="solicitar">Solicitar compra</button>`)}<div data-tipo></div><div data-compras><div class="segmentos" data-abas></div><div data-filtros></div><div data-corpo></div></div><div data-reembolsos hidden></div>`.toString();
+      h`<button class="btn" data-acao="fluxo">Fluxo de compra</button>${estado.papeis?.pede_reembolso ? h`<a class="btn" href="#/reembolso">Solicitar reembolso</a>` : ''}<button class="btn" data-acao="manutencao">Solicitar manutenção</button><button class="btn btn-principal" data-acao="solicitar">Solicitar compra</button>`)}<div data-tipo></div><div data-compras><div class="segmentos" data-abas></div><div data-filtros></div><div data-corpo></div></div><div data-reembolsos hidden></div>`.toString();
     const concluido = (p) => p.cancelado || (p.itens && (p.entregues === p.itens || (p.estados || []).every((e) => ['RECUSADO', 'CANCELADO'].includes(e))));
     // Rascunho salvo: pedido que ainda tem itens não enviados.
     const rascunho = (p) => !p.cancelado && (p.estados || []).includes('RASCUNHO');

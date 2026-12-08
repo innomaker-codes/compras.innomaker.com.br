@@ -54,7 +54,7 @@ const SECOES = [
     'Se você não decidir, o sistema manda lembretes depois de alguns dias úteis e, no fim, avisa quem pediu e o ADM.',
   ]],
   ['reembolso', 'Minhas', 'Reembolso', 'reembolso', 'Quem pode pedir reembolso', [
-    'Em Minhas › Solicitações, use Solicitar reembolso. Escolha o centro de custo e inclua cada despesa com o seu comprovante.',
+    'Pedem reembolso o Gerente e o Diretor de projeto ativo (e o ADM). Em Minhas › Solicitações, use Solicitar reembolso, escolha o centro de custo e inclua cada despesa com o seu comprovante.',
     'O Gerente do centro aprova; o Financeiro paga e anexa o comprovante. Quem pediu ou vai receber não aprova nem paga o próprio reembolso.',
     'Reembolso devolvido para correção volta para você corrigir e reenviar.',
   ]],

@@ -62,6 +62,35 @@ export const exigirPerfil = (...perfis) => (req, _res, next) => {
   next(erro(403, `Só quem tem o perfil ${perfis.map((p) => NOME_PERFIL[p]).join(' ou ')} no Financeiro faz isto. O seu é ${NOME_PERFIL[req.user.fin_perfil]}.`));
 };
 
+// Perfil da pessoa no Financeiro (guardado em req.user na primeira consulta).
+export async function perfilDoUsuario(user) {
+  if (!user.fin_perfil) user.fin_perfil = await perfilDe(await obterBanco(), user.id, user.adm);
+  return user.fin_perfil;
+}
+// Perfis que pagam, anulam e estornam em Contas a pagar e Reembolsos (Aprovador e Consulta só olham).
+export const PERFIS_QUE_GRAVAM = ['ADMINISTRADOR', 'FINANCEIRO'];
+export async function gravaNoFinanceiro(user) {
+  return user.permissoes.includes('financeiro') || user.adm ? PERFIS_QUE_GRAVAM.includes(await perfilDoUsuario(user)) : false;
+}
+
+// Rotas do Financeiro fora de /fin (Contas a pagar, Reembolsos, vouchers, propostas de centros de custo):
+// área financeiro com perfil que grava. Quem tem uma das outras áreas informadas (ex.: Suprimentos) passa por ela.
+export function gravaFinanceiro(...outrasAreas) {
+  return async (req, _res, next) => {
+    try {
+      if (outrasAreas.some((a) => req.user.permissoes.includes(a))) return next();
+      if (!req.user.adm && !req.user.permissoes.includes('financeiro')) throw erro(403, 'Você não tem permissão para esta ação.');
+      const perfil = await perfilDoUsuario(req.user);
+      if (!PERFIS_QUE_GRAVAM.includes(perfil)) {
+        throw erro(403, `Seu perfil no Financeiro é ${NOME_PERFIL[perfil]}: você pode consultar, mas não pagar, anular nem alterar. O ADM muda o perfil em ADM › Acessos.`);
+      }
+      next();
+    } catch (e) {
+      next(e);
+    }
+  };
+}
+
 // ---------------- Configuração ----------------
 export async function cfg(q, chave, padrao = null) {
   const r = (await q.query('select valor from fin_cfg where chave = $1', [chave])).rows[0];

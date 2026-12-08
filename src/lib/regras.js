@@ -115,6 +115,33 @@ export function idAprovador(centro, papel) {
   return papel === 'diretor' ? centro.diretor_id : centro.gerente_id;
 }
 
+// ---------------- Quem aprova o item agora ----------------
+// Quem pediu nunca aprova o próprio pedido (sobe um nível):
+//  - etapa do Gerente, e quem pediu é o Gerente: aprova o Diretor, sem o atalho da alçada;
+//  - etapa do Diretor, e quem pediu é o Diretor (ou é Gerente e Diretor do centro): aprova o ADM.
+// papel: 'gerente', 'diretor' ou 'adm'; id null em 'adm' (ou quando o centro está sem a pessoa).
+// pulaGerente: a etapa era do Gerente que pediu; aprovar vale pelas duas etapas.
+export const ETAPAS_DO_GERENTE = ['AGUARDANDO_NECESSIDADE', 'AGUARDANDO_GESTOR'];
+export function aprovadorItem(centro, estado, solicitanteId) {
+  const doGerente = ETAPAS_DO_GERENTE.includes(estado);
+  if (doGerente && centro.gerente_id !== solicitanteId) return { id: centro.gerente_id || null, papel: 'gerente', pulaGerente: false };
+  const diretorLivre = centro.diretor_id ? centro.diretor_id !== solicitanteId : !doGerente && centro.gerente_id !== solicitanteId;
+  if (diretorLivre) return { id: centro.diretor_id || null, papel: 'diretor', pulaGerente: doGerente };
+  return { id: null, papel: 'adm', pulaGerente: doGerente };
+}
+// O mesmo em SQL (aliases i = pedido_itens, c = centros_custo, p = pedidos): 'G', 'D' ou 'A' (ADM).
+const ETAPAS_DO_GERENTE_SQL = `('AGUARDANDO_NECESSIDADE', 'AGUARDANDO_GESTOR')`;
+export const ESTADOS_APROVACAO_SQL = `('AGUARDANDO_NECESSIDADE', 'AGUARDANDO_GESTOR', 'AGUARDANDO_DIRETOR_NECESSIDADE', 'AGUARDANDO_DIRETOR')`;
+export const QUEM_APROVA_ITEM_SQL = `(case
+  when i.estado in ${ETAPAS_DO_GERENTE_SQL} and c.gerente_id is distinct from p.solicitante_id then 'G'
+  when c.diretor_id is not null and c.diretor_id <> p.solicitante_id then 'D'
+  when c.diretor_id is null and i.estado not in ${ETAPAS_DO_GERENTE_SQL} and c.gerente_id is distinct from p.solicitante_id then 'D'
+  else 'A' end)`;
+export const APROVADOR_ITEM_SQL = `(case ${QUEM_APROVA_ITEM_SQL} when 'G' then c.gerente_id when 'D' then c.diretor_id end)`;
+// Itens que esperam a decisão desta pessoa ($u = id, $adm = é ADM). Nunca os que ela mesma pediu.
+export const ITEM_AGUARDA_SQL = (u, adm) => `(i.estado in ${ESTADOS_APROVACAO_SQL} and p.solicitante_id <> ${u}
+  and (pode_aprovar_por(${APROVADOR_ITEM_SQL}, ${u}) or (${adm} and ${QUEM_APROVA_ITEM_SQL} = 'A')))`;
+
 // ---------------- Substituto nas férias ----------------
 // Durante o período, o substituto também aprova no lugar do titular; os dois recebem os avisos.
 export async function podeAprovarPor(q, titularId, userId) {

@@ -1,4 +1,4 @@
-﻿import { estado, api, h, seguro, normal, aoDigitar, selecionados, acoes, avisar, formulario, dialogoEnvio, painel, tabela, aoClicar, cabecalho, abas, numeros, moeda, dataBR, dataHora, pode, hojeISO, confirmar, linkAnexo, codigoPequeno, opcoesLista, dataCurta, enviarArquivo, ICONE_LIXEIRA } from '../ui.js';
+﻿import { estado, api, h, seguro, normal, aoDigitar, selecionados, acoes, avisar, formulario, dialogoEnvio, painel, tabela, aoClicar, cabecalho, abas, numeros, moeda, dataBR, dataHora, pode, gravaFin, hojeISO, confirmar, linkAnexo, codigoPequeno, opcoesLista, dataCurta, enviarArquivo, ICONE_LIXEIRA } from '../ui.js';
 import { criarFiltros, ORIGENS_REEMBOLSO, origemReembolso } from '../filtros.js';
 
 const FORMAS = [['PIX', 'Pix'], ['BOLETO', 'Boleto'], ['CARTAO', 'Cartão'], ['TRANSFERENCIA', 'Transferência'], ['DINHEIRO', 'Dinheiro']].map(([valor, rotulo]) => ({ valor, rotulo }));
@@ -83,7 +83,7 @@ function tabelaPagamentos(linhas) {
     { titulo: 'Data', valor: (p) => dataBR(p.data) || 'Não informada' }, { titulo: 'Valor', classe: 'num', valor: (p) => moeda(p.valor) },
     { titulo: 'Forma', valor: (p) => FORMAS.find((f) => f.valor === p.forma)?.rotulo || p.forma },
     { titulo: 'Comprovante', valor: (p) => (p.comprovante_id ? linkAnexo({ id: p.comprovante_id, nome: 'Abrir comprovante' }) : p.legado_id && pode('financeiro') ? 'Não consta no histórico importado' : 'Só com o Financeiro e quem recebe') },
-    { titulo: '', valor: (p) => p.anulado ? 'Anulado' : pode('financeiro') ? h`<button class="btn btn-pequeno" data-anular="${p.id}">Anular</button>` : '' },
+    { titulo: '', valor: (p) => p.anulado ? 'Anulado' : gravaFin() ? h`<button class="btn btn-pequeno" data-anular="${p.id}">Anular</button>` : '' },
   ] });
 }
 
@@ -153,9 +153,9 @@ export const pagamentos = {
         el.querySelector('[data-lista]').innerHTML = desenharPrevisao(linhas).toString() || h`<p class="vazio">Nada a pagar.</p>`.toString();
         return;
       }
-      el.querySelector('[data-acoes-lote]').innerHTML = aba === 'a_pagar' && linhas.length ? h`<div class="filtros"><span class="espaco"></span>
+      el.querySelector('[data-acoes-lote]').innerHTML = aba === 'a_pagar' && linhas.length && gravaFin() ? h`<div class="filtros"><span class="espaco"></span>
         <button class="btn" data-acao="pedirLote">Pedir NF ou boleto das marcadas</button></div>`.toString() : '';
-      el.querySelector('[data-lista]').innerHTML = tabela({ linhas, vazio: 'Nenhuma compra nesta aba.', selecionar: aba === 'a_pagar' ? {} : null, colunas: [
+      el.querySelector('[data-lista]').innerHTML = tabela({ linhas, vazio: 'Nenhuma compra nesta aba.', selecionar: aba === 'a_pagar' && gravaFin() ? {} : null, colunas: [
         { titulo: 'Compra', valor: (r) => h`<strong>${r.nome}</strong><span class="sub">${r.centro_nome}</span>${codigoPequeno(r.pedido_codigo, `#/pedido?id=${r.pedido_id}`)}` },
         { titulo: 'Fornecedor', valor: (r) => r.fornecedor }, { titulo: 'Total', classe: 'num', valor: (r) => h`${moeda(r.total ?? r.valor_total)}${Math.abs(Number(r.total ?? r.valor_total) - Number(r.valor_total)) > 0.009 ? h`<span class="sub">parte da Empresa · compra ${moeda(r.valor_total)}</span>` : ''}` },
         aba === 'a_pagar' && { titulo: 'Vencimento', ordem: (r) => r.vencimento || '9999', valor: seloVencimento },
@@ -165,11 +165,12 @@ export const pagamentos = {
           ${r.docs_pedidos ? h`<span class="sub">Pedido a Suprimentos em ${dataBR(r.docs_pedidos.em)}${r.docs_pedidos.por ? ` por ${r.docs_pedidos.por}` : ''}</span>` : ''}` },
         aba === 'a_pagar' && { titulo: 'Conferência', valor: conferencia },
         { titulo: '', valor: (r) => {
-          const aberta = !r.pago_em && !r.pago_legado;
+          // Perfis Aprovador e Consulta do Financeiro só olham os pagamentos.
+          const aberta = !r.pago_em && !r.pago_legado && gravaFin();
           return acoes([aberta && { acao: 'pagar', id: r.id, rotulo: 'Registrar pagamento', principal: true }],
             [aberta && { acao: 'vencimento', id: r.id, rotulo: r.vencimento ? 'Alterar vencimento' : 'Informar vencimento' },
               aberta && { acao: 'pedirDocs', id: r.id, rotulo: r.docs_pedidos ? 'Pedir NF ou boleto de novo' : 'Pedir NF ou boleto a Suprimentos' },
-              { acao: 'anexar', id: r.id, rotulo: 'Anexar documento' }, { acao: 'historico', id: r.id, rotulo: 'Pagamentos' }]);
+              gravaFin() && { acao: 'anexar', id: r.id, rotulo: 'Anexar documento' }, { acao: 'historico', id: r.id, rotulo: 'Pagamentos' }]);
         } },
       ].filter(Boolean) }).toString();
     };
@@ -309,7 +310,7 @@ export async function abrirReembolso(id, aoConcluir) {
   const r = await api(`/api/reembolsos/${id}`);
   const conflito = [r.solicitante_id, r.favorecido_id].includes(estado.usuario.id);
   // Por enquanto o ADM registra o pagamento de reembolso dele mesmo (aprovar e pedir correção, não).
-  const paga = pode('financeiro') && (!conflito || estado.usuario.adm);
+  const paga = gravaFin() && (!conflito || estado.usuario.adm);
   const pedeCorrecao = paga && !conflito;
   // Correção pedida pelo Financeiro: quem pediu (ou o ADM) corrige e reenvia.
   const corrige = r.estado === 'CORRECAO' && (r.solicitante_id === estado.usuario.id || estado.usuario.adm);
@@ -327,7 +328,7 @@ export async function abrirReembolso(id, aoConcluir) {
     ${paga && r.estado === 'APROVADO' ? h`<button class="btn btn-principal" data-acao="pagar">Registrar pagamento</button>` : ''}
     ${corrige ? h`<button class="btn btn-principal" data-acao="corrigir">Corrigir e reenviar</button>` : ''}
     ${pedeCorrecao && !r.compra_id && ['AGUARDANDO_APROVACAO', 'APROVADO'].includes(r.estado) && !r.pagamentos.some((p) => !p.anulado) ? h`<button class="btn" data-acao="pedirCorrecao">Pedir correção</button>` : ''}
-    ${pode('financeiro') && r.estorno_pendente ? h`<button class="btn btn-principal" data-acao="estorno">Registrar estorno recebido</button>` : ''}
+    ${gravaFin() && r.estorno_pendente ? h`<button class="btn btn-principal" data-acao="estorno">Registrar estorno recebido</button>` : ''}
     ${!r.compra_id && ((['AGUARDANDO_APROVACAO', 'CORRECAO'].includes(r.estado) && r.solicitante_id === estado.usuario.id) || (estado.usuario.adm && ['AGUARDANDO_APROVACAO', 'APROVADO', 'CORRECAO'].includes(r.estado))) ? h`<button class="btn btn-perigo" data-acao="cancelar">Cancelar reembolso</button>` : ''}</div>
     <h3>Despesas</h3>${tabela({ linhas: r.despesas, colunas: [
       { titulo: 'Data', valor: (d) => dataBR(d.data) }, { titulo: 'Descrição', valor: (d) => h`${d.descricao}<span class="sub">${d.categoria}</span>` },
@@ -509,7 +510,7 @@ export const vouchers = {
           { titulo: 'Projeto', valor: (r) => h`<a href="#/projeto?id=${r.centro_id}">${r.nome}</a><span class="sub">${r.codigo}</span>` }, { titulo: 'Crédito mensal', classe: 'num', valor: (r) => moeda(r.credito_atual) },
           { titulo: 'Acumulado', classe: 'num', valor: (r) => (r.inicio ? moeda(Number(r.saldo_inicial) + Number(r.creditos)) : '—') }, { titulo: 'Gasto', classe: 'num', valor: (r) => moeda(r.gasto) },
           { titulo: 'Saldo', classe: 'num', valor: (r) => h`<strong class="${Number(r.saldo) < 0 ? 'texto-perigo' : ''}">${moeda(r.saldo)}</strong>` },
-          { titulo: '', valor: (r) => h`<div class="acoes"><button class="btn btn-pequeno" data-acao="editar" data-id="${r.centro_id}">${r.inicio ? 'Editar' : 'Configurar'}</button>${r.inicio ? h`<button class="btn btn-pequeno" data-acao="vigencia" data-id="${r.centro_id}">Nova vigência</button><button class="btn btn-pequeno" data-acao="historico" data-id="${r.centro_id}">Vigências</button>` : ''}</div>` },
+          { titulo: '', valor: (r) => h`<div class="acoes">${gravaFin() ? h`<button class="btn btn-pequeno" data-acao="editar" data-id="${r.centro_id}">${r.inicio ? 'Editar' : 'Configurar'}</button>` : ''}${r.inicio ? h`${gravaFin() ? h`<button class="btn btn-pequeno" data-acao="vigencia" data-id="${r.centro_id}">Nova vigência</button>` : ''}<button class="btn btn-pequeno" data-acao="historico" data-id="${r.centro_id}">Vigências</button>` : ''}</div>` },
         ] })}`.toString();
     };
     const linha = (cid) => dados.find((x) => String(x.centro_id) === cid);
@@ -602,7 +603,7 @@ export const centrosGastos = {
             : h`<span class="selo">Em dia</span>`) },
           { titulo: '', valor: (p) => {
             const v = vouchersPorCentro.get(p.id);
-            const pode = p.tipo === 'PROJETO' && v && !pedidoAberto(p);
+            const pode = p.tipo === 'PROJETO' && v && !pedidoAberto(p) && gravaFin();
             return h`<div class="acoes"><a class="btn btn-pequeno" href="#/dashboard?id=${p.id}&de=centros">Dashboard</a>${pode ? acoes([], [
               { acao: 'voucher', id: p.id, rotulo: v.inicio ? (estado.usuario?.adm ? 'Alterar voucher' : 'Pedir alteração do voucher') : (estado.usuario?.adm ? 'Configurar voucher' : 'Pedir voucher para o projeto') },
               v.inicio && { acao: 'vigencia', id: p.id, rotulo: estado.usuario?.adm ? 'Novo crédito mensal' : 'Pedir novo crédito mensal' },

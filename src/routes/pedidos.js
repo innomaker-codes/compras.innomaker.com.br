@@ -10,8 +10,9 @@ import {
 import { codigoPedido, pad } from '../lib/codigos.js';
 import { idsComArea } from '../lib/avisos.js';
 import {
-  ETAPAS_ITEM, ESTADOS_ITEM, ESTADOS_FINAIS, centroOu404, editaLista, registrarDecisao, idAprovador, podeAprovarPor, comSubstitutos, comoSubstituto,
+  ETAPAS_ITEM, ESTADOS_ITEM, ESTADOS_FINAIS, centroOu404, editaLista, registrarDecisao, podeAprovarPor, comSubstitutos, comoSubstituto,
   conferirQuantidade, conferirCategoria, podePedirNoCentro, podeUsarListaPrevista, APROVADOR_REEMBOLSO_SQL,
+  aprovadorItem, ITEM_AGUARDA_SQL, QUEM_APROVA_ITEM_SQL, APROVADOR_ITEM_SQL, ESTADOS_APROVACAO_SQL,
 } from '../lib/regras.js';
 import { SELECT_REEMBOLSOS } from './financeiro.js';
 import { cancelarCompra, conferirCancelavel, efeitosCancelarCompra } from '../lib/cascata.js';
@@ -200,15 +201,20 @@ export async function avisarItens(ctx, itens) {
     let link = 'aprovacoes';
     const etapa = ETAPAS_ITEM[it.estado];
     if (etapa) {
-      const aprovadorId = idAprovador(centro, etapa.papel);
+      const ap = aprovadorItem(centro, it.estado, pedido.solicitante_id);
+      const aprovadorId = ap.id;
       const ativo = aprovadorId && (await q.query('select ativo from usuarios where id = $1', [aprovadorId])).rows[0]?.ativo;
-      if (ativo) {
-        alvos = await comSubstitutos(q, [aprovadorId]);
+      if (ap.papel === 'adm') {
+        // Quem pediu é o Diretor (ou o Gerente e Diretor) do centro: o ADM aprova.
+        alvos = (await idsComArea(q, 'adm')).filter((x) => x !== pedido.solicitante_id);
+        titulo = `${pedido.codigo}: itens aguardam a aprovação do ADM (quem pediu é o Diretor do centro)`;
+      } else if (ativo) {
+        alvos = (await comSubstitutos(q, [aprovadorId])).filter((x) => x !== pedido.solicitante_id);
         titulo = `${pedido.codigo}: itens aguardam sua aprovação ${etapa.comercial ? 'comercial' : 'de necessidade'}`;
       } else {
         // Sem Gerente/Diretor no centro, ou a pessoa está desativada: ninguém receberia o aviso e o
         // item ficaria parado. O ADM é avisado para corrigir o cadastro do centro de custo.
-        const papel = etapa.papel === 'diretor' ? 'Diretor' : centro.tipo === 'AREA' ? 'Gestor' : 'Gerente';
+        const papel = ap.papel === 'diretor' ? 'Diretor' : centro.tipo === 'AREA' ? 'Gestor' : 'Gerente';
         alvos = await idsComArea(q, 'adm');
         titulo = `${pedido.codigo}: itens parados, ${centro.nome} está sem ${papel} ${aprovadorId ? 'ativo' : 'cadastrado'}`;
         link = 'centros';
@@ -544,8 +550,10 @@ async function avisarCancelamento(ctx, pedido, itensAntes, m) {
   const juntar = (uid, nome) => { if (uid && uid !== user.id) quem.set(uid, [...(quem.get(uid) || []), nome]); };
   for (const it of itensAntes) {
     const etapa = ETAPAS_ITEM[it.estado];
-    if (etapa) for (const uid of await comSubstitutos(q, [idAprovador(await centroOu404(q, it.centro_id), etapa.papel)])) juntar(uid, it.nome);
-    else if (['NAO_ENVIADO', 'NOVA_COTACAO', 'APROVADO'].includes(it.estado)) for (const s of await idsComArea(q, 'suprimentos')) juntar(s, it.nome);
+    if (etapa) {
+      const ap = aprovadorItem(await centroOu404(q, it.centro_id), it.estado, pedido.solicitante_id);
+      for (const uid of ap.papel === 'adm' ? await idsComArea(q, 'adm') : await comSubstitutos(q, [ap.id])) juntar(uid, it.nome);
+    } else if (['NAO_ENVIADO', 'NOVA_COTACAO', 'APROVADO'].includes(it.estado)) for (const s of await idsComArea(q, 'suprimentos')) juntar(s, it.nome);
   }
   const lista = (nomes) => nomes.slice(0, 10).join(', ') + (nomes.length > 10 ? '…' : '');
   for (const [uid, nomes] of quem) {
@@ -761,10 +769,8 @@ rotasPedidos.get('/aprovacoes', async (req, res) => {
   const u = req.user.id;
   const [itens, fechamentos, decididos, reembolsos, reembolsosDecididos] = await Promise.all([
     db.query(`${SELECT_ITENS}
-      where ((i.estado in ('AGUARDANDO_NECESSIDADE', 'AGUARDANDO_GESTOR') and pode_aprovar_por(c.gerente_id, $1))
-         or (i.estado in ('AGUARDANDO_DIRETOR_NECESSIDADE', 'AGUARDANDO_DIRETOR') and pode_aprovar_por(c.diretor_id, $1)))
-        and not p.cancelado
-      order by i.aguardando_desde, i.pedido_id, i.seq`, [u]),
+      where ${ITEM_AGUARDA_SQL('$1', '$2')} and not p.cancelado
+      order by i.aguardando_desde, i.pedido_id, i.seq`, [u, req.user.adm]),
     db.query(`select f.*, c.codigo, c.nome as projeto_nome, us.nome as enviado_por_nome,
                 (select count(*)::int from fechamento_itens fi where fi.fechamento_id = f.id) as itens
                 from fechamentos f join centros_custo c on c.id = f.centro_id left join usuarios us on us.id = f.enviado_por
@@ -828,11 +834,19 @@ rotasPedidos.post('/itens/decisoes', mutacao(async (ctx, req) => {
     const etapa = ETAPAS_ITEM[it.estado];
     if (!etapa) throw erro(409, `O item "${it.nome}" não está mais aguardando aprovação. A tela foi atualizada.`);
     const centro = await centroOu404(q, it.centro_id);
-    const titular = idAprovador(centro, etapa.papel);
-    if (!(await podeAprovarPor(q, titular, user.id))) {
-      throw erro(403, `Você não é o ${etapa.papel === 'gerente' ? 'Gerente' : 'Diretor'} de ${centro.nome} (nem o substituto dele) para o item "${it.nome}".`);
+    // Quem pediu nunca aprova o próprio pedido (nem como substituto); a etapa sobe um nível.
+    const { solicitante_id: solicitanteId } = (await q.query('select solicitante_id from pedidos where id = $1', [it.pedido_id])).rows[0];
+    if (solicitanteId === user.id) throw erro(403, `"${it.nome}": quem pediu não aprova o próprio pedido.`);
+    const ap = aprovadorItem(centro, it.estado, solicitanteId);
+    if (ap.papel === 'adm' ? !user.adm : !(await podeAprovarPor(q, ap.id, user.id))) {
+      throw erro(403, ap.papel === 'adm'
+        ? `"${it.nome}" foi pedido pelo Diretor de ${centro.nome}: quem aprova é o ADM.`
+        : `Você não é o ${ap.papel === 'gerente' ? 'Gerente' : 'Diretor'} de ${centro.nome} (nem o substituto dele) para o item "${it.nome}".`);
     }
-    const substituto = await comoSubstituto(q, titular, user.id);
+    const titular = ap.id;
+    const subiu = ap.pulaGerente ? `Quem pediu é o Gerente do centro: aprova o ${ap.papel === 'adm' ? 'ADM' : 'Diretor'}. `
+      : ap.papel === 'adm' ? 'Quem pediu é o Diretor do centro: aprova o ADM. ' : '';
+    const substituto = `${subiu}${await comoSubstituto(q, titular, user.id)}`;
     const resultado = opcao(d.resultado, ['APROVADO', 'RECUSADO', 'ALTERACAO'], 'Decisão');
     const m = resultado === 'APROVADO' ? texto(d.motivo, 'Comentário', { max: 500 }) : motivo(d.motivo);
     let estado;
@@ -842,8 +856,14 @@ rotasPedidos.post('/itens/decisoes', mutacao(async (ctx, req) => {
       // Necessidade aprovada pelo Gerente: vai para a cotação (o Diretor só aprova depois, na cotação).
       if (etapa.etapa === 'NECESSIDADE_GERENTE') estado = 'NAO_ENVIADO';
       else estado = etapa.proximo;
-      // Cotação até a alçada: o Gerente aprova sozinho e o item já fica aprovado para compra.
-      if (etapa.etapa === 'COMERCIAL_GERENTE') {
+      // Etapa do Gerente que pediu: quem aprovou no lugar dele (Diretor ou ADM) vale pelas duas etapas.
+      if (ap.pulaGerente && etapa.etapa === 'COMERCIAL_GERENTE') {
+        estado = 'APROVADO';
+        dispensaDiretor = `Quem pediu é o Gerente do centro: a aprovação do ${ap.papel === 'adm' ? 'ADM' : 'Diretor'} vale pelas duas etapas.`;
+      }
+      // Cotação até a alçada: o Gerente aprova sozinho e o item já fica aprovado para compra
+      // (não vale quando quem pediu é o próprio Gerente).
+      if (etapa.etapa === 'COMERCIAL_GERENTE' && ap.papel === 'gerente') {
         const alcada = await alcadaDiretor(q);
         const total = Number((await q.query(
           'select coalesce(sum(ct.unitario * i.quantidade + ct.frete - ct.desconto), 0) as t from cotacoes ct join pedido_itens i on i.id = ct.item_id where ct.item_id = $1 and ct.escolhida and ct.ativo',
@@ -892,7 +912,8 @@ async function trocarCentro(ctx, it, novoCentro, m, versaoLida) {
   if (!TROCA_CENTRO_ESTADOS.includes(it.estado)) throw erro(400, `"${it.nome}": o centro de custo só muda enquanto o item espera a aprovação do Gerente.`);
   if (it.material_id) throw erro(400, `"${it.nome}" é da lista de materiais e fica no projeto da lista.`);
   const atual = await centroOu404(q, it.centro_id);
-  if (atual.gerente_id !== user.id && !user.adm) throw erro(403, `"${it.nome}": só o Gerente/Gestor do centro de custo atual (${atual.nome}) pode trocá-lo.`);
+  // O Gerente/Gestor (ou o substituto dele hoje) que vai aprovar troca o centro.
+  if (!user.adm && !(await podeAprovarPor(q, atual.gerente_id, user.id))) throw erro(403, `"${it.nome}": só o Gerente/Gestor do centro de custo atual (${atual.nome}) ou o substituto dele pode trocá-lo.`);
   if (novoCentro.id === atual.id) throw erro(400, `"${it.nome}" já está em ${novoCentro.nome}.`);
   // O tipo segue o centro: em projeto é não previsto; em área, item de área.
   let novo = await atualizarComVersao(q, 'pedido_itens', it.id, versaoLida, {
@@ -948,10 +969,11 @@ rotasPedidos.post('/itens/centro', mutacao(async (ctx, req) => {
 
 // ---------------- Cotações (Suprimentos) ----------------
 // Quem precisa decidir o item agora (Gerente/Gestor ou Diretor do centro), e o último reenvio do pedido de aprovação.
-const PAPEL_ATUAL = `case when i.estado in ('AGUARDANDO_NECESSIDADE', 'AGUARDANDO_GESTOR') then (case when c.tipo = 'AREA' then 'Gestor' else 'Gerente' end)
-  when i.estado in ('AGUARDANDO_DIRETOR_NECESSIDADE', 'AGUARDANDO_DIRETOR') then 'Diretor' end`;
-const ID_ATUAL = `case when i.estado in ('AGUARDANDO_NECESSIDADE', 'AGUARDANDO_GESTOR') then c.gerente_id
-  when i.estado in ('AGUARDANDO_DIRETOR_NECESSIDADE', 'AGUARDANDO_DIRETOR') then c.diretor_id end`;
+// Quem pediu nunca aprova: a etapa sobe para o Diretor ou para o ADM (regras.js, aprovadorItem).
+const PAPEL_ATUAL = `case when i.estado not in ${ESTADOS_APROVACAO_SQL} then null
+  when ${QUEM_APROVA_ITEM_SQL} = 'G' then (case when c.tipo = 'AREA' then 'Gestor' else 'Gerente' end)
+  when ${QUEM_APROVA_ITEM_SQL} = 'D' then 'Diretor' else 'ADM' end`;
+const ID_ATUAL = `case when i.estado in ${ESTADOS_APROVACAO_SQL} then ${APROVADOR_ITEM_SQL} end`;
 const APROVADOR_ATUAL_SQL = `${PAPEL_ATUAL} as aprovador_papel,
     (select ua.nome from usuarios ua where ua.id = ${ID_ATUAL}) as aprovador_nome,
     (select ua.email from usuarios ua where ua.id = ${ID_ATUAL}) as aprovador_email,
@@ -967,16 +989,18 @@ rotasPedidos.post('/itens/reenviar-aprovacao', exigir('suprimentos'), mutacao(as
   const itens = (await q.query(`select i.*, p.codigo as pedido_codigo, c.tipo as centro_tipo, c.nome as centro_nome,
       ${ID_ATUAL} as aprovador_id, ${PAPEL_ATUAL} as aprovador_papel,
       (select ua.ativo from usuarios ua where ua.id = ${ID_ATUAL}) as aprovador_ativo,
-      (select max(dl.data) from decisoes dl where dl.entidade = 'item' and dl.entidade_id = i.id and dl.etapa = 'LEMBRETE') as ultimo_lembrete
-      from pedido_itens i join pedidos p on p.id = i.pedido_id join centros_custo c on c.id = i.centro_id where i.id = any($1)`, [ids])).rows;
+      (select max(dl.data) from decisoes dl where dl.entidade = 'item' and dl.entidade_id = i.id and dl.etapa = 'LEMBRETE') as ultimo_lembrete,
+      p.solicitante_id from pedido_itens i join pedidos p on p.id = i.pedido_id join centros_custo c on c.id = i.centro_id where i.id = any($1)`, [ids])).rows;
   const emAprovacao = itens.filter((i) => ETAPAS_ITEM[i.estado]);
   if (!emAprovacao.length) throw erro(409, 'Nenhum destes itens está aguardando aprovação. A tela foi atualizada.');
-  const semAprovador = emAprovacao.filter((i) => !i.aprovador_id || !i.aprovador_ativo);
+  // Etapa que subiu para o ADM (quem pediu é o Diretor): o lembrete vai para o ADM.
+  const doAdm = (i) => i.aprovador_papel === 'ADM';
+  const semAprovador = emAprovacao.filter((i) => !doAdm(i) && (!i.aprovador_id || !i.aprovador_ativo));
   if (semAprovador.length === emAprovacao.length) {
     throw erro(400, `O centro de custo ${semAprovador[0].centro_nome} não tem ${semAprovador[0].aprovador_papel} ${semAprovador[0].aprovador_id ? 'ativo' : 'cadastrado'}. Peça ao ADM para corrigir em Centros de custo.`);
   }
   const limite = Date.now() - 24 * 3600 * 1000;
-  const liberados = emAprovacao.filter((i) => i.aprovador_id && i.aprovador_ativo && (!i.ultimo_lembrete || new Date(i.ultimo_lembrete).getTime() < limite));
+  const liberados = emAprovacao.filter((i) => (doAdm(i) || (i.aprovador_id && i.aprovador_ativo)) && (!i.ultimo_lembrete || new Date(i.ultimo_lembrete).getTime() < limite));
   if (!liberados.length) {
     const ultimo = emAprovacao.map((i) => new Date(i.ultimo_lembrete)).filter((d) => !Number.isNaN(d.getTime())).sort((a, b) => a - b).pop();
     const quando = new Date(ultimo).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' });
@@ -984,9 +1008,12 @@ rotasPedidos.post('/itens/reenviar-aprovacao', exigir('suprimentos'), mutacao(as
   }
   // Um aviso por pessoa, com a lista dos itens.
   const porPessoa = new Map();
+  const adms = await idsComArea(q, 'adm');
   for (const i of liberados) {
-    if (!porPessoa.has(i.aprovador_id)) porPessoa.set(i.aprovador_id, []);
-    porPessoa.get(i.aprovador_id).push(i);
+    for (const pessoa of doAdm(i) ? adms.filter((a) => a !== i.solicitante_id) : [i.aprovador_id]) {
+      if (!porPessoa.has(pessoa)) porPessoa.set(pessoa, []);
+      porPessoa.get(pessoa).push(i);
+    }
   }
   const enviados = [];
   for (const [pessoa, lista] of porPessoa) {

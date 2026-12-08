@@ -66,7 +66,8 @@ export async function centroManutencao(q, { obrigatorio = true } = {}) {
 export async function papelManutencao(q, user) {
   const c = await centroManutencao(q, { obrigatorio: false });
   const gestor = Boolean(user.adm || (c && c.gerente_id && await podeAprovarPor(q, c.gerente_id, user.id)));
-  const diretor = Boolean(c && c.diretor_id === user.id);
+  // O substituto do Diretor (nas férias) tem o mesmo papel.
+  const diretor = Boolean(c && c.diretor_id && await podeAprovarPor(q, c.diretor_id, user.id));
   // Técnico = grupo Compras_Manutencao (ou área extra): vê o Painel de ativos, as OMs, o FAQ e o Manual.
   // Qualquer funcionário pode receber uma OM na triagem; sem o grupo, atende por Minhas › Manutenção.
   const tecnico = (user.permissoes || []).includes('manutencao');

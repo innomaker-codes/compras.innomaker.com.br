@@ -2,6 +2,7 @@
 // recebimento e inspeção (que leva o item aprovado ao estoque).
 import { Router } from 'express';
 import { exigir, pode } from '../lib/auth.js';
+import { gravaFinanceiro } from '../lib/fin-base.js';
 import { mutacao, atualizarComVersao, buscarOu404 } from '../lib/mutacao.js';
 import { obterBanco } from '../db/index.js';
 import {
@@ -293,7 +294,7 @@ rotasCompras.post('/compras/:id/recotar', exigir('suprimentos'), mutacao(async (
 }));
 
 // Devolução de valor pelo fornecedor: reduz o valor devido (e o custo do projeto).
-rotasCompras.post('/compras/:id/devolucoes', exigir('suprimentos', 'financeiro'), mutacao(async ({ q, user, auditar, avisar }, req) => {
+rotasCompras.post('/compras/:id/devolucoes', gravaFinanceiro('suprimentos'), mutacao(async ({ q, user, auditar, avisar }, req) => {
   const co = await buscarOu404(q, 'compras', id(req.params.id));
   const valor = decimal(req.body.valor, 'Valor devolvido', { min: 0.01 });
   const ja = (await q.query('select coalesce(sum(valor), 0) as v from devolucoes_fornecedor where compra_id = $1', [co.id])).rows[0].v;
@@ -491,7 +492,7 @@ rotasCompras.post('/compras/:id/despesas', exigir('suprimentos'), mutacao(async 
   return { status: 201, corpo: desp };
 }));
 
-rotasCompras.post('/compras/:id/documentos', exigir('suprimentos', 'financeiro'), mutacao(async ({ q, user, auditar, avisar, notificar }, req) => {
+rotasCompras.post('/compras/:id/documentos', gravaFinanceiro('suprimentos'), mutacao(async ({ q, user, auditar, avisar, notificar }, req) => {
   const co = await buscarOu404(q, 'compras', id(req.params.id));
   await anexar(q, req.body.anexos, 'compra', co.id, user.id);
   await auditar('compra', co.id, 'Documento anexado à compra', null, { rotulo: `Compra ${co.id}`, anexos: (req.body.anexos || []).length });
@@ -553,7 +554,7 @@ async function lerNotaAnexada({ q, auditar, notificar }, co, docId) {
 }
 
 // Vencimento do pagamento: Financeiro ou Suprimentos informam ou corrigem.
-rotasCompras.put('/compras/:id/vencimento', exigir('financeiro', 'suprimentos'), mutacao(async ({ q, auditar, avisar }, req) => {
+rotasCompras.put('/compras/:id/vencimento', gravaFinanceiro('suprimentos'), mutacao(async ({ q, auditar, avisar }, req) => {
   const co = await buscarOu404(q, 'compras', id(req.params.id));
   const vencimento = dataISO(req.body.vencimento, 'Vencimento', { obrigatorio: false });
   await q.query('update compras set vencimento = $2, atualizado_em = now(), versao = versao + 1 where id = $1', [co.id, vencimento]);

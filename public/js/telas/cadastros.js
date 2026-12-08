@@ -1,6 +1,6 @@
 // Cadastros e administração: centros de custo, fornecedores, locais, listas, acessos, configurações e auditoria.
 import {
-  estado, api, h, seguro, avisar, formulario, painel, mudarSituacao, verHistorico, tabela, acoes, aoClicar, aoDigitar,
+  estado, api, h, seguro, avisar, formulario, painel, mudarSituacao, verHistorico, tabela, acoes, aoClicar, aoDigitar, gravaFin,
   cabecalho, abas, situacao, pode, nomeArea, dataHora, dataCurta, documentoFmt, mudancasHtml, normal, filtroSituacao,
   passaSituacao, opcoesPessoas, opcoesLista, limparCache, numeros, selo, confirmar, codigoPequeno,
 } from '../ui.js';
@@ -24,7 +24,7 @@ export const centros = {
     let pedidos = [];
     const adm = estado.usuario.adm;
     // ADM altera direto; Financeiro altera, mas a mudança só vale depois da aprovação do ADM.
-    const edita = pode('financeiro');
+    const edita = adm || gravaFin();
     const pendente = (c) => pedidos.find((a) => a.estado === 'PENDENTE' && a.centro_id === c.id);
 
     el.innerHTML = h`

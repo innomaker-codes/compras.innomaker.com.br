@@ -2,6 +2,7 @@
 // Pagamento só com comprovante. Quem pediu ou vai receber um reembolso não o aprova nem o paga.
 import { Router } from 'express';
 import { exigir, pode } from '../lib/auth.js';
+import { gravaFinanceiro, perfilDoUsuario } from '../lib/fin-base.js';
 import { mutacao, atualizarComVersao, buscarOu404 } from '../lib/mutacao.js';
 import { obterBanco } from '../db/index.js';
 import {
@@ -87,7 +88,7 @@ rotasFinanceiro.get('/financeiro/compras', exigir('financeiro'), async (req, res
   res.json(r.rows);
 });
 
-rotasFinanceiro.post('/compras/:id/pagamentos', exigir('financeiro'), mutacao(async ({ q, user, auditar, avisar, notificar }, req) => {
+rotasFinanceiro.post('/compras/:id/pagamentos', gravaFinanceiro(), mutacao(async ({ q, user, auditar, avisar, notificar }, req) => {
   const co = await buscarOu404(q, 'compras', id(req.params.id));
   if (co.situacao === 'CANCELADO') throw erro(400, 'Compra cancelada.');
   // Parte da Empresa: a compra toda (menos despesas pagas por funcionário) ou, se o produto foi pago
@@ -146,7 +147,7 @@ rotasFinanceiro.post('/compras/:id/pagamentos', exigir('financeiro'), mutacao(as
 // fica aberto até os documentos estarem anexados à compra, e então quem pediu é avisado.
 const NOME_DOC = { NFE: 'nota fiscal', BOLETO: 'boleto' };
 const nomesDocs = (tipos) => tipos.map((t) => NOME_DOC[t]).join(' e ');
-rotasFinanceiro.post('/compras/solicitar-documentos', exigir('financeiro'), mutacao(async ({ q, user, auditar, avisar, notificar }, req) => {
+rotasFinanceiro.post('/compras/solicitar-documentos', gravaFinanceiro(), mutacao(async ({ q, user, auditar, avisar, notificar }, req) => {
   const ids = [...new Set((Array.isArray(req.body.compra_ids) ? req.body.compra_ids : []).map((x) => id(x, 'Compra')))];
   if (!ids.length) throw erro(400, 'Marque ao menos uma compra.');
   if (ids.length > 200) throw erro(400, 'Compras demais de uma vez (máximo 200).');
@@ -191,7 +192,7 @@ rotasFinanceiro.post('/compras/solicitar-documentos', exigir('financeiro'), muta
   return { corpo: { pedidas: pedidas.length, ja_tinham: compras.length - pedidas.length } };
 }));
 
-rotasFinanceiro.post('/pagamentos/:id/anular', exigir('financeiro'), mutacao(async ({ q, auditar, avisar }, req) => {
+rotasFinanceiro.post('/pagamentos/:id/anular', gravaFinanceiro(), mutacao(async ({ q, auditar, avisar }, req) => {
   const pg = await buscarOu404(q, 'pagamentos', id(req.params.id));
   if (pg.anulado) throw erro(400, 'Pagamento já anulado.');
   const m = motivo(req.body.motivo);
@@ -402,13 +403,16 @@ rotasFinanceiro.get('/reembolsos/:id', async (req, res) => {
   const db = await obterBanco();
   const r = (await db.query(`${SELECT_REEMBOLSOS} where r.id = $1`, [id(req.params.id)])).rows[0];
   if (!r) throw erro(404, 'Reembolso não encontrado.');
-  // Gerente e Diretor do centro também abrem: são eles que aprovam.
-  if (!pode(req.user, 'financeiro') && ![r.solicitante_id, r.favorecido_id, r.gerente_id, r.diretor_id].includes(req.user.id)) {
+  // Gerente e Diretor do centro (e os substitutos deles hoje) também abrem: são eles que aprovam.
+  const cuida = async (titular) => Boolean(titular) && (await podeAprovarPor(db, titular, req.user.id));
+  if (!pode(req.user, 'financeiro') && ![r.solicitante_id, r.favorecido_id].includes(req.user.id)
+      && !(await cuida(r.gerente_id)) && !(await cuida(r.diretor_id))) {
     throw erro(403, 'Você não tem acesso a este reembolso.');
   }
-  r.pode_aprovar = r.estado === 'AGUARDANDO_APROVACAO' && (r.aprovador_id
-    ? r.aprovador_id === req.user.id
-    : pode(req.user, 'financeiro') && ![r.solicitante_id, r.favorecido_id].includes(req.user.id));
+  const conflito = [r.solicitante_id, r.favorecido_id].includes(req.user.id);
+  r.pode_aprovar = r.estado === 'AGUARDANDO_APROVACAO' && !conflito && (r.aprovador_id
+    ? await cuida(r.aprovador_id)
+    : pode(req.user, 'financeiro') && await perfilDoUsuario(req.user) !== 'CONSULTA');
   const banco = (await db.query('select banco, pix from dados_bancarios where usuario_id = $1', [r.favorecido_id])).rows[0];
   r.banco_favorecido = textoBanco(banco, pode(req.user, 'financeiro') || r.favorecido_id === req.user.id);
   r.despesas = (await db.query(
@@ -500,7 +504,8 @@ rotasFinanceiro.post('/reembolsos/:id/decisao', mutacao(async ({ q, user, audita
   if (r.estado !== 'AGUARDANDO_APROVACAO') throw erro(409, 'Este reembolso não está aguardando aprovação.');
   const centro = await centroOu404(q, r.centro_id);
   const ap = aprovadorReembolso(centro, r);
-  if (ap.id ? !(await podeAprovarPor(q, ap.id, user.id)) : !pode(user, 'financeiro')) {
+  // Sem Gerente nem Diretor livres, aprova o Financeiro (o perfil Consulta só olha).
+  if (ap.id ? !(await podeAprovarPor(q, ap.id, user.id)) : !(pode(user, 'financeiro') && await perfilDoUsuario(user) !== 'CONSULTA')) {
     throw erro(403, ap.id
       ? `Este reembolso é aprovado pelo ${ap.etapa === 'GERENTE' ? 'Gerente' : 'Diretor'} de ${centro.nome}.`
       : 'Este centro de custo não tem Gerente nem Diretor que possa aprovar; quem aprova é o Financeiro.');
@@ -521,7 +526,7 @@ rotasFinanceiro.post('/reembolsos/:id/decisao', mutacao(async ({ q, user, audita
   return { corpo: novo };
 }));
 
-rotasFinanceiro.post('/reembolsos/:id/pagamentos', exigir('financeiro'), mutacao(async ({ q, user, auditar, avisar, notificar }, req) => {
+rotasFinanceiro.post('/reembolsos/:id/pagamentos', gravaFinanceiro(), mutacao(async ({ q, user, auditar, avisar, notificar }, req) => {
   const r = await buscarOu404(q, 'reembolsos', id(req.params.id));
   // Por enquanto o ADM registra o pagamento de reembolso dele mesmo (a aprovação continua com outra pessoa).
   if (!user.adm) conferirSemConflito(user, r, 'registrar o pagamento dele');
@@ -570,7 +575,7 @@ export const MOTIVOS_CORRECAO = {
   VALOR: 'Valor diferente da nota fiscal',
   OUTRO: 'Outro',
 };
-rotasFinanceiro.post('/reembolsos/:id/correcao', exigir('financeiro'), mutacao(async ({ q, user, auditar, avisar, notificar }, req) => {
+rotasFinanceiro.post('/reembolsos/:id/correcao', gravaFinanceiro(), mutacao(async ({ q, user, auditar, avisar, notificar }, req) => {
   const r = await buscarOu404(q, 'reembolsos', id(req.params.id));
   conferirSemConflito(user, r, 'pedir correção nele');
   if (r.compra_id) throw erro(400, 'Reembolso de compra é acertado na própria compra, em Acompanhamento.');
@@ -687,7 +692,7 @@ rotasFinanceiro.post('/reembolsos/:id/cancelar', mutacao(async ({ q, user, audit
 }));
 
 // Estorno recebido: quem recebeu um reembolso de compra cancelada devolveu o valor à empresa.
-rotasFinanceiro.post('/reembolsos/:id/estorno', exigir('financeiro'), mutacao(async ({ q, user, auditar, avisar, notificar }, req) => {
+rotasFinanceiro.post('/reembolsos/:id/estorno', gravaFinanceiro(), mutacao(async ({ q, user, auditar, avisar, notificar }, req) => {
   const r = await buscarOu404(q, 'reembolsos', id(req.params.id));
   if (!r.estorno_pendente) throw erro(409, 'Este reembolso não tem estorno a receber.');
   if (r.versao !== versao(req.body.versao)) throw erro(409, 'Outra pessoa alterou este reembolso. A tela foi atualizada.');
@@ -821,7 +826,7 @@ async function pedirAlteracaoVoucher(ctx, { acao, centroId, body, m }) {
 }
 
 // ADM altera direto; o Financeiro faz o pedido, que o ADM aprova.
-rotasFinanceiro.put('/vouchers/:centroId', exigir('financeiro'), mutacao(async (ctx, req) => {
+rotasFinanceiro.put('/vouchers/:centroId', gravaFinanceiro(), mutacao(async (ctx, req) => {
   const centroId = id(req.params.centroId);
   const m = motivo(req.body.motivo);
   if (ctx.user.adm) return { corpo: await aplicarVoucher(ctx, centroId, req.body, m) };
@@ -829,7 +834,7 @@ rotasFinanceiro.put('/vouchers/:centroId', exigir('financeiro'), mutacao(async (
   return pedirAlteracaoVoucher(ctx, { acao: 'VOUCHER', centroId, body: req.body, m });
 }));
 
-rotasFinanceiro.post('/vouchers/:centroId/vigencias', exigir('financeiro'), mutacao(async (ctx, req) => {
+rotasFinanceiro.post('/vouchers/:centroId/vigencias', gravaFinanceiro(), mutacao(async (ctx, req) => {
   const centroId = id(req.params.centroId);
   const m = motivo(req.body.motivo);
   if (ctx.user.adm) return { status: 201, corpo: await aplicarVigencia(ctx, centroId, req.body, m) };
@@ -883,7 +888,7 @@ rotasFinanceiro.post('/vouchers/alteracoes/:id/decisao', exigir('adm'), mutacao(
   return { corpo: novo };
 }));
 
-rotasFinanceiro.post('/vouchers/alteracoes/:id/cancelar', exigir('financeiro'), mutacao(async ({ q, user, auditar, avisar }, req) => {
+rotasFinanceiro.post('/vouchers/alteracoes/:id/cancelar', gravaFinanceiro(), mutacao(async ({ q, user, auditar, avisar }, req) => {
   const a = (await q.query('select * from vouchers_alteracoes where id = $1', [id(req.params.id)])).rows[0];
   if (!a) throw erro(404, 'Pedido não encontrado.');
   if (a.estado !== 'PENDENTE') throw erro(409, 'Este pedido já foi decidido.');

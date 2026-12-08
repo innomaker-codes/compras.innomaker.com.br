@@ -2,6 +2,7 @@
 // Ler: qualquer pessoa logada. Criar e alterar: ADM direto; Financeiro pede e o ADM aprova.
 import { Router } from 'express';
 import { exigir, idsComArea } from '../lib/auth.js';
+import { gravaFinanceiro } from '../lib/fin-base.js';
 import { mutacao, atualizarComVersao, buscarOu404 } from '../lib/mutacao.js';
 import { obterBanco } from '../db/index.js';
 import { texto, id, idOpcional, bool, motivo, versao, opcao, erro } from '../lib/http.js';
@@ -202,13 +203,13 @@ async function registrarPedido(ctx, { acao, centroId = null, body, versaoCentro 
   return { status: 202, corpo: { pendente: true, alteracao: a } };
 }
 
-rotasCentros.post('/', exigir('financeiro'), mutacao(async (ctx, req) => {
+rotasCentros.post('/', gravaFinanceiro('adm'), mutacao(async (ctx, req) => {
   if (ctx.user.adm) return { status: 201, corpo: await aplicarCriacao(ctx, req.body) };
   await simular(ctx.q, (c) => aplicarCriacao(c, req.body));
   return registrarPedido(ctx, { acao: 'CRIAR', body: req.body, rotulo: String(req.body.nome || '').trim(), m: texto(req.body.motivo, 'Motivo', { max: 500 }) });
 }));
 
-rotasCentros.put('/:id', exigir('financeiro'), mutacao(async (ctx, req) => {
+rotasCentros.put('/:id', gravaFinanceiro('adm'), mutacao(async (ctx, req) => {
   const centroId = id(req.params.id);
   const m = motivo(req.body.motivo);
   const v = versao(req.body.versao);
@@ -218,7 +219,7 @@ rotasCentros.put('/:id', exigir('financeiro'), mutacao(async (ctx, req) => {
   return registrarPedido(ctx, { acao: 'ALTERAR', centroId, body: req.body, versaoCentro: v, m, rotulo: atual.nome });
 }));
 
-rotasCentros.post('/:id/situacao', exigir('financeiro'), mutacao(async (ctx, req) => {
+rotasCentros.post('/:id/situacao', gravaFinanceiro('adm'), mutacao(async (ctx, req) => {
   const centroId = id(req.params.id);
   const ativo = bool(req.body.ativo);
   const m = motivo(req.body.motivo);
@@ -269,7 +270,7 @@ rotasCentros.post('/alteracoes/:id/decisao', exigir('adm'), mutacao(async (ctx, 
 }));
 
 // Quem pediu pode desistir enquanto o pedido está pendente.
-rotasCentros.post('/alteracoes/:id/cancelar', exigir('financeiro'), mutacao(async ({ q, user, auditar, avisar }, req) => {
+rotasCentros.post('/alteracoes/:id/cancelar', gravaFinanceiro('adm'), mutacao(async ({ q, user, auditar, avisar }, req) => {
   const a = await buscarOu404(q, 'centros_alteracoes', id(req.params.id));
   if (a.estado !== 'PENDENTE') throw erro(409, 'Este pedido já foi decidido.');
   if (a.solicitante_id !== user.id && !user.adm) throw erro(403, 'Só quem pediu pode cancelar o pedido.');
