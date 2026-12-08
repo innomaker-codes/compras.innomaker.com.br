@@ -52,7 +52,7 @@ test('estrutura contém somente categorias e não importa valores, pessoas ou pr
   assert.equal((await dre()).linhas.every((l) => l.valores['2025-01'] === null || Number(l.valores['2025-01']) === 0), true);
 });
 
-test('DRE detalhada agrupa as contas, separa ativos e mantém a diferença entre caixa e competência', async () => {
+test('DRE Innomaker segue a planilha: bens materiais antes do EBITDA, gastos totais e diferença entre caixa e competência', async () => {
   const rec = await titulo('RECEBER', '3.10.01', 300); await baixar(rec, 150, '2025-02-10');
   const custo = await titulo('PAGAR', '4.10.01', 60); baixaCusto = await baixar(custo, 30, '2025-02-10');
   const pes = await titulo('PAGAR', '4.21.01', 100); await baixar(pes, 100, '2025-02-10');
@@ -65,11 +65,15 @@ test('DRE detalhada agrupa as contas, separa ativos e mantém a diferença entre
   const r = await dre('&detalhamento=completo');
   assert.equal(linha(r, 'RB', '2025-01'), 300); assert.equal(linha(r, 'RB_1', '2025-01'), 300);
   assert.equal(linha(r, 'PES', '2025-01'), 100); assert.equal(linha(r, 'ADM', '2025-01'), 20);
-  assert.equal(linha(r, 'EBITDA', '2025-01'), 115); assert.equal(linha(r, 'EBIT', '2025-01'), 105);
-  assert.equal(linha(r, 'RLQ', '2025-01'), 105); assert.equal(linha(r, 'BENS', '2025-01'), 240);
+  assert.equal(linha(r, 'MB', '2025-01'), 240); assert.equal(linha(r, 'BENS', '2025-01'), 240);
+  // EBITDA = lucro bruto 240 − despesas 125 − bens 240; depois a depreciação de 10.
+  assert.equal(linha(r, 'EBITDA', '2025-01'), -125); assert.equal(linha(r, 'DA', '2025-01'), 10);
+  assert.equal(linha(r, 'RLQ', '2025-01'), -135); assert.equal(linha(r, 'GT', '2025-01'), 425);
+  assert.deepEqual(r.linhas.filter((l) => !l.nivel && l.formato === 'MOEDA').map((l) => l.codigo),
+    ['RB', 'CD', 'MB', 'ADM', 'PES', 'TER', 'MAT', 'MKT', 'BENS', 'EMP', 'EBITDA', 'DA', 'RF', 'IMP', 'RLQ', 'GT']);
   assert.deepEqual(r.cadastro_avisos, []); assert.equal(r.linhas.some((l) => l.erro), false);
   const caixa = await dre('&regime=caixa');
-  assert.equal(linha(caixa, 'RB', '2025-01'), 0); assert.equal(linha(caixa, 'RLQ', '2025-01'), -25);
+  assert.equal(linha(caixa, 'RB', '2025-01'), 0); assert.equal(linha(caixa, 'RLQ', '2025-01'), -265);
   const fevereiro = await get('/api/fin/dre?modelo=innomaker&regime=caixa&mes=2025-02');
   assert.equal(linha(fevereiro, 'RB', '2025-02'), 200); assert.equal(linha(fevereiro, 'CD', '2025-02'), 30);
   assert.equal(linha(fevereiro, 'RLQ', '2025-02'), 10);
@@ -77,16 +81,16 @@ test('DRE detalhada agrupa as contas, separa ativos e mantém a diferença entre
 
 test('trimestres, semestres e média usam todos os meses escolhidos, inclusive negativos e zeros', async () => {
   const r = await get('/api/fin/dre?modelo=innomaker&visao=trimestral&mes=2025-02');
-  assert.equal(linha(r, 'RLQ', 'p1'), 95); assert.equal(linha(r, 'RLQ', 'p2'), 0);
-  assert.equal(linha(r, 'RLQ', 'total'), 95); assert.equal(linha(r, 'RLQ', 'media'), 47.5);
-  const sem = await dre('&visao=semestral'); assert.equal(linha(sem, 'RLQ', 'p1'), 95);
-  const ano = await dre('&visao=anual&meses_media=12'); assert.equal(linha(ano, 'RLQ', 'media'), 7.92);
+  assert.equal(linha(r, 'RLQ', 'p1'), -145); assert.equal(linha(r, 'RLQ', 'p2'), 0);
+  assert.equal(linha(r, 'RLQ', 'total'), -145); assert.equal(linha(r, 'RLQ', 'media'), -72.5);
+  const sem = await dre('&visao=semestral'); assert.equal(linha(sem, 'RLQ', 'p1'), -145);
+  const ano = await dre('&visao=anual&meses_media=12'); assert.equal(linha(ano, 'RLQ', 'media'), -12.08);
   const av = await get('/api/fin/dre?modelo=innomaker&visao=comparativo&mes=2025-02&analise=ambas');
   const lucro = av.linhas.find((l) => l.codigo === 'RLQ');
-  assert.equal(lucro.analise_vertical['2025-01'], 35);
-  assert.equal(lucro.analise_horizontal['2025-02'], -109.52);
+  assert.equal(lucro.analise_vertical['2025-01'], -45); // sobre as receitas operacionais
+  assert.equal(lucro.analise_horizontal['2025-02'], 92.59);
   assert.equal(lucro.analise_horizontal.total, null);
-  assert.equal(linha(av, 'MLP', 'media'), 27.14);
+  assert.equal(linha(av, 'MLP', 'media'), -41.43);
 });
 
 test('controle de gastos do mês separa renda, despesas esperadas e gasto não planejado', async () => {
@@ -187,14 +191,14 @@ test('ativo vinculado a compra confirmada não duplica aquisição nem permite a
   assert.equal(r.status, 400);
 });
 
-test('PIS/COFINS/ISS e IRPJ/CSLL ficam separados e o resumo de tributos não os desconta novamente', async () => {
+test('PIS/COFINS/ISS e IRPJ/CSLL somam numa linha só de imposto, descontada uma vez do lucro líquido', async () => {
   await titulo('RECEBER', '3.10.03', 100, '11');
   await titulo('PAGAR', '3.90.03', 5, '11');
   await titulo('PAGAR', '6.10.01', 2, '11');
   await titulo('PAGAR', '6.10.02', 1, '11');
   const r = await get('/api/fin/dre?modelo=innomaker&mes=2025-11');
-  assert.equal(linha(r, 'DED', '2025-11'), 5); assert.equal(linha(r, 'IR', '2025-11'), 3);
-  assert.equal(linha(r, 'RLQ', '2025-11'), 92);
+  assert.equal(linha(r, 'IMP', '2025-11'), 8); assert.equal(linha(r, 'EBITDA', '2025-11'), 100);
+  assert.equal(linha(r, 'RLQ', '2025-11'), 92); assert.equal(linha(r, 'GT', '2025-11'), 8);
 });
 
 const bruto = async (method, url, dados) => {

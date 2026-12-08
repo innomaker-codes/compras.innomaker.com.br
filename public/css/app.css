@@ -977,13 +977,42 @@ td.cs-col-fornecedor { max-width: 130px; }
 .fin-grafico-ponto { fill: var(--verde-forte); }
 .fin-linha-total { background: var(--verde-claro); font-weight: 600; }
 .fin-linha-filha td:first-child { padding-left: 26px; color: var(--tinta-2); }
-/* DRE: tabela simples, como a primeira versão (o resto vem de .tabela-caixa). */
-.dre-demonstrativo { margin: 16px 0; }
-.dre-valor { white-space: nowrap; }
+/* DRE no formato da planilha "DRE INNOMAKER": grade fina, faixas verdes, "R$" à esquerda do valor.
+   O verde é um pouco mais escuro que o da planilha para o texto branco ficar legível (contraste AA). */
+.dre-planilha { --dre-verde: #2a8540; --dre-grade: #a3a3a3; margin: 16px auto; }
+.dre-curta { max-width: 720px; }
+.dre-rolagem { overflow-x: auto; }
+.dre-tabela { width: 100%; border-collapse: collapse; color: var(--tinta); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.dre-tabela th, .dre-tabela td { border: 1px solid var(--dre-grade); background: var(--superficie); padding: 3px 8px; line-height: 1.35; vertical-align: middle; }
+.dre-tabela th { color: var(--tinta); white-space: normal; letter-spacing: 0; font-size: inherit; }
+.dre-tabela th[scope="row"] { text-align: left; font-weight: 400; }
+.dre-tabela .dre-titulo th, .dre-tabela .dre-faixa > * { background: var(--dre-verde); color: #fff; font-weight: 700; font-size: 13px; padding: 4px 8px; }
+.dre-tabela .dre-titulo th, .dre-tabela .dre-faixa > th { text-align: center; }
+.dre-tabela .dre-periodos th { font-weight: 700; text-align: right; white-space: nowrap; }
+.dre-tabela .dre-italico > th { font-style: italic; }
+.dre-tabela .dre-categoria > td { font-size: 11.5px; }
+.dre-tabela .dre-vazio td { height: 12px; padding: 0; }
+.dre-tabela .dre-vao td { height: 20px; padding: 0; border-left-color: transparent; border-right-color: transparent; background: transparent; }
+.dre-dinheiro { display: flex; justify-content: space-between; gap: 14px; white-space: nowrap; }
+.dre-rs { font-size: .85em; }
 .dre-negativo { color: var(--vermelho); }
-.dre-analise { display: block; font-size: 11px; color: var(--tinta-2); }
-.dre-composicao { margin-top: 4px; }
-@media (min-width: 641px) { .dre-comparativa > .tabela-caixa > table > tbody > tr > td:first-child { min-width: 260px; } }
+.dre-faixa .dre-negativo { color: #fff; }
+.dre-analise { display: block; text-align: right; font-size: 10.5px; font-weight: 400; opacity: .85; }
+.dre-erro { display: block; padding-top: 3px; font-size: 11.5px; color: var(--vermelho); }
+.dre-faixa .dre-erro { color: #fff; }
+.dre-composicao { margin-top: 3px; }
+.dre-comparativa .dre-tabela th[scope="row"] { min-width: 260px; position: sticky; left: 0; z-index: 1; }
+.dre-comparativa .dre-tabela .dre-titulo th { text-align: left; }
+.dre-comparativa .dre-tabela td { min-width: 118px; }
+.dre-margens { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 28px; margin: 12px 0 0; font-size: 13px; }
+.dre-margens dt { display: inline; color: var(--tinta-2); }
+.dre-margens dd { display: inline; margin: 0 0 0 6px; font-weight: 700; }
+.dre-margens-tabela { margin-top: 14px; }
+@media (max-width: 640px) {
+  .dre-tabela th[scope="row"] { overflow-wrap: anywhere; }
+  .dre-dinheiro { gap: 6px; }
+  .dre-comparativa .dre-tabela th[scope="row"] { min-width: 150px; }
+}
 .fin-ajuda { margin: 14px 0; color: var(--tinta-2); font-size: 13.5px; }
 .fin-ajuda > summary, .fin-mais-filtros > summary { cursor: pointer; color: var(--tinta-2); font-size: 13.5px; }
 .fin-mais-filtros { flex-basis: 100%; }

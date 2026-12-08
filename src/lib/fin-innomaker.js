@@ -21,42 +21,41 @@ export const TIPOS_COM_PROJETO = ['RECEITA', 'CUSTO'];
 
 const linha = (codigo, nome, formula, destaque = false, nivel = 0, formato = 'MOEDA') => ({
   codigo, nome, formula, destaque, nivel, formato, tipo: formato === 'MOEDA' ? 'LINHA' : 'INDICADOR',
-  sentido: ['CD', 'DO', 'DED', 'DA', 'IR'].includes(codigo) ? 'D' : 'C', ativo: true,
+  sentido: ['CD', 'DO', 'DED', 'DA', 'IR', 'IMP'].includes(codigo) ? 'D' : 'C', ativo: true,
 });
+// Mesmas linhas e na mesma ordem da planilha "DRE INNOMAKER" (ADM-REG-2026-004): receitas e despesas
+// variáveis até o lucro bruto; os sete grupos de despesas e investimentos (inclusive bens materiais)
+// até o EBITDA; um imposto só (CSLL+IRPJ+PIS+COFINS+ISS); lucro líquido e gastos totais do mês.
+// Depreciação e resultado financeiro não estão na planilha: entram antes do imposto e a tela só os
+// mostra quando têm valor. As linhas "fora do plano" também só aparecem com valor.
 export function linhasInnomaker() {
   const out = [];
-  const grupo = (codigo, nome, formula, prefixo) => {
+  const grupo = (codigo, nome, formula, prefixo, sinalCategoria = '') => {
     out.push(linha(codigo, nome, formula, true));
     const g = GRUPOS_INNOMAKER.find(([p]) => p === prefixo);
-    for (const [i, nomeConta] of g[5].entries()) out.push(linha(`${codigo}_${i + 1}`, nomeConta, `S(${prefixo}.${String(i + 1).padStart(2, '0')})`, false, 1));
+    for (const [i, nomeConta] of g[5].entries()) out.push(linha(`${codigo}_${i + 1}`, `${sinalCategoria}${nomeConta}`, `S(${prefixo}.${String(i + 1).padStart(2, '0')})`, false, 1));
   };
-  grupo('RB', '(+) Receitas operacionais', 'M(RB)', '3.10');
-  out.push(linha('OUT_REC', 'Receitas fora do plano · reclassificar', 'M(RB) - S(3.10)', false, 1));
-  grupo('DED', '(−) Deduções e tributos sobre a receita', 'M(DED)', '3.90');
-  out.push(linha('DED_OUT', 'Deduções fora do plano · reclassificar', 'M(DED) - S(3.90)', false, 1));
-  out.push(linha('RL', '(=) Receita líquida', 'L(RB) - L(DED)', true));
-  grupo('CD', '(−) Despesas variáveis de projeto', 'M(CD)', '4.10');
-  out.push(linha('OUT_CUS', 'Custos fora do plano · reclassificar', 'M(CD) - S(4.10)', false, 1));
-  out.push(linha('MB', '(=) Lucro bruto', 'L(RL) - L(CD)', true));
-  grupo('ADM', '(−) Despesas administrativas', 'S(4.20)', '4.20');
-  grupo('PES', '(−) Despesas com pessoal', 'S(4.21)', '4.21');
-  grupo('TER', '(−) Serviços de terceiros', 'S(4.22)', '4.22');
-  grupo('MAT', '(−) Materiais e equipamentos', 'S(4.23)', '4.23');
-  grupo('MKT', '(−) Marketing', 'S(4.24)', '4.24');
-  grupo('EMP', '(−) Desenvolvimento empresarial', 'S(4.25)', '4.25');
-  out.push(linha('OUT_DO', '(−) Despesas fora do plano · reclassificar', 'M(DO) - S(4.20) - S(4.21) - S(4.22) - S(4.23) - S(4.24) - S(4.25)'));
-  out.push(linha('DO', '(−) Total das despesas operacionais', 'M(DO)', true));
-  out.push(linha('EBITDA', '(=) Lucro operacional (EBITDA)', 'L(MB) - L(DO)', true));
-  out.push(linha('DA', '(−) Depreciação e amortização', 'M(DA)'));
-  out.push(linha('EBIT', '(=) Resultado operacional (EBIT)', 'L(EBITDA) - L(DA)', true));
-  out.push(linha('RF', '(+/−) Resultado financeiro', 'M(RF)'));
-  out.push(linha('LAIR', '(=) Resultado antes de IRPJ e CSLL', 'L(EBIT) + L(RF)', true));
-  grupo('IR', '(−) Tributos sobre o lucro (IRPJ e CSLL)', 'M(IR)', '6.10');
-  out.push(linha('IR_OUT', 'Tributos fora do plano · reclassificar', 'M(IR) - S(6.10)', false, 1));
-  out.push(linha('RLQ', '(=) Lucro líquido', 'L(LAIR) - L(IR)', true));
-  grupo('BENS', 'Aquisições de bens materiais · fora do resultado', 'D(1.50)', '1.50');
-  out.push(linha('MBP', 'Margem bruta', 'L(MB) / L(RL) * 100', false, 0, 'PERCENTUAL'));
-  out.push(linha('EBP', 'Margem EBITDA', 'L(EBITDA) / L(RL) * 100', false, 0, 'PERCENTUAL'));
-  out.push(linha('MLP', 'Margem líquida', 'L(RLQ) / L(RL) * 100', false, 0, 'PERCENTUAL'));
+  grupo('RB', 'Receitas Operacionais', 'M(RB)', '3.10', '(+) ');
+  out.push(linha('OUT_REC', 'Receitas fora do plano · trocar a categoria', 'M(RB) - S(3.10)', false, 1));
+  grupo('CD', 'Despesas Variáveis de Projeto', 'M(CD)', '4.10', '(-) ');
+  out.push(linha('OUT_CUS', 'Custos fora do plano · trocar a categoria', 'M(CD) - S(4.10)', false, 1));
+  out.push(linha('MB', '(=) LUCRO BRUTO', 'L(RB) - L(CD)', true));
+  grupo('ADM', 'Despesas Administrativas', 'S(4.20)', '4.20');
+  grupo('PES', 'Despesas com pessoal', 'S(4.21)', '4.21');
+  grupo('TER', 'Despesas com Serviços de Terceiros', 'S(4.22)', '4.22');
+  grupo('MAT', 'Despesas com Materiais e Equipamentos', 'S(4.23)', '4.23');
+  grupo('MKT', 'Investimentos em Marketing', 'S(4.24)', '4.24');
+  grupo('BENS', 'Investimentos em Bens Materiais', 'D(1.50)', '1.50');
+  grupo('EMP', 'Investimentos Empresarial', 'S(4.25)', '4.25');
+  out.push(linha('OUT_DO', 'Despesas fora do plano · trocar a categoria', 'M(DO) - S(4.20) - S(4.21) - S(4.22) - S(4.23) - S(4.24) - S(4.25)', false, 1));
+  out.push(linha('EBITDA', 'Lucro Operacional (EBITDA)', 'L(MB) - M(DO) - L(BENS)', true));
+  out.push(linha('DA', 'Depreciação e amortização', 'M(DA)'));
+  out.push(linha('RF', 'Resultado financeiro', 'M(RF)'));
+  out.push(linha('IMP', 'Imposto (CSLL+IRPJ+PIS+COFINS+ISS)', 'M(DED) + M(IR)'));
+  out.push(linha('RLQ', 'Lucro Líquido', 'L(EBITDA) - L(DA) + L(RF) - L(IMP)', true));
+  out.push(linha('GT', 'Gastos totais do mês', 'L(CD) + M(DO) + L(BENS) + L(IMP)', true));
+  out.push(linha('MBP', 'Margem bruta', 'L(MB) / L(RB) * 100', false, 0, 'PERCENTUAL'));
+  out.push(linha('EBP', 'Margem EBITDA', 'L(EBITDA) / L(RB) * 100', false, 0, 'PERCENTUAL'));
+  out.push(linha('MLP', 'Margem líquida', 'L(RLQ) / L(RB) * 100', false, 0, 'PERCENTUAL'));
   return out.map((l, i) => ({ ...l, id: `innomaker-${l.codigo}`, ordem: i * 10 }));
 }

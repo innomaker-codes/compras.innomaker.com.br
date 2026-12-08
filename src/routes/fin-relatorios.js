@@ -190,7 +190,8 @@ function conferirReferencia(l, r, porCodigo, plano) {
     if (!x) throw falha(`L(${r.arg}): não existe a linha ${r.arg}.`);
     if (!x.ativo) throw falha(`L(${r.arg}): a linha ${r.arg} está desativada.`);
   } else if (r.f === 'M') {
-    if (!porCodigo.get(r.arg)) throw falha(`M(${r.arg}): não existe a linha ${r.arg}. M() soma as contas que o plano de contas mapeia para uma linha da DRE.`);
+    // M() aceita uma linha do modelo ou um dos códigos de mapeamento do plano (RB, DED, CD, DO, DA, RF, IR).
+    if (!porCodigo.get(r.arg) && !SENTIDOS_MAPEAMENTO.some(([c]) => c === r.arg)) throw falha(`M(${r.arg}): não existe a linha ${r.arg}. M() soma as contas que o plano de contas mapeia para uma linha da DRE.`);
   } else if (!plano.porCodigo.has(r.arg)) {
     throw falha(`${r.f}(${r.arg}): não existe a conta ${r.arg} no plano de contas.`);
   }
@@ -231,7 +232,10 @@ export function prepararLinhas(linhas, plano, { estrito = true } = {}) {
   return prontas;
 }
 
-const sentidosDe = (linhas) => new Map(linhas.map((l) => [l.codigo, l.sentido || 'C']));
+// Sentido natural de cada código de mapeamento (linha_dre das contas): vale para M(...) mesmo quando
+// o modelo não tem uma linha com esse código (a DRE Innomaker soma DED e IR numa linha só).
+const SENTIDOS_MAPEAMENTO = [['RB', 'C'], ['DED', 'D'], ['CD', 'D'], ['DO', 'D'], ['DA', 'D'], ['RF', 'C'], ['IR', 'D']];
+const sentidosDe = (linhas) => new Map([...SENTIDOS_MAPEAMENTO, ...linhas.map((l) => [l.codigo, l.sentido || 'C'])]);
 const sinal = (sentido, s) => (sentido === 'C' ? s.c - s.d : s.d - s.c);
 
 // Avalia as linhas para um conjunto de movimentos (Map código da conta → { d, c } em centavos).
@@ -443,8 +447,12 @@ export async function montarDre(db, query = {}) {
     const v = valores.get(c.chave).get(l.codigo);
     if (l.formato === 'MOEDA' && v != null) valores.get(c.chave).set(l.codigo, v / c.divisor);
   }
+  // AV: sobre a receita líquida; na DRE Innomaker (sem receita líquida), sobre as receitas operacionais.
+  const baseVertical = modelo === 'innomaker' ? 'RB' : 'RL';
   const movimentoTotal = juntar([...movPorColuna.values()]);
-  const codigosDre = new Set(linhas.filter((l) => l.ativo).map((l) => l.codigo));
+  // Classificada: a conta cujo mapeamento é uma linha do modelo ou é somado por M() em alguma linha.
+  const codigosDre = new Set([...linhas.filter((l) => l.ativo).map((l) => l.codigo),
+    ...prontas.flatMap((l) => referencias(l.arvore).filter((x) => x.f === 'M').map((x) => x.arg))]);
   const semMapeamento = plano.contas.filter((c) => ['RECEITA', 'DEDUCAO', 'CUSTO', 'DESPESA', 'FINANCEIRA', 'IR'].includes(c.tipo)
     && !codigosDre.has(c.linha_dre) && movimentoTotal.has(c.codigo)
     && (movimentoTotal.get(c.codigo).d !== movimentoTotal.get(c.codigo).c));
@@ -453,7 +461,7 @@ export async function montarDre(db, query = {}) {
     && movimentoTotal.get(c.codigo).d !== movimentoTotal.get(c.codigo).c)
     .map((c) => ({ codigo: c.codigo, nome: c.nome, valor: (Math.abs(movimentoTotal.get(c.codigo).d - movimentoTotal.get(c.codigo).c) / 100).toFixed(2) }));
   return {
-    visao, mes, de, ate, modelo, regime, ocultar_zeradas: query.zeradas !== 'mostrar', contas_fora_do_plano: foraDoPlano, detalhamento: query.detalhamento === 'completo' ? 'completo' : 'resumo',
+    visao, mes, de, ate, modelo, regime, ocultar_zeradas: query.zeradas === 'ocultar', contas_fora_do_plano: foraDoPlano, detalhamento: query.detalhamento === 'completo' ? 'completo' : 'resumo',
     analise: opcao(query.analise || 'nenhuma', ['nenhuma', 'vertical', 'horizontal', 'ambas'], 'Análise'),
     aviso: `${AVISO_DRE}${regime === 'caixa' ? ' Visão de caixa: principal baixado e adiantamentos classificados pela data financeira; juros, tarifas e avulsos pelo movimento. Adiantamentos ainda não classificados não entram nas categorias.' : ''}`,
     responsavel: texto(query.responsavel || '', 'Responsável', { max: 120 }),
@@ -471,7 +479,7 @@ export async function montarDre(db, query = {}) {
       codigo: l.codigo, nome: l.nome, tipo: l.tipo, formato: l.formato, destaque: l.destaque, nivel: l.nivel || 0, erro: l.erro || null,
       valores: Object.fromEntries(colunas.map((c) => [c.chave, fmt(valores.get(c.chave).get(l.codigo) ?? null)])),
       analise_vertical: Object.fromEntries(colunas.map((c) => {
-        const base = valores.get(c.chave).get('RL'), v = valores.get(c.chave).get(l.codigo);
+        const base = valores.get(c.chave).get(baseVertical), v = valores.get(c.chave).get(l.codigo);
         return [c.chave, l.formato !== 'MOEDA' || v == null || !base ? null : arred(v / Math.abs(base) * 100)];
       })),
       analise_horizontal: Object.fromEntries(colunas.map((c, i) => {

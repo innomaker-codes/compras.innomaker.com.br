@@ -23,8 +23,13 @@ body.impressao {
 .impressao .fin-emissao { border-bottom: 1px solid #555; }
 .impressao .fin-linha-total { background: #edf4eb; }
 body.impressao:has(.dre-curta) { page: dre-retrato; }
+.impressao .dre-rolagem { overflow: visible; }
+.impressao .dre-tabela { font-size: 8.5pt; }
+.impressao .dre-tabela th, .impressao .dre-tabela td { padding: 2px 6px; }
+.impressao .dre-comparativa .dre-tabela th[scope="row"], .impressao .dre-comparativa .dre-tabela td { min-width: 0; }
 @media print {
   body.impressao { padding: 0; }
   .impressao .fin-linha-total { print-color-adjust: exact; }
   .impressao details > summary { display: none; }
+  .impressao .dre-tabela .dre-titulo th, .impressao .dre-tabela .dre-faixa > * { print-color-adjust: exact; }
 }

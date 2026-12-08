@@ -78,12 +78,12 @@ export const finDre = {
     const [areas, projetos] = await Promise.all([centrosSim('AREA'), centrosSim('PROJETO')]);
     const tela = await montarRelatorio(el, {
       titulo: 'DRE gerencial', descricao: 'Receitas, custos e despesas até o resultado.',
-      valores: { mes: hojeISO().slice(0, 7), modelo: 'innomaker', regime: 'competencia', detalhamento: 'completo', zeradas: 'ocultar', analise: 'nenhuma', responsavel: '', visao: 'mensal', de: `${hojeISO().slice(0, 4)}-01-01`, ate: hojeISO(), area_id: '', projeto_id: '' },
+      valores: { mes: hojeISO().slice(0, 7), modelo: 'innomaker', regime: 'competencia', detalhamento: 'completo', zeradas: 'mostrar', analise: 'nenhuma', responsavel: '', visao: 'mensal', de: `${hojeISO().slice(0, 4)}-01-01`, ate: hojeISO(), area_id: '', projeto_id: '' },
       filtros: [['mes', 'Mês de referência / limite da média', 'month'], ['modelo', 'Estrutura', 'select', [['innomaker', 'DRE Innomaker'], ['padrao', 'DRE configurada']]],
         ['regime', 'Contar pelo', 'select', [['competencia', 'Mês da despesa ou receita'], ['caixa', 'Dia do pagamento ou recebimento']]],
         ['visao', 'Visão', 'select', [['mensal', 'Mês'], ['acumulado', 'Mês e acumulado'], ['comparativo', 'Mensal · total e média'], ['trimestral', 'Trimestral · total e média'], ['semestral', 'Semestral · total e média'], ['anual', 'Anual · média mensal'], ['periodo', 'Período livre (De / Até)'], ['area', 'Por área'], ['projeto', 'Por projeto']]],
         ['detalhamento', 'Detalhamento', 'select', [['resumo', 'Grupos e resultados'], ['completo', 'Todas as categorias']]],
-        ['zeradas', 'Linhas sem valor', 'select', [['ocultar', 'Esconder'], ['mostrar', 'Mostrar']]],
+        ['zeradas', 'Categorias sem valor', 'select', [['mostrar', 'Mostrar'], ['ocultar', 'Esconder']]],
         ['analise', 'Análises', 'select', [['nenhuma', 'Valores'], ['vertical', 'Vertical (AV)'], ['horizontal', 'Horizontal (AH)'], ['ambas', 'AV e AH']]],
         ['responsavel', 'Responsável pela emissão (opcional)', 'text'],
         ['de', 'De (período livre)', 'date'], ['ate', 'Até (período livre)', 'date'],
@@ -95,7 +95,7 @@ export const finDre = {
         ${r.contas_fora_do_plano?.length ? h`<p class="fin-alerta">Há valores em contas que saíram do plano: ${r.contas_fora_do_plano.map((c) => `${c.codigo} ${c.nome} (${moeda(c.valor)})`).join('; ')}. Troque a categoria dessas contas em Contas a pagar ou a receber (menu ⋯ › Trocar categoria).</p>` : ''}
         ${r.contas_sem_mapeamento?.length ? h`<p class="fin-alerta">Revise a classificação destas contas antes de usar o resultado: ${r.contas_sem_mapeamento.map((c) => `${c.codigo} ${c.nome}`).join('; ')}.</p>` : ''}
         ${quadroDre(r)}<p class="sub">${r.aviso}</p>
-        ${ajuda(h`<p>${r.media_regra}</p><p>AV: participação sobre a receita líquida. AH: variação em relação ao período anterior; sem base comparável, fica em branco.</p><p>Aquisições de bens aparecem separadas do resultado.</p>`, 'Como ler a DRE')}`,
+        ${ajuda(h`<p>${r.media_regra}</p><p>AV: participação sobre as receitas operacionais (na DRE configurada, sobre a receita líquida). AH: variação em relação ao período anterior; sem base comparável, fica em branco.</p><p>A DRE Innomaker segue a planilha: os investimentos em bens materiais entram antes do EBITDA, o imposto (CSLL, IRPJ, PIS, COFINS e ISS) é uma linha só e os gastos totais somam despesas variáveis, despesas, investimentos e imposto. Depreciação e resultado financeiro só aparecem quando têm valor, antes do imposto.</p>`, 'Como ler a DRE')}`,
       linhasCSV: (r) => r.linhas,
       colunasCSV: (r) => [{ titulo: 'Linha', valor: (l) => l.nome }, { titulo: 'Formato', valor: (l) => l.formato }, ...r.colunas.flatMap((c) => [
         { titulo: c.rotulo, valor: (l) => l.valores[c.chave] }, { titulo: `${c.rotulo} AV (%)`, valor: (l) => l.analise_vertical[c.chave] }, { titulo: `${c.rotulo} AH (%)`, valor: (l) => l.analise_horizontal[c.chave] }])],

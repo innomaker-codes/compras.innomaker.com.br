@@ -24,15 +24,36 @@ são **somente exemplos de estrutura**. Nenhum valor, ano, responsável, contato
 quadros é importado. A migração 047 acrescenta apenas categorias ao plano da simulação e preserva
 os cadastros já existentes. Os testes usam valores sintéticos.
 
-**DRE Innomaker:** seleção entre estrutura Innomaker e DRE configurada, com grupos de receitas
-por projetos/editais/serviços, custos diretos, administrativo, pessoal, terceiros, materiais,
-marketing, desenvolvimento empresarial e tributos separados (PIS/COFINS/ISS e IRPJ/CSLL).
-A tabela da DRE voltou ao visual da primeira versão (08/12/2026; as faixas verdes da referência em
-PDF foram retiradas): tabela branca comum, nome de cada linha em negrito e valores à direita, uma
-coluna por período. As categorias entram recuadas, sem negrito, logo abaixo do grupo. Na DRE
-configurada (ou sem o detalhamento completo), a composição das contas fica em "Composição",
-recolhida dentro da linha. O detalhamento completo é o padrão. Nos comparativos, a tabela rola
-para o lado e a coluna dos nomes mantém a largura.
+**DRE Innomaker (08/12/2026):** segue linha por linha a planilha "DRE INNOMAKER" (ADM-REG-2026-004).
+
+- **Linhas, em ordem:**
+  1. Receitas Operacionais: venda de projetos, editais e serviços.
+  2. Despesas Variáveis de Projeto: custos de projetos, editais e serviços.
+  3. (=) LUCRO BRUTO.
+  4. Os sete grupos de despesas e investimentos, com as categorias de cada um: Administrativas, Pessoal,
+     Serviços de Terceiros, Materiais e Equipamentos, Investimentos em Marketing, Investimentos em Bens
+     Materiais e Investimentos Empresarial.
+  5. Lucro Operacional (EBITDA): lucro bruto menos as despesas e os investimentos, inclusive os bens
+     materiais.
+  6. Imposto (CSLL+IRPJ+PIS+COFINS+ISS), numa linha só. Soma as contas mapeadas em DED e IR.
+  7. Lucro Líquido.
+  8. Gastos totais do mês: despesas variáveis, despesas, investimentos e imposto.
+- **Linhas que a planilha não tem:** depreciação e resultado financeiro entram antes do imposto e só
+  aparecem quando têm valor. O mesmo vale para as linhas "fora do plano".
+- **Margens** (bruta, EBITDA e líquida, sobre as receitas operacionais): ficam abaixo do quadro, fora dele.
+- **AV:** na DRE Innomaker, a análise vertical também usa as receitas operacionais como base.
+- **Visual da planilha:**
+  - grade fina;
+  - título e grupos em faixas verdes, com o nome centralizado;
+  - categorias de despesas e investimentos em itálico;
+  - uma linha em branco entre os blocos;
+  - valor como na planilha: "R$" à esquerda, número à direita e "-" no zero.
+- **Contraste:** o verde é um pouco mais escuro que o da planilha, para o texto branco ficar legível.
+- **Colunas:**
+  - com um ou dois períodos, o quadro fica estreito e centralizado;
+  - nos comparativos, ele rola para o lado e a coluna dos nomes fica fixa.
+- **DRE configurada:** usa o mesmo visual. As linhas de resultado viram faixas, e a composição das
+  contas fica em "Composição", recolhida dentro da linha.
 **Plano único (migração 048):** a simulação usa só a estrutura Innomaker. As contas genéricas
 do plano inicial que a duplicavam ficam inativas: 3.1, 3.2 e 3.9 (receitas e deduções), 4.0 a 4.7
 (custos e despesas) e 6.1.01. "Zerar simulação" mantém essas contas inativas. Nada é apagado.
@@ -43,7 +64,7 @@ Por isso a DRE não tem mais as linhas "Demais…" de cada grupo, nem as linhas 
 
 Valor lançado antes numa conta que saiu do plano aparece em "… fora do plano · reclassificar",
 com um aviso acima do quadro que lista as contas. Essas linhas só aparecem quando há valor.
-Categorias sem valor ficam escondidas (Mais filtros › Linhas sem valor › Mostrar).
+Todas as categorias aparecem, com "-" quando não têm valor, como na planilha. Para escondê-las, use Mais filtros › Categorias sem valor › Esconder.
 
 **Classificação ao lançar:**
 - **Categoria na DRE:** o campo lista só contas ativas, agrupadas como na DRE
@@ -113,6 +134,9 @@ Critérios implementados e testados:
   EBITDA = lucro bruto − despesas operacionais; resultado operacional = EBITDA − depreciação
   e amortização. O resultado antes dos tributos inclui o financeiro; o líquido desconta IR/CSLL.
   Tributos e depreciação dependem de lançamentos classificados, sem alíquotas presumidas.
+  (Essa é a DRE configurada. A DRE Innomaker segue a planilha da empresa: lucro bruto = receitas −
+  despesas variáveis; EBITDA = lucro bruto − despesas e investimentos, inclusive bens materiais;
+  lucro líquido = EBITDA − depreciação + resultado financeiro − imposto, que é uma linha só.)
 - Saldo inicial e transferências entre contas próprias não são receita nem despesa na DRE.
   Na baixa, juros e tarifas são reconhecidos uma vez e o principal não repete o custo.
 - O caixa usa as datas dos movimentos. O saldo final de cada período é o inicial mais aberturas,
