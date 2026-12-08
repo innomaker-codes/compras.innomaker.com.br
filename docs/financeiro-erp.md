@@ -476,6 +476,14 @@ Nas tabelas, valor zero aparece como "—", e as grades de 12 meses mostram os m
 | Relatórios | DRE · Atrasos e vencimentos · Resultado por projeto · Balancete e razão |
 | Cadastros | Clientes e fornecedores (Dados, Títulos, Adiantamentos, Cobranças enviadas, Histórico) · Plano, áreas e recorrências (plano de contas filtrado por grupo) · Ativos e depreciação · Configurações (Geral, Usuários, Alçadas, Formas e condições, Dimensões, Fiscal, Integrações, Histórico) |
 
+**Aparência (livro-caixa):** cada tela do Financeiro teste é uma folha branca sobre o papel, com o título dentro.
+Na folha não há caixas: os totais do topo ficam em colunas separadas por fios verticais, o cabeçalho das tabelas
+fica sobre um traço de tinta e a linha de total leva traço simples em cima e duplo embaixo. Os números usam
+Barlow Semi Condensed com algarismos de mesma largura, e o gráfico do Fluxo de caixa usa os degraus da régua
+da Visão geral. Os parâmetros (Configurações) aparecem como linhas de rótulo e valor. Tudo fica restrito a
+`[data-tela-teste]` em `public/css/app.css`: o resto do sistema não muda. O quadro da DRE mantém as faixas
+verdes da referência.
+
 **Visão geral** (`public/js/telas/fin-painel.js`, dados de `GET /api/fin/dashboard`) é lida como um livro-caixa, numa folha só:
 
 - **Régua do caixa:** o nível do saldo nos próximos 30 dias, em degraus, partindo do caixa real de hoje (o mesmo total de "Saldo por conta"). O zero sempre aparece; abaixo dele a área fica vermelha. Logo abaixo, uma barra por dia: para cima o que entra, para baixo o que sai (o atrasado conta hoje). Em cima, três números: caixa hoje, o dia em que o caixa fica negativo (ou, se nunca fica, o dia do menor saldo) e o saldo em 30 dias. A régua se desenha uma vez ao abrir (sem animação se o sistema pedir menos movimento).
