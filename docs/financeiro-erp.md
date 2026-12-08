@@ -458,6 +458,12 @@ Os endereços `fin-*` continuam abrindo diretamente a tela correspondente, com o
 selecionados. Acima das abas fica uma linha só com o selo "Simulação" e o seletor "Agindo como".
 Explicações longas ficam recolhidas em "Como ler" / "Como é calculado", e filtros pouco usados
 (como os da DRE) em "Mais filtros". Os filtros aplicam sozinhos ao mudar (não há botão "Aplicar").
+Os filtros ficam num painel igual ao do Financeiro, com **Limpar filtros** (volta ao padrão da tela).
+Nas listas (Contas a pagar e a receber, Pagamentos e recebimentos, Transferências, Comprovantes e Aprovações)
+a barra é a mesma do Financeiro: Buscar, Projeto, Período e De/Até. O Projeto lista só os projetos da simulação
+(nos títulos, os do rateio; nos pagamentos e aprovações, os dos títulos ligados). O período usa o vencimento
+nos títulos e, nas outras listas, a data do pagamento, da transferência ou do pedido. Transferência é entre
+contas próprias e não tem projeto. Em Contas a pagar e a receber, os totais do topo seguem os filtros.
 Nas tabelas, valor zero aparece como "—", e as grades de 12 meses mostram os meses sem "R$".
 
 | Grupo | Telas |
