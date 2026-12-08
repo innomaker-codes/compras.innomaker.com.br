@@ -22,18 +22,9 @@ body.impressao {
 .impressao .fin-grafico text { fill: #333; }
 .impressao .fin-emissao { border-bottom: 1px solid #555; }
 .impressao .fin-linha-total { background: #edf4eb; }
-.impressao .dre-rolagem { overflow: visible; }
 body.impressao:has(.dre-curta) { page: dre-retrato; }
-.impressao .dre-quadro caption { font-size: 14pt; padding: 6px; }
-.impressao .dre-quadro td { min-width: 0; }
-.impressao .dre-quadro .dre-colunas th:first-child { min-width: 0; }
-.impressao .dre-quadro .dre-categoria > * { padding: 3px 8px; }
-.impressao .dre-quadro .dre-faixa > * { padding: 5px 8px; }
-.impressao .dre-quadro .dre-bloco + .dre-bloco > tr:first-child > * { border-top-width: 8px; }
 @media print {
   body.impressao { padding: 0; }
   .impressao .fin-linha-total { print-color-adjust: exact; }
   .impressao details > summary { display: none; }
-  .impressao .dre-quadro { print-color-adjust: exact; }
-  .impressao .dre-bloco { break-inside: avoid; }
 }

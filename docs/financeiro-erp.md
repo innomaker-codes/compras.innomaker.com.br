@@ -27,9 +27,12 @@ os cadastros já existentes. Os testes usam valores sintéticos.
 **DRE Innomaker:** seleção entre estrutura Innomaker e DRE configurada, com grupos de receitas
 por projetos/editais/serviços, custos diretos, administrativo, pessoal, terceiros, materiais,
 marketing, desenvolvimento empresarial e tributos separados (PIS/COFINS/ISS e IRPJ/CSLL).
-O quadro visual segue a referência em PDF: títulos e subtotais em faixas verdes, categorias em
-linhas claras, espaçamento entre grupos e destaque para o lucro líquido. O detalhamento completo
-é o padrão; as colunas permanecem alinhadas também nos comparativos e na impressão/PDF.
+A tabela da DRE voltou ao visual da primeira versão (08/12/2026; as faixas verdes da referência em
+PDF foram retiradas): tabela branca comum, nome de cada linha em negrito e valores à direita, uma
+coluna por período. As categorias entram recuadas, sem negrito, logo abaixo do grupo. Na DRE
+configurada (ou sem o detalhamento completo), a composição das contas fica em "Composição",
+recolhida dentro da linha. O detalhamento completo é o padrão. Nos comparativos, a tabela rola
+para o lado e a coluna dos nomes mantém a largura.
 **Plano único (migração 048):** a simulação usa só a estrutura Innomaker. As contas genéricas
 do plano inicial que a duplicavam ficam inativas: 3.1, 3.2 e 3.9 (receitas e deduções), 4.0 a 4.7
 (custos e despesas) e 6.1.01. "Zerar simulação" mantém essas contas inativas. Nada é apagado.

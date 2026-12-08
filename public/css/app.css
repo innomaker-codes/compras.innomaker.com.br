@@ -977,39 +977,13 @@ td.cs-col-fornecedor { max-width: 130px; }
 .fin-grafico-ponto { fill: var(--verde-forte); }
 .fin-linha-total { background: var(--verde-claro); font-weight: 600; }
 .fin-linha-filha td:first-child { padding-left: 26px; color: var(--tinta-2); }
-.dre-demonstrativo { --dre-verde: #237d3d; --dre-verde-forte: #18602e; margin: 24px auto; }
-.dre-curta { max-width: 900px; }
-.dre-rolagem { overflow-x: auto; }
-.dre-quadro { width: 100%; border-collapse: separate; border-spacing: 0; font-variant-numeric: tabular-nums; }
-.dre-quadro caption { padding: 12px 16px; background: var(--dre-verde-forte); color: #fff; font-family: var(--fonte-titulo); font-size: 21px; font-weight: 600; text-align: center; }
-.dre-quadro .dre-colunas th { background: var(--dre-verde-forte); color: #fff; padding: 8px 14px; text-align: right; border: 1px solid var(--dre-verde-forte); }
-.dre-quadro .dre-colunas th:first-child { text-align: left; min-width: 280px; }
-.dre-quadro .dre-bloco + .dre-bloco > tr:first-child > * { border-top: 14px solid var(--superficie); }
-.dre-quadro .dre-faixa > * { background: var(--dre-verde); color: #fff; font-weight: 600; padding: 9px 14px; border-bottom: 1px solid var(--dre-verde-forte); }
-.dre-quadro .dre-faixa > th { text-align: center; }
-.dre-quadro .dre-faixa > td { text-align: right; }
-.dre-quadro .dre-categoria > * { background: var(--superficie); color: var(--tinta); border-bottom: 1px solid var(--linha-forte); padding: 7px 14px; }
-.dre-quadro .dre-categoria > th { text-align: left; font-weight: 400; }
-.dre-quadro .dre-categoria > td { text-align: right; }
-.dre-quadro td { min-width: 145px; vertical-align: middle; }
-.dre-quadro .dre-resultado > * { font-weight: 700; padding-top: 12px; padding-bottom: 12px; }
-.dre-quadro .dre-lucro-liquido > * { background: var(--dre-verde-forte); border-bottom: 4px double #fff; }
+/* DRE: tabela simples, como a primeira versão (o resto vem de .tabela-caixa). */
+.dre-demonstrativo { margin: 16px 0; }
 .dre-valor { white-space: nowrap; }
-.dre-categoria .dre-negativo { color: var(--vermelho); font-weight: 600; }
-.dre-faixa .dre-negativo::before { content: "▼ "; }
-.dre-analise { display: block; font-size: 11px; font-weight: 400; opacity: .9; }
-.dre-erro { display: block; padding-top: 5px; font-size: 12px; }
-.dre-quadro .dre-detalhe > td { background: var(--superficie); padding: 0 14px; }
-.dre-composicao { padding: 8px 0; }
-@media (max-width: 640px) {
-  .dre-quadro { display: table; }
-  .dre-quadro thead { display: table-header-group; }
-  .dre-quadro tbody { display: table-row-group; }
-  .dre-quadro tr { display: table-row; }
-  .dre-quadro th, .dre-quadro td { display: table-cell; }
-  .dre-quadro td::before { display: none; }
-  .dre-quadro .dre-colunas th:first-child { min-width: 220px; }
-}
+.dre-negativo { color: var(--vermelho); }
+.dre-analise { display: block; font-size: 11px; color: var(--tinta-2); }
+.dre-composicao { margin-top: 4px; }
+@media (min-width: 641px) { .dre-comparativa > .tabela-caixa > table > tbody > tr > td:first-child { min-width: 260px; } }
 .fin-ajuda { margin: 14px 0; color: var(--tinta-2); font-size: 13.5px; }
 .fin-ajuda > summary, .fin-mais-filtros > summary { cursor: pointer; color: var(--tinta-2); font-size: 13.5px; }
 .fin-mais-filtros { flex-basis: 100%; }
