@@ -17,34 +17,21 @@ export const campoFiltro = (nome, rotulo, tipo, valor, opcoes = []) => h`<label>
 // Explicação recolhida: quem precisa abre; não ocupa a tela nem sai na impressão.
 export const ajuda = (conteudo, titulo = 'Como ler') => h`<details class="fin-ajuda"><summary>${titulo}</summary>${conteudo}</details>`;
 
-// Saldo por período no mesmo desenho da régua da Visão geral: o nível em degraus (cada período vale
-// até o fim dele), área verde acima do zero e vermelha abaixo, e o zero sempre à vista.
 export function graficoSaldo(serie, titulo = 'Evolução do saldo') {
   if (!serie.length) return h`<p class="sub">Sem movimentação no período.</p>`;
   const valores = serie.map((p) => Number(p.saldo));
-  const topo = Math.max(0, ...valores), fundo = Math.min(0, ...valores), amplitude = topo - fundo || 1;
-  const E = 100, D = 744, C = 14, B = 184;
-  const y = (v) => Number((C + ((topo - v) / amplitude) * (B - C)).toFixed(1));
-  const x = (i) => (E + (i * (D - E)) / valores.length).toFixed(1);
-  const degraus = valores.map((v, i) => `L${x(i)},${y(v)} L${x(i + 1)},${y(v)}`).join(' ');
-  const zero = y(0);
-  const area = `M${E},${zero} ${degraus} L${D},${zero} Z`;
-  const linha = `M${E},${y(valores[0])} ${degraus}`;
+  const min = Math.min(0, ...valores), max = Math.max(0, ...valores);
+  const amplitude = max - min || 1;
+  const y = (v) => 28 + (max - v) / amplitude * 154;
+  const x = (i) => 108 + i / Math.max(1, serie.length - 1) * 620;
+  const pontos = valores.map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(' ');
   return h`<figure class="fin-grafico"><figcaption>${titulo}</figcaption>
-    <svg viewBox="0 0 760 214" role="img" aria-label="${titulo}: de ${moeda(valores[0])} até ${moeda(valores.at(-1))}. Menor saldo: ${moeda(Math.min(...valores))}.">
-      <defs>
-        <clipPath id="fin-saldo-acima"><rect x="0" y="0" width="760" height="${zero}"/></clipPath>
-        <clipPath id="fin-saldo-abaixo"><rect x="0" y="${zero}" width="760" height="${214 - zero}"/></clipPath>
-      </defs>
-      <path d="${area}" class="fin-regua-agua" clip-path="url(#fin-saldo-acima)"/>
-      <path d="${area}" class="fin-regua-agua fin-regua-falta" clip-path="url(#fin-saldo-abaixo)"/>
-      <line x1="${E}" x2="${D}" y1="${zero}" y2="${zero}" class="fin-regua-zero"/>
-      <path d="${linha}" class="fin-regua-linha" clip-path="url(#fin-saldo-acima)"/>
-      <path d="${linha}" class="fin-regua-linha fin-regua-falta" clip-path="url(#fin-saldo-abaixo)"/>
-      ${topo > 0 ? h`<text x="${E - 10}" y="${C + 4}" text-anchor="end">${moeda(topo)}</text>` : ''}
-      <text x="${E - 10}" y="${zero + 4}" text-anchor="end">R$ 0</text>
-      ${fundo < 0 ? h`<text x="${E - 10}" y="${B + 4}" text-anchor="end" class="fin-grafico-negativo">${moeda(fundo)}</text>` : ''}
-      <text x="${E}" y="208">${dataBR(serie[0].data)}</text><text x="${D}" y="208" text-anchor="end">${dataBR(serie.at(-1).data)}</text>
+    <svg viewBox="0 0 760 220" role="img" aria-label="${titulo}: de ${moeda(valores[0])} até ${moeda(valores.at(-1))}. Menor saldo: ${moeda(Math.min(...valores))}.">
+      <line x1="108" x2="728" y1="${y(0)}" y2="${y(0)}" class="fin-grafico-zero"/>
+      <text x="4" y="24">${moeda(max)}</text><text x="4" y="184">${moeda(min)}</text>
+      <polyline points="${pontos}" class="fin-grafico-linha"/>
+      <circle cx="${x(serie.length - 1)}" cy="${y(valores.at(-1))}" r="4" class="fin-grafico-ponto"/>
+      <text x="108" y="212">${dataBR(serie[0].data)}</text><text x="728" y="212" text-anchor="end">${dataBR(serie.at(-1).data)}</text>
     </svg>
   </figure>`;
 }

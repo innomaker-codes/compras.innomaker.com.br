@@ -973,7 +973,8 @@ td.cs-col-fornecedor { max-width: 130px; }
 .fin-grafico svg { display: block; width: 100%; height: auto; }
 .fin-grafico text { fill: var(--tinta-2); font: 12px var(--fonte); }
 .fin-grafico-zero { stroke: var(--linha-forte); stroke-dasharray: 4 4; }
-.fin-grafico .fin-grafico-negativo { fill: var(--vermelho); }
+.fin-grafico-linha { fill: none; stroke: var(--verde-forte); stroke-width: 3; stroke-linejoin: round; }
+.fin-grafico-ponto { fill: var(--verde-forte); }
 .fin-linha-total { background: var(--verde-claro); font-weight: 600; }
 .fin-linha-filha td:first-child { padding-left: 26px; color: var(--tinta-2); }
 .dre-demonstrativo { --dre-verde: #237d3d; --dre-verde-forte: #18602e; margin: 24px auto; }
@@ -1224,46 +1225,3 @@ tr.linha-problema td { background: var(--ambar-fundo); }
    barra completa caber numa linha em telas de 1366 px; em telas largas tudo cresce igual. */
 [data-tela-teste] .filtros-barra .filtro-busca { flex-basis: 200px; }
 [data-tela-teste] .filtros-barra > label:has(input[type="date"]) { flex-basis: 145px; }
-/* ===== Financeiro teste como livro-caixa =====
-   Cada tela é uma folha branca sobre o papel, com o título dentro. Na folha não há caixas: as seções se
-   separam por espaço; os totais do topo viram colunas de livro, separadas por fios verticais; o cabeçalho
-   das tabelas fica sobre um traço de tinta; a linha de total leva traço simples em cima e duplo embaixo.
-   Números em Barlow Semi Condensed, com algarismos de mesma largura. O quadro da DRE segue a referência
-   própria (faixas verdes) e não é tocado aqui. */
-[data-tela-teste] { background: var(--superficie); border: 1px solid var(--linha); border-radius: var(--raio); padding: clamp(16px, 2.6vw, 32px); }
-[data-tela-teste] .fin-folha { background: none; border: 0; border-radius: 0; padding: 0; }
-[data-tela-teste] .kpis { background: none; border: 0; border-radius: 0; overflow: visible; margin-bottom: 28px; }
-[data-tela-teste] .kpi { padding: 2px 24px 4px; border-right: 0; }
-[data-tela-teste] .kpi + .kpi { border-left: 1px solid var(--linha); }
-[data-tela-teste] .kpi:first-child { padding-left: 0; }
-[data-tela-teste] .kpi > strong { font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
-[data-tela-teste] .tabela-caixa { background: none; border: 0; border-radius: 0; }
-[data-tela-teste] :where(.tabela-caixa) th { background: none; border-bottom: 1px solid var(--tinta); padding-top: 8px; padding-bottom: 8px; }
-[data-tela-teste] :where(.tabela-caixa) :is(th, td):first-child { padding-left: 0; }
-[data-tela-teste] :where(.tabela-caixa) :is(th, td):last-child { padding-right: 0; }
-[data-tela-teste] :where(.tabela-caixa) td.num { font-family: var(--fonte-titulo); font-variant-numeric: tabular-nums; }
-[data-tela-teste] :where(.tabela-caixa) tbody tr:hover td { background: color-mix(in srgb, var(--verde-claro) 55%, transparent); }
-[data-tela-teste] .tabela-caixa .vazio { background: none; border: 0; padding: 28px 0; }
-[data-tela-teste] .fin-linha-total { background: none; }
-[data-tela-teste] .fin-linha-total > :is(td, th) { font-weight: 600; border-top: 1px solid var(--tinta); border-bottom: 3px double var(--tinta); }
-[data-tela-teste] .fin-linha-total:hover > td { background: none; }
-[data-tela-teste] .bloco { background: none; border: 0; border-radius: 0; padding: 0; }
-[data-tela-teste] .bloco > h2, [data-tela-teste] .bloco > summary { font-size: 21px; }
-[data-tela-teste] .fin-planilha { column-gap: 48px; }
-[data-tela-teste] .fin-pilha { gap: 36px; }
-@media (max-width: 640px) {
-  [data-tela-teste] .kpis { column-gap: 16px; }
-  [data-tela-teste] .kpi { padding: 10px 0; border-bottom: 1px solid var(--linha); }
-  [data-tela-teste] .kpi + .kpi { border-left: 0; }
-  [data-tela-teste] .segmentos { overflow-x: auto; }
-}
-@media print { [data-tela-teste] { border: 0; padding: 0; } }
-/* Sem as caixas, o espaço entre seções vem daqui; e a barra de filtros completa cabe numa linha na folha. */
-[data-tela-teste] :is(.tabela-caixa, .bloco, .kpis, .fin-grafico, .fin-planilha) + :is(.bloco, .tabela-caixa, .fin-planilha) { margin-top: 36px; }
-[data-tela-teste] .filtros-barra > label { flex-basis: 130px; }
-/* Parâmetros e dados cadastrais (Configurações, Clientes e fornecedores) em linhas de livro: rótulo e valor lado a lado. */
-[data-tela-teste] dl.dados { display: grid; grid-template-columns: minmax(180px, max-content) minmax(0, 1fr); max-width: 720px; margin: 0 0 16px; }
-[data-tela-teste] dl.dados > :is(dt, dd) { margin: 0; padding: 8px 0; border-bottom: 1px solid var(--linha); }
-[data-tela-teste] dl.dados > dt { padding-right: 24px; color: var(--tinta-2); }
-[data-tela-teste] dl.dados > dd { font-weight: 500; }
-@media (max-width: 640px) { [data-tela-teste] dl.dados { grid-template-columns: minmax(0, 1fr); } [data-tela-teste] dl.dados > dt { border-bottom: 0; padding-bottom: 0; } }
