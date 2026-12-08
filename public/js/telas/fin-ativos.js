@@ -3,7 +3,7 @@ import { contasPlano, centrosSim } from './fin-comum.js';
 import { montarRelatorio, obterRelatorio, colunaMoeda } from './fin-visuais.js';
 
 export const finAtivos = {
-  titulo: 'Ativos e depreciação', entidades: ['fin_teste'],
+  titulo: 'Ativos e depreciação', entidades: ['fin'],
   async montar(el) {
     const [plano, areas, projetos, titulos] = await Promise.all([contasPlano(), centrosSim('AREA'), centrosSim('PROJETO'), api('/api/fin/titulos?tipo=PAGAR')]);
     const opcoes = (f) => plano.filter((c) => c.ativo && c.analitica && f(c)).map((c) => ({ valor: c.id, rotulo: `${c.codigo} ${c.nome}` }));

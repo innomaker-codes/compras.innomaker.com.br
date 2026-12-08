@@ -225,7 +225,7 @@ async function detalheTitulo(t, aoConcluir) {
 }
 
 const telaTitulos = (tipo) => ({
-  titulo: tipo === 'PAGAR' ? 'Contas a pagar' : 'Contas a receber', entidades: ['fin_teste'],
+  titulo: tipo === 'PAGAR' ? 'Contas a pagar' : 'Contas a receber', entidades: ['fin'],
   async montar(el, params) {
     const pagar = tipo === 'PAGAR';
     let dados = [];
@@ -329,7 +329,7 @@ export const finReceber = telaTitulos('RECEBER');
 
 // ---------------- Baixas e adiantamentos ----------------
 export const finBaixas = {
-  titulo: 'Pagamentos e recebimentos', entidades: ['fin_teste'],
+  titulo: 'Pagamentos e recebimentos', entidades: ['fin'],
   async montar(el) {
     let aba = 'baixas';
     let dados = { baixas: [], adiant: [] };
@@ -396,7 +396,7 @@ export const finBaixas = {
 
 // ---------------- Cadastros: plano de contas, áreas e projetos, recorrências (clientes e fornecedores ficam no menu ADM) ----------------
 export const finCadastros = {
-  titulo: 'Plano, áreas e recorrências', entidades: ['fin_teste'],
+  titulo: 'Plano, áreas e recorrências', entidades: ['fin'],
   async montar(el, params) {
     let aba = params?.get('aba') || 'plano';
     let dados = {};

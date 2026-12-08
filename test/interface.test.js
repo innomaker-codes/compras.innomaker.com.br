@@ -75,19 +75,19 @@ test('todos os destinos do menu têm uma tela registrada', async () => {
   for (const [, rota] of app.matchAll(/rota: '([^']+)'/g)) assert.equal(typeof PAGINAS[rota]?.montar, 'function', rota);
 });
 
-test('Financeiro teste reúne todas as telas em abas internas e mantém o acesso restrito', async () => {
+test('Financeiro oficial reúne todas as telas em abas internas e mantém o acesso restrito', async () => {
   const app = await readFile(new URL('../public/js/app.js', import.meta.url), 'utf8');
-  assert.equal([...app.matchAll(/rota: 'financeiro-teste'/g)].length, 1);
+  assert.equal([...app.matchAll(/rota: 'financeiro'/g)].length, 1);
   assert.doesNotMatch(app, /rota: 'fin-[^']+'|grupo: 'Fin\. teste/);
   const { navegacaoFinanceiroTeste } = await import('../public/js/financeiro-teste-nav.js');
   const destinos = new Set();
   for (const rota of Object.keys(PAGINAS).filter((r) => r.startsWith('fin-'))) {
-    assert.equal(PAGINAS[rota].menu, 'financeiro-teste', rota);
+    assert.equal(PAGINAS[rota].menu, 'financeiro', rota);
     const nav = navegacaoFinanceiroTeste(rota).toString();
     assert.ok(nav.includes(`href="#/${rota}" aria-current="page"`), rota);
     for (const [, destino] of nav.matchAll(/href="#\/([^"]+)"/g)) destinos.add(destino);
   }
-  assert.deepEqual([...destinos].sort(), Object.keys(PAGINAS).filter((r) => r.startsWith('fin-')).sort());
+  assert.deepEqual([...destinos].sort(), [...Object.keys(PAGINAS).filter((r) => r.startsWith('fin-')), 'pagamentos', 'reembolsos'].sort());
   const nav = navegacaoFinanceiroTeste('fin-conciliacao').toString();
   assert.ok(nav.includes('href="#/fin-bancos" aria-current="location">Caixa'));
   // Telas pouco usadas ficam em "Outras telas" e viram aba só quando abertas.
@@ -96,15 +96,15 @@ test('Financeiro teste reúne todas as telas em abas internas e mantém o acesso
   assert.ok(navegacaoFinanceiroTeste('fin-razao').toString().includes('href="#/fin-razao" aria-current="page"'));
   // O que o ADM controla fica no menu ADM: clientes e fornecedores da simulação saem das abas do Financeiro teste.
   assert.ok(!ajustes.includes('Clientes e fornecedores'));
-  assert.match(app, /rota: 'clientes-fornecedores-teste', rotulo: 'Clientes e fornecedores \(teste\)', icone: 'pessoas', ver: \(\) => estado\.usuario\.adm/);
+  assert.match(app, /rota: 'clientes-fornecedores', rotulo: 'Clientes e fornecedores'/);
   assert.equal(PAGINAS['clientes-fornecedores-teste'].adm, true);
-  assert.notEqual(PAGINAS['clientes-fornecedores-teste'].menu, 'financeiro-teste');
+  assert.notEqual(PAGINAS['clientes-fornecedores-teste'].menu, 'financeiro');
   const cfg = await readFile(new URL('../public/js/telas/fin-config.js', import.meta.url), 'utf8');
   assert.doesNotMatch(cfg, /\['usuarios', 'Usuários'\]|perfis-usuarios/);
   Object.assign(estado, { usuario: { adm: false, permissoes: ['financeiro'] } });
-  assert.equal(PAGINAS['financeiro-teste'].ver(), false);
+  assert.equal(PAGINAS['financeiro'].ver(), true);
   estado.usuario.permissoes = ['teste_financeiro'];
-  assert.equal(PAGINAS['financeiro-teste'].ver(), true);
+  assert.equal(PAGINAS['financeiro'].ver(), false);
 });
 
 test('todas as telas renderizam com os dados reais do servidor', async (t) => {
@@ -127,6 +127,14 @@ test('todas as telas renderizam com os dados reais do servidor', async (t) => {
   });
 });
 
+test('configurações exibem a integração real sem oferecer limpeza', async () => {
+  const el = new Saida();
+  await PAGINAS['fin-config'].montar(el, new URLSearchParams({ aba: 'real' }));
+  assert.match(el.texto(), /Integração ainda não ativada/);
+  assert.match(el.texto(), /Contas a pagar de compras/);
+  assert.doesNotMatch(el.texto(), /role="alert"|data-acao="zerar"/);
+});
+
 test('abas de pagamentos e reembolsos carregam as filas correspondentes', async () => {
   for (const rota of ['pagamentos', 'reembolsos']) {
     const el = new Saida();
@@ -134,9 +142,9 @@ test('abas de pagamentos e reembolsos carregam as filas correspondentes', async 
     const destino = rota === 'pagamentos' ? 'pagas' : 'a_pagar';
     const botao = { dataset: { id: destino } };
     const ev = { target: { closest: (s) => s.includes('aba') ? botao : null } };
-    for (const fn of el.eventos.get('click') || []) await fn(ev);
+    for (const fn of el.querySelector('[data-tela-teste]').eventos.get('click') || []) await fn(ev);
     // O carregamento do manipulador retorna a promessa da consulta.
-    assert.ok(el.querySelector('[data-abas]').innerHTML.includes(`data-id="${destino}" aria-selected="true"`));
+    assert.ok(el.querySelector('[data-tela-teste]').querySelector('[data-abas]').innerHTML.includes(`data-id="${destino}" aria-selected="true"`));
   }
 });
 

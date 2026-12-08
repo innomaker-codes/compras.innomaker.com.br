@@ -11,7 +11,7 @@ import { quadroDre } from './fin-dre-layout.js';
 
 // ---------------- Painel ----------------
 export const finPainel = {
-  titulo: 'Painel financeiro', entidades: ['fin_teste'],
+  titulo: 'Painel financeiro', entidades: ['fin'],
   async montar(el) {
     const desenhar = async () => {
       const r = await api('/api/fin/dashboard');
@@ -42,7 +42,7 @@ export const finPainel = {
 
 // ---------------- Razão e balancete ----------------
 export const finRazao = {
-  titulo: 'Balancete e razão', entidades: ['fin_teste'],
+  titulo: 'Balancete e razão', entidades: ['fin'],
   async montar(el) {
     const padrao = () => ({ de: `${hojeISO().slice(0, 7)}-01`, ate: hojeISO() });
     const f = padrao();
@@ -73,7 +73,7 @@ export const finRazao = {
 };
 
 export const finDre = {
-  titulo: 'DRE gerencial', entidades: ['fin_teste'],
+  titulo: 'DRE gerencial', entidades: ['fin'],
   async montar(el) {
     const [areas, projetos] = await Promise.all([centrosSim('AREA'), centrosSim('PROJETO')]);
     const tela = await montarRelatorio(el, {
@@ -110,7 +110,7 @@ export const finDre = {
 };
 
 export const finAging = {
-  titulo: 'Atrasos e vencimentos', entidades: ['fin_teste'],
+  titulo: 'Atrasos e vencimentos', entidades: ['fin'],
   async montar(el) {
     return montarRelatorio(el, {
       titulo: 'Atrasos e vencimentos', descricao: 'Saldos em aberto por faixa de atraso.',
@@ -133,7 +133,7 @@ export const finAging = {
 };
 
 export const finResultado = {
-  titulo: 'Resultado por projeto e centro de custo', entidades: ['fin_teste'],
+  titulo: 'Resultado por projeto e centro de custo', entidades: ['fin'],
   async montar(el) {
     return montarRelatorio(el, {
       titulo: 'Resultado por projeto', descricao: 'Receita, custos, despesas e margem por projeto ou área.',

@@ -1,6 +1,5 @@
-// Financeiro teste · Configurações, Aprovações e a barra de perfil simulado; e Clientes e fornecedores da
-// simulação, que fica no menu ADM (só o ADM cadastra). O perfil de cada pessoa fica em ADM › Acessos.
-// Simulação isolada: nada daqui mexe no Financeiro de verdade; integrações nunca chamam serviços de fora.
+// Financeiro oficial: configurações, aprovações e cadastros. Perfil definido pelo ADM.
+// Integrações externas continuam demonstrativas.
 import {
   api, h, avisar, formulario, tabela, acoes, aoClicar, cabecalho, abas, moeda, dataBR, dataHora,
 } from '../ui.js';
@@ -12,26 +11,19 @@ const SIT_APROV = { PENDENTE: ['Aguardando', 'alerta'], APROVADO: ['Aprovado', '
 const TIPO_APROV = { PAGAMENTO: 'Pagamento', COMPRA: 'Compra', REEMBOLSO: 'Reembolso' };
 const seloDe = (mapa, k) => (mapa[k] ? h`<span class="selo ${mapa[k][1]}">${mapa[k][0]}</span>` : '');
 
-// ---------------- Barra "agindo como" (todas as telas do Financeiro teste) ----------------
+// ---------------- Barra "agindo como" (todas as telas do Financeiro) ----------------
 export async function barraPerfil(el) {
   if (!el) return;
   try {
     const p = await api('/api/fin/perfil');
-    el.innerHTML = h`<label class="barra-perfil-fin">Agindo como <select data-perfil title="${PERFIS_TXT[p.perfil]}">${p.perfis.map((x) => h`<option value="${x.valor}" ${x.valor === p.perfil ? h`selected` : ''}>${x.rotulo}</option>`)}</select></label>
-      ${p.perfil === 'ADMINISTRADOR' ? '' : h`<span class="sub">${PERFIS_TXT[p.perfil]}</span>`}`.toString();
-    el.querySelector('[data-perfil]').addEventListener('change', async (ev) => {
-      try {
-        await api('/api/fin/perfil', { metodo: 'POST', dados: { perfil: ev.target.value } });
-        avisar('Perfil trocado.');
-        window.dispatchEvent(new HashChangeEvent('hashchange'));
-      } catch (e) { avisar(e.message, 'erro'); }
-    });
+    el.innerHTML = h`<span class="barra-perfil-fin">Perfil: ${p.nome || PERFIS_TXT[p.perfil]}</span>
+      ${p.integracao_ativa === false ? h`<a href="#/fin-config?aba=real">Integração com o histórico ainda não ativada</a>` : ''}`.toString();
   } catch { el.innerHTML = ''; }
 }
 
 // ---------------- Aprovações ----------------
 export const finAprovacoes = {
-  titulo: 'Aprovações', entidades: ['fin_teste'],
+  titulo: 'Aprovações', entidades: ['fin'],
   async montar(el) {
     let filtro = 'PENDENTE';
     let lista = [];
@@ -116,7 +108,7 @@ export const tabelaHistorico = (linhas) => tabela({ linhas, vazio: 'Sem históri
 ] });
 
 export const finPessoas = {
-  titulo: 'Clientes e fornecedores', entidades: ['fin_teste'],
+  titulo: 'Clientes e fornecedores', entidades: ['fin'],
   async montar(el, params) {
     let tipo = params?.get('tipo') || 'CLIENTE';
     let selecionado = params?.get('id') || '';
@@ -137,7 +129,7 @@ export const finPessoas = {
         if (aba === 'cobrancas') det.envios = await api(`/api/fin/cobranca/envios?cliente_id=${p.id}`).catch(() => []);
         if (aba === 'historico') det.hist = await api(`/api/fin/auditoria?tabela=fin_pessoas&registro_id=${p.id}`);
       }
-      el.innerHTML = h`${cabecalho('Clientes e fornecedores do Financeiro teste', 'Só o ADM cadastra e altera. Quem testa escolhe desta lista ao lançar contas.')}
+      el.innerHTML = h`${cabecalho('Clientes e fornecedores', 'Só o ADM cadastra e altera. Cadastros vinculados são atualizados pela origem.')}
         ${p ? h`<p><button class="btn" data-acao="voltar">← Voltar à lista</button></p>
           <section class="bloco"><h2>${p.nome} <span class="sub">${NOME_PESSOA[p.tipo]}${p.ativo ? '' : ' · inativo'}</span></h2>
           ${abas([['dados', 'Dados'], ['titulos', 'Contas'], ['adiantamentos', 'Adiantamentos'], ...(p.tipo === 'CLIENTE' ? [['cobrancas', 'Cobranças enviadas']] : []), ['historico', 'Histórico']], aba)}
@@ -162,7 +154,7 @@ export const finPessoas = {
           ${aba === 'historico' ? tabelaHistorico(det.hist) : ''}</section>`
     : h`<div class="fin-barra-lista"><div class="segmentos"><div role="group" aria-label="Tipo de cadastro">${TIPOS_PESSOA.map(([v, r]) => h`<button type="button" class="segmento" data-acao="tipo" data-id="${v}" aria-pressed="${String(v === tipo)}">${r}</button>`)}</div></div>
           <button class="btn btn-principal" data-acao="novo">Novo ${NOME_PESSOA[tipo]}</button></div>
-          ${tabela({ linhas: lista, vazio: `Nenhum ${NOME_PESSOA[tipo]} na simulação.`, colunas: [
+          ${tabela({ linhas: lista, vazio: `Nenhum ${NOME_PESSOA[tipo]} cadastrado.`, colunas: [
             { titulo: 'Nome', valor: (c) => h`<a href="#/clientes-fornecedores-teste?id=${c.id}" data-acao="abrir" data-id="${c.id}"><strong>${c.nome}</strong></a>${c.ativo ? '' : h`<span class="sub">inativo</span>`}` },
             { titulo: 'CPF/CNPJ', valor: (c) => c.documento || '—' }, { titulo: 'Contato', valor: (c) => [c.email, c.telefone].filter(Boolean).join(' · ') || '—' },
           ] })}`}`.toString();
@@ -182,17 +174,18 @@ export const finPessoas = {
 
 // ---------------- Configurações ----------------
 // O perfil de cada pessoa na simulação é definido pelo ADM em ADM › Acessos.
-const ABAS_CFG = [['geral', 'Geral'], ['alcadas', 'Alçadas'], ['pagamento', 'Formas e condições'],
+const ABAS_CFG = [['geral', 'Geral'], ['real', 'Compras e reembolsos'], ['alcadas', 'Alçadas'], ['pagamento', 'Formas e condições'],
   ['dimensoes', 'Dimensões'], ['fiscal', 'Fiscal'], ['integracoes', 'Integrações'], ['historico', 'Histórico']];
 
 export const finConfig = {
-  titulo: 'Configurações', entidades: ['fin_teste'],
+  titulo: 'Configurações', entidades: ['fin'],
   async montar(el, params) {
     let aba = params?.get('aba') || 'geral';
     if (!ABAS_CFG.some(([a]) => a === aba)) aba = 'geral';
     let d = {};
     const desenhar = async () => {
       if (aba === 'geral') d.cfg = await api('/api/fin/config');
+      if (aba === 'real') d.real = await api('/api/fin/real');
       if (aba === 'alcadas') d.alcadas = await api('/api/fin/alcadas');
       if (aba === 'pagamento') [d.formas, d.condicoes] = await Promise.all([api('/api/fin/formas'), api('/api/fin/condicoes')]);
       if (aba === 'dimensoes') d.dims = await api('/api/fin/dimensoes');
@@ -200,8 +193,16 @@ export const finConfig = {
       if (aba === 'integracoes') d.integ = await api('/api/fin/integracoes');
       if (aba === 'historico') d.hist = await api('/api/fin/auditoria');
       const c = d.cfg || {};
-      el.innerHTML = h`${cabecalho('Configurações', 'Parâmetros da simulação.')}
+      el.innerHTML = h`${cabecalho('Configurações', 'Parâmetros do Financeiro.')}
         ${abas(ABAS_CFG, aba)}
+        ${aba === 'real' ? h`<section class="bloco"><h2>Compras e reembolsos</h2>
+          <p>${d.real.ativo ? `Integração ativa desde ${dataBR(d.real.inicio)}.` : 'Integração ainda não ativada. O histórico de Contas a pagar e Reembolsos continua preservado. A ativação é feita pelo procedimento de migração, após conferir a prévia e o backup.'}</p>
+          <p><a href="#/pagamentos">Contas a pagar de compras</a> · <a href="#/reembolsos">Reembolsos</a></p>
+          <div class="acoes-lista"><button class="btn" data-acao="formasReais">Contas por forma de pagamento</button><button class="btn" data-acao="categoriasReais">Categorias da DRE</button><button class="btn" data-acao="tentarReal">Reprocessar pendências</button></div>
+          <p>${d.real.aguardando} registro(s) aguardando processamento.</p>
+          ${tabela({ linhas: d.real.pendencias, vazio: 'Nenhuma pendência com erro.', colunas: [
+            { titulo: 'Origem', valor: (p) => p.rotulo }, { titulo: 'Pendência', valor: (p) => p.erro },
+          ] })}</section>` : ''}
         ${aba === 'geral' ? h`<section class="bloco"><h2>Fechamento de período</h2>
             <p class="sub">Até a 1ª data, só o Administrador lança; até a 2ª, ninguém. Depois do fechamento, corrija por estorno com data posterior.</p>
             <dl class="dados"><dt>Bloqueio para operadores</dt><dd>${c.bloqueio_operador ? dataBR(c.bloqueio_operador) : 'Aberto'}</dd>
@@ -210,9 +211,7 @@ export const finConfig = {
               <dt>Destaque no previsto x realizado</dt><dd>acima de ${c.variacao_limite_pct}%</dd>
               <dt>Orçamento estourado (padrão)</dt><dd>${{ IGNORAR: 'Ignorar', AVISAR: 'Avisar', BLOQUEAR: 'Bloquear' }[c.orcamento_acao_padrao]}</dd>
               <dt>Alerta de saldo abaixo de</dt><dd>${moeda(c.saldo_minimo_alerta)}</dd></dl>
-            <div class="acoes-lista"><button class="btn btn-principal" data-acao="editarGeral">Alterar</button></div></section>
-          <section class="bloco"><h2>Recomeçar a simulação</h2><p class="sub">Apaga os dados da simulação e volta ao plano de contas inicial. As configurações ficam.</p>
-            <button class="btn btn-perigo" data-acao="zerar">Zerar simulação</button></section>` : ''}
+            <div class="acoes-lista"><button class="btn btn-principal" data-acao="editarGeral">Alterar</button></div></section>` : ''}
         ${aba === 'alcadas' ? h`<p>Pagamentos, compras e reembolsos a partir do valor exigem aprovação (Aprovador ou Administrador) antes de seguir. Alçada de uma conta vale antes da geral.</p>
           <div class="acoes-lista"><button class="btn btn-principal" data-acao="novaAlcada">Nova alçada</button></div>
           ${tabela({ linhas: d.alcadas, vazio: 'Nenhuma alçada: nada precisa de aprovação.', colunas: [
@@ -238,7 +237,7 @@ export const finConfig = {
             { titulo: '', valor: (x) => acoes([{ acao: 'novoValor', id: x.id, rotulo: 'Novo valor' }], [{ acao: 'editarDimensao', id: x.id, rotulo: x.ativo ? 'Desativar' : 'Ativar' }]) },
           ] })}` : ''}
         ${aba === 'fiscal' ? h`<section class="bloco"><h2>Parâmetros fiscais ${d.trib.ativo ? h`<span class="selo ok">Ligados</span>` : h`<span class="selo off">Desligados</span>`}</h2>
-            <p>Nenhum tributo é estimado com valor fixo. Esta estrutura fica desligada até ser configurada com o contador; até lá, lance o tributo apurado manualmente (Simulador de documentos › Tributo apurado).</p>
+            <p>Nenhum tributo é estimado com valor fixo. Esta estrutura fica desligada até ser configurada com o contador; até lá, cadastre o tributo apurado como título a pagar, com a categoria correspondente.</p>
             <dl class="dados"><dt>Regime</dt><dd>${d.trib.regime || '—'}</dd><dt>Município</dt><dd>${d.trib.municipio || '—'}</dd>
               <dt>Alíquotas</dt><dd>${Object.entries(d.trib.aliquotas || {}).map(([k, v]) => `${k} ${v}%`).join(' · ') || '—'}</dd>
               <dt>Retenções</dt><dd>${Object.entries(d.trib.retencoes || {}).map(([k, v]) => `${k} ${v}%`).join(' · ') || '—'}</dd>
@@ -251,7 +250,7 @@ export const finConfig = {
             { titulo: 'Credenciais', valor: (i) => Object.keys(i.credenciais || {}).join(', ') || '—' },
             { titulo: '', valor: (i) => acoes([{ acao: 'editarIntegracao', id: i.codigo, rotulo: 'Configurar' }]) },
           ] })}` : ''}
-        ${aba === 'historico' ? h`<p>Trilha imutável de tudo o que muda nas tabelas do Financeiro teste: quem, quando, valor anterior e novo (últimas 500).</p>${tabelaHistorico(d.hist)}` : ''}`.toString();
+        ${aba === 'historico' ? h`<p>Trilha imutável de tudo o que muda nas tabelas do Financeiro: quem, quando, valor anterior e novo (últimas 500).</p>${tabelaHistorico(d.hist)}` : ''}`.toString();
     };
     const recarregar = async (r) => { await desenhar(); return r; };
     aoClicar(el, {
@@ -269,12 +268,18 @@ export const finConfig = {
         valores: d.cfg,
         aoEnviar: async (x, opId) => recarregar(await api('/api/fin/config', { metodo: 'PUT', opId, dados: x })),
       }),
-      zerar: () => formulario({
-        titulo: 'Zerar simulação', perigo: true,
-        descricao: 'Apaga tudo o que foi cadastrado e lançado no Financeiro teste (contas bancárias, pessoas, áreas, projetos, contas a pagar e a receber, pagamentos, razão, extratos, contratos, orçamento, documentos simulados) e volta ao plano de contas inicial. Não mexe em nada do sistema de verdade.',
-        campos: [{ nome: 'confirmacao', rotulo: 'Digite ZERAR para confirmar', obrigatorio: true, max: 10 }],
-        botao: 'Zerar',
-        aoEnviar: async (x, opId) => { const r = await api('/api/fin/zerar', { metodo: 'POST', opId, dados: x }); avisar('Simulação zerada.'); return recarregar(r); },
+      tentarReal: async () => recarregar(await api('/api/fin/real/tentar', { metodo: 'POST', dados: {} })),
+      formasReais: () => formulario({
+        titulo: 'Contas por forma de pagamento',
+        campos: d.real.formas.map((f) => ({ nome: f.forma, rotulo: f.nome, tipo: 'select', opcoes: d.real.contas_bancarias.filter((b) => b.ativo).map((b) => ({ valor: b.id, rotulo: b.nome })) })),
+        valores: Object.fromEntries(d.real.formas.map((f) => [f.forma, f.conta_bancaria_id || ''])),
+        aoEnviar: async (x, opId) => recarregar(await api('/api/fin/real/formas', { metodo: 'PUT', opId, dados: { formas: x } })),
+      }),
+      categoriasReais: () => formulario({
+        titulo: 'Categorias da DRE',
+        campos: d.real.categorias.map((c, i) => ({ nome: `categoria_${i}`, rotulo: c.categoria, tipo: 'select', opcoes: d.real.contas_plano.map((k) => ({ valor: k.codigo, rotulo: `${k.codigo} ${k.nome}` })) })),
+        valores: Object.fromEntries(d.real.categorias.map((c, i) => [`categoria_${i}`, c.conta_codigo])),
+        aoEnviar: async (x, opId) => recarregar(await api('/api/fin/real/categorias', { metodo: 'PUT', opId, dados: { categorias: Object.fromEntries(d.real.categorias.map((c, i) => [c.categoria, x[`categoria_${i}`]])) } })),
       }),
       novaAlcada: async () => formAlcada({}, await contasPlano(), recarregar),
       editarAlcada: async (i) => formAlcada(d.alcadas.find((a) => String(a.id) === i), await contasPlano(), recarregar),

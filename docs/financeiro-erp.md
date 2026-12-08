@@ -1,3 +1,10 @@
+# Situação atual: Financeiro oficial
+
+O módulo foi promovido para Financeiro. O procedimento atual, sem limpeza do histórico de
+Contas a pagar e Reembolsos, está em [financeiro-oficial.md](financeiro-oficial.md).
+As referências à simulação e à virada nas especificações abaixo documentam fases anteriores.
+Não execute as antigas instruções de limpeza. A integração com as fontes só começa após a ativação.
+
 # Financeiro ERP: projeto da expansão
 
 Projeto da expansão do Financeiro: decisão, premissas, modelo de dados, regras, plano de contas,

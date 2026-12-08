@@ -60,7 +60,7 @@ rotasFinBancos.post('/fin/extratos/importar', mutacao(async ({ q, user, avisar }
   await q.query('update fin_arquivos set entidade_id = $2 where id = $1', [arquivo.id, e.id]);
   if (r.saldo_final != null) await q.query(`insert into fin_checkpoints (conta_bancaria_id, data, saldo_banco, origem, extrato_id, criado_por)
     values ($1,$2,$3,'EXTRATO',$4,$5)`, [b.id, r.saldo_data, r.saldo_final, e.id, user.id]);
-  avisar('fin_teste', e.id);
+  avisar('fin', e.id);
   return { status: 201, corpo: { id: e.id, importadas, duplicadas: r.itens.length - importadas } };
 }));
 
@@ -111,7 +111,7 @@ rotasFinBancos.post('/fin/conciliacao/:id/vincular', mutacao(async ({ q, user, a
     await q.query(`insert into fin_conciliacoes (extrato_item_id, movimento_id, tipo, criado_por) values ($1,$2,'MANUAL',$3)`, [it.id, m.id, user.id]);
   }
   await q.query("update fin_extrato_itens set status = 'CONCILIADO', versao = versao + 1, atualizado_em = now() where id = $1", [it.id]);
-  avisar('fin_teste', it.id);
+  avisar('fin', it.id);
   return { corpo: { ok: true } };
 }));
 
@@ -127,7 +127,7 @@ rotasFinBancos.post('/fin/conciliacao/:id/desfazer', mutacao(async ({ q, user, a
   for (const m of movs) await aberto(q, it.conta_bancaria_id, m.data);
   await q.query(`update fin_conciliacoes set desfeita_em = now(), desfeita_por = $2, motivo_desfazer = $3 where extrato_item_id = $1 and desfeita_em is null`, [it.id, user.id, motivo(req.body.motivo)]);
   await q.query("update fin_extrato_itens set status = 'PENDENTE', versao = versao + 1, atualizado_em = now() where id = $1", [it.id]);
-  avisar('fin_teste', it.id);
+  avisar('fin', it.id);
   return { corpo: { ok: true } };
 }));
 
@@ -141,7 +141,7 @@ rotasFinBancos.post('/fin/conciliacao/:id/status', mutacao(async ({ q, avisar },
   const status = opcao(req.body.status, ['PENDENTE', 'INVESTIGAR', 'IGNORADO'], 'Situação');
   const obs = status === 'PENDENTE' ? '' : motivo(req.body.motivo);
   await q.query('update fin_extrato_itens set status = $2, observacao = $3, versao = versao + 1, atualizado_em = now() where id = $1', [it.id, status, obs]);
-  avisar('fin_teste', it.id); return { corpo: { ok: true } };
+  avisar('fin', it.id); return { corpo: { ok: true } };
 }));
 
 rotasFinBancos.post('/fin/conciliacao/fechar-periodo', exigirPerfil('ADMINISTRADOR'), mutacao(async ({ q, user, avisar }, req) => {
@@ -155,7 +155,7 @@ rotasFinBancos.post('/fin/conciliacao/fechar-periodo', exigirPerfil('ADMINISTRAD
   if (cent(saldo) !== cent(banco)) throw erro(409, `O saldo do sistema (${reais(cent(saldo))}) difere do banco. Confira a conciliação.`);
   const r = (await q.query(`insert into fin_conciliacao_fechamentos (conta_bancaria_id, ate, saldo_banco, saldo_erp, observacao, fechado_por)
     values ($1,$2,$3,$4,$5,$6) returning *`, [c.id, ate, banco, saldo, texto(req.body.observacao, 'Observação', { max: 500 }), user.id])).rows[0];
-  avisar('fin_teste', r.id); return { status: 201, corpo: r };
+  avisar('fin', r.id); return { status: 201, corpo: r };
 }));
 rotasFinBancos.post('/fin/conciliacao/fechamentos/:id/reabrir', exigirPerfil('ADMINISTRADOR'), mutacao(async ({ q, user, avisar }, req) => {
   const f = await buscarOu404(q, 'fin_conciliacao_fechamentos', id(req.params.id));
@@ -163,7 +163,7 @@ rotasFinBancos.post('/fin/conciliacao/fechamentos/:id/reabrir', exigirPerfil('AD
   const atual = (await q.query('select * from fin_conciliacao_fechamentos where id = $1 for update', [f.id])).rows[0];
   if (atual.reaberto_em) throw erro(409, 'Este fechamento já foi reaberto.');
   await q.query('update fin_conciliacao_fechamentos set reaberto_em = now(), reaberto_por = $2, motivo_reabertura = $3 where id = $1', [f.id, user.id, motivo(req.body.motivo)]);
-  avisar('fin_teste', f.id); return { corpo: { ok: true } };
+  avisar('fin', f.id); return { corpo: { ok: true } };
 }));
 
 rotasFinBancos.get('/fin/transferencias', async (_req, res) => {
@@ -183,11 +183,11 @@ rotasFinBancos.post('/fin/regras', exigirPerfil('ADMINISTRADOR'), mutacao(async 
   const r = (await q.query(`insert into fin_regras (nome, texto, conta_bancaria_id, sentido, prioridade, acao_conta_id, acao_sugerir_titulo, criado_por)
     values ($1,$2,$3,$4,$5,$6,$7,$8) returning *`, [texto(b.nome, 'Nome', { obrigatorio: true }), trecho, cid,
     opcao(b.sentido || '', ['', 'ENTRADA', 'SAIDA'], 'Sentido'), inteiro(b.prioridade ?? 100, 'Prioridade', { min: 1, max: 9999 }), kid, bool(b.acao_sugerir_titulo), user.id])).rows[0];
-  avisar('fin_teste', r.id); return { status: 201, corpo: r };
+  avisar('fin', r.id); return { status: 201, corpo: r };
 }));
 rotasFinBancos.put('/fin/regras/:id', exigirPerfil('ADMINISTRADOR'), mutacao(async ({ q, avisar }, req) => {
   const r = (await q.query('update fin_regras set ativo = $3, versao = versao + 1, atualizado_em = now() where id = $1 and versao = $2 returning *',
     [id(req.params.id), versao(req.body.versao), bool(req.body.ativo)])).rows[0];
   if (!r) throw erro(409, 'Regra alterada. Atualize a tela.');
-  avisar('fin_teste', r.id); return { corpo: r };
+  avisar('fin', r.id); return { corpo: r };
 }));

@@ -63,9 +63,9 @@ test('atualiza a 037 publicada originalmente sem perder registros ou misturar ID
       { valor: 100, comprovante_id: null, comprovante_legado_id: 1 });
     await assert.rejects(db.query('update fin_lancamento_linhas set debito = 0'), /imutável/);
     const real = await comoUsuario({ usuarioId: 1, areas: ['financeiro'] }, () => db.query('select * from fin_pessoas'));
-    assert.equal(real.rows.length, 0);
+    assert.equal(real.rows.length, 3);
     const teste = await comoUsuario({ usuarioId: 1, areas: ['teste_financeiro'] }, () => db.query('select * from fin_pessoas'));
-    assert.equal(teste.rows.length, 3);
+    assert.equal(teste.rows.length, 0);
   } finally {
     await db.fechar();
   }

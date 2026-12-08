@@ -17,7 +17,9 @@ const adm = exigirPerfil('ADMINISTRADOR');
 // ---------------- Perfil ----------------
 // O perfil de cada pessoa é definido pelo ADM em ADM › Acessos (PUT /api/usuarios/:id, campo fin_perfil).
 rotasFinConfig.get('/fin/perfil', async (req, res) => {
-  res.json({ perfil: req.user.fin_perfil, nome: NOME_PERFIL[req.user.fin_perfil], perfis: PERFIS.map((p) => ({ valor: p, rotulo: NOME_PERFIL[p] })) });
+  const real = await finReal(await obterBanco());
+  res.json({ perfil: req.user.fin_perfil, nome: NOME_PERFIL[req.user.fin_perfil], integracao_ativa: Boolean(real), inicio: real?.inicio || null,
+    perfis: PERFIS.map((p) => ({ valor: p, rotulo: NOME_PERFIL[p] })) });
 });
 
 // ---------------- Compras e reembolsos (ligação com o resto do sistema) ----------------
@@ -124,7 +126,7 @@ rotasFinConfig.put('/fin/config', adm, mutacao(async ({ q, avisar }, req) => {
   const oper = novos.bloqueio_operador !== undefined ? novos.bloqueio_operador : await cfg(q, 'bloqueio_operador');
   if (todos && oper && oper < todos) throw erro(400, 'O bloqueio para operadores não pode ser anterior ao bloqueio para todos.');
   for (const [chave, valor] of Object.entries(novos)) await gravarCfg(q, chave, valor);
-  avisar('fin_teste', 0);
+  avisar('fin', 0);
   return { corpo: Object.fromEntries((await q.query('select chave, valor from fin_cfg')).rows.map((l) => [l.chave, l.valor])) };
 }));
 
@@ -149,7 +151,7 @@ rotasFinConfig.post('/fin/alcadas', adm, mutacao(async ({ q, avisar }, req) => {
   if (d.conta_id) await buscarOu404(q, 'fin_contas', d.conta_id);
   const a = (await q.query('insert into fin_cfg_alcadas (tipo, conta_id, valor_min, ativo) values ($1, $2, $3, $4) returning *',
     [d.tipo, d.conta_id, d.valor_min, d.ativo])).rows[0];
-  avisar('fin_teste', a.id);
+  avisar('fin', a.id);
   return { status: 201, corpo: a };
 }));
 
@@ -159,7 +161,7 @@ rotasFinConfig.put('/fin/alcadas/:id', adm, mutacao(async ({ q, avisar }, req) =
   const d = lerAlcada({ ...a, ...req.body });
   const novo = (await q.query('update fin_cfg_alcadas set tipo = $2, conta_id = $3, valor_min = $4, ativo = $5, versao = versao + 1 where id = $1 returning *',
     [a.id, d.tipo, d.conta_id, d.valor_min, d.ativo])).rows[0];
-  avisar('fin_teste', a.id);
+  avisar('fin', a.id);
   return { corpo: novo };
 }));
 
@@ -190,7 +192,7 @@ rotasFinConfig.post('/fin/aprovacoes/:id/decidir', exigirPerfil('APROVADOR', 'AD
     where id = $1 returning *`, [a.id, status, user.id, just])).rows[0];
   const gancho = ganchoDecisao(a.entidade);
   if (gancho) await gancho(ctx, nova);
-  avisar('fin_teste', a.id);
+  avisar('fin', a.id);
   return { corpo: nova };
 }));
 
@@ -205,7 +207,7 @@ rotasFinConfig.put('/fin/formas/:codigo', adm, mutacao(async ({ q, avisar }, req
   if (!f) throw erro(404, 'Forma não encontrada.');
   const novo = (await q.query('update fin_cfg_formas set nome = $2, ativo = $3 where codigo = $1 returning *',
     [f.codigo, texto(req.body.nome ?? f.nome, 'Nome', { max: 60, obrigatorio: true }), req.body.ativo === undefined ? f.ativo : bool(req.body.ativo)])).rows[0];
-  avisar('fin_teste', 0);
+  avisar('fin', 0);
   return { corpo: novo };
 }));
 
@@ -225,7 +227,7 @@ rotasFinConfig.post('/fin/condicoes', adm, mutacao(async ({ q, avisar }, req) =>
   const nome = texto(req.body.nome, 'Nome', { max: 60, obrigatorio: true });
   if ((await q.query('select 1 from fin_cfg_condicoes where lower(nome) = lower($1)', [nome])).rows[0]) throw erro(409, 'Já existe uma condição com esse nome.');
   const c = (await q.query('insert into fin_cfg_condicoes (nome, dias) values ($1, $2) returning *', [nome, lerDias(req.body.dias)])).rows[0];
-  avisar('fin_teste', c.id);
+  avisar('fin', c.id);
   return { status: 201, corpo: c };
 }));
 
@@ -235,7 +237,7 @@ rotasFinConfig.put('/fin/condicoes/:id', adm, mutacao(async ({ q, avisar }, req)
   const novo = (await q.query('update fin_cfg_condicoes set nome = $2, dias = $3, ativo = $4, versao = versao + 1 where id = $1 returning *',
     [c.id, texto(req.body.nome ?? c.nome, 'Nome', { max: 60, obrigatorio: true }), req.body.dias === undefined ? c.dias : lerDias(req.body.dias),
       req.body.ativo === undefined ? c.ativo : bool(req.body.ativo)])).rows[0];
-  avisar('fin_teste', c.id);
+  avisar('fin', c.id);
   return { corpo: novo };
 }));
 
@@ -253,7 +255,7 @@ rotasFinConfig.post('/fin/dimensoes', adm, mutacao(async ({ q, avisar }, req) =>
   if (['area', 'projeto'].includes(codigo)) throw erro(400, 'Área e projeto já são dimensões fixas.');
   if ((await q.query('select 1 from fin_cfg_dimensoes where codigo = $1', [codigo])).rows[0]) throw erro(409, 'Já existe uma dimensão com esse código.');
   const d = (await q.query('insert into fin_cfg_dimensoes (codigo, nome) values ($1, $2) returning *', [codigo, nome])).rows[0];
-  avisar('fin_teste', d.id);
+  avisar('fin', d.id);
   return { status: 201, corpo: d };
 }));
 
@@ -262,7 +264,7 @@ rotasFinConfig.put('/fin/dimensoes/:id', adm, mutacao(async ({ q, avisar }, req)
   if (d.versao !== versao(req.body.versao)) throw erro(409, 'Outra pessoa alterou esta dimensão. A tela foi atualizada.');
   const novo = (await q.query('update fin_cfg_dimensoes set nome = $2, ativo = $3, versao = versao + 1 where id = $1 returning *',
     [d.id, texto(req.body.nome ?? d.nome, 'Nome', { max: 60, obrigatorio: true }), req.body.ativo === undefined ? d.ativo : bool(req.body.ativo)])).rows[0];
-  avisar('fin_teste', d.id);
+  avisar('fin', d.id);
   return { corpo: novo };
 }));
 
@@ -271,7 +273,7 @@ rotasFinConfig.post('/fin/dimensoes/:id/valores', adm, mutacao(async ({ q, avisa
   const nome = texto(req.body.nome, 'Nome', { max: 120, obrigatorio: true });
   if ((await q.query('select 1 from fin_cfg_dimensao_valores where dimensao_id = $1 and lower(nome) = lower($2)', [d.id, nome])).rows[0]) throw erro(409, 'Esse valor já existe.');
   const v = (await q.query('insert into fin_cfg_dimensao_valores (dimensao_id, nome) values ($1, $2) returning *', [d.id, nome])).rows[0];
-  avisar('fin_teste', d.id);
+  avisar('fin', d.id);
   return { status: 201, corpo: v };
 }));
 
@@ -279,7 +281,7 @@ rotasFinConfig.put('/fin/dimensao-valores/:id', adm, mutacao(async ({ q, avisar 
   const v = await buscarOu404(q, 'fin_cfg_dimensao_valores', id(req.params.id));
   const novo = (await q.query('update fin_cfg_dimensao_valores set nome = $2, ativo = $3 where id = $1 returning *',
     [v.id, texto(req.body.nome ?? v.nome, 'Nome', { max: 120, obrigatorio: true }), req.body.ativo === undefined ? v.ativo : bool(req.body.ativo)])).rows[0];
-  avisar('fin_teste', v.dimensao_id);
+  avisar('fin', v.dimensao_id);
   return { corpo: novo };
 }));
 
@@ -308,7 +310,7 @@ rotasFinConfig.put('/fin/tributos-param', adm, mutacao(async ({ q, avisar }, req
       versao = versao + 1 where id = 1 returning *`,
   [bool(b.ativo), opcao(b.regime || '', ['', 'SIMPLES', 'PRESUMIDO', 'REAL', 'MEI'], 'Regime'), texto(b.municipio, 'Município', { max: 120 }),
     JSON.stringify(lerPercentuais(b.aliquotas, 'Alíquota')), JSON.stringify(lerPercentuais(b.retencoes, 'Retenção')), textoLongo(b.observacoes, 'Observações', { max: 2000 })])).rows[0];
-  avisar('fin_teste', 1);
+  avisar('fin', 1);
   return { corpo: novo };
 }));
 
@@ -332,7 +334,7 @@ rotasFinConfig.put('/fin/integracoes/:codigo', adm, mutacao(async ({ q, avisar }
   }
   const novo = (await q.query(`update fin_cfg_integracoes set ativo = $2, credenciais = $3, observacoes = $4, atualizado_em = now() where codigo = $1 returning *`,
     [i.codigo, req.body.ativo === undefined ? i.ativo : bool(req.body.ativo), JSON.stringify(cred), textoLongo(req.body.observacoes ?? i.observacoes, 'Observações', { max: 1000 })])).rows[0];
-  avisar('fin_teste', 0);
+  avisar('fin', 0);
   return { corpo: semSegredo(novo) };
 }));
 
@@ -354,7 +356,7 @@ rotasFinConfig.post('/fin/arquivos', mutacao(async ({ q, user, avisar }, req) =>
   const entidade = texto(req.body.entidade, 'Entidade', { max: 60 });
   if (entidade && !/^fin_[a-z_]+$/.test(entidade)) throw erro(400, 'Entidade inválida.');
   const a = await gravarArquivo(q, user, { nome: req.body.nome, conteudo: req.body.conteudo, entidade, entidadeId: idOpcional(req.body.entidade_id, 'Registro') });
-  avisar('fin_teste', a.id);
+  avisar('fin', a.id);
   return { status: 201, corpo: a };
 }));
 
@@ -382,7 +384,7 @@ rotasFinConfig.post('/fin/arquivos/:id/vincular', mutacao(async ({ q, avisar }, 
   if (!/^fin_[a-z_]+$/.test(entidade)) throw erro(400, 'Entidade inválida.');
   const novo = (await q.query('update fin_arquivos set entidade = $2, entidade_id = $3 where id = $1 returning id, nome, entidade, entidade_id',
     [a.id, entidade, id(req.body.entidade_id, 'Registro')])).rows[0];
-  avisar('fin_teste', a.id);
+  avisar('fin', a.id);
   return { corpo: novo };
 }));
 

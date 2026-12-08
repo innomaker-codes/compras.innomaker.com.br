@@ -6,7 +6,7 @@ import { h } from './ui.js';
 const OUTRA = true;
 const GRUPOS = [
   ['Início', [['fin-painel', 'Início']]],
-  ['Contas', [['fin-pagar', 'A pagar'], ['fin-receber', 'A receber'], ['fin-baixas', 'Pagamentos e recebimentos']]],
+  ['Contas', [['pagamentos', 'Compras a pagar'], ['reembolsos', 'Reembolsos'], ['fin-pagar', 'Todos os títulos'], ['fin-receber', 'A receber'], ['fin-baixas', 'Pagamentos e recebimentos']]],
   ['Caixa', [['fin-bancos', 'Contas bancárias'], ['fin-fluxo', 'Fluxo de caixa'], ['fin-extrato', 'Importar extrato'], ['fin-conciliacao', 'Conciliação']]],
   ['Controle do mês', [['fin-controle-gastos', 'Controle de gastos'], ['fin-despesas-fixas', 'Despesas fixas'], ['fin-orcamento', 'Orçamento']]],
   ['Resultado', [['fin-dre', 'DRE'], ['fin-resultado', 'Resultado por projeto'], ['fin-controle-projetos', 'Recursos por projeto']]],
@@ -33,7 +33,7 @@ export function navegacaoFinanceiroTeste(rota) {
   const atual = GRUPOS.find(([, telas]) => telas.some(([destino]) => destino === rota)) || GRUPOS[0];
   const unica = (grupo) => grupo[1].length === 1;
   return h`<div class="fin-teste-navegacao">
-    <nav class="abas" aria-label="Abas de Financeiro teste">${GRUPOS.map((grupo) => h`<a href="#/${grupo[1][0][0]}" aria-current="${grupo !== atual ? 'false' : unica(grupo) ? 'page' : 'location'}">${grupo[0]}</a>`)}</nav>
+    <nav class="abas" aria-label="Abas de Financeiro">${GRUPOS.map((grupo) => h`<a href="#/${grupo[1][0][0]}" aria-current="${grupo !== atual ? 'false' : unica(grupo) ? 'page' : 'location'}">${grupo[0]}</a>`)}</nav>
     ${unica(atual) ? '' : subabas(atual, rota)}
   </div>`;
 }

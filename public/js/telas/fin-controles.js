@@ -21,7 +21,7 @@ function quadro(titulo, [coluna, previsto], b, rotuloTotal, vazio) {
 }
 
 export const finControleGastos = {
-  titulo: 'Controle de gastos', entidades: ['fin_teste'],
+  titulo: 'Controle de gastos', entidades: ['fin'],
   async montar(el) {
     return montarRelatorio(el, {
       titulo: 'Controle de gastos', descricao: 'Previsto e valor real do mês.',
@@ -63,7 +63,7 @@ export const finControleGastos = {
 };
 
 export const finDespesasFixas = {
-  titulo: 'Despesas fixas anuais', entidades: ['fin_teste'],
+  titulo: 'Despesas fixas anuais', entidades: ['fin'],
   async montar(el) {
     return montarRelatorio(el, {
       titulo: 'Despesas fixas anuais', descricao: 'Custos recorrentes do ano.', valores: { ano: ano() }, filtros: [['ano', 'Ano', 'number']],
@@ -79,7 +79,7 @@ export const finDespesasFixas = {
 };
 
 export const finControleProjetos = {
-  titulo: 'Recursos por projeto', entidades: ['fin_teste'],
+  titulo: 'Recursos por projeto', entidades: ['fin'],
   async montar(el) {
     return montarRelatorio(el, {
       titulo: 'Recursos por projeto', descricao: 'Recurso recebido, gastos e saldo de cada projeto.', valores: { ano: ano() }, filtros: [['ano', 'Ano', 'number']],
@@ -104,7 +104,7 @@ export const finControleProjetos = {
 };
 
 export const finControleReceitas = {
-  titulo: 'Receitas entre anos', entidades: ['fin_teste'],
+  titulo: 'Receitas entre anos', entidades: ['fin'],
   async montar(el) {
     return montarRelatorio(el, {
       titulo: 'Receitas entre anos', descricao: 'Receitas por projeto, ano a ano.',

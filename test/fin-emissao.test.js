@@ -24,7 +24,7 @@ test('emissão para impressão/PDF contém título, filtros, origem, valores e C
     carregar: async () => ({ valor: 560 }), renderizar: (r) => h`<table><thead><tr><th>Resultado</th></tr></thead><tbody><tr><td>${r.valor}</td></tr></tbody></table>` });
   el.clicar('imprimirFin');
   assert.match(html, /Innomaker · DRE gerencial/); assert.match(html, /Mês: 2026-01/);
-  assert.match(html, /Financeiro teste · simulação/); assert.match(html, /Emitido em/);
+  assert.match(html, /<p>Financeiro<\/p>/); assert.match(html, /Emitido em/);
   assert.match(html, /<td>560<\/td>/); assert.match(html, /http:\/\/localhost\/css\/financeiro-impressao.css/);
   assert.doesNotMatch(html, /<style>|<script>|onclick=/);
   popup.onload(); assert.equal(impressa, true);

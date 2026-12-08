@@ -62,10 +62,10 @@ test('Inspeções única: número de quem vê todas = todas as pendentes; dos ou
   assert.equal(sol.inspecoes_geral, sol.inspecoes);
 });
 
-test('Financeiro teste: o grupo TesteFinanceiro só ganha a simulação, nenhum acesso ao Financeiro de verdade', async () => {
+test('grupo antigo de teste não libera acesso ao Financeiro oficial', async () => {
   const { publico } = await import('../src/lib/auth.js');
   const u = { id: 99, email: 'x@innomaker.test', nome: 'X', permissoes: [], grupos: ['funcionarios', 'TesteFinanceiro'], ativo: true };
   const p = publico(u);
-  assert.ok(p.permissoes.includes('teste_financeiro'));
+  assert.ok(!p.permissoes.includes('teste_financeiro'));
   assert.ok(!p.permissoes.includes('financeiro'));
 });

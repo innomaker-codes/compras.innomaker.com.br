@@ -106,7 +106,7 @@ export async function montarRelatorio(el, { titulo, descricao, filtros = [], ava
       if (!dados) return avisar('Carregue o relatório antes de emitir.', 'erro');
       const carimbo = new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' });
       const filtrosTexto = filtros.map(([n, rotulo, tipo, opcoes]) => `${rotulo}: ${tipo === 'select' ? opcoes.find(([v]) => String(v) === String(parametrosEmitidos[n]))?.[1] ?? parametrosEmitidos[n] : parametrosEmitidos[n]}`).join(' · ');
-      imprimirPDF({ innerHTML: h`<header class="fin-emissao"><h1>Innomaker · ${titulo}</h1><p>Financeiro teste · simulação</p><p>${filtrosTexto}</p><p>Emitido em ${carimbo} (horário de Brasília)</p></header>${seguro(corpo.innerHTML)}`.toString() }, titulo);
+      imprimirPDF({ innerHTML: h`<header class="fin-emissao"><h1>Innomaker · ${titulo}</h1><p>Financeiro</p><p>${filtrosTexto}</p><p>Emitido em ${carimbo} (horário de Brasília)</p></header>${seguro(corpo.innerHTML)}`.toString() }, titulo);
     },
     limparFiltrosFin: () => {
       for (const [n] of filtros) {

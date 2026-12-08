@@ -22,7 +22,7 @@ let servidor;
 before(async () => {
   await semear();
   const db = await obterBanco();
-  await db.query(`insert into usuarios (email, nome, grupos) values ($1, 'Testador Config', array['funcionarios', 'TesteFinanceiro'])`, [P.tst]);
+  await db.query(`insert into usuarios (email, nome, grupos) values ($1, 'Testador Config', array['funcionarios', 'Compras_Financeiro'])`, [P.tst]);
   ({ server: servidor } = await criarServidor());
   await new Promise((r) => servidor.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${servidor.address().port}`;
@@ -41,12 +41,16 @@ async function chamar(email, metodo, url, dados) {
 const ok = (r, status = 200) => { assert.equal(r.status, status, JSON.stringify(r.corpo)); return r.corpo; };
 const T = (m, u, d) => chamar(P.tst, m, `/api${u}`, d);
 const A = (m, u, d) => chamar(P.adm, m, `/api${u}`, d);
-const perfil = async (p) => ok(await T('POST', '/fin/perfil', { perfil: p }));
+const perfil = async (p) => {
+ const u=ok(await chamar(P.adm,'GET','/api/usuarios')).find((u)=>u.email===P.tst);
+ return ok(await chamar(P.adm,'PUT', '/api/usuarios/'+u.id, {nome:u.nome,permissoes:u.extras,ativo:true,versao:u.versao,motivo:'Validar perfil oficial',fin_perfil:p}));
+};
 const conta = async (codigo) => ok(await T('GET', '/fin/contas')).find((k) => k.codigo === codigo).id;
 const ctx = {};
 
-test('perfil simulado: começa Administrador; Consulta só lê; Aprovador não lança; Financeiro não configura', async () => {
-  assert.equal(ok(await T('GET', '/fin/perfil')).perfil, 'ADMINISTRADOR');
+test('perfil oficial: começa Administrador; Consulta só lê; Aprovador não lança; Financeiro não configura', async () => {
+  assert.equal(ok(await T('GET', '/fin/perfil')).perfil, 'FINANCEIRO');
+  await perfil('ADMINISTRADOR');
   ctx.banco = ok(await T('POST', '/fin/contas-bancarias', { nome: 'Banco Sim', tipo: 'CORRENTE', abertura_data: '2026-11-01', saldo_inicial: 50000 }), 201).id;
   ctx.forn = ok(await A('POST', '/fin/pessoas', { tipo: 'FORNECEDOR', nome: 'Fornecedor Config', banco: '001', agencia: '1234', conta: '99999-9' }), 201).id;
 
@@ -58,7 +62,7 @@ test('perfil simulado: começa Administrador; Consulta só lê; Aprovador não l
   await perfil('FINANCEIRO');
   ok(await T('POST', '/fin/centros', { tipo: 'PROJETO', nome: 'Projeto Config' }), 201);
   assert.equal((await T('PUT', '/fin/config', { conciliacao_tolerancia_dias: 5 })).status, 403);
-  assert.equal((await T('POST', '/fin/zerar', { confirmacao: 'ZERAR' })).status, 403);
+  assert.equal((await T('POST', '/fin/zerar', { confirmacao: 'ZERAR' })).status, 404);
   await perfil('ADMINISTRADOR');
 });
 
@@ -70,19 +74,19 @@ test('clientes e fornecedores da simulação: só o ADM cadastra e altera; quem 
   const f = ok(await T('GET', '/fin/pessoas?tipo=FORNECEDOR')).find((p) => p.id === ctx.forn);
   assert.equal((await T('PUT', `/fin/pessoas/${f.id}`, { nome: 'Outro nome', versao: f.versao })).status, 403);
   // O ADM cadastra e altera mesmo agindo como Consulta na simulação (o perfil simulado não vale no menu ADM).
-  ok(await A('POST', '/fin/perfil', { perfil: 'CONSULTA' }));
+  assert.equal((await A('POST', '/fin/perfil', { perfil: 'CONSULTA' })).status, 404);
   ok(await A('POST', '/fin/pessoas', { tipo: 'CLIENTE', nome: 'Cliente Config' }), 201);
   ok(await A('PUT', `/fin/pessoas/${f.id}`, { telefone: '21 99999-0000', versao: f.versao }));
-  ok(await A('POST', '/fin/perfil', { perfil: 'ADMINISTRADOR' }));
+  assert.equal((await A('POST', '/fin/perfil', { perfil: 'ADMINISTRADOR' })).status, 404);
   assert.ok(ok(await T('GET', '/fin/pessoas?tipo=CLIENTE')).some((p) => p.nome === 'Cliente Config'));
 });
 
-test('perfil de cada pessoa no Financeiro teste: o ADM define em Acessos; a pessoa ainda troca em "Agindo como"', async () => {
+test('perfil oficial: o ADM define em Acessos; a pessoa não altera o próprio perfil', async () => {
   const lista = () => chamar(P.adm, 'GET', '/api/usuarios');
   const tst = ok(await lista()).find((u) => u.email === P.tst);
   assert.equal(tst.fin_perfil, 'ADMINISTRADOR');
   const grupos = ok(await chamar(P.adm, 'GET', '/api/usuarios/grupos'));
-  assert.deepEqual(grupos.perfisFin.map((p) => p.valor), ['ADMINISTRADOR', 'FINANCEIRO', 'APROVADOR', 'SOLICITANTE', 'CONSULTA']);
+  assert.deepEqual(grupos.perfisFin.map((p) => p.valor), ['ADMINISTRADOR', 'FINANCEIRO', 'APROVADOR', 'CONSULTA']);
   const dados = { nome: tst.nome, permissoes: tst.extras, ativo: true, versao: tst.versao, motivo: 'Testar como Consulta' };
   assert.equal((await chamar(P.adm, 'PUT', `/api/usuarios/${tst.id}`, { ...dados, fin_perfil: 'CHEFE' })).status, 400);
   // Só o ADM do sistema mexe em Acessos.
@@ -205,13 +209,11 @@ test('arquivos ficam na simulação (não no repositório de documentos do siste
   assert.ok((await r.text()).startsWith('%PDF'));
   assert.equal((await T('POST', '/fin/arquivos', { nome: 'x.exe', conteudo: Buffer.from('MZ').toString('base64') })).status, 400);
   assert.equal(Number((await db.query('select count(*) from documentos')).rows[0].count), antes);
-  assert.equal((await chamar(P.fin, 'GET', `/api/fin/arquivos/${a.id}`)).status, 403);
+  assert.equal((await chamar(P.fin, 'GET', `/api/fin/arquivos/${a.id}`)).status, 200);
 });
 
-test('zerar mantém as configurações e apaga os dados (inclusive aprovações e auditoria)', async () => {
-  ok(await T('POST', '/fin/zerar', { confirmacao: 'ZERAR' }));
-  assert.deepEqual(ok(await T('GET', '/fin/aprovacoes')), []);
-  assert.ok(ok(await T('GET', '/fin/alcadas')).length >= 1);
-  assert.ok(ok(await T('GET', '/fin/condicoes')).some((c) => c.nome === '30/60 teste'));
-  assert.equal(ok(await T('GET', '/fin/perfil')).perfil, 'ADMINISTRADOR');
+test('Financeiro oficial não oferece limpeza de dados', async () => {
+ const antes=ok(await T('GET','/fin/aprovacoes'));
+ assert.equal((await T('POST','/fin/zerar',{confirmacao:'ZERAR'})).status,404);
+ assert.deepEqual(ok(await T('GET','/fin/aprovacoes')),antes);
 });

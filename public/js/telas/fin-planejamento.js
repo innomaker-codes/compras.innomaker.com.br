@@ -28,7 +28,7 @@ function colunasFluxo(periodos) {
 }
 
 export const finFluxo = {
-  titulo: 'Fluxo de caixa', entidades: ['fin_teste'],
+  titulo: 'Fluxo de caixa', entidades: ['fin'],
   async montar(el) {
     const contas = await api('/api/fin/contas-bancarias');
     return montarRelatorio(el, {
@@ -60,7 +60,7 @@ export const finFluxo = {
 };
 
 export const finOrcamento = {
-  titulo: 'Orçamento', entidades: ['fin_teste'],
+  titulo: 'Orçamento', entidades: ['fin'],
   async montar(el) {
     const [plano, areas, projetos] = await Promise.all([contasPlano(), centrosSim('AREA'), centrosSim('PROJETO')]);
     const editar = async ({ recarregar, valores }, linha) => formulario({
@@ -111,7 +111,7 @@ export const finOrcamento = {
 };
 
 export const finPrevisto = {
-  titulo: 'Previsto x realizado', entidades: ['fin_teste'],
+  titulo: 'Previsto x realizado', entidades: ['fin'],
   async montar(el) {
     return montarRelatorio(el, {
       titulo: 'Previsto x realizado', descricao: 'Orçamento comparado ao realizado, pelo mês da despesa ou receita.',
@@ -133,7 +133,7 @@ export const finPrevisto = {
 };
 
 export const finProjetos = {
-  titulo: 'Projetos', entidades: ['fin_teste'],
+  titulo: 'Projetos', entidades: ['fin'],
   async montar(el) {
     return montarRelatorio(el, {
       titulo: 'Projetos', descricao: 'Orçamento, custos, compromissos e resultado de cada projeto.',

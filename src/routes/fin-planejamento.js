@@ -375,7 +375,7 @@ rotasFinPlanejamento.put('/fin/orcamento/celulas', mutacao(async ({ q, user, avi
     const feito = await gravarCelula(q, user, { ano, mes, contaId, areaId, projetoId, valor, origem: 'MANUAL' });
     r[feito === 'gravada' ? 'gravadas' : feito === 'apagada' ? 'apagadas' : 'iguais']++;
   }
-  avisar('fin_teste', 0);
+  avisar('fin', 0);
   return { corpo: r };
 }));
 
@@ -405,7 +405,7 @@ rotasFinPlanejamento.post('/fin/orcamento/copiar', mutacao(async ({ q, user, avi
     }
     copiadas++;
   }
-  avisar('fin_teste', 0);
+  avisar('fin', 0);
   return { corpo: { copiadas, ignoradas } };
 }));
 
@@ -514,7 +514,7 @@ rotasFinPlanejamento.post('/fin/orcamento/importar', mutacao(async ({ q, user, a
   }
   if (!celulas.length) throw erro(400, 'Nenhum valor para importar.');
   for (const c of celulas) await gravarCelula(q, user, { ano, ...c, origem: 'IMPORTACAO' });
-  avisar('fin_teste', 0);
+  avisar('fin', 0);
   return { corpo: { linhas: linhas.length - 1, celulas: celulas.length } };
 }));
 
@@ -554,7 +554,7 @@ rotasFinPlanejamento.put('/fin/orcamento/config', exigirPerfil('ADMINISTRADOR'),
     if (contaId) await buscarOu404(q, 'fin_contas_bancarias', contaId);
     await gravarCfg(q, 'fluxo_conta_padrao', contaId || null);
   }
-  avisar('fin_teste', 0);
+  avisar('fin', 0);
   return { corpo: await lerConfig(q) };
 }));
 
@@ -571,7 +571,7 @@ rotasFinPlanejamento.put('/fin/orcamento/acoes', exigirPerfil('ADMINISTRADOR'), 
     await buscarOu404(q, 'fin_centros', centroId);
     await q.query('update fin_centros set orcamento_acao = $2, atualizado_em = now() where id = $1', [centroId, acao]);
   }
-  avisar('fin_teste', 0);
+  avisar('fin', 0);
   return { corpo: await lerConfig(q) };
 }));
 
@@ -791,6 +791,6 @@ rotasFinPlanejamento.put('/fin/projetos/:id/situacao', mutacao(async ({ q, avisa
   if (req.body.versao !== undefined && p.versao !== versao(req.body.versao)) throw erro(409, 'Outra pessoa alterou este projeto. A tela foi atualizada.');
   const situacao = opcao(req.body.situacao, SITUACOES_PROJETO, 'Situação');
   const novo = (await q.query('update fin_centros set situacao = $2, atualizado_em = now(), versao = versao + 1 where id = $1 returning *', [p.id, situacao])).rows[0];
-  avisar('fin_teste', p.id);
+  avisar('fin', p.id);
   return { corpo: novo };
 }));

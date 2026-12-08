@@ -10,7 +10,7 @@ import { montarRelatorio, obterRelatorio, colunaMoeda } from './fin-visuais.js';
 
 // ---------------- Contas bancárias e movimentos ----------------
 export const finBancos = {
-  titulo: 'Contas bancárias', entidades: ['fin_teste'],
+  titulo: 'Contas bancárias', entidades: ['fin'],
   async montar(el, params) {
     let contaId = params?.get('id') || '';
     let contas = [];
@@ -96,7 +96,7 @@ export const finBancos = {
 };
 
 export const finTransferencias = {
-  titulo: 'Transferências', entidades: ['fin_teste'],
+  titulo: 'Transferências', entidades: ['fin'],
   async montar(el) {
     const contas = (await contasBancarias()).filter((c) => c.ativo).map((c) => ({ valor: c.id, rotulo: c.nome }));
     return montarRelatorio(el, {
@@ -127,7 +127,7 @@ export const finTransferencias = {
 };
 
 export const finExtrato = {
-  titulo: 'Importar extrato', entidades: ['fin_teste'],
+  titulo: 'Importar extrato', entidades: ['fin'],
   async montar(el) {
     const [contas, modelos] = await Promise.all([contasBancarias(), api('/api/fin/extratos/modelos')]);
     return montarRelatorio(el, {
@@ -169,7 +169,7 @@ export const finExtrato = {
 };
 
 export const finConciliacao = {
-  titulo: 'Conciliação bancária', entidades: ['fin_teste'],
+  titulo: 'Conciliação bancária', entidades: ['fin'],
   async montar(el) {
     const contas = await contasBancarias();
     const valores = { conta_bancaria_id: contas[0]?.id || '', status: 'PENDENTE', de: `${hojeISO().slice(0, 4)}-01-01`, ate: hojeISO() };
@@ -224,7 +224,7 @@ export const finConciliacao = {
 };
 
 export const finRegras = {
-  titulo: 'Regras de identificação', entidades: ['fin_teste'],
+  titulo: 'Regras de identificação', entidades: ['fin'],
   async montar(el) {
     const [contas, plano] = await Promise.all([contasBancarias(), contasPlano()]);
     return montarRelatorio(el, {
@@ -249,7 +249,7 @@ export const finRegras = {
 };
 
 export const finComprovantes = {
-  titulo: 'Comprovantes', entidades: ['fin_teste'],
+  titulo: 'Comprovantes', entidades: ['fin'],
   async montar(el) {
     return montarRelatorio(el, { titulo: 'Comprovantes de pagamentos e recebimentos', descricao: 'Arquivos anexados aos pagamentos e recebimentos.',
       valores: {}, carregar: obterRelatorio('baixas'),

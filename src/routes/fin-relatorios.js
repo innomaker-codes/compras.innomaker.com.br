@@ -542,7 +542,7 @@ rotasFinRelatorios.post('/fin/dre/linhas', exigirPerfil('ADMINISTRADOR'), mutaca
      values ($1, $2, $3, $4, $5, $6, $7, $8, $9) returning *`,
     [d.ordem, d.codigo, d.nome, d.formula, d.sentido, d.tipo, d.formato, d.destaque, d.ativo],
   )).rows[0];
-  avisar('fin_teste', nova.id);
+  avisar('fin', nova.id);
   return { status: 201, corpo: nova };
 }));
 
@@ -557,7 +557,7 @@ rotasFinRelatorios.put('/fin/dre/linhas/:id', exigirPerfil('ADMINISTRADOR'), mut
        atualizado_em = now(), versao = versao + 1 where id = $1 returning *`,
     [atual.id, d.ordem, d.nome, d.formula, d.sentido, d.tipo, d.formato, d.destaque, d.ativo],
   )).rows[0];
-  avisar('fin_teste', nova.id);
+  avisar('fin', nova.id);
   return { corpo: nova };
 }));
 
@@ -570,7 +570,7 @@ rotasFinRelatorios.post('/fin/dre/restaurar', exigirPerfil('ADMINISTRADOR'), mut
       [l.ordem, l.codigo, l.nome, l.formula, l.sentido, l.tipo, l.formato, l.destaque],
     );
   }
-  avisar('fin_teste', 0);
+  avisar('fin', 0);
   return { corpo: { ok: true, linhas: DRE_PADRAO.length } };
 }));
 

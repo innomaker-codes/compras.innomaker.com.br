@@ -56,7 +56,7 @@ rotasFinIntegracoes.post('/fin/ativos', mutacao(async ({ q, user, avisar }, req)
     await lancar(q, user, { data, evento: 'ATIVO_ABERTURA', origem: 'fin_ativos', origemId: a.id, chave: `ativo-abertura:${a.id}`, historico: `Bem existente: ${a.nome}`,
       linhas: [{ conta_id: ativo.id, debito: valor, area_id: area, projeto_id: projeto }, { conta_id: pl.id, credito: valor }] });
   }
-  avisar('fin_teste', a.id); return { status: 201, corpo: a };
+  avisar('fin', a.id); return { status: 201, corpo: a };
 }));
 rotasFinIntegracoes.post('/fin/ativos/:id/depreciar', mutacao(async ({ q, user, avisar }, req) => {
   const a = (await q.query('select * from fin_ativos where id = $1 for update', [id(req.params.id)])).rows[0];
@@ -74,5 +74,5 @@ rotasFinIntegracoes.post('/fin/ativos/:id/depreciar', mutacao(async ({ q, user, 
   await lancar(q, user, { data, evento: 'DEPRECIACAO', origem: 'fin_ativo_depreciacoes', origemId: d.id, chave: `depreciacao:${d.id}`, historico: `Depreciação: ${a.nome}`,
     linhas: [{ conta_id: a.conta_despesa_id, debito: valor, area_id: a.area_id, projeto_id: a.projeto_id },
       { conta_id: a.conta_acumulada_id, credito: valor, area_id: a.area_id, projeto_id: a.projeto_id }] });
-  avisar('fin_teste', a.id); return { status: 201, corpo: d };
+  avisar('fin', a.id); return { status: 201, corpo: d };
 }));

@@ -148,9 +148,9 @@ test('identificador OFX reutilizado com valor diferente exige revisão e reverte
   assert.equal(dados.itens.length, 1); assert.equal(Number(dados.itens[0].valor), 25);
 });
 
-test('Financeiro real e perfis de consulta não ganham permissão para importar ou conciliar', async () => {
-  assert.equal((await chamar('GET', '/api/fin/extratos', null, 'financeiro.teste@innomaker.test')).status, 403);
-  await post('/api/fin/perfil', { perfil: 'CONSULTA' }, 200);
+test('Financeiro acessa extratos e perfil Consulta não pode conciliar', async () => {
+  assert.equal((await chamar('GET', '/api/fin/extratos', null, 'financeiro.teste@innomaker.test')).status, 200);
+  await (await obterBanco()).query("insert into fin_cfg_perfis(usuario_id,perfil) select id,'CONSULTA' from usuarios where email=$1 on conflict(usuario_id) do update set perfil=excluded.perfil", [email]);
   assert.equal((await chamar('POST', `/api/fin/conciliacao/${item.id}/vincular`, { versao: item.versao, movimento_ids: [] })).status, 403);
-  await post('/api/fin/perfil', { perfil: 'ADMINISTRADOR' }, 200);
+  await (await obterBanco()).query("update fin_cfg_perfis set perfil='ADMINISTRADOR' where usuario_id=(select id from usuarios where email=$1)", [email]);
 });

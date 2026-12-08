@@ -26,7 +26,6 @@ export const AREAS = [
   { id: 'estoque', nome: 'Estoque' },
   { id: 'manutencao', nome: 'Manutenção (técnico)' },
   { id: 'financeiro', nome: 'Financeiro' },
-  { id: 'teste_financeiro', nome: 'Financeiro teste' },
   { id: 'consulta', nome: 'Consulta' },
   { id: 'adm', nome: 'ADM' },
 ];
@@ -42,7 +41,6 @@ export function areasDosGrupos() {
   dar(g.financeiro, ['financeiro', 'consulta']);
   dar(g.suprimentos, ['suprimentos', 'consulta']);
   dar(g.manutencao, ['manutencao']);
-  dar(g.testeFinanceiro, ['teste_financeiro']);
   return mapa;
 }
 export const GRUPOS_CONHECIDOS = () => Object.keys(areasDosGrupos());
@@ -232,8 +230,7 @@ export async function carregarUsuario(ident) {
   return u;
 }
 
-// Financeiro teste (grupo TesteFinanceiro): a área teste_financeiro só abre a simulação isolada
-// (rotas /fin e tabelas fin_*). Não dá nenhum acesso ao Financeiro de verdade.
+// O antigo grupo de teste não concede acesso ao Financeiro oficial.
 export function publico(u, aprova = false) {
   const permissoes = permissoesEfetivas(u, aprova);
   return {

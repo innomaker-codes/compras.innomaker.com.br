@@ -29,7 +29,7 @@ let servidor;
 before(async () => {
   await semear();
   const db = await obterBanco();
-  await db.query(`insert into usuarios (email, nome, grupos) values ($1, 'Testador Financeiro', array['funcionarios', 'TesteFinanceiro'])`, [P.tst]);
+  await db.query(`insert into usuarios (email, nome, grupos) values ($1, 'Testador Financeiro', array['funcionarios', 'Compras_Financeiro'])`, [P.tst]);
   ({ server: servidor } = await criarServidor());
   await new Promise((r) => servidor.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${servidor.address().port}`;
@@ -55,13 +55,13 @@ const baixa = async (dados) => ok(await chamar(P.tst, 'POST', '/api/fin/baixas',
 const balancete = async () => ok(await chamar(P.tst, 'GET', '/api/fin/balancete?ate=2027-12-31'));
 const saldoConta = async (codigo) => Number((await balancete()).contas.find((k) => k.codigo === codigo)?.saldo || 0);
 
-test('só o ADM e o grupo TesteFinanceiro usam a simulação; o Financeiro de verdade não entra, e o testador não entra no Financeiro de verdade', async () => {
+test('o grupo Financeiro acessa os títulos e as telas atuais', async () => {
   assert.equal((await chamar(P.sol, 'GET', '/api/fin/contas')).status, 403);
   assert.equal((await chamar(P.sup, 'GET', '/api/fin/resumo')).status, 403);
-  assert.equal((await chamar(P.fin, 'GET', '/api/fin/resumo')).status, 403);
+  assert.equal((await chamar(P.fin, 'GET', '/api/fin/resumo')).status, 200);
   ok(await chamar(P.adm, 'GET', '/api/fin/resumo'));
   ok(await chamar(P.tst, 'GET', '/api/fin/resumo'));
-  assert.equal((await chamar(P.tst, 'GET', '/api/centros/alteracoes')).status, 403);
+  assert.equal((await chamar(P.tst, 'GET', '/api/centros/alteracoes')).status, 200);
   // Começa vazia: nenhuma pessoa, área ou projeto vem do sistema.
   assert.deepEqual(ok(await chamar(P.tst, 'GET', '/api/fin/pessoas')), []);
   assert.deepEqual(ok(await chamar(P.tst, 'GET', '/api/fin/centros')), []);
@@ -236,23 +236,8 @@ test('transferência entre contas não é receita nem despesa; correção do sal
   assert.ok((await balancete()).fecha);
 });
 
-test('Zerar simulação: apaga tudo (inclusive o razão) e volta ao plano inicial', async () => {
-  assert.equal((await chamar(P.tst, 'POST', '/api/fin/zerar', { confirmacao: 'nao' })).status, 400);
-  const area = ok(await chamar(P.tst, 'POST', '/api/fin/centros', { tipo: 'AREA', nome: 'Área Simulada' }), 201);
-  assert.equal(area.tipo, 'AREA');
-  ok(await chamar(P.tst, 'POST', '/api/fin/zerar', { confirmacao: 'ZERAR' }));
-  const r = await resumo();
-  assert.equal(Number(r.caixa), 0);
-  assert.equal(Number(r.a_pagar), 0);
-  assert.deepEqual(ok(await chamar(P.tst, 'GET', '/api/fin/pessoas')), []);
-  assert.deepEqual(ok(await chamar(P.tst, 'GET', '/api/fin/centros')), []);
-  assert.deepEqual(ok(await chamar(P.tst, 'GET', '/api/fin/razao?de=2000-01-01&ate=2100-01-01')), []);
-  const plano = ok(await chamar(P.tst, 'GET', '/api/fin/contas'));
-  assert.ok(plano.every((k) => k.semente));
-  // Volta ao plano inicial, sem o plano genérico duplicado (fica inativo): só a estrutura Innomaker.
-  assert.ok(plano.filter((k) => !k.ativo).every((k) => /^(3.(1|2|9)|4.[0-7])(.|$)|^6.1.01$/.test(k.codigo)));
-  assert.ok(plano.find((k) => k.codigo === '4.20.03').ativo && !plano.find((k) => k.codigo === '4.2.01').ativo);
-  // E dá para recomeçar.
-  ok(await chamar(P.tst, 'POST', '/api/fin/contas-bancarias', { nome: 'Banco Novo', tipo: 'CORRENTE', abertura_data: '2026-12-01', saldo_inicial: 500 }), 201);
-  assert.equal(Number((await resumo()).caixa), 500);
+test('a antiga rota de limpeza não apaga o Financeiro oficial', async () => {
+ const antes=await resumo();
+ assert.equal((await chamar(P.tst,'POST','/api/fin/zerar',{confirmacao:'ZERAR'})).status,404);
+ assert.deepEqual(await resumo(),antes);
 });

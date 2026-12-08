@@ -37,7 +37,7 @@ const equipeManutencao = () => Boolean(estado.papeis?.manutencao?.ve_tudo);
 const gestaoManutencao = () => Boolean(estado.papeis?.manutencao?.gestao);
 
 // ver(): quem vê o item. n: chave da contagem de pendências mostrada ao lado.
-const verFinTeste = () => estado.usuario.adm || pode('teste_financeiro');
+const verFinanceiro = () => estado.usuario.adm || pode('financeiro');
 const MENU = [
   { grupo: 'Minhas' },
   // Reembolso é uma solicitação: fica dentro de Solicitações (aba Reembolsos).
@@ -70,20 +70,19 @@ const MENU = [
   { rota: 'estoque', rotulo: 'Inventário', icone: 'arquivo', ver: () => pode('suprimentos', 'estoque') },
   { rota: 'fornecedores', rotulo: 'Fornecedores', icone: 'pessoas', ver: () => pode('suprimentos') },
   { grupo: 'Financeiro', ver: () => pode('financeiro') },
+  { rota: 'financeiro', rotulo: 'Visão geral', icone: 'barras', ver: verFinanceiro },
   { rota: 'pagamentos', rotulo: 'Contas a pagar', icone: 'cartao', ver: () => pode('financeiro'), n: ['a_pagar'] },
   { rota: 'reembolsos', rotulo: 'Reembolsos', icone: 'dinheiro', ver: () => pode('financeiro'), n: ['reembolsos_pagar', 'estornos'] },
   // Centros de custo do Financeiro: abre no acompanhamento (gasto x voucher x teto); o cadastro é a outra aba.
   // O Financeiro propõe mudanças no cadastro; quem decide é o ADM (a tela fica no grupo ADM para ele).
   { rota: 'centros-gastos', rotulo: 'Centros de custo', icone: 'pizza', ver: () => pode('financeiro') && !estado.usuario.adm },
-  // Todas as telas da simulação ficam nas abas internas de Financeiro teste.
-  { rota: 'financeiro-teste', rotulo: 'Financeiro teste', icone: 'barras', topo: true, ver: verFinTeste },
   { grupo: 'ADM', ver: () => estado.usuario.adm },
   { rota: 'indicadores', rotulo: 'Indicadores', icone: 'barras', ver: () => estado.usuario.adm },
   { rota: 'vouchers', rotulo: 'Vouchers', icone: 'presente', ver: () => estado.usuario.adm },
   { rota: 'centros', rotulo: 'Centros de custo', icone: 'pizza', ver: () => estado.usuario.adm, n: ['centros_pendentes'], alerta: true },
   { rota: 'acessos', rotulo: 'Acessos', icone: 'acesso', ver: () => estado.usuario.adm },
-  // Clientes e fornecedores fictícios do Financeiro teste: só o ADM cadastra; quem testa escolhe da lista.
-  { rota: 'clientes-fornecedores-teste', rotulo: 'Clientes e fornecedores (teste)', icone: 'pessoas', ver: () => estado.usuario.adm },
+  // Cadastros financeiros: só o ADM cadastra e altera.
+  { rota: 'clientes-fornecedores', rotulo: 'Clientes e fornecedores', icone: 'pessoas', ver: () => estado.usuario.adm },
   { rota: 'importacoes', rotulo: 'Importações', icone: 'enviar', ver: () => estado.usuario.adm },
   { rota: 'configuracoes', rotulo: 'Configurações', icone: 'ajustes', ver: () => estado.usuario.adm, n: ['emails_erro'], alerta: true },
   // Consulta é um link direto, sem grupo.
