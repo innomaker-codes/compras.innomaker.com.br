@@ -10,7 +10,7 @@ function paginaComVisoes(titulo, rota, parametro, visoes, padrao) {
     async montar(el, params = new URLSearchParams()) {
       const valor = visoes.some(([v]) => v === params.get(parametro)) ? params.get(parametro) : padrao;
       const tela = visoes.find(([v]) => v === valor)[2];
-      el.innerHTML = h`<div class="filtros"><label>Visualizar<select data-visao-fin aria-label="Visualizar em ${titulo}">${visoes.map(([v, nome]) => h`<option value="${v}" ${v === valor ? h`selected` : ''}>${nome}</option>`)}</select></label></div><div data-conteudo-fin></div>`.toString();
+      el.innerHTML = h`<div class="filtros"><label>Mostrar<select data-visao-fin aria-label="Mostrar em ${titulo}">${visoes.map(([v, nome]) => h`<option value="${v}" ${v === valor ? h`selected` : ''}>${nome}</option>`)}</select></label></div><div data-conteudo-fin></div>`.toString();
       el.querySelector('[data-visao-fin]').addEventListener('change', (ev) => {
         const novos = new URLSearchParams();
         novos.set(parametro, ev.target.value);

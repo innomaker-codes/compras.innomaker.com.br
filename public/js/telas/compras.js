@@ -714,7 +714,7 @@ function decidirItens(itens, resultado, aoConcluir, saldos = {}) {
   campos.push({ nome: 'motivo', rotulo: resultado === 'APROVADO' ? 'Comentário (opcional)' : 'Motivo', tipo: 'textarea', obrigatorio: resultado !== 'APROVADO', max: 500 });
   return formulario({
     titulo: `${titulos[resultado]} ${itens.length === 1 ? 'item' : `${itens.length} itens`}`,
-    descricao: resultado === 'ALTERACAO' ? 'Na necessidade, o item volta para o solicitante corrigir.' : (resultado === 'RECUSADO' ? 'Recusa apenas estes itens. O solicitante, Suprimentos ou ADM poderão reenviar uma nova revisão para análise.' : ''),
+    descricao: resultado === 'ALTERACAO' ? 'Na necessidade, o item volta para o solicitante corrigir.' : (resultado === 'RECUSADO' ? 'Recusa apenas estes itens. Somente Suprimentos ou ADM poderão reenviar uma nova revisão para análise.' : ''),
     campos,
     botao: titulos[resultado],
     perigo: resultado === 'RECUSADO',
@@ -1117,7 +1117,7 @@ export const pedido = {
             { titulo: '', valor: (i) => acoes(
               [confirmaServico(i) && { acao: 'servicoPrestado', id: i.id, rotulo: 'Confirmar serviço prestado', principal: true },
                 !p.cancelado && meu() && ['RASCUNHO', 'CORRECAO_SOLICITACAO', 'RECUSADO'].includes(i.estado) && { acao: 'corrigir', id: i.id, rotulo: 'Corrigir', principal: i.estado === 'CORRECAO_SOLICITACAO' },
-                !p.cancelado && ((meu() && i.estado === 'CORRECAO_SOLICITACAO') || (i.estado === 'RECUSADO' && (meu() || pode('suprimentos')))) && { acao: 'reenviar', id: i.id, rotulo: 'Reenviar para aprovação' }],
+                !p.cancelado && ((meu() && i.estado === 'CORRECAO_SOLICITACAO') || (i.estado === 'RECUSADO' && pode('suprimentos'))) && { acao: 'reenviar', id: i.id, rotulo: 'Reenviar para aprovação' }],
               [{ acao: 'detalhe', id: i.id, rotulo: 'Detalhes e rastreio' },
                 !['RECUSADO', 'CANCELADO'].includes(i.estado) && (estado.usuario.adm || (!i.compra_id && (pode('suprimentos') || (meu() && ['RASCUNHO', 'CORRECAO_SOLICITACAO', 'AGUARDANDO_NECESSIDADE', 'AGUARDANDO_DIRETOR_NECESSIDADE', 'NAO_ENVIADO'].includes(i.estado)))))
                   && { acao: 'cancelarItem', id: i.id, rotulo: 'Cancelar item', perigo: true }],

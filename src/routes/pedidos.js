@@ -639,7 +639,8 @@ rotasPedidos.post('/itens/:id/reenviar', mutacao(async (ctx, req) => {
   const it = await buscarOu404(q, 'pedido_itens', id(req.params.id));
   const pedido = await buscarOu404(q, 'pedidos', it.pedido_id);
   const recusado = it.estado === 'RECUSADO';
-  if (pedido.solicitante_id !== user.id && !(recusado && pode(user, 'suprimentos'))) throw erro(403, 'Só quem pediu, Suprimentos ou ADM podem reenviar um item recusado.');
+  if (recusado && !pode(user, 'suprimentos')) throw erro(403, 'Só Suprimentos ou ADM podem reiniciar a aprovação de um item recusado.');
+  if (!recusado && pedido.solicitante_id !== user.id) throw erro(403, 'Só quem pediu pode reenviar um item devolvido para correção.');
   if (pedido.cancelado) throw erro(400, 'Este pedido está cancelado e não pode ser reenviado.');
   if (!['CORRECAO_SOLICITACAO', 'RECUSADO'].includes(it.estado)) throw erro(400, 'Só itens recusados ou devolvidos para correção podem ser reenviados.');
   const centro = await centroOu404(q, it.centro_id);

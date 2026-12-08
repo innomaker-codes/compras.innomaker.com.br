@@ -34,22 +34,23 @@ before(async () => {
 });
 after(async () => { await new Promise((r) => server.close(r)); await (await obterBanco()).fechar(); });
 
-test('solicitante corrige e reenvia item recusado, preservando a decisão e evitando reenvio duplicado', async () => {
+test('solicitante pode corrigir, mas só Suprimentos ou ADM reiniciam a aprovação do recusado', async () => {
   const ped = await itemNovo('Reenvio da necessidade');
   const id = ped.itens[0].id;
   await decisao(P.gerente, id, 'RECUSADO');
   let it = await detalhe(id);
   const semAcesso = await chamar('outra.pessoa@innomaker.test', 'POST', `/api/itens/${id}/reenviar`, { versao: it.versao, motivo: 'Tentar reenviar' });
   assert.ok([403, 404].includes(semAcesso.status));
-  assert.equal((await chamar(P.sol, 'POST', `/api/itens/${id}/reenviar`, { versao: it.versao })).status, 400);
+  assert.equal((await chamar(P.sol, 'POST', `/api/itens/${id}/reenviar`, { versao: it.versao, motivo: 'Sou o solicitante' })).status, 403);
+  assert.equal((await chamar(P.sup, 'POST', `/api/itens/${id}/reenviar`, { versao: it.versao })).status, 400);
   const editado = ok(await chamar(P.sol, 'PUT', `/api/itens/${id}`, { ...it, nome: 'Necessidade revisada', quantidade: 2 }));
-  assert.equal((await chamar(P.sol, 'POST', `/api/itens/${id}/reenviar`, { versao: it.versao, motivo: 'Nova justificativa' })).status, 409);
+  assert.equal((await chamar(P.sup, 'POST', `/api/itens/${id}/reenviar`, { versao: it.versao, motivo: 'Nova justificativa' })).status, 409);
   const op = crypto.randomUUID();
   const dados = { versao: editado.versao, motivo: 'Necessidade ajustada para nova análise' };
-  const novo = ok(await chamar(P.sol, 'POST', `/api/itens/${id}/reenviar`, dados, op));
+  const novo = ok(await chamar(P.sup, 'POST', `/api/itens/${id}/reenviar`, dados, op));
   assert.equal(novo.estado, 'AGUARDANDO_NECESSIDADE');
   assert.equal(novo.revisao, it.revisao + 1);
-  assert.equal(ok(await chamar(P.sol, 'POST', `/api/itens/${id}/reenviar`, dados, op)).revisao, novo.revisao);
+  assert.equal(ok(await chamar(P.sup, 'POST', `/api/itens/${id}/reenviar`, dados, op)).revisao, novo.revisao);
   it = await detalhe(id);
   assert.equal(it.decisoes.filter((d) => d.resultado === 'RECUSADO').length, 1);
   assert.equal(it.decisoes.filter((d) => d.etapa === 'REENVIO').length, 1);
