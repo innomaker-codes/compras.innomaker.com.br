@@ -441,3 +441,38 @@ test('QR do item: leva o endereço oficial do sistema e a ficha abre para todos'
     estado.usuario = (await (await fetch('/api/me')).json()).usuario;
   }
 });
+
+test('Cronograma: aviso das ausências, dias riscados no Gantt e selo da conferência', async () => {
+  const { obterBanco } = await import('../src/db/index.js');
+  const db = await obterBanco();
+  const gravar = async (url, dados) => {
+    const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Request-Id': crypto.randomUUID() }, body: JSON.stringify(dados) });
+    assert.ok(r.ok, await r.clone().text()); return r.json();
+  };
+  limparCache();
+  estado.usuario = (await (await fetch('/api/me')).json()).usuario;
+  const lava = (await (await fetch('/api/eng/projetos')).json()).find((p) => p.nome === 'LAVA');
+  const funcId = (await db.query(`select id from usuarios where email = 'solicitante.teste@innomaker.test'`)).rows[0].id;
+  const nova = await gravar(`/api/eng/projetos/${lava.id}/tarefas`, { nome: 'Tarefa da interface', duracao: 4, responsavel_id: funcId });
+  const tarefa = (await (await fetch(`/api/eng/projetos/${lava.id}`)).json()).tarefas.find((x) => x.id === nova.id);
+  // Férias aprovadas no RH que cruzam a tarefa, e a tarefa devolvida na conferência.
+  await db.query('insert into rh_funcionarios (usuario_id) values ($1) on conflict do nothing', [funcId]);
+  await db.query(`insert into rh_pedidos (usuario_id, tipo, inicio, fim, estado) values ($1, 'FERIAS', $2::date, $2::date + 1, 'APROVADO')`, [funcId, tarefa.inicio]);
+  await db.query(`update eng_tarefas set situacao = 'FAZENDO', conferencia = 'DEVOLVIDA' where id = $1`, [nova.id]);
+  limparCache();
+  for (const vista of ['gantt', 'quadro', 'lista']) {
+    const el = new Saida();
+    await PAGINAS.cronograma.montar(el, new URLSearchParams({ id: String(lava.id), vista }));
+    const t = el.texto();
+    assert.match(t, /Ausências da equipe neste projeto/, vista);
+    assert.match(t, /data-acao="ausencias"[^>]*>Decidir as datas/, vista);
+    assert.match(t, /Esperando decisão/, vista);
+    assert.doesNotMatch(t, /\[object Object\]/, vista);
+    if (vista === 'gantt') {
+      assert.match(t, /class="g-ausencia"[^>]*title="[^"]*férias \(esperando decisão\)"/);
+      assert.match(t, /lg-ausencia/);
+    } else {
+      assert.match(t, /<span class="selo vermelho">Devolvida<\/span>/, vista);
+    }
+  }
+});
