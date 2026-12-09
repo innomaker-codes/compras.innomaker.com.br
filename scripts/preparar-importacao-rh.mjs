@@ -7,7 +7,7 @@ import { lerCsv } from './inspecionar-csv-rh.mjs';
 
 export function dataBrasileira(valor) {
   const s = valor.trim();
-  if (!s) return null;
+  if (!s || /^\.{2,}$/.test(s)) return null;
   const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(s);
   if (!m) throw new Error('Data fora do formato DD/MM/AAAA.');
   const iso = `${m[3]}-${m[2]}-${m[1]}`;
@@ -28,7 +28,7 @@ const TEXTO = { rg:9, rg_orgao:10, cnh:11, cnh_orgao:12, ctps:13, telefone:15, e
   lattes:42, escolaridade:43, area_formacao:44, instituicao:45, coeficiente:46, matricula_academica:49,
   pix_chave:53, pix_banco:54, principais_funcoes:60, resumo:62 };
 
-export function prepararFuncionarios(texto) {
+export function prepararFuncionarios(texto, ajustes = {}) {
   const { cabecalho, registros } = lerCsv(texto);
   const esperadas = { 0:'Matricula', 2:'Situação', 3:'Nome Completo', 8:'CPF', 24:'Data da matrícula*', 32:'SALÁRIO BRUTO', 38:'Horário de trabalho', 39:'Data de Efetivação', 50:'Email innomaker', 63:'employeeIdChronos' };
   for (const [i, nome] of Object.entries(esperadas)) if (cabecalho[i] !== nome) throw new Error(`Coluna ${Number(i) + 1}: esperado ${nome}. Confira o modelo do CSV.`);
@@ -45,7 +45,8 @@ export function prepararFuncionarios(texto) {
     if (!['ativo','inativo'].includes(estado)) anotar('situacao', 'Situação não reconhecida.');
     const emailCorporativo = r[50].trim().toLowerCase();
     const emailPessoal = r[16].trim().toLowerCase();
-    const email = emailCorporativo || emailPessoal;
+    const ajuste = ajustes[matricula] || {};
+    const email = String(ajuste.email || emailCorporativo || emailPessoal).trim().toLowerCase();
     if (!email) anotar('email', 'Sem e-mail: manter histórico sem criar login fictício.');
     else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) anotar('email', 'Formato de e-mail inválido.');
     for (const [campo, valor] of [['matricula',matricula],['email',email],['cpf',r[8].replace(/\D/g,'')]]) {
@@ -63,7 +64,8 @@ export function prepararFuncionarios(texto) {
       else anotar('horario', 'Não representa carga semanal; não usar como jornada ou data de admissão.');
     }
     const auxilio = normal(r[25]);
-    const vinculoSugerido = /estagio|estagiario/.test(auxilio) ? 'ESTAGIO' : /bolsa|bolsista/.test(auxilio) ? 'BOLSISTA' : null;
+    const vinculoSugerido = ajuste.vinculo || (/estagio|estagiario/.test(auxilio + ' ' + normal(r[35])) ? 'ESTAGIO' : /bolsa|bolsista/.test(auxilio) ? 'BOLSISTA' : null);
+    if (vinculoSugerido && !['CLT','ESTAGIO','BOLSISTA','PJ'].includes(vinculoSugerido)) throw new Error(`Vínculo inválido no ajuste da matrícula ${matricula}.`);
     if (!vinculoSugerido) anotar('vinculo', 'Vínculo não definido pela coluna Auxílio; não assumir CLT.');
     const salario = ler('salario', r[32], valorBrasileiro);
     if (estado === 'inativo') anotar('desligamento', 'Situação inativa sem coluna de data de desligamento; não usar o fim previsto do contrato como desligamento.');
@@ -85,7 +87,10 @@ export function prepararFuncionarios(texto) {
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   const [arquivo, pasta = 'data/importacao-rh'] = process.argv.slice(2);
   if (!arquivo) throw new Error('Uso: node scripts/preparar-importacao-rh.mjs <funcionarios.csv> [pasta de saída]');
-  const carga = prepararFuncionarios(await readFile(arquivo,'utf8'));
+  let ajustes = {};
+  try { ajustes = JSON.parse(await readFile(path.join(pasta, 'ajustes.json'),'utf8')); }
+  catch (e) { if (e.code !== 'ENOENT') throw e; }
+  const carga = prepararFuncionarios(await readFile(arquivo,'utf8'), ajustes);
   await mkdir(pasta,{recursive:true});
   await writeFile(path.join(pasta,'funcionarios-preparados.json'), JSON.stringify(carga,null,2));
   console.log(JSON.stringify(carga.resumo,null,2));

@@ -313,7 +313,7 @@ export async function feriasEFolgas(el) {
         <button class="btn" data-acao="novo" data-id="ATESTADO">Enviar atestado</button>
         <button class="btn" data-acao="novo" data-id="FOLGA">Pedir folga</button>
         <button class="btn btn-principal" data-acao="novo" data-id="FERIAS">Pedir férias</button></div>
-      <p class="nota">Férias: RH, Gestor e Diretor aprovam (15 dias seguidos, depois de 1 ano da admissão, sem passar de 31/12). Folga: RH e Gestor, e desconta do banco na aprovação. Atestado: o RH confere. Dia de prova: o Gestor aprova (até ${num(eu.limite_prova)} h).</p>
+      <p class="nota">Férias: cada ano completo desde a efetivação gera 1 ponto, equivalente a um pedido de 15 dias. Pedidos pendentes reservam o ponto; recusados ou cancelados o liberam. ${eu.pontos_ferias?.efetivacao ? `Disponíveis hoje: ${eu.pontos_ferias.disponiveis} ponto(s); reservados: ${eu.pontos_ferias.reservados}.` : 'O RH precisa preencher sua data de efetivação.'} RH, Gestor e Diretor aprovam. Folga: RH e Gestor, com desconto do banco na aprovação. Atestado: o RH confere. Dia de prova: o Gestor aprova (até ${num(eu.limite_prova)} h).</p>
       ${tabelaPedidos(lista)}`.toString();
   };
   clicar(el, {
@@ -329,7 +329,7 @@ export async function feriasEFolgas(el) {
 // ---------------- RH (grupo RH) ----------------
 
 export const rh = {
-  titulo: 'RH',
+  titulo: 'Funcionários',
   entidades: ['rh', 'rh_pedido', 'rh_folha'],
   async montar(el, params) {
     visualRh(el);

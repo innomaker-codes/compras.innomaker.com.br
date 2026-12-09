@@ -264,7 +264,7 @@ rotasRH.get('/rh/fichas', exigirRH, async (req, res) => {
   await garantirFuncionarios(db);
   res.json((await db.query(
     `select f.usuario_id, u.nome, u.email, f.matricula, f.cargo, f.setor, f.departamento, f.vinculo,
-            f.admissao::text as admissao, f.desligamento::text as desligamento, f.banco_inicio::text as banco_inicio, f.credito_inicial_min,
+            f.admissao::text as admissao, f.efetivacao::text as efetivacao, f.desligamento::text as desligamento, f.banco_inicio::text as banco_inicio, f.credito_inicial_min,
             coalesce(x.cpf, '') as cpf, coalesce(x.foto, '') as foto, coalesce(x.dados, '{}') as dados,
             (select s.salario from rh_salarios s where s.usuario_id = f.usuario_id and s.inicio <= current_date order by s.inicio desc limit 1) as salario
        from rh_funcionarios f join usuarios u on u.id = f.usuario_id left join rh_fichas x on x.usuario_id = f.usuario_id
@@ -829,6 +829,11 @@ rotasRH.get('/rh/eu', async (req, res) => {
     `select extract(year from inicio)::int as ano, sum(fim - inicio + 1)::int as dias from rh_pedidos
       where usuario_id = $1 and tipo = 'FERIAS' and estado = 'APROVADO' group by 1 order by 1 desc`, [req.user.id],
   )).rows;
+  const consumoFerias = (await db.query(`select
+    count(*) filter (where estado = 'APROVADO')::int as usados,
+    count(*) filter (where estado like 'PENDENTE%')::int as reservados
+    from rh_pedidos where usuario_id = $1 and tipo = 'FERIAS'`, [req.user.id])).rows[0];
+  const adquiridos = pontosDeFerias(ff.efetivacao, hoje);
   res.json({
     funcionario: {
       nome: ff.nome, cargo: ff.cargo, setor: ff.setor, vinculo: ff.vinculo, admissao: ff.admissao, efetivacao: ff.efetivacao, matricula: ff.matricula,
@@ -836,6 +841,8 @@ rotasRH.get('/rh/eu', async (req, res) => {
       diretor: ff.diretor_id ? (await db.query('select nome from usuarios where id = $1', [ff.diretor_id])).rows[0]?.nome : null,
     },
     saldo: b.saldo, futuros: b.futuros, jornada, ferias, limite_prova: limiteProva(ff.vinculo, jornada),
+    pontos_ferias: { adquiridos, usados: consumoFerias.usados, reservados: consumoFerias.reservados,
+      disponiveis: Math.max(0, adquiridos - consumoFerias.usados - consumoFerias.reservados), efetivacao: ff.efetivacao },
   });
 });
 

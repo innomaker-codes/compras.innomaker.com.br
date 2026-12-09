@@ -48,6 +48,22 @@ const ok = (r, status = 200) => { assert.equal(r.status, status, JSON.stringify(
 const idDe = async (email) => ok(await chamar(email, 'GET', '/api/me')).usuario.id;
 const diaDe = (banco, data) => banco.dias.find((d) => d.data === data);
 
+test('Férias usam a efetivação, acumulam pontos e reservam cada ponto em um único pedido', async () => {
+  const db = await obterBanco();
+  const email = 'ferias-acumuladas@innomaker.test';
+  const uid = (await db.query("insert into usuarios (email, nome, grupos) values ($1, 'Pessoa Férias', '{funcionarios}') returning id", [email])).rows[0].id;
+  await db.query("insert into rh_funcionarios (usuario_id, admissao, efetivacao) values ($1, '2020-01-01', '2029-01-10')", [uid]);
+  // Matrícula antiga não antecipa a aquisição desde a efetivação recente.
+  assert.equal((await chamar(email, 'POST', '/api/rh/pedidos', { tipo:'FERIAS', inicio:'2030-01-09' })).status, 400);
+  const primeiro = ok(await chamar(email, 'POST', '/api/rh/pedidos', { tipo:'FERIAS', inicio:'2030-02-01' }), 201);
+  assert.equal((await chamar(email, 'POST', '/api/rh/pedidos', { tipo:'FERIAS', inicio:'2030-03-01' })).status, 400);
+  ok(await chamar(email, 'POST', `/api/rh/pedidos/${primeiro.id}/cancelar`, {}));
+  ok(await chamar(email, 'POST', '/api/rh/pedidos', { tipo:'FERIAS', inicio:'2030-03-01' }), 201);
+  // O segundo aniversário permite mais um pedido, sem expiração no ano civil.
+  ok(await chamar(email, 'POST', '/api/rh/pedidos', { tipo:'FERIAS', inicio:'2031-04-01' }), 201);
+  assert.equal((await chamar(email, 'POST', '/api/rh/pedidos', { tipo:'FERIAS', inicio:'2031-05-01' })).status, 400);
+});
+
 test('Funcionários vêm dos logins: todo login ativo aparece no RH, com a jornada padrão', async () => {
   const lista = ok(await chamar(RH, 'GET', '/api/rh/funcionarios'));
   for (const email of [FUNC, GERENTE, ADM]) assert.ok(lista.some((f) => f.email === email), email);

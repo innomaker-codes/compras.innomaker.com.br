@@ -70,6 +70,26 @@ cadastrado. A antiga configuração "quem aprova a folha" saiu.
 
 ## Como encaixa
 
+### Matrícula, efetivação e férias (definição do cadastro oficial)
+
+- Funcionários e Banco de Horas têm entradas próprias no menu RH. Os cartões de funcionários mostram
+  ficha, edição e crachá; os atalhos de banco, salário e planilha foram retirados dos cartões.
+- A Data da matrícula é guardada como `admissao` e define o início do ponto (`banco_inicio` na importação).
+  A Data de Efetivação é guardada separadamente em `efetivacao` e define a aquisição das férias.
+- Cada ano completo desde a efetivação gera um ponto acumulável, equivalente a um pedido de 15 dias.
+  A solicitação verifica os pontos adquiridos até seu início. Pedidos pendentes reservam pontos;
+  aprovados os consomem; cancelados e recusados liberam a reserva. A efetivação não é inferida da matrícula.
+- A preparação do CSV oficial considera somente os ativos. Os originais e a carga preparada ficam em
+  `data/importacao-rh/`, fora do Git; a preparação não grava no banco e preserva todas as colunas de origem.
+- A importação usa `scripts/importar-rh.mjs`: sem `--aplicar`, mostra a conciliação; com a opção, grava
+  em uma transação. Concilia por e-mail, CPF ou matrícula, com nome exato normalizado como alternativa
+  quando não há identificador correspondente. Ambiguidades e divergências de CPF interrompem a carga.
+  Não altera grupos, permissões nem vínculos de ponto existentes. O histórico da fonte fica em
+  `rh_importacoes`, restrito ao RH, e repetir a mesma carga não duplica cadastros.
+- O CSV informa o salário atual, sem histórico de vigências. Para uma pessoa sem histórico salarial,
+  o valor é registrado a partir do dia da importação; salários já existentes são preservados.
+  Links de fotos, documentos e horários ficam preservados na fonte, sem presumir o conteúdo dos arquivos.
+
 - A folha (Diretor aprova, Financeiro paga) e o rateio do HH por projeto são coisas diferentes. A
   folha paga o salário. O rateio só passa o custo das horas para o projeto (débito em custo de
   mão de obra do projeto, crédito na conta redutora da despesa de pessoal), sem mudar o salário

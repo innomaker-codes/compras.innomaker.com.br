@@ -279,7 +279,7 @@ export async function eventosAdm(el) {
 
 const SECOES_FICHA = [
   ['Vínculo e trabalho', [['matricula', 'Matrícula (crachá)'], ['departamento', 'Departamento'], ['cargo', 'Cargo'], ['setor', 'Setor'], ['vinculo', 'Tipo de vínculo'],
-    ['funcao', 'Função'], ['admissao', 'Data de admissão'], ['desligamento', 'Desligamento'], ['fim_contrato', 'Fim do contrato'], ['carga_semanal', 'Carga horária semanal (h)'],
+    ['funcao', 'Função'], ['admissao', 'Data da matrícula (início do ponto)'], ['efetivacao', 'Data de efetivação (férias)'], ['desligamento', 'Desligamento'], ['fim_contrato', 'Fim do contrato'], ['carga_semanal', 'Carga horária semanal (h)'],
     ['espaco_nuvem', 'Espaço na nuvem (GB)'], ['gestor_nome', 'Gestor'], ['diretor_nome', 'Diretor'], ['principais_funcoes', 'Principais funções'], ['resumo', 'Resumo profissional']]],
   ['Contato e endereço', [['email', 'E-mail (login)'], ['telefone', 'Telefone'], ['email_pessoal', 'E-mail pessoal'], ['cep', 'CEP'], ['logradouro', 'Logradouro'], ['numero', 'Número'],
     ['complemento', 'Complemento'], ['bairro', 'Bairro'], ['cidade', 'Cidade'], ['uf', 'Estado (UF)']]],
@@ -291,7 +291,7 @@ const SECOES_FICHA = [
   ['Banco de horas', [['banco_inicio', 'Início da apuração'], ['credito_inicial', 'Crédito inicial']]],
   ['Outras informações', [['obs_funcionario', 'Observações do funcionário'], ['observacao', 'Observação do RH']]],
 ];
-const DATAS = ['admissao', 'desligamento', 'fim_contrato', 'nascimento', 'banco_inicio'];
+const DATAS = ['admissao', 'efetivacao', 'desligamento', 'fim_contrato', 'nascimento', 'banco_inicio'];
 
 // Junta cadastro + ficha num objeto só (para mostrar e para o CSV).
 function juntar(f, ficha = {}) {
