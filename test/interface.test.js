@@ -154,6 +154,15 @@ test('Acertos lista o que falta; Ajustes não tem mais integrações nem a tabel
   assert.doesNotMatch(cfg.texto(), /Integrações|Simulação|De qual conta sai o dinheiro|Linha da DRE de cada categoria|data-acao="zerar"/);
 });
 
+test('Categorias e recorrências não tem mais a aba Áreas e projetos (fica em Centros de custo)', async () => {
+  for (const aba of ['', 'centros']) {
+    const el = new Saida();
+    await PAGINAS['fin-cadastros'].montar(el, new URLSearchParams(aba ? { aba } : {}));
+    assert.doesNotMatch(el.texto(), />Áreas e projetos<|data-id="centros"|Padrão financeiro|Editar cadastro anterior/);
+    assert.match(el.texto(), /Plano de contas/);
+  }
+});
+
 test('clientes não repetem o cadastro de fornecedores nem a legenda financeira', async () => {
   const el = new Saida();
   await PAGINAS.clientes.montar(el, new URLSearchParams());

@@ -138,7 +138,7 @@ export const finProjetos = {
     return montarRelatorio(el, {
       titulo: 'Projetos', descricao: 'Orçamento, custos, compromissos e resultado de cada projeto.',
       valores: {}, carregar: obterRelatorio('projetos'), acoes: h`<a class="btn" href="#/fin-cadastros">Cadastrar projeto</a>`,
-      renderizar: (r) => tabela({ linhas: r, vazio: 'Cadastre projetos em Plano, áreas e recorrências.', colunas: [
+      renderizar: (r) => tabela({ linhas: r, vazio: 'Cadastre projetos em Centros de custo.', colunas: [
         { titulo: 'Projeto', valor: (p) => h`<button class="link" data-acao="detalhe" data-id="${p.id}"><strong>${p.nome}</strong></button><span class="sub">${[p.area_padrao_nome, p.situacao.replaceAll('_', ' ').toLowerCase()].filter(Boolean).join(' · ')}</span>` },
         colunaMoeda('orcado', 'Orçado'), colunaMoeda('realizado', 'Custos realizados'), colunaMoeda('comprometido', 'Comprometido'),
         { titulo: 'Disponível', classe: 'num', valor: (p) => (Number(p.orcado) ? h`<span class="${Number(p.disponivel) < 0 ? 'texto-perigo' : ''}">${moeda(p.disponivel)}</span>` : '—') },

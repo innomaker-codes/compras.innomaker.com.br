@@ -1,7 +1,6 @@
-// Financeiro ERP, fase 2A (docs/financeiro-erp.md): telas na seção Financeiro teste.
-// Painel, Contas a pagar e a receber (títulos, baixas em lote, cancelar, renegociar), Baixas e
-// adiantamentos, Contas bancárias (movimentos, avulsos, transferências), Cadastros (plano de contas,
-// áreas e projetos, recorrências) e Razão (balancete e lançamentos).
+// Financeiro (docs/financeiro-erp.md): Painel, Contas a pagar e a receber (títulos, baixas em lote,
+// cancelar, renegociar), Baixas e adiantamentos, Contas bancárias (movimentos, avulsos, transferências),
+// Cadastros (plano de contas e recorrências) e Razão (balancete e lançamentos).
 // Os cadastros (fornecedores, clientes, colaboradores, áreas, projetos) vêm de /api/fin/pessoas e
 // /api/fin/centros, o cadastro do Financeiro (ligado aos centros de custo do sistema).
 import {
@@ -414,32 +413,30 @@ export const finBaixas = {
   },
 };
 
-// ---------------- Cadastros: plano de contas, áreas e projetos, recorrências (clientes e fornecedores ficam no menu ADM) ----------------
+// ---------------- Cadastros: plano de contas e recorrências ----------------
+// Áreas e projetos são cadastrados só em Centros de custo (a aba "Áreas e projetos" saiu em 08/12/2026;
+// os dados e o padrão financeiro já gravados continuam valendo). Clientes e fornecedores ficam no menu ADM.
+const ABAS_CADASTROS = [['plano', 'Plano de contas'], ['recorrencias', 'Recorrências a pagar e a receber']];
 export const finCadastros = {
-  titulo: 'Plano, áreas e recorrências', entidades: ['fin'],
+  titulo: 'Plano de contas e recorrências', entidades: ['fin'],
   async montar(el, params) {
-    let aba = params?.get('aba') || 'plano';
+    // Endereço antigo (?aba=centros) cai no plano de contas.
+    let aba = ABAS_CADASTROS.some(([v]) => v === params?.get('aba')) ? params.get('aba') : 'plano';
     let dados = {};
     let grupoPlano = null;
     const desenhar = async () => {
       if (aba === 'plano') dados.plano = await contasPlano();
       const raizes = (dados.plano || []).filter((k) => nivelConta(k.codigo) === 0);
       if (!raizes.some((k) => k.codigo === grupoPlano)) grupoPlano = raizes[0]?.codigo || null;
-      if (aba === 'centros') dados.centros = await api('/api/fin/centros');
       if (aba === 'recorrencias') dados.rec = await api('/api/fin/recorrencias');
-      el.innerHTML = h`${cabecalho('Plano, áreas e recorrências', 'Plano de contas, áreas, projetos e recorrências do Financeiro.')}
-        ${abas([['plano', 'Plano de contas'], ['centros', 'Áreas e projetos'], ['recorrencias', 'Recorrências a pagar e a receber']], aba)}
+      el.innerHTML = h`${cabecalho('Plano de contas e recorrências', 'Plano de contas e recorrências do Financeiro. Áreas e projetos são cadastrados em Centros de custo.')}
+        ${abas(ABAS_CADASTROS, aba)}
         ${aba === 'plano' ? h`<div class="segmentos"><div role="group" aria-label="Grupo do plano">${raizes.map((k) => h`<button type="button" class="segmento" data-acao="grupoPlano" data-id="${k.codigo}" aria-pressed="${String(k.codigo === grupoPlano)}">${k.nome}</button>`)}</div></div>
         ${tabela({ linhas: dados.plano.filter((k) => grupoPlano && (k.codigo === grupoPlano || k.codigo.startsWith(`${grupoPlano}.`))), colunas: [
           { titulo: 'Conta', valor: (k) => h`<span class="fin-nivel-${nivelConta(k.codigo)} ${k.analitica ? '' : 'forte'}">${k.codigo} ${k.nome}</span>${k.ativo ? '' : h`<span class="sub">desativada</span>`}` },
           { titulo: 'Tipo', valor: (k) => `${TIPO_CONTA_NOME[k.tipo] || k.tipo}${k.analitica ? '' : ' · grupo'}` },
           { titulo: 'DRE', valor: (k) => k.linha_dre || '—' },
           { titulo: '', valor: (k) => acoes([], [!k.analitica && { acao: 'novaConta', id: k.id, rotulo: 'Nova conta dentro' }, !k.bancaria && { acao: 'editarConta', id: k.id, rotulo: 'Renomear / desativar' }]) },
-        ] })}` : ''}
-        ${aba === 'centros' ? h`<p><a href="#/centros">Cadastrar ou alterar áreas e projetos em Centros de custo</a></p>${tabela({ linhas: dados.centros, vazio: 'Nenhuma área ou projeto usado no Financeiro.', colunas: [
-          { titulo: 'Nome', valor: (c) => h`<strong>${c.nome}</strong>${c.ativo ? '' : h`<span class="sub">inativo</span>`}` },
-          { titulo: 'Tipo', valor: (c) => (c.tipo === 'AREA' ? 'Área (centro de custo)' : 'Projeto') },
-          { titulo: '', valor: (c) => acoes([(c.tipo === 'PROJETO' || !c.centro_ref) && { acao: 'editarCentro', id: c.id, rotulo: c.centro_ref ? 'Padrão financeiro' : 'Editar cadastro anterior' }]) },
         ] })}` : ''}
         ${aba === 'recorrencias' ? h`<div class="acoes-lista"><button class="btn" data-acao="gerar">Gerar contas previstas até…</button><button class="btn btn-principal" data-acao="novaRec">Nova recorrência</button></div>${tabela({ linhas: dados.rec, vazio: 'Nenhuma recorrência.', colunas: [
           { titulo: 'Descrição', valor: (r) => h`<strong>${r.descricao}</strong><span class="sub">${r.tipo === 'PAGAR' ? 'A pagar' : 'A receber (contrato)'} · ${r.favorecido_nome || '—'}</span>` },
@@ -450,15 +447,6 @@ export const finCadastros = {
           { titulo: '', valor: (r) => acoes([{ acao: 'editarRec', id: r.id, rotulo: r.ativo ? 'Editar' : 'Inativa · editar' }]) },
         ] })}` : ''}`.toString();
     };
-    const centro = async (c) => formulario({
-      titulo: c.id ? `Editar ${c.nome}` : (c.tipo === 'AREA' ? 'Nova área' : 'Novo projeto'),
-      campos: [...(c.centro_ref ? [] : [{ nome: 'nome', rotulo: 'Nome', obrigatorio: true, max: 120, largo: true }]),
-        ...(c.tipo === 'PROJETO' ? [{ nome: 'area_padrao_id', rotulo: 'Área padrão', tipo: 'select', vazio: 'Nenhuma', opcoes: await centrosSim('AREA'),
-          ajuda: 'Lançamento neste projeto sem área usa esta.' }] : []),
-        ...(c.id && !c.centro_ref ? [{ nome: 'ativo', rotulo: 'Ativo', tipo: 'checkbox' }] : [])],
-      valores: c,
-      aoEnviar: async (d, opId) => { const r = await api(c.id ? `/api/fin/centros/${c.id}` : '/api/fin/centros', { metodo: c.id ? 'PUT' : 'POST', opId, dados: { ...d, tipo: c.tipo, versao: c.versao } }); avisar('Salvo.'); await desenhar(); return r; },
-    });
     aoClicar(el, {
       aba: async (a) => { aba = a; await desenhar(); },
       grupoPlano: async (g) => { grupoPlano = g; await desenhar(); },
@@ -471,7 +459,6 @@ export const finCadastros = {
         titulo: `${k.codigo} ${k.nome}`, campos: [{ nome: 'nome', rotulo: 'Nome', obrigatorio: true, max: 120, largo: true }, { nome: 'ativo', rotulo: 'Ativa', tipo: 'checkbox' }],
         valores: k, aoEnviar: async (d, opId) => { const r = await api(`/api/fin/contas/${k.id}`, { metodo: 'PUT', opId, dados: { ...d, versao: k.versao } }); await desenhar(); return r; },
       }); },
-      editarCentro: (idC) => centro(dados.centros.find((c) => String(c.id) === idC)),
       novaRec: async () => {
         const [plano, areas, projetos, fornecedores, clientes] = await Promise.all([contasPlano(), centrosSim('AREA'), centrosSim('PROJETO'), pessoasSim('FORNECEDOR'), pessoasSim('CLIENTE')]);
         return formulario({

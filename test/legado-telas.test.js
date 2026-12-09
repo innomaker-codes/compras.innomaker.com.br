@@ -88,6 +88,7 @@ for (const quem of ['adm@teste.invalid', 'fin@teste.invalid']) {
     const projeto = (await (await fetch('/api/projetos')).json())[0];
     const pedido = (await (await fetch('/api/pedidos?escopo=todos')).json())[0];
     for (const [rota, pagina] of Object.entries(PAGINAS)) {
+      if (pagina.redireciona) continue; // endereço antigo: o roteador leva à tela única
       if (pagina.adm && !estado.usuario.adm) continue;
       if (pagina.ver && !pagina.ver()) continue;
       await t.test(rota, async () => {

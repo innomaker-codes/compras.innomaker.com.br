@@ -185,11 +185,12 @@ test('cada um vê os seus: aprovador não ganha Consulta e vê só os centros de
   ok(await chamar(P.fin, 'GET', `/api/pedidos/${pedAlheio.id}`));
   const doSup = ok(await chamar(P.sup, 'GET', '/api/calendario/geral?mes=2030-02')).eventos.map((e) => e.titulo);
   assert.ok(doSup.includes('Item de centro alheio'));
-  // Números do centro (dashboard): quem cuida e o Financeiro; o Gerente não vê o centro alheio.
+  // Números do centro (dashboard): quem cuida, o Financeiro e o ADM; o Gerente não vê o centro alheio
+  // e Suprimentos (que vê os pedidos) não vê os números.
   ok(await chamar(P.gerente, 'GET', `/api/dashboard/projetos/${manut.id}`));
   assert.equal((await chamar(P.gerente, 'GET', `/api/dashboard/projetos/${alheio.id}`)).status, 403);
   ok(await chamar(P.fin, 'GET', `/api/dashboard/projetos/${alheio.id}`));
-  ok(await chamar(P.sup, 'GET', `/api/dashboard/projetos/${alheio.id}`));
+  assert.equal((await chamar(P.sup, 'GET', `/api/dashboard/projetos/${alheio.id}`)).status, 403);
 });
 
 test('substituto vê os pedidos e os números dos centros do titular enquanto substitui', async () => {

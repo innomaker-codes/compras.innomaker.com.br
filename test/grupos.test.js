@@ -57,7 +57,9 @@ test('trocar o grupo no Authelia muda o acesso no próximo acesso', async () => 
   assert.equal((await chamar('dani@innomaker.com.br', 'funcionarios', 'GET', '/api/financeiro/compras')).status, 403);
 });
 
-test('Gerente ou Diretor de um centro de custo ganha Consulta', async () => {
+// Desde 08/12/2026: ser Gerente ou Diretor não dá a área Consulta; a pessoa abre a Consulta só com
+// os itens dos centros de que cuida.
+test('Gerente ou Diretor de um centro de custo não ganha a área Consulta, mas consulta os seus centros', async () => {
   const adm = ['rebeca@innomaker.com.br', 'funcionarios,sac_admin'];
   await areas('gil@innomaker.com.br', 'funcionarios');
   await areas('helo@innomaker.com.br', 'funcionarios');
@@ -67,8 +69,8 @@ test('Gerente ou Diretor de um centro de custo ganha Consulta', async () => {
   assert.ok(!(await areas('gil@innomaker.com.br', 'funcionarios')).includes('consulta'));
   const r = await chamar(...adm, 'POST', '/api/centros', { tipo: 'AREA', nome: 'Oficina Naval', gerente_id: gil.id, diretor_id: helo.id });
   assert.equal(r.status, 201);
-  assert.ok((await areas('gil@innomaker.com.br', 'funcionarios')).includes('consulta'));
-  assert.ok((await areas('helo@innomaker.com.br', 'funcionarios')).includes('consulta'));
+  assert.ok(!(await areas('gil@innomaker.com.br', 'funcionarios')).includes('consulta'));
+  assert.ok(!(await areas('helo@innomaker.com.br', 'funcionarios')).includes('consulta'));
   assert.equal((await chamar('gil@innomaker.com.br', 'funcionarios', 'GET', '/api/consulta/itens')).status, 200);
 });
 

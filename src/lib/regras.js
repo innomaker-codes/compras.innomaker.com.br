@@ -91,14 +91,14 @@ export const mexeNoMaterial = (user, c, m) => editaLista(user, c) || (acessaProj
 // Decide no projeto (fecha a lista prevista, decide pedidos de cotação): o Gerente e o Diretor, e o ADM.
 export const veProjeto = (user, c) => Boolean(user.adm || [c.gerente_id, c.diretor_id].includes(user.id));
 // Regra única de quem VÊ os números de um centro de custo (orçado, revisões, realizado, resumo, teto,
-// voucher, dashboard, visão do cliente), só para ler: o ADM, o Financeiro, Suprimentos e Consulta veem
-// todos; o Gerente, o Diretor e o substituto deles, só os centros de que cuidam. Os preços da lista o
-// grupo do projeto também vê.
-export const AREAS_VEEM_NUMEROS = ['financeiro', 'suprimentos', 'consulta'];
+// voucher, dashboard, visão do cliente), só para ler: o ADM e o Financeiro veem todos; o Gerente, o
+// Diretor e o substituto deles, só os centros de que cuidam. Suprimentos e Consulta veem pedidos e
+// compras, não os números do projeto. Os preços da lista o grupo do projeto também vê.
+export const AREAS_VEEM_NUMEROS = ['financeiro'];
 export const veNumeros = (user, c) => Boolean(user.adm || (user.permissoes || []).some((a) => AREAS_VEEM_NUMEROS.includes(a))
   || [c.gerente_id, c.diretor_id].includes(user.id) || cuidaDoCentro(user, c.id));
 export function exigirVerProjeto(user, c) {
-  if (!veNumeros(user, c)) throw erro(403, 'Só quem cuida deste centro de custo (Gerente, Diretor ou o substituto deles), o Financeiro, Suprimentos e o ADM veem os números.');
+  if (!veNumeros(user, c)) throw erro(403, 'Só quem cuida deste centro de custo (Gerente, Diretor ou o substituto deles), o Financeiro e o ADM veem os números.');
 }
 // Quem vê todos os pedidos e compras: Suprimentos, Consulta, Financeiro e Estoque (e o ADM).
 export const AREAS_VEEM_PEDIDOS = ['suprimentos', 'consulta', 'financeiro', 'estoque'];

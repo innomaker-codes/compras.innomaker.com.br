@@ -96,7 +96,8 @@ test('perfil oficial: o ADM define em Acessos; a pessoa não altera o próprio p
   assert.equal((await T('POST', '/fin/centros', { tipo: 'PROJETO', nome: 'y' })).status, 403);
   assert.equal(ok(await lista()).find((u) => u.id === tst.id).fin_perfil, 'CONSULTA');
   const aud = (await (await obterBanco()).query(`select antes, depois from auditoria where entidade = 'usuario' and entidade_id = $1 order by id desc limit 1`, [String(tst.id)])).rows[0];
-  assert.deepEqual([aud.antes.fin_perfil, aud.depois.fin_perfil], ['Administrador', 'Consulta']);
+  // O perfil CONSULTA aparece como "Só leitura" (não confunde com a área Consulta).
+  assert.deepEqual([aud.antes.fin_perfil, aud.depois.fin_perfil], ['Administrador', 'Só leitura']);
   // Sem fin_perfil no pedido, o perfil fica como está.
   const atual = ok(await lista()).find((u) => u.id === tst.id);
   ok(await chamar(P.adm, 'PUT', `/api/usuarios/${tst.id}`, { ...dados, versao: atual.versao, motivo: 'Só o nome', nome: 'Testador Config' }));

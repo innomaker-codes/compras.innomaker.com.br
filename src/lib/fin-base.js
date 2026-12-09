@@ -63,9 +63,10 @@ export const exigirPerfil = (...perfis) => (req, _res, next) => {
   next(erro(403, `Só quem tem o perfil ${perfis.map((p) => NOME_PERFIL[p]).join(' ou ')} no Financeiro faz isto. O seu é ${NOME_PERFIL[req.user.fin_perfil]}.`));
 };
 
-// Perfil da pessoa no Financeiro (guardado em req.user na primeira consulta).
-export async function perfilDoUsuario(user) {
-  if (!user.fin_perfil) user.fin_perfil = await perfilDe(await obterBanco(), user.id, user.adm);
+// Perfil da pessoa no Financeiro (guardado em req.user na primeira consulta). Dentro de uma gravação
+// (mutacao), passe a transação q: uma consulta por fora dela esperaria a própria transação terminar.
+export async function perfilDoUsuario(user, q = null) {
+  if (!user.fin_perfil) user.fin_perfil = await perfilDe(q || await obterBanco(), user.id, user.adm);
   return user.fin_perfil;
 }
 // Perfis que pagam, anulam e estornam em Contas a pagar e Reembolsos (Aprovador e Só leitura só olham).

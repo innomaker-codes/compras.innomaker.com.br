@@ -557,7 +557,7 @@ categoria sempre para este fornecedor") fica recolhido em **Mais detalhes**.
 
 1. **Plano de contas:** Ajustes › Categorias, projetos e recorrências › Plano de contas. Só conta analítica recebe lançamento; conta nova herda tipo e linha da DRE do grupo. Uma categoria que faltar (ex.: Energia) entra como conta nova dentro do grupo Innomaker certo, e a DRE já a soma no grupo.
 2. **Categoria padrão de cada favorecido:** o ADM define em ADM › Clientes e fornecedores (teste), ou quem lança a conta marca "Usar esta categoria sempre para este fornecedor" (em Mais detalhes).
-3. **Áreas, projetos e dimensões:** no mesmo lugar (áreas e projetos, com área padrão do projeto) e em Ajustes › Configurações › Dimensões (contrato, unidade de negócio…, sem mudar o banco).
+3. **Áreas, projetos e dimensões:** áreas e projetos só em Centros de custo (a aba Áreas e projetos do Financeiro saiu em 08/12/2026; a área padrão já gravada continua valendo); dimensões em Ajustes › Configurações › Dimensões (contrato, unidade de negócio…, sem mudar o banco).
 4. **Perfis:** ADM › Acessos › Editar › Perfil no Financeiro teste (ou a própria pessoa, na barra "Agindo como").
 5. **Alçadas:** Ajustes › Configurações › Alçadas. Pagamento, compra ou reembolso a partir do valor (geral ou por conta) vai para Aprovações (em Ajustes › Outras telas) antes de seguir.
 6. **Fechamento:** Ajustes › Configurações › Geral e fechamento.

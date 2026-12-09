@@ -444,7 +444,7 @@ async function resumoDoProjeto(db, centro) {
 }
 
 // ---------------- Dashboard (em Serviços) ----------------
-// Só leitura. Veem os números (veNumeros): quem cuida do centro, o Financeiro, Suprimentos, Consulta e o ADM.
+// Só leitura. Veem os números (veNumeros): quem cuida do centro, o Financeiro e o ADM.
 const veDashboard = veNumeros;
 
 rotasMateriais.get('/dashboard/projetos', async (req, res) => {
@@ -477,7 +477,7 @@ rotasMateriais.get('/dashboard/projetos/:id', async (req, res) => {
   const db = await obterBanco();
   // Projeto ou área: a área não tem lista, voucher nem teto; o dashboard mostra o gasto dela.
   const c = await centroOu404(db, id(req.params.id));
-  if (!veDashboard(req.user, c)) throw erro(403, 'O dashboard é de quem cuida do centro de custo (Gerente, Diretor ou o substituto deles), do Financeiro, de Suprimentos e do ADM.');
+  if (!veDashboard(req.user, c)) throw erro(403, 'O dashboard é de quem cuida do centro de custo (Gerente, Diretor ou o substituto deles), do Financeiro e do ADM.');
   const sit = await situacaoLista(db, c.id);
   const gerente = c.gerente_id ? (await db.query('select nome from usuarios where id = $1', [c.gerente_id])).rows[0]?.nome : '';
   const [materiais, resumo] = await Promise.all([c.tipo === 'PROJETO' ? materiaisComCompra(db, c.id) : [], resumoDoProjeto(db, c)]);

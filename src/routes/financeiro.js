@@ -505,8 +505,8 @@ rotasFinanceiro.post('/reembolsos/:id/decisao', mutacao(async ({ q, user, audita
   if (r.estado !== 'AGUARDANDO_APROVACAO') throw erro(409, 'Este reembolso não está aguardando aprovação.');
   const centro = await centroOu404(q, r.centro_id);
   const ap = aprovadorReembolso(centro, r);
-  // Sem Gerente nem Diretor livres, aprova o Financeiro (o perfil Consulta só olha).
-  if (ap.id ? !(await podeAprovarPor(q, ap.id, user.id)) : !(pode(user, 'financeiro') && await perfilDoUsuario(user) !== 'CONSULTA')) {
+  // Sem Gerente nem Diretor livres, aprova o Financeiro (o perfil Só leitura só olha).
+  if (ap.id ? !(await podeAprovarPor(q, ap.id, user.id)) : !(pode(user, 'financeiro') && await perfilDoUsuario(user, q) !== 'CONSULTA')) {
     throw erro(403, ap.id
       ? `Este reembolso é aprovado pelo ${ap.etapa === 'GERENTE' ? 'Gerente' : 'Diretor'} de ${centro.nome}.`
       : 'Este centro de custo não tem Gerente nem Diretor que possa aprovar; quem aprova é o Financeiro.');
