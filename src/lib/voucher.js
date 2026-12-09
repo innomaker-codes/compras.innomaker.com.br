@@ -22,14 +22,14 @@ export async function vouchersDosProjetos(db, centroIds = null) {
                 where vg.centro_id = m.centro_id and vg.inicio <= m.mes order by vg.inicio desc limit 1), 0)) as credito
         from meses m group by 1
     )
-    select c.id as centro_id, c.codigo, c.nome, c.ativo, v.saldo_inicial, v.inicio, v.versao,
+    select c.id as centro_id, c.codigo, c.nome, c.tipo, c.ativo, v.saldo_inicial, v.inicio, v.versao,
            coalesce(cr.credito, 0) as creditos,
            (select coalesce(sum(valor), 0) from custos where custos.centro_id = c.id and (v.inicio is null or custos.data is null or custos.data >= v.inicio)) as gasto,
            (select vg.credito_mensal from voucher_vigencias vg where vg.centro_id = c.id and vg.inicio <= current_date order by vg.inicio desc limit 1) as credito_atual,
            (select json_agg(json_build_object('inicio', vg.inicio, 'credito_mensal', vg.credito_mensal) order by vg.inicio)
               from voucher_vigencias vg where vg.centro_id = c.id) as vigencias
       from centros_custo c left join vouchers v on v.centro_id = c.id left join creditos cr on cr.centro_id = c.id
-     where c.tipo = 'PROJETO' and ($1::int[] is null or c.id = any($1::int[]))
+     where c.tipo in ('PROJETO', 'AREA') and ($1::int[] is null or c.id = any($1::int[]))
      order by c.ativo desc, c.codigo`, [centroIds]);
   return r.rows.map((x) => ({
     ...x,

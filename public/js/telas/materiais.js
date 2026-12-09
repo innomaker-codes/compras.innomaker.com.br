@@ -2,7 +2,7 @@
 import {
   api, h, avisar, formulario, dialogoEnvio, painel, verHistorico, tabela, acoes, aoClicar, aoDigitar, cabecalho, abas,
   numeros, moeda, num, dataBR, dataHora, normal, selo, situacaoItem, selecionados, opcoesLista, mudarSituacao, confirmar,
-  ESTADOS_ITEM, hojeISO, codigoPequeno, tituloPedido, seguro, estado, pode,
+  ESTADOS_ITEM, hojeISO, codigoPequeno, tituloPedido, seguro, estado, pode, abasProjeto,
 } from '../ui.js';
 import { barrasComparadas, barrasSimples, curvaS, curvaVoucher, ajustarBarras, mesBR } from '../graficos.js';
 import { lerPlanilha } from '../planilha.js';
@@ -24,14 +24,17 @@ const PRIORIDADE = { ALTA: ['Alta', 'perigo'], MEDIA: ['Média', 'off'], BAIXA: 
 const rev = (n) => `V${String(n).padStart(2, '0')}`;
 
 // =====================================================================
+// Engenharia › Projetos (decisão de 09/12/2026): entra pelo nome do projeto e, dentro dele, abre a Lista de
+// compras ou o Cronograma. Junta os projetos da lista (grupo do projeto, Gerente, Diretor) e os dos
+// cronogramas (também a Engenharia). Os endereços antigos (Serviços, Cronogramas) levam para cá.
 export const projetos = {
-  titulo: 'Serviços',
-  entidades: ['material', 'fechamento', 'centro_custo', 'compra', 'reembolso', 'estoque', 'voucher'],
+  titulo: 'Projetos',
+  entidades: ['material', 'fechamento', 'centro_custo', 'compra', 'reembolso', 'estoque', 'voucher', 'cronograma'],
   async montar(el) {
     const f = { busca: '', situacao: 'ativos' };
     let dados = [];
     el.innerHTML = h`
-      ${cabecalho('Serviços', 'Os projetos em que você está: pelo grupo do projeto no login da Innomaker ou como Gerente ou Diretor. Quem cuida do projeto vê também o orçado e o realizado.')}
+      ${cabecalho('Projetos', 'Clique no nome do projeto para abrir a Lista de compras e o Cronograma. Aparecem os projetos em que você está (grupo do projeto no login da Innomaker, Gerente ou Diretor); quem cuida do projeto vê também o orçado e o realizado.')}
       <div data-abas-servicos></div>
       <div data-kpis></div>
       <div class="filtros">
@@ -60,9 +63,12 @@ export const projetos = {
         vazio: 'Nenhum projeto com esses filtros.',
         classeLinha: (p) => (p.ativo ? 'clicavel' : 'inativo clicavel'),
         colunas: [
-          { titulo: 'Projeto', ordem: (p) => p.codigo, valor: (p) => h`<a href="#/projeto?id=${p.id}" class="forte">${p.nome}</a><span class="sub">${p.codigo} · ${p.materiais} materiais</span>` },
+          { titulo: 'Projeto', ordem: (p) => p.codigo || p.nome, valor: (p) => h`<a href="#/${p.so_cronograma ? 'cronograma' : 'projeto'}?id=${p.id}" class="forte">${p.nome}</a><span class="sub">${[p.codigo, p.so_cronograma ? '' : `${p.materiais} materiais`].filter(Boolean).join(' · ')}</span>` },
           { titulo: 'Pessoas', valor: (p) => h`Gerente: ${p.gerente_nome || '—'}<span class="sub">Diretor: ${p.diretor_nome || '—'}</span>` },
-          { titulo: 'Lista prevista', ordem: (p) => (p.tem_voucher ? 'VOUCHER' : p.fechamento_estado || ''), valor: (p) => (p.tem_voucher ? h`<span class="selo azul">Voucher</span><span class="sub">sem lista prevista</span>` : h`${selo(SIT_LISTA, sitLista(p.fechamento_estado))}${p.revisao ? h`<span class="sub">${rev(p.revisao)}</span>` : ''}`) },
+          { titulo: 'Lista prevista', ordem: (p) => (p.tem_voucher ? 'VOUCHER' : p.fechamento_estado || ''), valor: (p) => (p.so_cronograma ? '—' : p.tem_voucher ? h`<span class="selo azul">Voucher</span><span class="sub">sem lista prevista</span>` : h`${selo(SIT_LISTA, sitLista(p.fechamento_estado))}${p.revisao ? h`<span class="sub">${rev(p.revisao)}</span>` : ''}`) },
+          { titulo: 'Cronograma', ordem: (p) => p.crono?.progresso ?? -1, valor: (p) => (!p.crono ? '—' : p.crono.tarefas
+            ? h`<div class="barra-progresso" role="img" aria-label="${p.crono.progresso}% feito"><i style="width:${p.crono.progresso}%"></i></div><span class="sub">${p.crono.progresso}% · ${p.crono.feitas} de ${p.crono.tarefas} tarefas${p.crono.fim ? ` · fim ${dataBR(p.crono.fim)}` : ''}</span>${p.crono.atrasadas ? h`<span class="selo vermelho">${p.crono.atrasadas} atrasada${p.crono.atrasadas === 1 ? '' : 's'}</span>` : ''}`
+            : h`<span class="sub">Sem cronograma ainda</span>`) },
           colNumeros({ titulo: 'Previsto', classe: 'num', ordem: (p) => Number(p.orcado || 0), valor: (p) => (p.realizado == null ? '—' : p.tem_voucher ? h`—<span class="sub">projeto com voucher</span>` : p.fechamento_estado === 'APROVADO' ? moeda(p.orcado) : h`${moeda(p.previsto)}<span class="sub">${p.fechamento_estado ? 'em aprovação' : 'em edição'}</span>`) }),
           colNumeros({ titulo: 'Não previsto', classe: 'num', ordem: (p) => Number(p.nao_previsto || 0), valor: (p) => (p.realizado == null ? '—' : moeda(p.nao_previsto)) }),
           colNumeros({ titulo: 'Realizado', classe: 'num', ordem: (p) => Number(p.realizado || 0), valor: (p) => {
@@ -74,7 +80,13 @@ export const projetos = {
       }).toString();
     };
     const carregar = async () => {
-      dados = await api('/api/projetos');
+      // Lista de compras e cronogramas: um projeto só aparece uma vez; o que só tem cronograma abre direto nele.
+      const [lista, cronos] = await Promise.all([api('/api/projetos'), api('/api/eng/projetos').catch(() => [])]);
+      const porId = new Map(cronos.map((c) => [c.id, c]));
+      dados = [
+        ...lista.map((p) => ({ ...p, crono: porId.get(p.id) || null })),
+        ...cronos.filter((c) => !lista.some((p) => p.id === c.id)).map((c) => ({ ...c, crono: c, so_cronograma: true, materiais: 0 })),
+      ];
       el.querySelector('[data-abas-servicos]').innerHTML = podeDashboard(dados.some((p) => p.realizado != null)) ? abasServicos('projetos').toString() : '';
       desenhar();
     };
@@ -378,12 +390,13 @@ export const projeto = {
       const sit = p.situacao_lista;
       el.querySelector('[data-topo]').innerHTML = h`
         ${cabecalho(p.nome, h`${p.tem_voucher ? h`<span class="selo azul">Projeto com voucher</span>` : selo(SIT_LISTA, sit)} Gerente: ${p.gerente_nome || '—'} · Diretor: ${p.diretor_nome || '—'}${codigoPequeno(p.codigo)}`,
-          h`<a class="btn" href="#/cronograma?id=${p.id}">Cronograma e tarefas</a>
-            ${p.ativo && !p.tem_voucher && mexeNaLista() ? h`<button class="btn" data-acao="pedirCotacao">${p.funcionario ? 'Pedir cotação' : 'Pedir cotação a Suprimentos'}</button>` : ''}
+          h`${p.ativo && !p.tem_voucher && mexeNaLista() ? h`<button class="btn" data-acao="pedirCotacao">${p.funcionario ? 'Pedir cotação' : 'Pedir cotação a Suprimentos'}</button>` : ''}
             ${p.pode_editar && p.ve_numeros && sit === 'ABERTA' && !p.tem_voucher ? h`<button class="btn" data-acao="fechar">Fechar lista prevista</button>` : ''}
             ${p.pode_teto ? h`<button class="btn" data-acao="teto">Teto de gastos</button>` : ''}
-            ${p.tem_voucher && p.ativo && pode('solicitacao') ? h`<a class="btn btn-principal" href="#/solicitar?centro=${p.id}">Solicitar compra</a>`
-              : mexeNaLista() ? h`<button class="btn btn-principal" data-acao="solicitar">Solicitar compra</button>` : ''}`)}`.toString();
+            ${p.aceita_compras === false ? h`<span class="selo off" title="O ADM marcou que este centro não recebe compras">Não recebe compras</span>`
+              : p.tem_voucher && p.ativo && pode('solicitacao') ? h`<a class="btn btn-principal" href="#/solicitar?centro=${p.id}">Solicitar compra</a>`
+              : mexeNaLista() ? h`<button class="btn btn-principal" data-acao="solicitar">Solicitar compra</button>` : ''}`)}
+        ${abasProjeto(p.id, 'lista')}`.toString();
       // Os números do projeto (previsto, não previsto, realizado, saldo) ficam só na aba Dashboard.
     };
 

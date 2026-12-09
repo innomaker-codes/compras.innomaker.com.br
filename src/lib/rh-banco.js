@@ -1,6 +1,9 @@
 // Banco de horas do RH (docs/rh.md). As regras vêm da Central de RH do "Sistema Innomaker":
 //  - trabalhado: cada ENTRADA com a SAÍDA seguinte (o almoço é marcado, não descontado sozinho);
-//  - previsto: a jornada vigente no dia (entrada a saída, menos o intervalo), nos dias de trabalho dela;
+//  - previsto: a Planilha de Horas vigente no dia (blocos de 30 min marcados como Trabalho) ou, sem
+//    planilha, a jornada vigente (entrada a saída, menos o intervalo), nos dias de trabalho dela;
+//  - eventos (ADM › Configurações): o tipo do evento abona as horas previstas e/ou faz as horas
+//    trabalhadas contarem em dobro; vale para a pessoa do evento ou para todos;
 //  - abono: feriado do calendário (dia inteiro) e pedidos aprovados (férias e atestado: dia inteiro;
 //    folga e prova: as horas pedidas). O abono nunca passa do previsto do dia;
 //  - hora em dobro: trabalho no sábado, no domingo ou no feriado (estagiário não tem dobra);
@@ -54,23 +57,49 @@ export function minutosTrabalhados(marcacoes = []) {
 }
 export const diaFechado = (marcacoes = []) => marcacoes.length > 0 && marcacoes[marcacoes.length - 1].tipo === 'SAIDA';
 
-// Jornada vigente na data: a de maior início que não passa da data.
+// Jornada vigente na data: a de maior início que não passa da data. Empate: vale a que vem depois na
+// lista (as versões da Planilha de Horas vêm depois das jornadas antigas, em ordem de gravação).
 export function jornadaNaData(jornadas = [], iso) {
   let atual = null;
-  for (const j of jornadas) if (j.inicio <= iso && (!atual || j.inicio > atual.inicio)) atual = j;
+  for (const j of jornadas) if (j.inicio <= iso && (!atual || j.inicio >= atual.inicio)) atual = j;
   return atual;
 }
 
-export function minutosPrevistos(j, iso) {
-  if (!j || !(j.dias_semana || []).map(Number).includes(diaDaSemana(iso))) return 0;
+// Intervalos de trabalho previstos no dia, em minutos desde 00:00: da planilha (blocos de 30 min de
+// Trabalho, chave "dia-HH:MM", dia 0 = domingo) ou da jornada (entrada a saída, menos o intervalo).
+export function intervalosPrevistos(j, iso) {
+  if (!j) return [];
+  const dia = diaDaSemana(iso);
+  if (j.blocos) {
+    return Object.entries(j.blocos).filter(([k, v]) => v === 'T' && k.startsWith(`${dia}-`))
+      .map(([k]) => minutosDe(k.slice(2))).filter((m) => m != null).sort((a, b) => a - b).map((m) => [m, m + 30]);
+  }
+  if (!(j.dias_semana || []).map(Number).includes(dia)) return [];
   const e = minutosDe(j.entrada);
   const s = minutosDe(j.saida);
-  if (e == null || s == null || s <= e) return 0;
-  let total = s - e;
+  if (e == null || s == null || s <= e) return [];
   const ii = minutosDe(j.intervalo_inicio);
   const fi = minutosDe(j.intervalo_fim);
-  if (ii != null && fi != null && fi > ii) total -= Math.max(0, Math.min(s, fi) - Math.max(e, ii));
-  return Math.max(0, total);
+  if (ii != null && fi != null && fi > ii && ii < s && fi > e) return [[e, Math.max(e, ii)], [Math.min(s, fi), s]].filter(([a, b]) => b > a);
+  return [[e, s]];
+}
+
+export const minutosPrevistos = (j, iso) => intervalosPrevistos(j, iso).reduce((t, [a, b]) => t + b - a, 0);
+
+// Minutos de um horário (início–fim) que caem dentro dos intervalos previstos.
+export const sobreposicao = (intervalos, ini, fim) => intervalos.reduce((t, [a, b]) => t + Math.max(0, Math.min(b, fim) - Math.max(a, ini)), 0);
+
+// Eventos que valem num dia (já filtrados pela pessoa): abono e dobra do tipo do evento.
+export function efeitoEventos(eventos = [], iso, intervalos = []) {
+  const doDia = eventos.filter((e) => e.data <= iso && iso <= (e.data_fim || e.data));
+  const previsto = intervalos.reduce((t, [a, b]) => t + b - a, 0);
+  let abono = 0;
+  for (const e of doDia.filter((x) => x.abona)) {
+    const ini = minutosDe(e.hora_inicio);
+    const fim = minutosDe(e.hora_fim);
+    abono += ini != null && fim != null ? sobreposicao(intervalos, ini, fim) : previsto;
+  }
+  return { abono: Math.min(previsto, abono), dobra: doDia.some((x) => x.dobra), titulos: doDia.map((x) => x.titulo) };
 }
 
 // Minutos previstos numa semana inteira da jornada (para o limite do dia de prova do estagiário).
@@ -84,13 +113,15 @@ export function limiteProva(vinculo, jornada) {
   return semana ? Math.round((semana / 10) * 2) / 2 : LIMITE_PROVA_HORAS;
 }
 
-export function calcularDia({ data, jornada, marcacoes = [], feriado = false, abonoPedidos = 0, estagiario = false }) {
-  const previsto = minutosPrevistos(jornada, data);
+export function calcularDia({ data, jornada, marcacoes = [], feriado = false, abonoPedidos = 0, estagiario = false, eventos = [] }) {
+  const intervalos = intervalosPrevistos(jornada, data);
+  const previsto = intervalos.reduce((t, [a, b]) => t + b - a, 0);
   const trabalhado = minutosTrabalhados(marcacoes);
   const fds = [0, 6].includes(diaDaSemana(data));
-  const dobra = !estagiario && (fds || feriado);
+  const ev = efeitoEventos(eventos, data, intervalos);
+  const dobra = !estagiario && (fds || feriado || ev.dobra);
   const creditado = dobra ? trabalhado * 2 : trabalhado;
-  const abono = Math.min(previsto, (feriado ? previsto : 0) + abonoPedidos);
+  const abono = Math.min(previsto, (feriado ? previsto : 0) + abonoPedidos + ev.abono);
   return { previsto, trabalhado, creditado, abono, dobra, saldo: creditado + abono - previsto };
 }
 
@@ -113,7 +144,7 @@ export function abonosDosPedidos(pedidos = []) {
 // Banco de horas de uma pessoa. Devolve os dias do período (de..ate) e o saldo do banco até "ate"
 // (ou até hoje, se "ate" ainda não chegou). Dias futuros aparecem só com o previsto.
 export function bancoDeHoras({
-  de, ate, hoje, inicioBanco, jornadas = [], ponto = new Map(), feriados = new Set(), pedidos = [], creditos = [], vinculo = 'CLT',
+  de, ate, hoje, inicioBanco, jornadas = [], ponto = new Map(), feriados = new Set(), pedidos = [], creditos = [], vinculo = 'CLT', eventos = [],
 }) {
   const estagiario = vinculo === 'ESTAGIO';
   const abonos = abonosDosPedidos(pedidos);
@@ -122,8 +153,8 @@ export function bancoDeHoras({
     const ab = abonos.get(d);
     const j = jornadaNaData(jornadas, d);
     const abonoPedidos = ab ? (ab.inteiro ? 24 * 60 : ab.minutos) : 0;
-    return { data: d, ...calcularDia({ data: d, jornada: j, marcacoes: ponto.get(d) || [], feriado: feriados.has(d), abonoPedidos, estagiario }),
-      feriado: feriados.has(d), pedidos: ab ? ab.motivos : [], marcacoes: ponto.get(d) || [] };
+    return { data: d, ...calcularDia({ data: d, jornada: j, marcacoes: ponto.get(d) || [], feriado: feriados.has(d), abonoPedidos, estagiario, eventos }),
+      feriado: feriados.has(d), pedidos: ab ? ab.motivos : [], eventos: efeitoEventos(eventos, d).titulos, marcacoes: ponto.get(d) || [] };
   };
   const dias = [];
   const periodo = { previsto: 0, trabalhado: 0, creditado: 0, abono: 0, saldo: 0 };

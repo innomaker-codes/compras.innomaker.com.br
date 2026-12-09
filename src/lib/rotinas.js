@@ -17,6 +17,7 @@ import { enviarAvisosEmprestimos } from './emprestimos.js';
 import { comSubstitutos, APROVADOR_ITEM_SQL, QUEM_APROVA_ITEM_SQL, ESTADOS_APROVACAO_SQL } from './regras.js';
 import { sincronizarPonto } from './ponto.js';
 import { clienteConfigurado } from './pontofacil.js';
+import { garantirFuncionarios } from './rh-funcionarios.js';
 import { config as configuracao } from '../config.js';
 
 let ultimoPonto = 0;
@@ -173,6 +174,8 @@ async function tique() {
     if (hora >= 3) await rodarUmaVezPorDia(db, 'limpeza', limpar);
     if (hora >= 6) await rodarUmaVezPorDia(db, 'preventivas', abrirPreventivas);
     if (hora >= 7) await rodarUmaVezPorDia(db, 'engenharia', () => avisosEngenharia(db));
+    // Todo login ativo é funcionário (ficha em branco para o RH): antes do ponto, para ligar pelo e-mail.
+    await garantirFuncionarios(db);
     await batidasDoPonto(db);
     await processarFilaEmails();
   } catch (e) {

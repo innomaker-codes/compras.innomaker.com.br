@@ -356,6 +356,11 @@ test('reembolso: o Financeiro pede correção; quem pediu corrige e ele volta pa
 
 test('recebimento, inspeção com defeito e entrada no estoque por unidade', async () => {
   const c2 = ctx.compra2;
+  // Primeiro a nota fiscal, depois a chegada: sem a NF anexada, não registra.
+  const semNota = await chamar(P.sup, 'POST', `/api/compras/${c2.id}/recebimentos`, { quantidade: 3, precisa_inspecao: true, inspetor_id: 6 });
+  assert.equal(semNota.status, 400);
+  assert.match(semNota.corpo.erro, /nota fiscal/);
+  ok(await chamar(P.sup, 'POST', `/api/compras/${c2.id}/documentos`, { anexos: [(await anexo(P.sup, 'NFE')).id] }));
   // Recebimento não passa do saldo comprado.
   assert.equal((await chamar(P.sup, 'POST', `/api/compras/${c2.id}/recebimentos`, { quantidade: 4 })).status, 400);
   // Suprimentos decide se precisa de inspeção: dizendo que sim, precisa escolher quem inspeciona.

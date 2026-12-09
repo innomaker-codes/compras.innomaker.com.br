@@ -13,7 +13,8 @@ import { criarFiltros, ORIGENS_ITEM, ROTULO_ORIGEM_ITEM, origemItem, ORIGENS_REE
 import {
   filtrosReembolso, leituraReembolso, abrirReembolso, decidirReembolso, meusReembolsos, SIT_REEMBOLSO,
 } from './financeiro.js';
-import { solicitarManutencao } from './manutencao.js';
+import { solicitarManutencao, minhasManutencoes } from './manutencao.js';
+import { feriasEFolgas, solicitarFeriasFolga } from './rh.js';
 
 const ETAPA = {
   AGUARDANDO_NECESSIDADE: 'Necessidade', AGUARDANDO_DIRETOR_NECESSIDADE: 'Necessidade',
@@ -639,7 +640,7 @@ const avisoReaprovacao = (i) => (i.reaprovacao && COMERCIAL.includes(i.estado)
 const trocaCentro = (i) => ['AGUARDANDO_NECESSIDADE', 'AGUARDANDO_GESTOR'].includes(i.estado) && !i.material_id;
 async function trocarCentroDe(itens, outrosDoPedido, aoConcluir, efeito = 'O item passa para o Gerente (ou Gestor) do novo centro, na mesma etapa, mesmo que seja outra pessoa; quem pediu é avisado.') {
   const atuais = new Set(itens.map((i) => i.centro_id));
-  const opcoes = (await opcoesCentros()).filter((c) => !(atuais.size === 1 && atuais.has(c.valor)));
+  const opcoes = (await opcoesCentros(undefined, { compras: true })).filter((c) => !(atuais.size === 1 && atuais.has(c.valor)));
   return formulario({
     titulo: itens.length === 1 ? `Trocar centro de custo de ${itens[0].nome}` : `Trocar centro de custo de ${itens.length} itens`,
     descricao: `De ${[...new Set(itens.map((i) => i.centro_nome))].join(', ')}. ${efeito}`,
@@ -1012,18 +1013,22 @@ export const aprovacoes = {
 // =====================================================================
 export const minhas = {
   titulo: 'Minhas solicitações',
-  entidades: ['pedido', 'reembolso', 'pagamento'],
+  entidades: ['pedido', 'reembolso', 'pagamento', 'manutencao', 'rh_pedido'],
   async montar(el, params) {
-    // Duas abas: Compras (pedidos) e Reembolsos (reembolso também é uma solicitação).
-    let tipo = params?.get('tipo') === 'reembolsos' || params?.get('id') ? 'reembolsos' : 'compras';
+    // Abas: Compras (pedidos), Reembolsos, Manutenção e Férias e folgas (decisão de 09/12/2026: manutenção e
+    // pedidos ao RH também são solicitações). Os endereços antigos (Minhas › Manutenção, Meu RH › Pedidos) levam para cá.
+    const TIPOS = ['compras', 'reembolsos', 'manutencao', 'ferias'];
+    let tipo = params?.get('id') ? 'reembolsos' : TIPOS.includes(params?.get('tipo')) ? params.get('tipo') : 'compras';
     let dados = [];
     let f = 'andamento';
     let telaRee = null;
+    let telaMan = null;
+    let telaFer = null;
     const filtros = await criarFiltros({ busca: 'Pedido ou centro de custo', extras: [
       { nome: 'situacao', rotulo: 'Situação', opcoes: Object.entries(GRUPOS_PEDIDO), todos: 'Todas' },
     ] });
     el.innerHTML = h`${cabecalho('Minhas solicitações', 'Seus pedidos de compra e seus reembolsos, com a situação de cada um.',
-      h`<button class="btn" data-acao="fluxo">Fluxo de compra</button>${estado.papeis?.pede_reembolso ? h`<a class="btn" href="#/reembolso">Solicitar reembolso</a>` : ''}<button class="btn" data-acao="manutencao">Solicitar manutenção</button><button class="btn btn-principal" data-acao="solicitar">Solicitar compra</button>`)}<div data-tipo></div><div data-compras><div class="segmentos" data-abas></div><div data-filtros></div><div data-corpo></div></div><div data-reembolsos hidden></div>`.toString();
+      h`<button class="btn" data-acao="fluxo">Fluxo de compra</button>${estado.papeis?.pede_reembolso ? h`<a class="btn" href="#/reembolso">Solicitar reembolso</a>` : ''}<button class="btn" data-acao="manutencao">Solicitar manutenção</button><button class="btn" data-acao="ferias">Solicitar férias ou folga</button><button class="btn btn-principal" data-acao="solicitar">Solicitar compra</button>`)}<div data-tipo></div><div data-compras><div class="segmentos" data-abas></div><div data-filtros></div><div data-corpo></div></div><div data-reembolsos hidden></div><div data-manutencao hidden></div><div data-ferias hidden></div>`.toString();
     const concluido = (p) => p.cancelado || (p.itens && (p.entregues === p.itens || (p.estados || []).every((e) => ['RECUSADO', 'CANCELADO'].includes(e))));
     // Rascunho salvo: pedido que ainda tem itens não enviados.
     const rascunho = (p) => !p.cancelado && (p.estados || []).includes('RASCUNHO');
@@ -1031,9 +1036,12 @@ export const minhas = {
       texto: (p) => `${p.codigo} ${p.centro_codigo || ''} ${p.centro_nome}`, centro: (p) => p.centro_id, data: (p) => p.criado_em, situacao: grupoPedido,
     };
     const desenharTipo = () => {
-      el.querySelector('[data-tipo]').innerHTML = abas([['compras', 'Compras'], ['reembolsos', 'Reembolsos', estado.pendencias?.meus_reembolsos]], tipo).toString();
+      el.querySelector('[data-tipo]').innerHTML = abas([['compras', 'Compras'], ['reembolsos', 'Reembolsos', estado.pendencias?.meus_reembolsos],
+        ['manutencao', 'Manutenção', estado.pendencias?.om_atendo], ['ferias', 'Férias e folgas']], tipo).toString();
       el.querySelector('[data-compras]').hidden = tipo !== 'compras';
       el.querySelector('[data-reembolsos]').hidden = tipo !== 'reembolsos';
+      el.querySelector('[data-manutencao]').hidden = tipo !== 'manutencao';
+      el.querySelector('[data-ferias]').hidden = tipo !== 'ferias';
     };
     const segmento = (id, rotulo, n) => h`<button type="button" class="segmento" data-acao="filtro" data-id="${id}" aria-pressed="${String(f === id)}">${rotulo}${n ? h` <span class="cont">${n}</span>` : ''}</button>`;
     const desenhar = () => {
@@ -1064,14 +1072,19 @@ export const minhas = {
     const abrirTipo = async () => {
       desenharTipo();
       if (tipo === 'reembolsos' && !telaRee) telaRee = await meusReembolsos.montar(el.querySelector('[data-reembolsos]'), params, { semCabecalho: true });
+      if (tipo === 'manutencao' && !telaMan) telaMan = await minhasManutencoes.montar(el.querySelector('[data-manutencao]'), params, { embutida: true });
+      if (tipo === 'ferias' && !telaFer) telaFer = await feriasEFolgas(el.querySelector('[data-ferias]'));
     };
     aoClicar(el.querySelector('[data-tipo]'), { aba: async (a) => { tipo = a; await abrirTipo(); } });
     aoClicar(el.querySelector('[data-compras]'), { filtro: (a) => { f = a; desenhar(); } });
-    aoClicar(el.querySelector('.cabecalho'), { solicitar: () => escolherSolicitacao(), fluxo: () => abrirFluxoCompra(), manutencao: () => solicitarManutencao() });
+    aoClicar(el.querySelector('.cabecalho'), {
+      solicitar: () => escolherSolicitacao(), fluxo: () => abrirFluxoCompra(), manutencao: () => solicitarManutencao(),
+      ferias: async () => { if (await solicitarFeriasFolga()) { tipo = 'ferias'; await abrirTipo(); await telaFer?.recarregar?.(); } },
+    });
     filtros.montar(el.querySelector('[data-filtros]'), desenhar);
     await carregar();
     await abrirTipo();
-    return { recarregar: async () => { await carregar(); await telaRee?.recarregar(); } };
+    return { recarregar: async () => { await carregar(); await telaRee?.recarregar(); await telaMan?.recarregar?.(); await telaFer?.recarregar?.(); } };
   },
 };
 
@@ -1783,22 +1796,28 @@ export const acompanhamento = {
           { titulo: 'Fornecedor', ordem: (c) => c.fornecedor, valor: (c) => h`${c.fornecedor}<span class="sub">${c.numero_pedido_fornecedor || ''}</span>
             ${c.docs_pedidos ? h`<span class="selo perigo">Financeiro pediu ${c.docs_pedidos.tipos.map((t) => NOME_DOC[t]).join(' e ')}</span><span class="sub">em ${dataBR(c.docs_pedidos.em)}${c.docs_pedidos.observacao ? ` · ${c.docs_pedidos.observacao}` : ''}</span>` : ''}` },
           { titulo: 'Valor', classe: 'num', ordem: (c) => Number(c.valor_total), valor: (c) => h`${moeda(c.valor_total)}<span class="sub">${c.quem_paga === 'FUNCIONARIO' ? `pago por ${c.funcionario_nome || 'funcionário não informado'}` : (c.pago_em ? `pago em ${dataBR(c.pago_em)}` : c.pago_legado ? 'pago no histórico · data não informada' : 'aguardando pagamento')}</span>${(c.despesas || []).length ? h`<details class="sub"><summary>+ ${c.despesas.length} ${c.despesas.length > 1 ? 'despesas à parte' : 'despesa à parte'}</summary>${linhasPagamento(c)}</details>` : ''}` },
-          { titulo: 'Situação', ordem: (c) => c.situacao, valor: (c) => h`${selo(COMPRA, c.situacao)}${semQuantidade(c)
+          { titulo: 'Situação', ordem: (c) => c.situacao, valor: (c) => h`${selo(COMPRA, c.situacao)}${!ehServico(c) && !['ENTREGUE', 'CANCELADO'].includes(c.situacao) && !(c.documentos || []).includes('NFE')
+            ? h`<span class="sub"><span class="selo alerta" title="Anexe a nota fiscal para poder registrar a chegada">Sem nota fiscal</span></span>` : ''}${semQuantidade(c)
             ? h`<span class="sub"><span class="selo alerta">Quantidade não informada</span></span>`
             : ehServico(c) ? h`<span class="sub">${c.situacao === 'ENTREGUE' ? 'serviço prestado' : 'serviço: quem pediu confirma quando terminar'}</span>`
             : h`<span class="sub">${num(Number(c.recebido) - Number(c.reprovado))} de ${num(Number(c.quantidade) - Number(c.quantidade_cancelada))} ${c.unidade} aceitos</span>`}` },
           { titulo: 'Previsão', ordem: (c) => c.previsao_entrega || '9999', valor: (c) => h`${dataBR(c.previsao_entrega) || '—'}${atrasada(c) ? h`<span class="sub texto-perigo">atrasada</span>` : ''}${c.rastreio ? h`<span class="sub">${c.transportadora} ${c.rastreio}</span>` : ''}` },
           { titulo: '', valor: (c) => {
             if (!edita || c.situacao === 'CANCELADO') return acoes([], [{ acao: 'historico', id: c.id, rotulo: 'Histórico' }]);
-            // Entregue não tem mais chegada a registrar: anexar NFe ou boleto vira a ação principal.
-            const docPrincipal = c.docs_pedidos || (!semQuantidade(c) && c.situacao === 'ENTREGUE');
             // Serviço não tem chegada: quem pediu (ou o técnico da OM) confirma que foi prestado.
             const servico = ehServico(c);
+            // Primeiro a nota fiscal, depois a chegada: sem NF anexada, anexar vira a ação principal e
+            // Registrar chegada só aparece depois. Entregue não tem mais chegada a registrar.
+            const semNota = !servico && !(c.documentos || []).includes('NFE');
+            const docPrincipal = c.docs_pedidos || semNota || (!semQuantidade(c) && c.situacao === 'ENTREGUE');
+            // Com a NF já anexada e o Financeiro pedindo outro documento (boleto), a chegada continua no ⋯.
+            const chegadaNoMenu = docPrincipal && !semNota && !servico && !semQuantidade(c) && c.situacao !== 'ENTREGUE';
             return acoes(
-            [docPrincipal || (servico && !semQuantidade(c)) ? { acao: 'documento', id: c.id, rotulo: 'Anexar NFe ou boleto', principal: true }
+            [docPrincipal || (servico && !semQuantidade(c)) ? { acao: 'documento', id: c.id, rotulo: semNota ? 'Anexar a nota fiscal' : 'Anexar NFe ou boleto', principal: true }
               : semQuantidade(c) ? { acao: 'quantidade', id: c.id, rotulo: 'Informar quantidade', principal: true }
               : { acao: 'chegada', id: c.id, rotulo: 'Registrar chegada', principal: true }],
             [c.situacao !== 'ENTREGUE' && { acao: 'atualizar', id: c.id, rotulo: 'Atualizar previsão e rastreio' },
+              chegadaNoMenu && { acao: 'chegada', id: c.id, rotulo: 'Registrar chegada' },
               !docPrincipal && { acao: 'documento', id: c.id, rotulo: 'Anexar NFe ou boleto' },
               { acao: 'despesa', id: c.id, rotulo: 'Lançar frete ou outra despesa' },
               partesCorrigiveis(c).length && { acao: 'quemPagou', id: c.id, rotulo: 'Corrigir quem pagou' },

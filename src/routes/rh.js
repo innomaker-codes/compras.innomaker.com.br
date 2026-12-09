@@ -8,8 +8,9 @@
 //  - Cada pessoa vê o próprio banco de horas e os próprios pedidos e pede folga, férias, atestado e prova.
 //  - Pedidos: Férias RH → Gestor → Diretor; Folga RH → Gestor (desconta do banco na aprovação final);
 //    Atestado só o RH; Prova só o Gestor. Sem Gestor, o passo dele é pulado; sem Diretor, decide o ADM.
-//  - Folha: o RH gera no fim do mês, o Diretor escolhido em RH › Ajustes aprova (sem ele, o ADM) e o
-//    Financeiro recebe um título por pessoa em Contas a pagar.
+//  - Folha: o RH gera no fim do mês; aprova o centro de custo marcado em ADM › Centros de custo: o Gerente
+//    primeiro e o Diretor depois (sem centro marcado, o ADM). Aprovada, o Financeiro recebe um título por
+//    pessoa em Contas a pagar. Só entra quem tem salário cadastrado.
 import { Router } from 'express';
 import { obterBanco, comoSistema } from '../db/index.js';
 import { mutacao } from '../lib/mutacao.js';
@@ -28,6 +29,9 @@ import { calendarioDeTrabalho } from '../lib/cronograma.js';
 import { garantirTituloFolha } from '../lib/fin-real.js';
 import { projetosAtingidos, TIPO_AUSENCIA } from '../lib/ausencias.js';
 import { recalcular } from '../lib/engenharia.js';
+import { garantirFuncionarios } from '../lib/rh-funcionarios.js';
+import { jornadasDaPessoa, eventosNoPeriodo, eventosDaPessoa } from '../lib/rh-jornadas.js';
+import { garantirNaEstrutura } from './rh-central.js';
 
 // Ausência aprovada que atinge tarefas abertas da pessoa: o Gerente de cada projeto (o Diretor, se o
 // ausente for o Gerente) é avisado para aprovar ou não a mudança das datas no cronograma.
@@ -89,11 +93,92 @@ async function conferirPontoId(q, pontoId, usuarioId) {
 
 // ---------------- Funcionários ----------------
 
+// Ficha do funcionário (como na Central de RH antiga; só o RH vê). Lista fechada de campos.
+const CAMPOS_FICHA = {
+  nome_social: ['Nome social', 140], telefone: ['Telefone', 20], email_pessoal: ['E-mail pessoal', 160],
+  nascimento: ['Data de nascimento', 'data'], sexo: ['Sexo', ['Feminino', 'Masculino', 'Outro', 'Prefiro não informar']],
+  rg: ['RG', 30], rg_orgao: ['Órgão expedidor / UF', 40], cnh: ['CNH', 30], cnh_orgao: ['Órgão expedidor da CNH', 40], ctps: ['CTPS', 40],
+  tipo_sanguineo: ['Tipo sanguíneo', ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-']], alergias: ['Alergias e observações de saúde', 1000],
+  cep: ['CEP', 9], logradouro: ['Logradouro', 120], numero: ['Número', 20], complemento: ['Complemento', 120], bairro: ['Bairro', 120],
+  cidade: ['Cidade', 120], uf: ['Estado (UF)', 2],
+  funcao: ['Função', 120], fim_contrato: ['Fim do contrato', 'data'], carga_semanal: ['Carga horária semanal (h)', 'horas'],
+  espaco_nuvem: ['Espaço na nuvem (GB)', 'numero'], principais_funcoes: ['Principais funções', 2000], resumo: ['Resumo profissional', 2000],
+  escolaridade: ['Grau de instrução', 80], area_formacao: ['Área de formação', 120], instituicao: ['Instituição', 160],
+  matricula_academica: ['Matrícula acadêmica', 40], coeficiente: ['Coeficiente de rendimento', 20], lattes: ['Currículo Lattes (link)', 'url'],
+  pix_chave: ['Chave PIX', 140], pix_banco: ['Banco do PIX', 80], obs_salario: ['Observações sobre salário ou bolsa', 1000],
+  obs_funcionario: ['Observações do funcionário', 2000],
+};
+export const ROTULOS_FICHA = Object.fromEntries(Object.entries(CAMPOS_FICHA).map(([k, [r]]) => [k, r]));
+
+function lerFicha(b) {
+  const dados = {};
+  for (const [k, [rotulo, regra]] of Object.entries(CAMPOS_FICHA)) {
+    const v = b[k];
+    if (v === undefined || v === null || v === '') continue;
+    if (regra === 'data') dados[k] = dataISO(v, rotulo);
+    else if (regra === 'horas') dados[k] = decimal(v, rotulo, { min: 0, max: 60 });
+    else if (regra === 'numero') dados[k] = decimal(v, rotulo, { min: 0, max: 100000 });
+    else if (regra === 'url') {
+      const s = texto(v, rotulo, { max: 300 });
+      if (!/^https?:\/\/\S+$/i.test(s)) throw erro(400, `"${rotulo}" precisa ser um link que começa com https://.`);
+      dados[k] = s;
+    } else if (Array.isArray(regra)) dados[k] = opcao(v, regra, rotulo);
+    else dados[k] = regra > 200 ? textoLongo(v, rotulo, { max: regra }) : texto(v, rotulo, { max: regra });
+  }
+  if (dados.email_pessoal && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(dados.email_pessoal)) throw erro(400, 'E-mail pessoal inválido.');
+  if (dados.uf) dados.uf = dados.uf.toUpperCase();
+  return dados;
+}
+
+// CPF: dígitos verificadores (módulo 11); guarda no formato 000.000.000-00.
+export function lerCpf(valor) {
+  const d = String(valor || '').replace(/\D/g, '');
+  if (!d) return '';
+  const ok = d.length === 11 && !/^(\d)\1{10}$/.test(d) && [9, 10].every((n) => {
+    const soma = [...d.slice(0, n)].reduce((s, c, i) => s + Number(c) * (n + 1 - i), 0);
+    return ((soma * 10) % 11) % 10 === Number(d[n]);
+  });
+  if (!ok) throw erro(400, 'CPF inválido. Confira os dígitos.');
+  return `${d.slice(0, 3)}.${d.slice(3, 6)}.${d.slice(6, 9)}-${d.slice(9)}`;
+}
+
+// Foto: imagem pequena (o navegador reduz para até 250 px antes de enviar). '' remove.
+function lerFoto(valor) {
+  if (valor === undefined) return undefined;
+  const s = String(valor || '');
+  if (!s) return '';
+  if (!/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(s)) throw erro(400, 'A foto precisa ser JPG, PNG ou WebP.');
+  if (s.length > 400000) throw erro(400, 'A foto ficou grande demais. Use uma imagem menor.');
+  return s;
+}
+
+async function gravarFicha(q, usuarioId, b, userId) {
+  const dados = lerFicha(b);
+  const cpf = lerCpf(b.cpf);
+  const foto = lerFoto(b.foto);
+  if (cpf) {
+    const outro = (await q.query('select u.nome from rh_fichas x join usuarios u on u.id = x.usuario_id where x.cpf = $1 and x.usuario_id <> $2', [cpf, usuarioId])).rows[0];
+    if (outro) throw erro(409, `CPF já cadastrado (${outro.nome}).`);
+  }
+  await q.query(
+    `insert into rh_fichas (usuario_id, cpf, foto, dados, atualizado_por) values ($1, $2, coalesce($3, ''), $4, $5)
+     on conflict (usuario_id) do update set cpf = $2, foto = coalesce($3, rh_fichas.foto), dados = $4, atualizado_por = $5,
+       atualizado_em = now(), versao = rh_fichas.versao + 1`,
+    [usuarioId, cpf, foto === undefined ? null : foto, JSON.stringify(dados), userId],
+  );
+  return { cpf, dados, foto_alterada: foto !== undefined };
+}
+
 function lerFuncionario(b) {
   return {
     matricula: texto(b.matricula, 'Matrícula', { max: 30 }),
     cargo: texto(b.cargo, 'Cargo', { max: 120 }),
     setor: texto(b.setor, 'Setor', { max: 120 }),
+    departamento: texto(b.departamento, 'Departamento', { max: 120 }),
+    credito_inicial_min: (() => {
+      const h = decimal(b.credito_inicial_horas, 'Crédito inicial (horas)', { obrigatorio: false, min: -100000, max: 100000 });
+      return h == null ? undefined : Math.round(h * 60);
+    })(),
     vinculo: opcao(b.vinculo || 'CLT', VINCULOS, 'Vínculo'),
     admissao: dataISO(b.admissao, 'Admissão', { obrigatorio: false }),
     desligamento: dataISO(b.desligamento, 'Desligamento', { obrigatorio: false }),
@@ -130,8 +215,11 @@ function lerJornada(b) {
 
 rotasRH.get('/rh/funcionarios', exigirRH, async (req, res) => {
   const db = await obterBanco();
+  await garantirFuncionarios(db); // todo login ativo é funcionário (ficha em branco para o RH preencher)
   const r = (await db.query(
-    `select f.usuario_id, u.nome, u.email, u.ativo as usuario_ativo, f.matricula, f.cargo, f.setor, f.vinculo,
+    `select f.usuario_id, u.nome, u.email, u.ativo as usuario_ativo, f.matricula, f.cargo, f.setor, f.departamento, f.vinculo,
+            (select x.foto from rh_fichas x where x.usuario_id = f.usuario_id) as foto,
+            (select x.dados->>'nome_social' from rh_fichas x where x.usuario_id = f.usuario_id) as nome_social,
             f.admissao::text as admissao, f.desligamento::text as desligamento, g.nome as gestor_nome, d.nome as diretor_nome,
             (select s.salario from rh_salarios s where s.usuario_id = f.usuario_id and s.inicio <= current_date order by s.inicio desc limit 1) as salario,
             (select count(*)::int from rh_jornadas j where j.usuario_id = f.usuario_id) as jornadas,
@@ -163,7 +251,22 @@ rotasRH.get('/rh/funcionarios/:id', exigirRH, async (req, res) => {
             to_char(intervalo_fim, 'HH24:MI') as intervalo_fim, to_char(saida, 'HH24:MI') as saida, observacao
        from rh_jornadas where usuario_id = $1 order by inicio desc`, [f.usuario_id],
   )).rows;
-  res.json({ funcionario: f, salarios, jornadas });
+  const ficha = (await db.query('select cpf, foto, dados, versao from rh_fichas where usuario_id = $1', [f.usuario_id])).rows[0] || { cpf: '', foto: '', dados: {} };
+  res.json({ funcionario: { ...f, credito_inicial_horas: Number(f.credito_inicial_min || 0) / 60 }, ficha, salarios, jornadas });
+});
+
+// Fichas completas (exportação em CSV e crachás): só o RH.
+rotasRH.get('/rh/fichas', exigirRH, async (req, res) => {
+  const db = await obterBanco();
+  await garantirFuncionarios(db);
+  res.json((await db.query(
+    `select f.usuario_id, u.nome, u.email, f.matricula, f.cargo, f.setor, f.departamento, f.vinculo,
+            f.admissao::text as admissao, f.desligamento::text as desligamento, f.banco_inicio::text as banco_inicio, f.credito_inicial_min,
+            coalesce(x.cpf, '') as cpf, coalesce(x.foto, '') as foto, coalesce(x.dados, '{}') as dados,
+            (select s.salario from rh_salarios s where s.usuario_id = f.usuario_id and s.inicio <= current_date order by s.inicio desc limit 1) as salario
+       from rh_funcionarios f join usuarios u on u.id = f.usuario_id left join rh_fichas x on x.usuario_id = f.usuario_id
+      order by (f.desligamento is not null), u.nome`,
+  )).rows);
 });
 
 rotasRH.post('/rh/funcionarios', exigirRH, mutacao(async ({ q, user, auditar, avisar }, req) => {
@@ -173,10 +276,11 @@ rotasRH.post('/rh/funcionarios', exigirRH, mutacao(async ({ q, user, auditar, av
   const d = lerFuncionario(req.body);
   await conferirPontoId(q, d.ponto_id, usuarioId);
   await q.query(
-    `insert into rh_funcionarios (usuario_id, matricula, cargo, setor, vinculo, admissao, desligamento, gestor_id, diretor_id, banco_inicio, observacao, ponto_id, criado_por)
-     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
-    [usuarioId, d.matricula, d.cargo, d.setor, d.vinculo, d.admissao, d.desligamento, d.gestor_id, d.diretor_id, d.banco_inicio, d.observacao, d.ponto_id, user.id],
+    `insert into rh_funcionarios (usuario_id, matricula, cargo, setor, vinculo, admissao, desligamento, gestor_id, diretor_id, banco_inicio, observacao, ponto_id, criado_por, departamento, credito_inicial_min)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
+    [usuarioId, d.matricula, d.cargo, d.setor, d.vinculo, d.admissao, d.desligamento, d.gestor_id, d.diretor_id, d.banco_inicio, d.observacao, d.ponto_id, user.id, d.departamento, d.credito_inicial_min || 0],
   );
+  for (const [tipo, nome] of [['CARGO', d.cargo], ['SETOR', d.setor], ['DEPARTAMENTO', d.departamento]]) await garantirNaEstrutura(q, tipo, nome, user.id);
   // Jornada padrão (segunda a sexta, 08:00–18:00 com almoço das 12:00 às 13:00) desde a admissão.
   const inicio = d.admissao || hojeISO();
   await q.query(
@@ -197,14 +301,23 @@ rotasRH.put('/rh/funcionarios/:id', exigirRH, mutacao(async ({ q, user, auditar,
   const f = await funcionarioOu404(q, id(req.params.id));
   const d = lerFuncionario(req.body);
   await conferirPontoId(q, d.ponto_id, f.usuario_id);
+  // Crédito inicial (saldo de abertura): só outra pessoa do RH (ou o ADM) muda o da própria pessoa.
+  const credito = d.credito_inicial_min === undefined ? f.credito_inicial_min : d.credito_inicial_min;
+  if (credito !== f.credito_inicial_min && f.usuario_id === user.id && !user.adm) throw erro(403, 'Você não altera o seu próprio banco de horas: outra pessoa do RH faz isso.');
   const r = await q.query(
     `update rh_funcionarios set matricula = $3, cargo = $4, setor = $5, vinculo = $6, admissao = $7, desligamento = $8, gestor_id = $9,
-            diretor_id = $10, banco_inicio = $11, observacao = $12, ponto_id = $13, atualizado_em = now(), versao = versao + 1
+            diretor_id = $10, banco_inicio = $11, observacao = $12, ponto_id = $13, departamento = $14, credito_inicial_min = $15,
+            atualizado_em = now(), versao = versao + 1
       where usuario_id = $1 and versao = $2 returning usuario_id`,
-    [f.usuario_id, versao(req.body.versao), d.matricula, d.cargo, d.setor, d.vinculo, d.admissao, d.desligamento, d.gestor_id, d.diretor_id, d.banco_inicio, d.observacao, d.ponto_id],
+    [f.usuario_id, versao(req.body.versao), d.matricula, d.cargo, d.setor, d.vinculo, d.admissao, d.desligamento, d.gestor_id, d.diretor_id, d.banco_inicio, d.observacao, d.ponto_id, d.departamento, credito],
   );
   if (!r.rows.length) throw erro(409, 'Outra pessoa alterou este cadastro enquanto você editava. A tela foi atualizada; confira e repita.');
-  await auditar('rh_funcionario', f.usuario_id, 'ALTERAR', f, d);
+  // A ficha (dados pessoais) vem no mesmo formulário quando o RH abre a ficha completa.
+  let ficha = null;
+  if (req.body.ficha === true) ficha = await gravarFicha(q, f.usuario_id, req.body, user.id);
+  for (const [tipo, nome] of [['CARGO', d.cargo], ['SETOR', d.setor], ['DEPARTAMENTO', d.departamento]]) await garantirNaEstrutura(q, tipo, nome, user.id);
+  // Na auditoria da ficha vão só os nomes dos campos mudados (sem os dados pessoais).
+  await auditar('rh_funcionario', f.usuario_id, 'ALTERAR', f, { ...d, credito_inicial_min: credito, ...(ficha ? { ficha: 'dados pessoais atualizados' } : {}) });
   avisar('rh', f.usuario_id);
 }));
 
@@ -242,11 +355,8 @@ rotasRH.post('/rh/funcionarios/:id/jornadas', exigirRH, mutacao(async ({ q, user
 // ---------------- Banco de horas e ponto ----------------
 
 async function dadosDoBanco(db, f, de, ate) {
-  const jornadas = (await db.query(
-    `select inicio::text as inicio, dias_semana, to_char(entrada, 'HH24:MI') as entrada, to_char(intervalo_inicio, 'HH24:MI') as intervalo_inicio,
-            to_char(intervalo_fim, 'HH24:MI') as intervalo_fim, to_char(saida, 'HH24:MI') as saida
-       from rh_jornadas where usuario_id = $1`, [f.usuario_id],
-  )).rows;
+  // Previsto: a Planilha de Horas vigente (sem ela, a jornada antiga).
+  const jornadas = await jornadasDaPessoa(db, f.usuario_id);
   // Batidas do PontoFácil, por dia (sem vínculo com o PontoFácil, o banco fica sem marcações).
   const ponto = await marcacoesDoPonto(db, f.ponto_id);
   const primeiro = [...ponto.keys()].sort()[0] || null;
@@ -258,10 +368,15 @@ async function dadosDoBanco(db, f, de, ate) {
     `select c.id, c.data::text as data, c.horas, c.tipo, c.motivo, u.nome as criado_por_nome
        from rh_creditos c left join usuarios u on u.id = c.criado_por where c.usuario_id = $1 order by c.data, c.id`, [f.usuario_id],
   )).rows;
+  // Crédito inicial (saldo de abertura) da ficha: entra no primeiro dia do banco.
+  if (Number(f.credito_inicial_min) && inicioBanco) {
+    creditos.unshift({ id: 0, data: inicioBanco, horas: Number(f.credito_inicial_min) / 60, tipo: 'INICIAL', motivo: 'Crédito inicial (saldo de abertura)', criado_por_nome: 'RH' });
+  }
   const deFeriados = [inicioBanco, de].filter(Boolean).sort()[0];
   const feriados = new Set(await datasDeFeriado(db, deFeriados, ate));
+  const eventos = eventosDaPessoa(await eventosNoPeriodo(db, deFeriados, ate), f.usuario_id);
   const banco = bancoDeHoras({
-    de, ate, hoje: hojeISO(), inicioBanco, jornadas, feriados, pedidos, creditos, vinculo: f.vinculo, ponto,
+    de, ate, hoje: hojeISO(), inicioBanco, jornadas, feriados, pedidos, creditos, vinculo: f.vinculo, ponto, eventos,
   });
   // Créditos e débitos com data futura (folga aprovada que ainda vai acontecer) já ocupam o saldo livre.
   const futuros = creditos.filter((c) => c.data > banco.ate).reduce((s, c) => s + Math.round(Number(c.horas) * 60), 0);
@@ -273,6 +388,30 @@ function periodoDe(req) {
   const [a, m] = mes.split('-').map(Number);
   return { mes, de: `${mes}-01`, ate: new Date(Date.UTC(a, m, 0)).toISOString().slice(0, 10) };
 }
+
+// Relatório mensal do banco de horas (como na Central de RH antiga): todos os funcionários ativos no mês,
+// com o dia a dia, o total do mês e o saldo. Só o RH. O navegador monta a página para imprimir.
+rotasRH.get('/rh/relatorio-mensal', exigirRH, async (req, res) => {
+  const db = await obterBanco();
+  const p = periodoDe(req);
+  const ate = p.ate < hojeISO() ? p.ate : hojeISO();
+  if (p.de > ate) throw erro(400, 'Escolha um mês que já começou.');
+  const lista = (await db.query(
+    `select f.usuario_id from rh_funcionarios f join usuarios u on u.id = f.usuario_id
+      where (f.admissao is null or f.admissao <= $2) and (f.desligamento is null or f.desligamento >= $1) order by u.nome`, [p.de, ate],
+  )).rows;
+  const pessoas = [];
+  for (const { usuario_id: uid } of lista) {
+    const f = await funcionarioOu404(db, uid);
+    const b = await dadosDoBanco(db, f, p.de, ate);
+    pessoas.push({
+      usuario_id: uid, nome: f.nome, departamento: f.departamento, cargo: f.cargo, saldo: b.saldo, inicio_banco: b.inicio_banco,
+      credito_inicial_min: Number(f.credito_inicial_min || 0), periodo: b.periodo,
+      dias: b.dias.filter((d) => d.conta).map((d) => ({ data: d.data, previsto: d.previsto, trabalhado: d.trabalhado, creditado: d.creditado, abono: d.abono, saldo: d.saldo, dobra: d.dobra, feriado: d.feriado, pedidos: d.pedidos, eventos: d.eventos })),
+    });
+  }
+  res.json({ mes: p.mes, ate, pessoas });
+});
 
 // Banco de horas do mês: o RH escolhe a pessoa; os outros veem só o seu.
 rotasRH.get('/rh/banco', async (req, res) => {
@@ -529,16 +668,14 @@ rotasRH.get('/rh/pedidos', async (req, res) => {
 });
 
 rotasRH.post('/rh/pedidos', mutacao(async ({ q, user, auditar, avisar, notificar }, req) => {
+  await garantirFuncionarios(q, user.id);
   const f = await funcionarioOu404(q, user.id);
   if (f.desligamento && f.desligamento < hojeISO()) throw erro(400, 'Seu cadastro no RH está desligado.');
   const tipo = opcao(req.body.tipo, Object.keys(TIPOS_PEDIDO), 'Tipo do pedido');
   const inicio = dataISO(req.body.inicio, tipo === 'FERIAS' ? 'Primeiro dia das férias' : 'Data');
   let fim = inicio;
   let horas = null;
-  const jornadas = (await q.query(
-    `select inicio::text as inicio, dias_semana, to_char(entrada, 'HH24:MI') as entrada, to_char(intervalo_inicio, 'HH24:MI') as intervalo_inicio,
-            to_char(intervalo_fim, 'HH24:MI') as intervalo_fim, to_char(saida, 'HH24:MI') as saida from rh_jornadas where usuario_id = $1`, [f.usuario_id],
-  )).rows;
+  const jornadas = await jornadasDaPessoa(q, f.usuario_id);
   const jornada = jornadaNaData(jornadas, inicio);
   if (tipo === 'FERIAS') {
     fim = somarDias(inicio, DIAS_FERIAS - 1);
@@ -663,6 +800,7 @@ rotasRH.post('/rh/pedidos/:id/cancelar', mutacao(async ({ q, user, auditar, avis
 // Meu RH: cadastro, saldo do banco e férias por ano.
 rotasRH.get('/rh/eu', async (req, res) => {
   const db = await obterBanco();
+  await garantirFuncionarios(db, req.user.id);
   const f = (await db.query('select usuario_id from rh_funcionarios where usuario_id = $1', [req.user.id])).rows[0];
   if (!f) return res.json({ funcionario: null });
   const ff = await funcionarioOu404(db, req.user.id);
@@ -685,15 +823,36 @@ rotasRH.get('/rh/eu', async (req, res) => {
 
 // ---------------- Folha do mês ----------------
 
-const FOLHA_SQL = `select fo.id, to_char(fo.mes, 'YYYY-MM') as mes, fo.estado, fo.aprovador_id, a.nome as aprovador_nome, fo.total, fo.itens,
-    fo.criado_por, c.nome as criado_por_nome, fo.criado_em, fo.decidido_em, d.nome as decidido_por_nome, fo.motivo, fo.versao
-  from rh_folhas fo left join usuarios a on a.id = fo.aprovador_id left join usuarios c on c.id = fo.criado_por left join usuarios d on d.id = fo.decidido_por`;
-export const DECIDE_FOLHA_SQL = `(fo.estado = 'AGUARDANDO_DIRETOR' and fo.criado_por <> $1
-  and (pode_aprovar_por(fo.aprovador_id, $1) or (fo.aprovador_id is null and $2)))`;
+const FOLHA_SQL = `select fo.id, to_char(fo.mes, 'YYYY-MM') as mes, fo.estado, fo.aprovador_id, a.nome as aprovador_nome,
+    fo.gerente_id, g.nome as gerente_nome, fo.centro_id, cc.nome as centro_nome, fo.gerente_aprovou_por, ga.nome as gerente_aprovou_nome, fo.gerente_aprovou_em,
+    fo.total, fo.itens, fo.criado_por, c.nome as criado_por_nome, fo.criado_em, fo.decidido_em, d.nome as decidido_por_nome, fo.motivo, fo.versao
+  from rh_folhas fo left join usuarios a on a.id = fo.aprovador_id left join usuarios c on c.id = fo.criado_por left join usuarios d on d.id = fo.decidido_por
+  left join usuarios g on g.id = fo.gerente_id left join usuarios ga on ga.id = fo.gerente_aprovou_por left join centros_custo cc on cc.id = fo.centro_id`;
+// Quem decide agora: 1º o Gerente do centro que aprova a folha; 2º o Diretor (sem Diretor, o ADM).
+// Quem gerou a folha nunca aprova, e quem aprovou como Gerente não aprova de novo como Diretor.
+export const DECIDE_FOLHA_SQL = `(fo.criado_por <> $1 and (
+  (fo.estado = 'AGUARDANDO_GERENTE' and pode_aprovar_por(fo.gerente_id, $1))
+  or (fo.estado = 'AGUARDANDO_DIRETOR' and coalesce(fo.gerente_aprovou_por, 0) <> $1
+      and (pode_aprovar_por(fo.aprovador_id, $1) or (fo.aprovador_id is null and $2)))))`;
 
-async function aprovadorFolha(q) {
-  const r = (await q.query(`select valor from rh_config where chave = 'aprovador_folha'`)).rows[0];
-  return r?.valor?.usuario_id || null;
+// Aprovadores da folha: o Gerente e o Diretor do centro marcado em ADM › Centros de custo.
+// Sobe um nível: quem gera não aprova (Gerente que gerou: vai direto ao Diretor; Diretor que gerou: vai ao ADM).
+// Gerente e Diretor iguais: aprova uma vez só. Pessoa desativada não recebe a folha.
+export async function aprovadoresFolha(q, criadoPor = 0) {
+  const c = (await q.query(
+    `select c.id, c.nome, g.id as gerente_id, g.nome as gerente_nome, d.id as diretor_id, d.nome as diretor_nome
+       from centros_custo c left join usuarios g on g.id = c.gerente_id and g.ativo left join usuarios d on d.id = c.diretor_id and d.ativo
+      where c.aprova_folha and c.ativo limit 1`,
+  )).rows[0];
+  if (!c) return { centro_id: null, centro_nome: null, gerente_id: null, gerente_nome: null, diretor_id: null, diretor_nome: null };
+  let gerente = c.gerente_id && c.gerente_id !== criadoPor ? c.gerente_id : null;
+  const diretor = c.diretor_id && c.diretor_id !== criadoPor ? c.diretor_id : null;
+  if (gerente && gerente === diretor) gerente = null;
+  return {
+    centro_id: c.id, centro_nome: c.nome,
+    gerente_id: gerente, gerente_nome: gerente ? c.gerente_nome : null,
+    diretor_id: diretor, diretor_nome: diretor ? c.diretor_nome : null,
+  };
 }
 
 // Funcionários ativos no mês com o salário vigente no último dia.
@@ -715,7 +874,7 @@ rotasRH.get('/rh/folhas', async (req, res) => {
   const db = await obterBanco();
   const rh = ehRH(req.user);
   const r = (await db.query(
-    `${FOLHA_SQL} where $3 or ${DECIDE_FOLHA_SQL} or fo.aprovador_id = $1 order by fo.mes desc, fo.id desc limit 60`,
+    `${FOLHA_SQL} where $3 or ${DECIDE_FOLHA_SQL} or fo.aprovador_id = $1 or fo.gerente_id = $1 order by fo.mes desc, fo.id desc limit 60`,
     [req.user.id, req.user.adm, rh],
   )).rows;
   const decide = new Set((await db.query(`select fo.id from rh_folhas fo where ${DECIDE_FOLHA_SQL}`, [req.user.id, req.user.adm])).rows.map((x) => x.id));
@@ -726,31 +885,30 @@ rotasRH.get('/rh/folhas/previa', exigirRH, async (req, res) => {
   const db = await obterBanco();
   const mes = /^\d{4}-\d{2}$/.test(String(req.query.mes || '')) ? req.query.mes : hojeISO().slice(0, 7);
   const itens = await itensDaFolha(db, mes);
-  const aprovador = await aprovadorFolha(db);
-  res.json({ mes, itens, total: itens.reduce((s, x) => s + (x.salario || 0), 0), aprovador_id: aprovador });
+  res.json({ mes, itens, total: itens.reduce((s, x) => s + (x.salario || 0), 0), aprovadores: await aprovadoresFolha(db, req.user.id) });
 });
 
 rotasRH.post('/rh/folhas', exigirRH, mutacao(async ({ q, user, auditar, avisar, notificar }, req) => {
   const mes = String(req.body.mes || '');
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(mes)) throw erro(400, 'Escolha o mês da folha (AAAA-MM).');
-  const itens = await itensDaFolha(q, mes);
-  if (!itens.length) throw erro(400, 'Nenhum funcionário ativo neste mês.');
-  const sem = itens.filter((x) => x.salario == null).map((x) => x.nome);
-  if (sem.length) throw erro(400, `Cadastre o salário de ${sem.join(', ')} antes de gerar a folha.`);
-  let aprovador = await aprovadorFolha(q);
-  if (aprovador === user.id) aprovador = null; // quem gera não aprova: vai ao ADM
+  // Todo login é funcionário (ficha em branco até o RH preencher): entra na folha só quem tem salário.
+  const itens = (await itensDaFolha(q, mes)).filter((x) => x.salario != null);
+  if (!itens.length) throw erro(400, 'Nenhum funcionário ativo com salário neste mês. Cadastre o salário em RH › Funcionários.');
+  const ap = await aprovadoresFolha(q, user.id);
+  const estadoInicial = ap.gerente_id ? 'AGUARDANDO_GERENTE' : 'AGUARDANDO_DIRETOR';
   const total = Math.round(itens.reduce((s, x) => s + x.salario * 100, 0)) / 100;
   let fo;
   try {
     fo = (await q.query(
-      `insert into rh_folhas (mes, aprovador_id, total, itens, criado_por) values ($1, $2, $3, $4, $5) returning id`,
-      [`${mes}-01`, aprovador, total, JSON.stringify(itens), user.id],
+      `insert into rh_folhas (mes, estado, centro_id, gerente_id, aprovador_id, total, itens, criado_por) values ($1, $2, $3, $4, $5, $6, $7, $8) returning id`,
+      [`${mes}-01`, estadoInicial, ap.centro_id, ap.gerente_id, ap.diretor_id, total, JSON.stringify(itens), user.id],
     )).rows[0];
   } catch (e) {
     if (e.code === '23505') throw erro(409, `A folha de ${mes.split('-').reverse().join('/')} já foi gerada. Se foi recusada, gere de novo depois da recusa.`);
     throw e;
   }
-  const destino = aprovador ? [aprovador] : (await q.query('select id from usuarios where ativo and adm and id <> $1', [user.id])).rows.map((x) => x.id);
+  const destino = ap.gerente_id ? [ap.gerente_id] : ap.diretor_id ? [ap.diretor_id]
+    : (await q.query('select id from usuarios where ativo and adm and id <> $1', [user.id])).rows.map((x) => x.id);
   await notificar(destino, { titulo: `Folha de ${mes.split('-').reverse().join('/')} para aprovar`, texto: `${itens.length} pessoas · total ${total.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}`, link: 'aprovacoes?tipo=folha' });
   await auditar('rh_folha', fo.id, 'GERAR', null, { mes, pessoas: itens.length, total });
   avisar('rh_folha', fo.id);
@@ -772,6 +930,19 @@ rotasRH.post('/rh/folhas/:id/decidir', mutacao(async (ctx, req) => {
   if (!fo) throw erro(403, 'Esta folha já foi decidida ou não espera a sua aprovação. A tela foi atualizada.');
   const aprovar = bool(req.body.aprovar);
   const motivoTxt = texto(req.body.motivo, 'Motivo', { max: 500, obrigatorio: !aprovar });
+  const mesBR = fo.mes.split('-').reverse().join('/');
+  // 1º passo (Gerente do centro que aprova a folha): aprovada, segue para o Diretor (sem Diretor, o ADM).
+  if (aprovar && fo.estado === 'AGUARDANDO_GERENTE') {
+    await q.query(`update rh_folhas set estado = 'AGUARDANDO_DIRETOR', gerente_aprovou_por = $2, gerente_aprovou_em = now(), versao = versao + 1 where id = $1`,
+      [fo.id, user.id]);
+    const destino = fo.aprovador_id ? [fo.aprovador_id]
+      : (await q.query('select id from usuarios where ativo and adm and id <> all($1::int[])', [[user.id, fo.criado_por]])).rows.map((x) => x.id);
+    await notificar(destino, { titulo: `Folha de ${mesBR} para aprovar`, texto: `Aprovada pelo Gerente (${user.nome}). ${fo.itens.length} pessoas · total ${Number(fo.total).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}`, link: 'aprovacoes?tipo=folha' });
+    await notificar([fo.criado_por], { titulo: `Folha de ${mesBR}: aprovada pelo Gerente`, texto: 'Agora segue para o Diretor.', link: 'rh?aba=folha' });
+    await auditar('rh_folha', fo.id, 'APROVAR_GERENTE', { estado: fo.estado }, { estado: 'AGUARDANDO_DIRETOR' }, motivoTxt);
+    avisar('rh_folha', fo.id);
+    return { corpo: { estado: 'AGUARDANDO_DIRETOR' } };
+  }
   const estado = aprovar ? 'APROVADA' : 'RECUSADA';
   await q.query('update rh_folhas set estado = $2, decidido_por = $3, decidido_em = now(), motivo = $4, versao = versao + 1 where id = $1',
     [fo.id, estado, user.id, motivoTxt]);
@@ -788,23 +959,3 @@ rotasRH.post('/rh/folhas/:id/decidir', mutacao(async (ctx, req) => {
   avisar('rh_folha', fo.id);
   return { corpo: { estado } };
 }));
-
-// ---------------- Ajustes do RH ----------------
-
-rotasRH.get('/rh/config', exigirRH, async (req, res) => {
-  const db = await obterBanco();
-  const aprovador = await aprovadorFolha(db);
-  res.json({ aprovador_folha_id: aprovador });
-});
-
-rotasRH.put('/rh/config', exigirRH, mutacao(async ({ q, user, auditar }, req) => {
-  const aprovador = idOpcional(req.body.aprovador_folha_id, 'Diretor que aprova a folha');
-  if (aprovador && !(await q.query('select 1 from usuarios where id = $1 and ativo', [aprovador])).rows.length) throw erro(400, 'Escolha uma pessoa ativa.');
-  await q.query(
-    `insert into rh_config (chave, valor, atualizado_por) values ('aprovador_folha', $1, $2)
-     on conflict (chave) do update set valor = $1, atualizado_por = $2, atualizado_em = now()`,
-    [JSON.stringify({ usuario_id: aprovador }), user.id],
-  );
-  await auditar('rh_config', 0, 'ALTERAR', null, { aprovador_folha_id: aprovador });
-}));
-

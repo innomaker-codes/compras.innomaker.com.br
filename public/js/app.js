@@ -41,7 +41,8 @@ const verFinanceiro = () => estado.usuario.adm || pode('financeiro');
 const MENU = [
   { grupo: 'Minhas' },
   // Reembolso é uma solicitação: fica dentro de Solicitações (aba Reembolsos).
-  { rota: 'minhas', rotulo: 'Solicitações', icone: 'solicitacoes', n: ['correcoes', 'rascunhos', 'meus_reembolsos'] },
+  // Manutenção e Férias e folgas também são abas de Solicitações (decisão de 09/12/2026).
+  { rota: 'minhas', rotulo: 'Solicitações', icone: 'solicitacoes', n: ['correcoes', 'rascunhos', 'meus_reembolsos', 'om_atendo'] },
   // Aprovações tem duas abas: Compras e Reembolsos (o Gerente do centro aprova os reembolsos).
   { rota: 'aprovacoes', rotulo: 'Aprovações', icone: 'aprovacoes', n: ['aprovacoes'] },
   // Uma tela por assunto, para todos: cada pessoa vê o que é seu ou de que cuida. Os endereços antigos
@@ -49,18 +50,17 @@ const MENU = [
   { rota: 'calendario', rotulo: 'Calendário', icone: 'calendario' },
   // Tarefas: as que recebi (cronograma e avulsas), as que espero conferir e as que passei.
   { rota: 'tarefas', rotulo: 'Tarefas', icone: 'lista', n: ['tarefas_novas', 'tarefas_devolvidas', 'tarefas_conferir'] },
-  { rota: 'meu-rh', rotulo: 'Meu RH', icone: 'pessoas' },
+  { rota: 'meu-rh', rotulo: 'Banco de Horas', icone: 'pessoas' },
   { rota: 'inspecoes', rotulo: 'Inspeções', icone: 'busca', n: ['inspecoes_geral'] },
-  // Manutenção: quem pede e quem atende (técnico) acompanha aqui.
-  { rota: 'minhas-manutencoes', rotulo: 'Manutenção', icone: 'chave', n: ['om_atendo'] },
   // Serviços: todos os projetos, para qualquer pessoa (os números só para quem pode ver).
   // Inventário: todos consultam (sem valores e sem alterar); Estoque e Suprimentos gerenciam.
   { rota: 'estoque', rotulo: 'Inventário', icone: 'arquivo' },
   { rota: 'emprestimos-lava', rotulo: 'Empréstimos LAVA', icone: 'pacote', ver: () => pode('solicitacao', 'estoque', 'suprimentos'), n: ['emprestimos_atrasados'], alerta: true },
   // Manutenção: técnicos (grupo Compras_Manutencao) veem ativos e OMs; gestor, Diretor e ADM veem tudo.
   { grupo: 'Engenharia' },
-  { rota: 'projetos', rotulo: 'Serviços', icone: 'servicos' },
-  { rota: 'cronogramas', rotulo: 'Cronogramas', icone: 'barras', n: ['ausencias_cronograma'] },
+  // Projetos (decisão de 09/12/2026): entra pelo nome do projeto e abre a Lista de compras e o Cronograma.
+  // Os endereços antigos (Serviços, Cronogramas) levam para cá.
+  { rota: 'projetos', rotulo: 'Projetos', icone: 'servicos', n: ['ausencias_cronograma'] },
   { grupo: 'RH', ver: () => pode('rh') },
   { rota: 'rh', rotulo: 'Central de RH', icone: 'pessoas', ver: () => pode('rh'), n: ['rh_aprovar'] },
   { grupo: 'Manutenção', ver: equipeManutencao },
@@ -83,13 +83,14 @@ const MENU = [
   { rota: 'fin-controle-gastos', rotulo: 'Planejamento', icone: 'calendario', ver: verFinanceiro },
   { rota: 'fin-dre', rotulo: 'DRE e relatórios', icone: 'barras', ver: verFinanceiro },
   { rota: 'fin-config', rotulo: 'Ajustes', icone: 'ajustes', ver: verFinanceiro },
-  // Centros de custo (Financeiro e ADM): uma tela só, com as abas Gastos, vouchers e tetos e Cadastro.
-  // O Financeiro propõe mudanças no cadastro e nos vouchers; quem decide é o ADM.
   { rota: 'fin-hh', rotulo: 'HH dos projetos', icone: 'pessoas', ver: verFinanceiro },
-  { rota: 'centros-gastos', rotulo: 'Centros de custo', icone: 'pizza', ver: verFinanceiro, n: ['centros_pendentes'], alerta: true },
+  // Centros de custo no Financeiro: só gastos, vouchers e tetos. O cadastro (Gerente, Diretor, se recebe
+  // compras e se aprova a folha do mês) fica em ADM › Centros de custo (decisão de 09/12/2026).
+  { rota: 'centros-gastos', rotulo: 'Centros de custo', icone: 'pizza', ver: verFinanceiro },
   { grupo: 'ADM', ver: () => estado.usuario.adm },
   { rota: 'indicadores', rotulo: 'Indicadores', icone: 'barras', ver: () => estado.usuario.adm },
   { rota: 'acessos', rotulo: 'Acessos', icone: 'acesso', ver: () => estado.usuario.adm },
+  { rota: 'centros', rotulo: 'Centros de custo', icone: 'pizza', ver: () => estado.usuario.adm, n: ['centros_pendentes'], alerta: true },
   { rota: 'feriados', rotulo: 'Feriados', icone: 'calendario', ver: () => estado.usuario.adm },
   // Cadastros financeiros: só o ADM cadastra e altera.
   { rota: 'clientes', rotulo: 'Clientes', icone: 'pessoas', ver: () => estado.usuario.adm },

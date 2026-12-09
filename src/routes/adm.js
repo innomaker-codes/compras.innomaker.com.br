@@ -8,6 +8,7 @@ import { texto, id, idOpcional, inteiro, bool, email, motivo, versao, opcao, err
 import { acessaProjeto, cuidaDoCentro, AREAS_VEEM_PEDIDOS } from '../lib/regras.js';
 import { PERFIS, NOME_PERFIL, perfilDe, gravarPerfil, perfilPadrao } from '../lib/fin-base.js';
 import { AREAS_GEREM_ESTOQUE } from '../lib/estoque.js';
+import { garantirFuncionarios } from '../lib/rh-funcionarios.js';
 
 // ---------------- Acessos ----------------
 export const rotasUsuarios = Router();
@@ -67,6 +68,7 @@ rotasUsuarios.post('/', exigir('adm'), mutacao(async ({ q, auditar, avisar }, re
   const novo = (await q.query(
     'insert into usuarios (email, nome, permissoes) values ($1, $2, $3) returning *', [e, nome, permissoes],
   )).rows[0];
+  await garantirFuncionarios(q, novo.id); // todo login é funcionário (ficha em branco para o RH)
   await auditar('usuario', novo.id, 'Pessoa pré-cadastrada', null, novo);
   avisar('usuario', novo.id);
   return { status: 201, corpo: novo };

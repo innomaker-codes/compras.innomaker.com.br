@@ -4,7 +4,6 @@ import {
   cabecalho, abas, situacao, pode, nomeArea, dataHora, dataCurta, documentoFmt, mudancasHtml, normal, filtroSituacao,
   passaSituacao, opcoesPessoas, opcoesLista, limparCache, numeros, selo, confirmar, codigoPequeno,
 } from '../ui.js';
-import { abasCentros } from './financeiro.js';
 import { PERFIS_TXT } from './fin-comum.js';
 
 const ENTIDADES = {
@@ -15,6 +14,9 @@ const ENTIDADES = {
 export { ENTIDADES };
 
 // =====================================================================
+// ADM › Centros de custo (decisão de 09/12/2026): o ADM define o Gerente (ou Gestor) e o Diretor de cada
+// centro, se o centro recebe compras e qual centro aprova a folha do mês (Gerente 1º, Diretor 2º).
+// O Financeiro acompanha gastos, vouchers e tetos em Financeiro › Centros de custo.
 export const centros = {
   titulo: 'Centros de custo',
   entidades: ['centro_custo'],
@@ -29,10 +31,9 @@ export const centros = {
 
     el.innerHTML = h`
       ${cabecalho('Centros de custo', adm
-        ? 'Projetos e áreas. Quem define o Gerente (ou Gestor) e o Diretor de cada centro é o ADM: eles aprovam as compras. O Financeiro pode propor alterações, que aparecem abaixo e só valem depois da sua aprovação.'
+        ? 'Projetos e áreas. Aqui você define o Gerente (ou Gestor) e o Diretor de cada centro (eles aprovam as compras), se o centro recebe compras e qual centro aprova a folha do mês: o Gerente dele aprova primeiro e o Diretor depois.'
         : 'Projetos e áreas. Quem define o Gerente (ou Gestor) e o Diretor de cada centro é o ADM. Você pode propor alterações aqui; elas só valem depois que o ADM aprovar.',
       edita ? h`<button class="btn" data-acao="novaArea">${adm ? 'Nova área' : 'Propor nova área'}</button><button class="btn btn-principal" data-acao="novoProjeto">${adm ? 'Novo projeto' : 'Propor novo projeto'}</button>` : '')}
-      ${pode('financeiro') || adm ? abasCentros('cadastro') : ''}
       <div data-pedidos></div>
       <div class="filtros">
         <label>Buscar<input type="search" data-filtro="busca" placeholder="Nome, código ou pessoa"></label>
@@ -48,14 +49,14 @@ export const centros = {
     const resumoPedido = async (a) => {
       const c = dados.find((x) => x.id === a.centro_id);
       if (a.acao === 'SITUACAO') return a.dados.ativo ? 'Reativar o centro de custo' : 'Desativar o centro de custo';
-      const campos = [['numero', 'Número'], ['nome', 'Nome'], ['gerente_id', 'Gerente/Gestor'], ['diretor_id', 'Diretor'], ['etiqueta_obrigatoria', 'Etiqueta obrigatória'], ['grupo_acesso', 'Grupo no login']];
+      const campos = [['numero', 'Número'], ['nome', 'Nome'], ['gerente_id', 'Gerente/Gestor'], ['diretor_id', 'Diretor'], ['etiqueta_obrigatoria', 'Etiqueta obrigatória'], ['aceita_compras', 'Recebe compras'], ['aprova_folha', 'Aprova a folha do mês'], ['grupo_acesso', 'Grupo no login']];
       const linhas = [];
       for (const [k, rot] of campos) {
         if (a.dados[k] === undefined) continue;
         let novo = a.dados[k];
         let atual = c ? c[k] : undefined;
         if (k.endsWith('_id')) { novo = await nomePessoa(novo); atual = c ? await nomePessoa(atual) : undefined; }
-        if (k === 'etiqueta_obrigatoria') { novo = novo ? 'Sim' : 'Não'; atual = c ? (atual ? 'Sim' : 'Não') : undefined; }
+        if (['etiqueta_obrigatoria', 'aceita_compras', 'aprova_folha'].includes(k)) { novo = novo ? 'Sim' : 'Não'; atual = c ? (atual ? 'Sim' : 'Não') : undefined; }
         if (k === 'numero' && c && String(Number(novo)).padStart(3, '0') === c.numero) continue;
         if (c && String(atual ?? '') === String(novo ?? '')) continue;
         linhas.push(h`<li><strong>${rot}:</strong> ${c ? h`<del>${atual ?? '—'}</del> → ` : ''}<ins>${novo || '—'}</ins></li>`);
@@ -98,7 +99,7 @@ export const centros = {
         colunas: [
                     { titulo: 'Nome', ordem: (c) => c.nome, valor: (c) => h`${c.tipo === 'PROJETO' ? h`<a href="#/projeto?id=${c.id}">${c.nome}</a>` : c.nome}<span class="sub">${c.tipo === 'PROJETO' ? 'Projeto' : 'Área'}</span>${c.codigo ? codigoPequeno(c.codigo) : ''}` },
           { titulo: 'Aprovadores', ordem: (c) => c.gerente_nome, valor: (c) => h`${c.tipo === 'AREA' ? 'Gestor' : 'Gerente'}: ${c.gerente_nome || '—'}<span class="sub">Diretor: ${c.diretor_nome || '—'}</span>` },
-          { titulo: 'Etiqueta', valor: (c) => (c.etiqueta_obrigatoria ? h`<span class="selo alerta">Obrigatória</span>` : '—') },
+          { titulo: 'Compras', valor: (c) => h`${c.aceita_compras === false ? h`<span class="selo off" title="Não aparece em Solicitar compra">Não recebe compras</span>` : 'Recebe'}${c.etiqueta_obrigatoria ? h`<span class="sub">Etiqueta obrigatória</span>` : ''}${c.aprova_folha ? h`<span class="sub"><span class="selo info" title="O Gerente aprova a folha do mês primeiro; o Diretor depois">Aprova a folha do mês</span></span>` : ''}` },
           { titulo: 'Situação', valor: (c) => h`${situacao(c.ativo)}${pendente(c) ? h` <span class="selo alerta">Alteração aguardando ADM</span>` : ''}` },
           {
             titulo: '',
@@ -131,6 +132,10 @@ export const centros = {
       { nome: 'nome', rotulo: 'Nome', obrigatorio: true, max: 120 },
       { nome: 'gerente_id', rotulo: tipo === 'PROJETO' ? 'Gerente' : 'Gestor da área', tipo: 'select', opcoes: pessoas, obrigatorio: true, ajuda: 'Aprova a necessidade e a cotação.' },
       { nome: 'diretor_id', rotulo: 'Diretor', tipo: 'select', opcoes: pessoas, obrigatorio: true, ajuda: 'Faz a aprovação final das compras.' },
+      { nome: 'aceita_compras', rotulo: 'Recebe compras', tipo: 'checkbox', largo: true,
+        ajuda: 'Desmarcado, o centro some de Solicitar compra e das solicitações do projeto. Os pedidos que já existem continuam; o reembolso não muda.' },
+      { nome: 'aprova_folha', rotulo: 'Aprova a folha do mês', tipo: 'checkbox', largo: true,
+        ajuda: 'O Gerente (ou Gestor) deste centro aprova a folha gerada pelo RH e depois o Diretor. Só um centro aprova a folha: marcar este desmarca o outro. Sem centro marcado, o ADM aprova.' },
       ...(tipo === 'PROJETO' ? [
         { nome: 'grupo_acesso', rotulo: 'Grupo no login da Innomaker (lista prevista)', max: 120, largo: true, placeholder: 'Projeto_Nome do projeto',
           ajuda: 'Quem está neste grupo do Authelia pode pedir itens da lista prevista do projeto. Qualquer pessoa pode pedir itens avulsos (não previstos). Deixe vazio para usar "Projeto_" + o nome do projeto.' },
@@ -144,7 +149,7 @@ export const centros = {
         titulo: tipo === 'PROJETO' ? 'Novo projeto' : 'Nova área',
         descricao: adm ? '' : 'O pedido vai para o ADM; o centro de custo só é criado depois da aprovação.',
         campos: [...campos(pessoas, tipo, false), ...(adm ? [] : [{ nome: 'motivo', rotulo: 'Motivo', max: 500, largo: true, ajuda: 'Ajuda o ADM a decidir.' }])],
-        valores: { etiqueta_obrigatoria: tipo === 'PROJETO' },
+        valores: { etiqueta_obrigatoria: tipo === 'PROJETO', aceita_compras: true },
         botao: adm ? 'Criar' : 'Enviar para o ADM',
         aoEnviar: async (d, opId) => concluir(await api('/api/centros', { metodo: 'POST', dados: { ...d, tipo }, opId }), `${d.nome} criado.`),
       });

@@ -206,6 +206,7 @@ test('compra da planilha sem quantidade: Suprimentos informa uma vez e a tela de
 test('inspeção com baixa direta: entra e sai do estoque na hora para o centro de custo', async () => {
   const { it } = await itemAprovado('Adesivo vinil');
   const co = ok(await chamar(P.sup, 'POST', '/api/compras', { item_id: it.id, quem_paga: 'EMPRESA', valor_total: 30, forma_pagamento: 'PIX' }), 201);
+  ok(await chamar(P.sup, 'POST', `/api/compras/${co.id}/documentos`, { anexos: [(await anexo(P.sup, 'NFE')).id] }));
   ok(await chamar(P.sup, 'POST', `/api/compras/${co.id}/recebimentos`, { quantidade: 2 }), 201);
   const ins = ok(await chamar(P.sup, 'GET', '/api/inspecoes')).find((x) => x.compra_id === co.id);
   // Sem local, só vale com baixa direta.

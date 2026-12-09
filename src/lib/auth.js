@@ -18,6 +18,7 @@ import crypto from 'node:crypto';
 import { config, modoDev, modoAuthelia } from '../config.js';
 import { obterBanco, comoUsuario } from '../db/index.js';
 import { erro } from './http.js';
+import { garantirFuncionarios } from './rh-funcionarios.js';
 
 export const AREAS = [
   { id: 'solicitacao', nome: 'Solicitação' },
@@ -221,6 +222,8 @@ export async function carregarUsuario(ident) {
        returning *`,
       [ident.email, nome, perms, ident.grupos],
     )).rows[0];
+    // Todo login é funcionário: a ficha nasce em branco para o RH preencher. Nunca impede o login.
+    await garantirFuncionarios(db, u.id).catch((e) => console.error('[rh] ficha do novo login:', e.message));
     return u;
   }
   // Atualiza nome/grupos vindos do Authelia e o último acesso (no máximo a cada 10 min).

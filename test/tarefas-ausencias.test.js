@@ -162,6 +162,13 @@ test('Chegada acima do comprado: aceita com explicação, registra quanto veio a
   }
   assert.equal((await item()).estado, 'APROVADO');
   const compra = ok(await chamar(P.sup, 'POST', '/api/compras', { item_id: itemId, quem_paga: 'EMPRESA', valor_total: 10, forma_pagamento: 'PIX' }), 201);
+  // Primeiro a nota fiscal, depois a chegada (09/12/2026).
+  const semNota = await chamar(P.est, 'POST', `/api/compras/${compra.id}/recebimentos`, { quantidade: 2, precisa_inspecao: false });
+  assert.equal(semNota.status, 400);
+  assert.match(semNota.corpo.erro, /nota fiscal/);
+  const pdf = Buffer.from('%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF').toString('base64');
+  const nota = ok(await chamar(P.sup, 'POST', '/api/documentos', { tipo: 'NFE', nome: 'nota.pdf', conteudo: pdf }), 201);
+  ok(await chamar(P.sup, 'POST', `/api/compras/${compra.id}/documentos`, { anexos: [nota.id] }));
   // Veio 3 de 2 comprados: sem explicação, não registra.
   const sem = await chamar(P.est, 'POST', `/api/compras/${compra.id}/recebimentos`, { quantidade: 3, precisa_inspecao: false });
   assert.equal(sem.status, 400);

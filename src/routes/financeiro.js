@@ -732,7 +732,7 @@ async function creditosDesde(q, centroId, inicio, creditoNovo = null) {
 
 async function aplicarVoucher({ q, user, auditar, avisar, notificar }, centroId, body, motivoTxt) {
   const centro = await centroOu404(q, centroId);
-  if (centro.tipo !== 'PROJETO') throw erro(400, 'Voucher existe só para projetos.');
+  // Voucher vale para projeto e para área (decisão de 09/12/2026).
   const inicio = primeiroDoMes(dataISO(body.inicio, 'Início'));
   const atual = (await q.query('select * from vouchers where centro_id = $1', [centro.id])).rows[0];
   const credito = atual ? null : decimal(body.credito_mensal ?? 0, 'Crédito mensal');
@@ -759,11 +759,14 @@ async function aplicarVoucher({ q, user, auditar, avisar, notificar }, centroId,
     { saldo_inicial: saldoInicial, inicio, rotulo: centro.codigo }, motivoTxt);
   avisar('voucher', centro.id);
   avisar('centro_custo', centro.id);
-  // Projeto passou a ter voucher: deixa de ter lista de materiais. Gerente e Diretor ficam sabendo.
+  // Centro passou a ter voucher (projeto: deixa de ter lista de materiais). Gerente e Diretor ficam sabendo.
   if (!atual) {
+    const area = centro.tipo === 'AREA';
     await notificar([centro.gerente_id, centro.diretor_id].filter(Boolean), {
-      titulo: `${centro.nome}: projeto agora tem voucher`,
-      texto: `Saldo inicial ${fmt(saldoInicial)}, a partir de ${inicio.split('-').reverse().join('/')}. Projeto com voucher não tem lista de materiais: as compras são feitas direto por solicitação (Nova solicitação ou "Solicitar compra" no projeto), e o gasto sai do saldo do voucher. Acompanhe o saldo no Dashboard de Serviços.`,
+      titulo: `${centro.nome}: ${area ? 'a área' : 'o projeto'} agora tem voucher`,
+      texto: area
+        ? `Saldo inicial ${fmt(saldoInicial)}, a partir de ${inicio.split('-').reverse().join('/')}. O gasto das compras e reembolsos da área sai do saldo do voucher. Acompanhe o saldo no dashboard da área.`
+        : `Saldo inicial ${fmt(saldoInicial)}, a partir de ${inicio.split('-').reverse().join('/')}. Projeto com voucher não tem lista de materiais: as compras são feitas direto por solicitação (Nova solicitação ou "Solicitar compra" no projeto), e o gasto sai do saldo do voucher. Acompanhe o saldo no Dashboard de Serviços.`,
       link: `dashboard?id=${centro.id}`,
     });
   }
@@ -774,7 +777,7 @@ async function aplicarVoucher({ q, user, auditar, avisar, notificar }, centroId,
 async function aplicarVigencia({ q, user, auditar, avisar }, centroId, body, motivoTxt) {
   const centro = await centroOu404(q, centroId);
   const v = (await q.query('select * from vouchers where centro_id = $1', [centro.id])).rows[0];
-  if (!v) throw erro(400, 'Cadastre o voucher do projeto antes.');
+  if (!v) throw erro(400, 'Cadastre o voucher do centro de custo antes.');
   const inicio = primeiroDoMes(dataISO(body.inicio, 'A partir de'));
   if (inicio < primeiroDoMes(hojeISO())) throw erro(400, 'Uma nova vigência vale do mês atual em diante; o passado não é reescrito.');
   const credito = decimal(body.credito_mensal, 'Crédito mensal');

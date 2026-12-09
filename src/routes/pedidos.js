@@ -298,8 +298,9 @@ function lerItemAvulso(b, n = '') {
 // Gerente, Diretor ou ADM).
 rotasPedidos.get('/solicitacao/centros', async (req, res) => {
   const db = await obterBanco();
+  // Centro marcado pelo ADM como "não aceita compras" não aparece (decisão de 09/12/2026).
   const r = await db.query(`select id, tipo, codigo, nome, ativo, gerente_id, diretor_id, grupo_acesso
-                              from centros_custo where ativo order by tipo desc, nome`);
+                              from centros_custo where ativo and aceita_compras order by tipo desc, nome`);
   res.json(r.rows.filter((c) => podePedirNoCentro(req.user, c)).map((c) => ({
     id: c.id, tipo: c.tipo, codigo: c.codigo, nome: c.nome, usa_lista: podeUsarListaPrevista(req.user, c),
   })));
@@ -404,10 +405,17 @@ async function inserirItens(q, { pedido, centro, linhas, enviar, seqInicial, dat
   return criados;
 }
 
+// O ADM pode marcar que um centro não recebe compras (ADM › Centros de custo). Os pedidos que já
+// existem continuam; só não entram pedidos ou itens novos. Reembolso não muda.
+function exigirAceitaCompras(centro) {
+  if (centro.aceita_compras === false) throw erro(400, `${centro.nome} não recebe compras. Escolha outro centro de custo ou fale com o ADM.`);
+}
+
 rotasPedidos.post('/pedidos', mutacao(async (ctx, req) => {
   const { q, user, auditar, avisar } = ctx;
   const centro = await centroOu404(q, id(req.body.centro_id, 'Centro de custo'));
   if (!centro.ativo || !podePedirNoCentro(user, centro)) throw erro(400, 'Centro de custo desativado.');
+  exigirAceitaCompras(centro);
   const enviar = req.body.enviar !== false;
   const dataDesejada = dataISO(req.body.data_desejada, 'Data desejada', { obrigatorio: false });
   const observacoes = textoLongo(req.body.observacoes, 'Observações', { max: 2000 });
@@ -443,6 +451,7 @@ rotasPedidos.post('/pedidos/:id/itens', mutacao(async (ctx, req) => {
   if (pedido.cancelado) throw erro(400, 'O pedido foi cancelado. Faça uma nova solicitação.');
   const centro = await centroOu404(q, pedido.centro_id);
   if (!centro.ativo) throw erro(400, 'Centro de custo desativado. Faça uma nova solicitação em outro centro.');
+  exigirAceitaCompras(centro);
   const linhas = await lerLinhas(q, user, centro, req.body);
   const info = (await q.query(
     `select coalesce(max(seq), 0) as seq, bool_or(estado <> 'RASCUNHO') as enviado from pedido_itens where pedido_id = $1`, [pedido.id],
@@ -997,6 +1006,7 @@ async function trocarCentroItens(ctx, itens, novoCentroId, motivoTxt) {
   const { q, avisar, notificar } = ctx;
   const novoCentro = await centroOu404(q, id(novoCentroId, 'Centro de custo'));
   if (!novoCentro.ativo) throw erro(400, 'Centro de custo desativado.');
+  exigirAceitaCompras(novoCentro);
   const m = motivo(motivoTxt);
   const mudados = [];
   for (const { item_id: itemId, versao: v } of itens) {

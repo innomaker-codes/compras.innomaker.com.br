@@ -594,6 +594,9 @@ rotasCompras.post('/compras/:id/recebimentos', exigir('suprimentos', 'estoque'),
   if (co.situacao === 'CANCELADO') throw erro(400, 'Compra cancelada.');
   const it = await buscarOu404(q, 'pedido_itens', co.item_id);
   if (ehServico(it)) throw erro(400, 'É um serviço: não tem chegada nem entra no estoque. Quem pediu (ou o técnico da OM) confirma que o serviço foi prestado.');
+  // Primeiro a nota fiscal, depois a chegada (decisão de 09/12/2026): compra sem NF anexada não registra chegada.
+  const temNota = (await q.query(`select 1 from documentos where entidade = 'compra' and entidade_id = $1 and tipo = 'NFE' and ativo limit 1`, [co.id])).rows[0];
+  if (!temNota) throw erro(400, 'Anexe a nota fiscal antes de registrar a chegada (Acompanhamento › Anexar NFe ou boleto).');
   const quantidade = decimal(req.body.quantidade, 'Quantidade recebida', { min: 0.001, casas: 3 });
   await conferirQuantidade(q, it.unidade, quantidade);
   const r = (await q.query(

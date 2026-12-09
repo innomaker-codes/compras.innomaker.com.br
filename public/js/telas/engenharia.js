@@ -3,7 +3,7 @@
 // horas nos projetos (HH), aprovação das horas, feriados (ADM) e HH dos projetos (Financeiro).
 import {
   api, h, seguro, avisar, formulario, confirmar, painel, tabela, acoes, aoClicar, cabecalho, abas, numeros,
-  dataBR, dataHora, moeda, num, hojeISO, mesISO, estado, opcoesPessoas, selecionados,
+  dataBR, dataHora, moeda, num, hojeISO, mesISO, estado, opcoesPessoas, selecionados, abasProjeto,
 } from '../ui.js';
 
 const SITUACAO = { A_FAZER: 'A fazer', FAZENDO: 'Fazendo', FEITO: 'Feito' };
@@ -82,12 +82,12 @@ export const cronogramas = {
 
 export const cronograma = {
   titulo: 'Cronograma',
-  menu: 'cronogramas',
+  menu: 'projetos',
   entidades: ['cronograma', 'feriado', 'eng_horas'],
   async montar(el, params) {
     const centroId = params.get('id');
-    // Sem projeto escolhido (endereço incompleto), mostra a lista de cronogramas.
-    if (!/^\d+$/.test(centroId || '')) return cronogramas.montar(el, params);
+    // Sem projeto escolhido (endereço incompleto): a lista é Engenharia › Projetos.
+    if (!/^\d+$/.test(centroId || '')) { location.replace('#/projetos'); return undefined; }
     let vista = params.get('vista') || 'gantt';
     let escala = lembrar('gantt-escala') || 'dia';
     let d;
@@ -99,12 +99,12 @@ export const cronograma = {
       const p = d.projeto;
       const edita = d.papeis.edita;
       el.innerHTML = h`${cabecalho(p.nome, h`Cronograma e tarefas${p.codigo ? ` · ${p.codigo}` : ''}${p.ativo === false ? ' · projeto desativado (só consulta)' : ''}`,
-        h`<a class="btn" href="#/projeto?id=${p.id}">Lista de compras</a>
-          <a class="btn" href="/api/eng/projetos/${p.id}/msproject" download>Exportar MS Project</a>
+        h`<a class="btn" href="/api/eng/projetos/${p.id}/msproject" download>Exportar MS Project</a>
           ${edita ? h`<button class="btn" data-acao="importar">Importar MS Project</button>
             <button class="btn" data-acao="config">Dias de trabalho</button>
             <button class="btn" data-acao="linhaBase">Salvar linha de base</button>
             <button class="btn btn-principal" data-acao="nova">Nova tarefa</button>` : ''}`)}
+        ${abasProjeto(p.id, 'cronograma')}
         ${numeros([
           ['Andamento', `${r.progresso}%`, `${r.feitas} de ${r.tarefas} tarefas feitas`],
           ['Início', r.inicio ? dataBR(r.inicio) : '—'],

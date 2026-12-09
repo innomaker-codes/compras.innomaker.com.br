@@ -161,9 +161,10 @@ function tabelaOms(linhas, { vazio, mostrarSolicitante = true, mostrarTecnico = 
 }
 
 // ---------------- Minhas › Manutenção ----------------
+// Também é a aba Manutenção de Solicitações (embutida: sem o cabeçalho, que já está em Solicitações).
 export const minhasManutencoes = {
   titulo: 'Manutenção', entidades: ['manutencao'],
-  async montar(el, params) {
+  async montar(el, params, { embutida = false } = {}) {
     const p = await papel();
     // Qualquer funcionário pode receber uma OM: quem tem OM em execução abre direto em "Que atendo".
     let aba = params.get('aba') || (p.tecnico || estado.pendencias?.om_atendo ? 'atendo' : 'minhas');
@@ -175,9 +176,14 @@ export const minhasManutencoes = {
       ]);
       const mostraAtendo = p.tecnico || p.gestor || atendo.length > 0;
       if (!mostraAtendo) aba = 'minhas';
-      el.innerHTML = h`${cabecalho('Manutenção', 'Peça manutenção de um equipamento e acompanhe. Quem atende manutenções vê aqui as que estão com você.',
-        h`<a class="btn" href="#/faq?assunto=MANUTENCAO">FAQ</a><a class="btn" href="#/manual?secao=manutencao-quem">Como funciona</a><button class="btn btn-principal" data-acao="solicitar">Solicitar manutenção</button>`)}
-        ${abas([['minhas', 'Que pedi', minhas.filter((o) => o.estado !== 'FINALIZADA' && o.estado !== 'CANCELADA').length], mostraAtendo && ['atendo', 'Que atendo', atendo.filter((o) => EXECUCAO_OM.includes(o.estado)).length]].filter(Boolean), aba)}
+      const nPedi = minhas.filter((o) => o.estado !== 'FINALIZADA' && o.estado !== 'CANCELADA').length;
+      const nAtendo = atendo.filter((o) => EXECUCAO_OM.includes(o.estado)).length;
+      el.innerHTML = h`${embutida
+        ? h`<div class="filtros"><div class="segmentos"><div role="group" aria-label="Manutenções">${[['minhas', 'Que pedi', nPedi], mostraAtendo && ['atendo', 'Que atendo', nAtendo]].filter(Boolean).map(([v, r, n]) => h`<button type="button" class="segmento" data-acao="aba" data-id="${v}" aria-pressed="${String(aba === v)}">${r}${n ? h` <span class="cont">${n}</span>` : ''}</button>`)}</div></div>
+            <span class="espaco"></span><a class="btn" href="#/faq?assunto=MANUTENCAO">FAQ</a><a class="btn" href="#/manual?secao=manutencao-quem">Como funciona</a></div>`
+        : h`${cabecalho('Manutenção', 'Peça manutenção de um equipamento e acompanhe. Quem atende manutenções vê aqui as que estão com você.',
+          h`<a class="btn" href="#/faq?assunto=MANUTENCAO">FAQ</a><a class="btn" href="#/manual?secao=manutencao-quem">Como funciona</a><button class="btn btn-principal" data-acao="solicitar">Solicitar manutenção</button>`)}
+          ${abas([['minhas', 'Que pedi', nPedi], mostraAtendo && ['atendo', 'Que atendo', nAtendo]].filter(Boolean), aba)}`}
         <div class="segmentos"><div role="group" aria-label="Situação">${[['abertas', 'Abertas'], ['encerradas', 'Encerradas'], ['todas', 'Todas']].map(([v, r]) => h`<button type="button" class="segmento" data-acao="filtro" data-id="${v}" aria-pressed="${String(filtro === v)}">${r}</button>`)}</div></div>
         ${aba === 'minhas'
           ? tabelaOms(minhas, { vazio: filtro === 'abertas' ? 'Nenhuma manutenção aberta pedida por você. Use "Solicitar manutenção".' : 'Nada por aqui.', mostrarSolicitante: false })
@@ -242,7 +248,7 @@ export const manutencaoOms = {
 
 // ---------------- Detalhe da OM ----------------
 export const om = {
-  titulo: 'Ordem de manutenção', menu: 'minhas-manutencoes', entidades: ['manutencao', 'pedido', 'compra', 'estoque'],
+  titulo: 'Ordem de manutenção', menu: 'minhas', entidades: ['manutencao', 'pedido', 'compra', 'estoque'],
   async montar(el, params) {
     let o;
     const p = await papel();
@@ -257,7 +263,7 @@ export const om = {
       const etapas = ['EM_ANALISE', 'EM_ANDAMENTO', 'FINALIZADA'];
       const etapaAtual = EXECUCAO_OM.includes(o.estado) ? 1 : etapas.indexOf(o.estado);
       const semDiagnostico = pd.caminho && !o.caminho;
-      el.innerHTML = h`<a class="voltar" href="#/${equipeManutencao() ? 'manutencao' : 'minhas-manutencoes'}">Voltar</a>
+      el.innerHTML = h`<a class="voltar" href="#/${equipeManutencao() ? 'manutencao' : 'minhas?tipo=manutencao'}">Voltar</a>
         ${cabecalho(h`${o.equipamento_nome}`, h`${o.codigo} · ${selo(TIPOS, o.tipo)} ${selo(PRIORIDADES, o.prioridade)} ${selo(ESTADOS_OM, o.estado)}`,
           h`${pd.triagem ? h`<button class="btn ${o.estado === 'EM_ANALISE' ? 'btn-principal' : ''}" data-acao="triagem">${o.estado === 'EM_ANALISE' ? 'Fazer triagem' : 'Trocar técnico / prioridade'}</button>` : ''}
             ${semDiagnostico ? h`<button class="btn btn-principal" data-acao="caminho">Fazer diagnóstico</button>` : ''}
@@ -533,7 +539,7 @@ function confirmarServicoPrestado(x, o, aoConcluir) {
 
 // ---------------- Ficha do equipamento (QR) ----------------
 export const equipamento = {
-  titulo: 'Equipamento', menu: 'minhas-manutencoes', entidades: ['manutencao', 'estoque', 'manutencao_plano', 'faq'],
+  titulo: 'Equipamento', menu: 'minhas', entidades: ['manutencao', 'estoque', 'manutencao_plano', 'faq'],
   async montar(el, params) {
     let e;
     const carregar = async () => {

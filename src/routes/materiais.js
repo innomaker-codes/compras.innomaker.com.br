@@ -460,22 +460,23 @@ rotasMateriais.get('/dashboard/projetos', async (req, res) => {
 rotasMateriais.get('/dashboard/centros', async (req, res) => {
   const db = await obterBanco();
   const projetos = (await projetosComNumeros(db)).filter((p) => p.ativo && veDashboard(req.user, p));
-  const vouchers = new Map((await vouchersDosProjetos(db, projetos.map((p) => p.id))).map((v) => [v.centro_id, v]));
   const areas = (await db.query(`
     with custos as (${CUSTOS_SQL})
     select c.id, c.tipo, c.codigo, c.nome, c.ativo, c.gerente_id, c.diretor_id, g.nome as gerente_nome,
            (select coalesce(sum(valor), 0) from custos where custos.centro_id = c.id) as realizado
       from centros_custo c left join usuarios g on g.id = c.gerente_id
      where c.tipo = 'AREA' and c.ativo order by c.nome`)).rows.filter((a) => veDashboard(req.user, a));
+  // Voucher: projetos e áreas (decisão de 09/12/2026). Teto de gastos continua só nos projetos.
+  const vouchers = new Map((await vouchersDosProjetos(db, [...projetos, ...areas].map((p) => p.id))).map((v) => [v.centro_id, v]));
   res.json([
     ...projetos.map((p) => ({ ...p, voucher: voucherCurto(vouchers.get(p.id)) })),
-    ...areas.map((a) => ({ ...a, voucher: null, teto: null })),
+    ...areas.map((a) => ({ ...a, voucher: voucherCurto(vouchers.get(a.id)), teto: null })),
   ]);
 });
 
 rotasMateriais.get('/dashboard/projetos/:id', async (req, res) => {
   const db = await obterBanco();
-  // Projeto ou área: a área não tem lista, voucher nem teto; o dashboard mostra o gasto dela.
+  // Projeto ou área: a área não tem lista nem teto (pode ter voucher); o dashboard mostra o gasto dela.
   const c = await centroOu404(db, id(req.params.id));
   if (!veDashboard(req.user, c)) throw erro(403, 'O dashboard é de quem cuida do centro de custo (Gerente, Diretor ou o substituto deles), do Financeiro e do ADM.');
   const sit = await situacaoLista(db, c.id);

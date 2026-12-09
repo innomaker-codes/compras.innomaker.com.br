@@ -95,19 +95,21 @@ export const PAGINAS = {
   'fin-ativos': financeiroOficial(finAtivos, 'fin-ativos'),
   'fin-config': financeiroOficial(finCfg.finConfig, 'fin-config'),
   // Centros de custo: uma tela com duas abas (Gastos, vouchers e tetos; Cadastro), no menu do Financeiro e do ADM.
-  centros: { ...cadastros.centros, menu: 'centros-gastos' }, 'centros-gastos': centrosGastos, fornecedores: cadastros.fornecedores, locais: cadastros.locais,
+  centros: cadastros.centros, 'centros-gastos': centrosGastos, fornecedores: cadastros.fornecedores, locais: cadastros.locais,
   listas: cadastros.listas, acessos: cadastros.acessos, configuracoes: cadastros.configuracoes,
   'clientes-fornecedores-teste': leva('clientes'),
   auditoria: cadastros.auditoria,
   importacoes,
   // Manutenção
-  'minhas-manutencoes': manutencao.minhasManutencoes, manutencao: manutencao.manutencaoOms, om: manutencao.om, equipamento: manutencao.equipamento,
+  // Minhas › Manutenção virou a aba Manutenção de Solicitações (o endereço antigo e o QR continuam abrindo).
+  'minhas-manutencoes': leva('minhas', 'tipo=manutencao'), manutencao: manutencao.manutencaoOms, om: manutencao.om, equipamento: manutencao.equipamento,
   'manutencao-ativos': manutencao.manutencaoAtivos, 'manutencao-planos': manutencao.manutencaoPlanos,
   'manutencao-indicadores': manutencao.manutencaoIndicadores, 
   // FAQ e manual da manutenção viraram o FAQ e o Manual do site inteiro; os endereços antigos continuam abrindo.
   'manutencao-faq': faq, 'manutencao-manual': manual,
   // Engenharia: cronogramas (Gantt, quadro, lista), feriados (ADM) e HH dos projetos (Financeiro).
-  cronogramas: eng.cronogramas, cronograma: eng.cronograma, feriados: eng.feriados,
+  // Cronogramas saiu do menu: a lista é Engenharia › Projetos (cada projeto tem a aba Cronograma).
+  cronogramas: leva('projetos'), cronograma: eng.cronograma, feriados: eng.feriados,
   // Tarefas: as do cronograma e as avulsas de cada pessoa. "Minhas tarefas" (antigo) leva para cá.
   tarefas, 'minhas-tarefas': leva('tarefas'),
   'fin-hh': { ...eng.finHH, menu: 'fin-hh', ver: veFinanceiro },

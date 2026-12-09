@@ -41,6 +41,7 @@ import { rotasFinIntegracoes } from './routes/fin-integracoes.js';
 import { rotasEngenharia } from './routes/engenharia.js';
 import { rotasFinHH } from './routes/fin-hh.js';
 import { rotasRH } from './routes/rh.js';
+import { rotasRHCentral } from './routes/rh-central.js';
 import { rotasTarefas } from './routes/tarefas.js';
 import { iniciarRotinas } from './lib/rotinas.js';
 
@@ -169,6 +170,7 @@ export async function criarServidor() {
   api.use(rotasFinHH);
   api.use(rotasEngenharia);
   api.use(rotasRH);
+  api.use(rotasRHCentral);
   api.use(rotasTarefas);
   api.use((_req, res) => res.status(404).json({ erro: 'Rota não encontrada.' }));
   app.use('/api', api);

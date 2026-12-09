@@ -426,7 +426,7 @@ async function corrigirReembolso(r, aoConcluir) {
 const avisoVoucher = (r, salvo) => avisar(r?.pendente ? 'Pedido enviado ao ADM. A alteração vale depois que ele aprovar.' : salvo);
 export const formVoucher = (r, aoConcluir) => formulario({
   titulo: r.inicio ? `Alterar voucher: ${r.nome}` : `Configurar voucher: ${r.nome}`,
-  descricao: estado.usuario?.adm ? (r.inicio ? '' : 'Com voucher, o projeto deixa de ter lista de materiais: as compras são feitas direto por solicitação. O Gerente e o Diretor serão avisados.')
+  descricao: estado.usuario?.adm ? (r.inicio ? '' : r.tipo === 'AREA' ? 'O gasto das compras e reembolsos da área passa a sair do saldo do voucher. O Gerente e o Diretor serão avisados.' : 'Com voucher, o projeto deixa de ter lista de materiais: as compras são feitas direto por solicitação. O Gerente e o Diretor serão avisados.')
     : 'Vai como pedido para o ADM aprovar. A alteração só vale depois da aprovação.',
   valores: { ...r, inicio: r.inicio ? String(r.inicio).slice(0, 10) : `${hojeISO().slice(0, 7)}-01`, saldo_inicial: r.saldo_inicial || '0', credito_mensal: '0',
     acumulado: r.inicio ? String(Math.round((Number(r.saldo_inicial) + Number(r.creditos)) * 100) / 100) : '' },
@@ -498,14 +498,7 @@ const acoesPedidosVoucher = (pedidos, aoConcluir) => ({
 
 
 // ---------------- Centros de custo: gasto x voucher x teto (Financeiro e ADM) ----------------
-// Abas da área de centros de custo: o acompanhamento de gastos e o cadastro.
-// O número em Cadastro: propostas de cadastro esperando o ADM (só o ADM recebe esse número).
-export const abasCentros = (atual) => {
-  const pendentes = Number(estado.pendencias?.centros_pendentes || 0);
-  return h`<nav class="abas" aria-label="Centros de custo">
-  <a href="#/centros-gastos" aria-current="${atual === 'gastos' ? 'page' : 'false'}">Gastos, vouchers e tetos</a>
-  <a href="#/centros" aria-current="${atual === 'cadastro' ? 'page' : 'false'}">Cadastro${pendentes ? h` <span class="selo alerta">${pendentes} aguardando</span>` : ''}</a></nav>`;
-};
+// O cadastro dos centros (Gerente, Diretor, se recebe compras, se aprova a folha) fica em ADM › Centros de custo.
 
 const FILTROS_GASTOS = [
   ['', 'Todos'], ['voucher', 'Com voucher'], ['teto', 'Com teto de gastos'],
@@ -522,7 +515,6 @@ export const centrosGastos = {
     let pedidos = [];
     const f = { busca: '', tipo: '', centro: '' };
     el.innerHTML = h`${cabecalho('Centros de custo', 'Gasto de cada centro de custo ativo (projetos e áreas) comparado com o voucher e o teto de gastos. Clique no centro para abrir o dashboard dele. Alterações de voucher vão como pedido para o ADM aprovar.')}
-      ${abasCentros('gastos')}
       <div data-kpis></div>
       <div data-pedidos></div>
       <div class="filtros">
@@ -553,7 +545,7 @@ export const centrosGastos = {
       const comVoucher = dados.filter((p) => p.voucher);
       el.querySelector('[data-kpis]').innerHTML = numeros([
         ['Centros ativos', String(dados.length), `${dados.filter((p) => p.tipo === 'PROJETO').length} projetos · ${dados.filter((p) => p.tipo === 'AREA').length} áreas · ${moeda(dados.reduce((s, p) => s + Number(p.realizado || 0), 0))} gastos`],
-        ['Com voucher', String(comVoucher.length), comVoucher.length ? `saldo somado ${moeda(comVoucher.reduce((s, p) => s + Number(p.voucher.saldo), 0))}` : 'nenhum projeto com voucher'],
+        ['Com voucher', String(comVoucher.length), comVoucher.length ? `saldo somado ${moeda(comVoucher.reduce((s, p) => s + Number(p.voucher.saldo), 0))}` : 'nenhum centro com voucher'],
         ['Com teto de gastos', String(dados.filter((p) => p.teto != null).length), `${dados.filter(passouTeto).length} passaram do teto`],
         ['Precisam de atenção', String(dados.filter(atencao).length), 'voucher negativo ou acima do teto'],
       ]).toString();
@@ -579,10 +571,11 @@ export const centrosGastos = {
             : h`<span class="selo">Em dia</span>`) },
           { titulo: '', valor: (p) => {
             const v = vouchersPorCentro.get(p.id);
-            const altera = p.tipo === 'PROJETO' && v && !pedidoAberto(p) && gravaFin();
+            // Voucher para projeto e para área (decisão de 09/12/2026).
+            const altera = v && !pedidoAberto(p) && gravaFin();
             // Histórico das vigências do voucher: para todos que abrem a tela (só leitura).
             const menu = [
-              altera && { acao: 'voucher', id: p.id, rotulo: v.inicio ? (estado.usuario?.adm ? 'Alterar voucher' : 'Pedir alteração do voucher') : (estado.usuario?.adm ? 'Configurar voucher' : 'Pedir voucher para o projeto') },
+              altera && { acao: 'voucher', id: p.id, rotulo: v.inicio ? (estado.usuario?.adm ? 'Alterar voucher' : 'Pedir alteração do voucher') : (estado.usuario?.adm ? 'Configurar voucher' : `Pedir voucher para ${p.tipo === 'AREA' ? 'a área' : 'o projeto'}`) },
               altera && v.inicio && { acao: 'vigencia', id: p.id, rotulo: estado.usuario?.adm ? 'Novo crédito mensal' : 'Pedir novo crédito mensal' },
               v?.inicio && { acao: 'historico', id: p.id, rotulo: 'Ver vigências do voucher' },
             ].filter(Boolean);

@@ -229,18 +229,21 @@ const acoesPedidos = (recarregar) => ({
 
 // ---------------- Meu RH ----------------
 
+// Banco de Horas (antes "Meu RH"; nome mudado em 09/12/2026): o banco de horas da pessoa e as horas nos
+// projetos. Os pedidos (férias, folga, atestado, prova) ficam em Solicitações › Férias e folgas.
 export const meuRh = {
-  titulo: 'Meu RH',
+  titulo: 'Banco de Horas',
   entidades: ['rh', 'rh_pedido', 'eng_horas'],
   async montar(el, params) {
+    if (params.get('aba') === 'pedidos') { location.replace('#/minhas?tipo=ferias'); return undefined; }
     let aba = params.get('aba') || 'banco';
     const tarefa = params.get('tarefa');
     let filho = null;
     const eu = await api('/api/rh/eu');
     const desenhar = async () => {
       const f = eu.funcionario;
-      el.innerHTML = h`${cabecalho('Meu RH', f ? h`${f.cargo || 'Funcionário'}${f.setor ? ` · ${f.setor}` : ''} · ${VINCULO[f.vinculo]}${f.admissao ? ` · desde ${dataBR(f.admissao)}` : ''}${f.gestor ? ` · Gestor: ${f.gestor}` : ''}` : 'Seu banco de horas, seus pedidos e as horas nos projetos.')}
-        ${abas([['banco', 'Banco de horas'], ['pedidos', 'Pedidos'], ['horas', 'Horas nos projetos']], aba)}<div data-aba></div>`.toString();
+      el.innerHTML = h`${cabecalho('Banco de Horas', f ? h`${f.cargo || 'Funcionário'}${f.setor ? ` · ${f.setor}` : ''} · ${VINCULO[f.vinculo]}${f.admissao ? ` · desde ${dataBR(f.admissao)}` : ''}${f.gestor ? ` · Gestor: ${f.gestor}` : ''}` : 'Seu banco de horas, seus pedidos e as horas nos projetos.')}
+        ${abas([['banco', 'Banco de horas'], ['horas', 'Horas nos projetos']], aba)}<div data-aba></div>`.toString();
       const alvo = el.querySelector('[data-aba]');
       if (aba === 'horas') { filho = await telaHoras(alvo, { tarefaInicial: tarefa }); return; }
       if (!f) {
@@ -249,7 +252,6 @@ export const meuRh = {
         return;
       }
       if (aba === 'banco') filho = await telaBanco(alvo);
-      if (aba === 'pedidos') filho = await meusPedidos(alvo, eu);
     };
     clicar(el, { aba: async (a) => { if (a !== aba) { aba = a; await desenhar(); } } });
     await desenhar();
@@ -257,10 +259,40 @@ export const meuRh = {
   },
 };
 
-async function meusPedidos(el, eu) {
+// Formulários dos pedidos ao RH (férias, folga, atestado, prova).
+const FORMULARIOS_PEDIDO = {
+  FERIAS: { titulo: 'Pedir férias', descricao: 'São 15 dias seguidos a partir do primeiro dia.', campos: [{ nome: 'inicio', rotulo: 'Primeiro dia', tipo: 'data', obrigatorio: true }, { nome: 'motivo', rotulo: 'Observação', tipo: 'textarea', max: 1000 }] },
+  FOLGA: { titulo: 'Pedir folga do banco de horas', descricao: 'As horas saem do seu saldo quando o Gestor aprovar.', campos: [{ nome: 'inicio', rotulo: 'Dia', tipo: 'data', obrigatorio: true }, { nome: 'horas', rotulo: 'Horas (de meia em meia: 1, 1,5, 8)', tipo: 'decimal', obrigatorio: true }, { nome: 'motivo', rotulo: 'Observação', tipo: 'textarea', max: 1000 }] },
+  ATESTADO: { titulo: 'Enviar atestado', descricao: 'Um dia só pode ser em horas; vários dias contam inteiros.', campos: [{ nome: 'inicio', rotulo: 'Primeiro dia', tipo: 'data', obrigatorio: true }, { nome: 'fim', rotulo: 'Último dia', tipo: 'data' }, { nome: 'horas', rotulo: 'Horas (vazio = dia inteiro)', tipo: 'decimal' }, { nome: 'documento_id', rotulo: 'Comprovante (PDF ou foto)', tipo: 'arquivo', docTipo: 'COMPROVANTE', obrigatorio: true }, { nome: 'motivo', rotulo: 'Observação', tipo: 'textarea', max: 1000 }] },
+  PROVA: { titulo: 'Dia de prova ou exame', descricao: 'O Gestor aprova.', campos: [{ nome: 'inicio', rotulo: 'Dia', tipo: 'data', obrigatorio: true }, { nome: 'horas', rotulo: 'Horas', tipo: 'decimal', obrigatorio: true }, { nome: 'documento_id', rotulo: 'Comprovante', tipo: 'arquivo', docTipo: 'COMPROVANTE', obrigatorio: true }, { nome: 'motivo', rotulo: 'Observação', tipo: 'textarea', max: 1000 }] },
+};
+
+// Botão "Solicitar férias ou folga" (Solicitações): escolhe o tipo e abre o formulário dele.
+// Devolve true quando o pedido foi enviado.
+export async function solicitarFeriasFolga(tipo = '') {
+  let t = tipo;
+  if (!t) {
+    const r = await formulario({
+      titulo: 'Solicitar férias ou folga', descricao: 'Férias: RH, Gestor e Diretor aprovam. Folga do banco: RH e Gestor. Atestado: o RH confere. Dia de prova: o Gestor aprova.',
+      campos: [{ nome: 'tipo', rotulo: 'O que você quer pedir?', tipo: 'select', obrigatorio: true, largo: true, vazio: false,
+        opcoes: [['FERIAS', 'Férias'], ['FOLGA', 'Folga do banco de horas'], ['ATESTADO', 'Atestado'], ['PROVA', 'Dia de prova ou exame']].map(([valor, rotulo]) => ({ valor, rotulo })) }],
+      botao: 'Continuar', aoEnviar: (d) => d,
+    });
+    if (!r) return false;
+    t = r.tipo;
+  }
+  const ok = await formulario({ ...FORMULARIOS_PEDIDO[t], botao: 'Enviar pedido', aoEnviar: (dados, opId) => api('/api/rh/pedidos', { metodo: 'POST', dados: { ...dados, tipo: t }, opId }) });
+  if (!ok) return false;
+  avisar('Pedido enviado. Você recebe um aviso a cada decisão.');
+  return true;
+}
+
+// Solicitações › Férias e folgas: os pedidos da pessoa ao RH, com o saldo do banco.
+export async function feriasEFolgas(el) {
   const carregar = async () => {
     const lista = await api('/api/rh/pedidos?escopo=meus');
-    const livre = (await api('/api/rh/eu')).saldo;
+    const eu = await api('/api/rh/eu');
+    const livre = eu.saldo;
     el.innerHTML = h`<div class="filtros"><span class="sub">Saldo do banco: <strong>${hm(livre)}</strong>${eu.ferias.length ? ` · férias aprovadas: ${eu.ferias.map((f) => `${f.ano}: ${f.dias} dias`).join(', ')}` : ''}</span><span class="espaco"></span>
         <button class="btn" data-acao="novo" data-id="PROVA">Dia de prova</button>
         <button class="btn" data-acao="novo" data-id="ATESTADO">Enviar atestado</button>
@@ -269,17 +301,9 @@ async function meusPedidos(el, eu) {
       <p class="nota">Férias: RH, Gestor e Diretor aprovam (15 dias seguidos, depois de 1 ano da admissão, sem passar de 31/12). Folga: RH e Gestor, e desconta do banco na aprovação. Atestado: o RH confere. Dia de prova: o Gestor aprova (até ${num(eu.limite_prova)} h).</p>
       ${tabelaPedidos(lista)}`.toString();
   };
-  const formularios = {
-    FERIAS: { titulo: 'Pedir férias', descricao: 'São 15 dias seguidos a partir do primeiro dia.', campos: [{ nome: 'inicio', rotulo: 'Primeiro dia', tipo: 'data', obrigatorio: true }, { nome: 'motivo', rotulo: 'Observação', tipo: 'textarea', max: 1000 }] },
-    FOLGA: { titulo: 'Pedir folga do banco de horas', descricao: 'As horas saem do seu saldo quando o Gestor aprovar.', campos: [{ nome: 'inicio', rotulo: 'Dia', tipo: 'data', obrigatorio: true }, { nome: 'horas', rotulo: 'Horas (de meia em meia: 1, 1,5, 8)', tipo: 'decimal', obrigatorio: true }, { nome: 'motivo', rotulo: 'Observação', tipo: 'textarea', max: 1000 }] },
-    ATESTADO: { titulo: 'Enviar atestado', descricao: 'Um dia só pode ser em horas; vários dias contam inteiros.', campos: [{ nome: 'inicio', rotulo: 'Primeiro dia', tipo: 'data', obrigatorio: true }, { nome: 'fim', rotulo: 'Último dia', tipo: 'data' }, { nome: 'horas', rotulo: 'Horas (vazio = dia inteiro)', tipo: 'decimal' }, { nome: 'documento_id', rotulo: 'Comprovante (PDF ou foto)', tipo: 'arquivo', docTipo: 'COMPROVANTE', obrigatorio: true }, { nome: 'motivo', rotulo: 'Observação', tipo: 'textarea', max: 1000 }] },
-    PROVA: { titulo: 'Dia de prova ou exame', descricao: 'O Gestor aprova.', campos: [{ nome: 'inicio', rotulo: 'Dia', tipo: 'data', obrigatorio: true }, { nome: 'horas', rotulo: 'Horas', tipo: 'decimal', obrigatorio: true }, { nome: 'documento_id', rotulo: 'Comprovante', tipo: 'arquivo', docTipo: 'COMPROVANTE', obrigatorio: true }, { nome: 'motivo', rotulo: 'Observação', tipo: 'textarea', max: 1000 }] },
-  };
   clicar(el, {
     novo: async (tipo) => {
-      await pedir(formulario, { ...formularios[tipo], botao: 'Enviar pedido', aoEnviar: (dados, opId) => api('/api/rh/pedidos', { metodo: 'POST', dados: { ...dados, tipo }, opId }) });
-      avisar('Pedido enviado. Você recebe um aviso a cada decisão.');
-      await carregar();
+      if (await solicitarFeriasFolga(tipo)) await carregar();
     },
     ...acoesPedidos(() => carregar()),
   });
@@ -293,14 +317,15 @@ export const rh = {
   titulo: 'RH',
   entidades: ['rh', 'rh_pedido', 'rh_folha'],
   async montar(el, params) {
-    let aba = params.get('aba') || 'funcionarios';
+    // Ajustes saiu: quem aprova a folha agora é o centro marcado em ADM › Centros de custo.
+    let aba = params.get('aba') === 'ajustes' ? 'folha' : params.get('aba') || 'funcionarios';
     let pessoa = params.get('pessoa') || '';
     let filho = null;
     const desenhar = async () => {
       el.innerHTML = h`${cabecalho('RH', 'Funcionários, salário, jornada, ponto e banco de horas, pedidos e a folha do mês. Só o grupo RH vê esta área.')}
-        ${abas([['funcionarios', 'Funcionários'], ['banco', 'Ponto e banco de horas'], ['pedidos', 'Pedidos'], ['folha', 'Folha do mês'], ['ajustes', 'Ajustes']], aba)}<div data-aba></div>`.toString();
+        ${abas([['funcionarios', 'Funcionários'], ['banco', 'Ponto e banco de horas'], ['pedidos', 'Pedidos'], ['folha', 'Folha do mês']], aba)}<div data-aba></div>`.toString();
       const alvo = el.querySelector('[data-aba]');
-      const telas = { funcionarios, banco: bancoDeTodos, pedidos: pedidosDeTodos, folha, ajustes };
+      const telas = { funcionarios, banco: bancoDeTodos, pedidos: pedidosDeTodos, folha };
       filho = await telas[aba](alvo, { pessoa, abrirBanco: async (uid) => { pessoa = uid; aba = 'banco'; await desenhar(); } });
     };
     clicar(el, { aba: async (a) => { if (a !== aba) { aba = a; await desenhar(); } } });
@@ -457,13 +482,13 @@ async function folha(el) {
     const doMes = lista.find((f) => f.mes === mes && f.estado !== 'RECUSADA');
     el.innerHTML = h`<div class="filtros"><label>Mês<input type="month" data-mes value="${mes}"></label><span class="espaco"></span>
         ${doMes ? h`<span class="sub">A folha de ${mesBR(mes)} já foi gerada.</span>` : h`<button class="btn btn-principal" data-acao="gerar">Gerar a folha de ${mesBR(mes)}</button>`}</div>
-      <p class="nota">No fim do mês o RH gera a folha com o salário vigente de cada funcionário ativo. ${previa.aprovador_id ? 'O Diretor escolhido em Ajustes aprova' : 'Sem Diretor escolhido em Ajustes, o ADM aprova'}; aprovada, o Financeiro recebe um título por pessoa em Contas a pagar, com vencimento no 5º dia útil do mês seguinte.</p>
+      <p class="nota">No fim do mês o RH gera a folha com o salário vigente de cada funcionário ativo (quem não tem salário cadastrado fica fora). ${quemAprova(previa.aprovadores)} Aprovada, o Financeiro recebe um título por pessoa em Contas a pagar, com vencimento no 5º dia útil do mês seguinte.</p>
       ${doMes ? '' : h`<section class="bloco"><h2>Prévia de ${mesBR(mes)}</h2>${tabela({
         linhas: previa.itens.map((x) => ({ ...x, id: x.usuario_id })),
         vazio: 'Nenhum funcionário ativo neste mês.',
         colunas: [
           { titulo: 'Pessoa', valor: (x) => h`${x.nome}<span class="sub">${VINCULO[x.vinculo]}</span>` },
-          { titulo: 'Salário', classe: 'num', valor: (x) => (x.salario == null ? h`<span class="selo vermelho">sem salário</span>` : moeda(x.salario)) },
+          { titulo: 'Salário', classe: 'num', valor: (x) => (x.salario == null ? h`<span class="selo off" title="Cadastre o salário em Funcionários para entrar na folha">sem salário · fica fora</span>` : moeda(x.salario)) },
         ],
       })}<p class="total">Total: <strong>${moeda(previa.total)}</strong></p></section>`}
       <section class="bloco"><h2>Folhas geradas</h2>${tabela({
@@ -473,7 +498,7 @@ async function folha(el) {
           { titulo: 'Mês', valor: (f) => mesBR(f.mes) },
           { titulo: 'Pessoas', classe: 'num', valor: (f) => f.itens.length },
           { titulo: 'Total', classe: 'num', valor: (f) => moeda(f.total) },
-          { titulo: 'Situação', valor: (f) => ({ AGUARDANDO_DIRETOR: h`<span class="selo off">Com ${f.aprovador_nome || 'o ADM'}</span>`, APROVADA: h`<span class="selo">Aprovada</span><span class="sub">${f.decidido_por_nome} · ${dataHora(f.decidido_em)}</span>`, RECUSADA: h`<span class="selo vermelho">Recusada</span><span class="sub">${f.motivo}</span>` }[f.estado]) },
+          { titulo: 'Situação', valor: (f) => ({ AGUARDANDO_GERENTE: h`<span class="selo off">Com ${f.gerente_nome} (Gerente)</span>`, AGUARDANDO_DIRETOR: h`<span class="selo off">Com ${f.aprovador_nome || 'o ADM'}</span>${f.gerente_aprovou_nome ? h`<span class="sub">Gerente: ${f.gerente_aprovou_nome} aprovou</span>` : ''}`, APROVADA: h`<span class="selo">Aprovada</span><span class="sub">${f.decidido_por_nome} · ${dataHora(f.decidido_em)}</span>`, RECUSADA: h`<span class="selo vermelho">Recusada</span><span class="sub">${f.motivo}</span>` }[f.estado]) },
           { titulo: 'Gerada por', valor: (f) => h`${f.criado_por_nome}<span class="sub">${dataHora(f.criado_em)}</span>` },
           { titulo: '', valor: (f) => acoes([{ acao: 'ver', id: f.id, rotulo: 'Ver' }]) },
         ],
@@ -484,7 +509,7 @@ async function folha(el) {
   let lista = [];
   clicar(el, {
     gerar: async () => {
-      await pedir(confirmar, { titulo: `Gerar a folha de ${mesBR(mes)}?`, descricao: 'Vai para o Diretor aprovar. Se ele recusar, você pode gerar de novo.', botao: 'Gerar folha',
+      await pedir(confirmar, { titulo: `Gerar a folha de ${mesBR(mes)}?`, descricao: 'Vai para a aprovação (Gerente e depois Diretor do centro que aprova a folha). Se for recusada, você pode gerar de novo.', botao: 'Gerar folha',
         aoEnviar: (_m, opId) => api('/api/rh/folhas', { metodo: 'POST', dados: { mes }, opId }) });
       avisar('Folha gerada e enviada para aprovação.');
       lista = await carregar();
@@ -501,23 +526,11 @@ async function folha(el) {
   return { recarregar: carregar };
 }
 
-async function ajustes(el) {
-  const carregar = async () => {
-    const c = await api('/api/rh/config');
-    const pessoas = await opcoesPessoas();
-    el.innerHTML = h`<section class="bloco"><h2>Quem aprova a folha do mês</h2>
-      <p class="sub">O Diretor que recebe a folha gerada pelo RH. Sem ninguém escolhido, o ADM aprova. Quem gera a folha nunca aprova a própria folha.</p>
-      <div class="filtros"><label>Diretor<select data-aprovador><option value="">Ninguém (o ADM aprova)</option>${pessoas.map((p) => h`<option value="${p.valor}" ${String(p.valor) === String(c.aprovador_folha_id || '') ? 'selected' : ''}>${p.rotulo}</option>`)}</select></label>
-      <button class="btn btn-principal" data-acao="salvar">Salvar</button></div></section>`.toString();
-  };
-  clicar(el, {
-    salvar: async () => {
-      await api('/api/rh/config', { metodo: 'PUT', dados: { aprovador_folha_id: el.querySelector('[data-aprovador]').value || null } });
-      avisar('Ajuste salvo.');
-    },
-  });
-  await carregar();
-  return { recarregar: carregar };
+// Quem aprova a folha: o centro de custo marcado em ADM › Centros de custo (Gerente 1º, Diretor 2º).
+function quemAprova(ap) {
+  if (!ap?.centro_id) return 'Nenhum centro de custo aprova a folha (ADM › Centros de custo): o ADM aprova.';
+  const passos = [ap.gerente_nome && `o Gerente ${ap.gerente_nome}`, ap.diretor_nome ? `o Diretor ${ap.diretor_nome}` : 'o ADM'].filter(Boolean);
+  return `Aprova pelo centro ${ap.centro_nome}: ${passos.join(' e depois ')}.`;
 }
 
 // ---------------- Aprovações ----------------
@@ -540,7 +553,7 @@ export async function aprovarFolha(el) {
   const carregar = async () => {
     const lista = (await api('/api/rh/folhas')).filter((f) => f.decide);
     el.innerHTML = lista.length ? lista.map((f) => h`<section class="bloco"><h2>Folha de ${mesBR(f.mes)} · ${moeda(f.total)}</h2>
-        <p class="sub">Gerada por ${f.criado_por_nome} em ${dataHora(f.criado_em)}. Aprovada, vira um título por pessoa em Contas a pagar (Financeiro).</p>
+        <p class="sub">Gerada por ${f.criado_por_nome} em ${dataHora(f.criado_em)}. ${f.estado === 'AGUARDANDO_GERENTE' ? `Você aprova como Gerente do centro ${f.centro_nome}; depois segue para ${f.aprovador_nome || 'o ADM'}.` : `${f.gerente_aprovou_nome ? `Já aprovada pelo Gerente (${f.gerente_aprovou_nome}). ` : ''}Aprovada, vira um título por pessoa em Contas a pagar (Financeiro).`}</p>
         ${tabela({ linhas: f.itens.map((x) => ({ ...x, id: x.usuario_id })), colunas: [
           { titulo: 'Pessoa', valor: (x) => x.nome }, { titulo: 'Vínculo', valor: (x) => VINCULO[x.vinculo] }, { titulo: 'Salário', classe: 'num', valor: (x) => moeda(x.salario) },
         ] })}
@@ -549,9 +562,11 @@ export async function aprovarFolha(el) {
   };
   clicar(el, {
     aprovar: async (fid) => {
-      await pedir(confirmar, { titulo: 'Aprovar a folha?', descricao: 'O Financeiro recebe os salários em Contas a pagar.', botao: 'Aprovar',
+      const f = (await api('/api/rh/folhas')).find((x) => String(x.id) === String(fid));
+      const gerente = f?.estado === 'AGUARDANDO_GERENTE';
+      await pedir(confirmar, { titulo: 'Aprovar a folha?', descricao: gerente ? `Segue para ${f.aprovador_nome || 'o ADM'} (Diretor) aprovar.` : 'O Financeiro recebe os salários em Contas a pagar.', botao: 'Aprovar',
         aoEnviar: (_m, opId) => api(`/api/rh/folhas/${fid}/decidir`, { metodo: 'POST', dados: { aprovar: true }, opId }) });
-      avisar('Folha aprovada. Os salários estão em Contas a pagar.');
+      avisar(gerente ? 'Folha aprovada. Agora segue para o Diretor.' : 'Folha aprovada. Os salários estão em Contas a pagar.');
       await carregar();
     },
     recusar: async (fid) => {

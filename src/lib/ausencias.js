@@ -8,6 +8,7 @@
 //  - Quem decide: o Gerente ou o Diretor do projeto (e substitutos) e o ADM; nunca a pessoa ausente.
 //  - Atestado aparece como "Ausência", sem dizer o motivo.
 import { jornadaNaData, minutosPrevistos, somarDias } from './rh-banco.js';
+import { jornadasDe } from './rh-jornadas.js';
 
 export const TIPO_AUSENCIA = { FERIAS: 'Férias', FOLGA: 'Folga', ATESTADO: 'Ausência' };
 
@@ -22,20 +23,6 @@ export function diasInteiros(p, jornadas = []) {
     }
   }
   return dias;
-}
-
-const JORNADAS_SQL = `select usuario_id, inicio::text as inicio, dias_semana, to_char(entrada, 'HH24:MI') as entrada,
-    to_char(intervalo_inicio, 'HH24:MI') as intervalo_inicio, to_char(intervalo_fim, 'HH24:MI') as intervalo_fim, to_char(saida, 'HH24:MI') as saida
-  from rh_jornadas where usuario_id = any($1::int[])`;
-
-async function jornadasDe(q, ids) {
-  const mapa = new Map();
-  if (!ids.length) return mapa;
-  for (const j of (await q.query(JORNADAS_SQL, [ids])).rows) {
-    if (!mapa.has(j.usuario_id)) mapa.set(j.usuario_id, []);
-    mapa.get(j.usuario_id).push(j);
-  }
-  return mapa;
 }
 
 const PEDIDOS_SQL = `select p.id as pedido_id, p.usuario_id, u.nome, p.tipo, p.inicio::text as inicio, p.fim::text as fim, p.horas

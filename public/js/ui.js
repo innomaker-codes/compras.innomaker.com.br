@@ -653,10 +653,16 @@ export async function opcoesResponsaveis(atual = '') {
   if (atual && !lista.some((p) => p.valor === atual)) lista.unshift({ valor: atual, rotulo: atual });
   return lista;
 }
+// Projeto (Engenharia › Projetos): entra pelo nome do projeto e abre a Lista de compras ou o Cronograma.
+export const abasProjeto = (centroId, atual) => h`<nav class="abas" aria-label="Projeto">
+  <a href="#/projeto?id=${centroId}" aria-current="${atual === 'lista' ? 'page' : 'false'}">Lista de compras</a>
+  <a href="#/cronograma?id=${centroId}" aria-current="${atual === 'cronograma' ? 'page' : 'false'}">Cronograma</a></nav>`;
+
 // inativos: true inclui os centros desativados (para filtros de consulta do histórico).
-export async function opcoesCentros(tipo, { inativos = false } = {}) {
+// compras: true deixa só os centros que recebem compras (o ADM pode marcar que um centro não recebe).
+export async function opcoesCentros(tipo, { inativos = false, compras = false } = {}) {
   const lista = await emCache('/api/centros');
-  return lista.filter((c) => (inativos || c.ativo) && (!tipo || c.tipo === tipo))
+  return lista.filter((c) => (inativos || c.ativo) && (!tipo || c.tipo === tipo) && (!compras || c.aceita_compras !== false))
     .map((c) => ({ valor: c.id, rotulo: c.nome, tipo: c.tipo, ativo: c.ativo }));
 }
 export async function opcoesLocais() {
