@@ -312,11 +312,12 @@ test('abas LAVA exibem empréstimos e pendências de manutenção com dados reai
   }
 });
 
-test('perfis de solicitante não liberam financeiro, estoque ou administração', async () => {
+test('perfis de solicitante não liberam financeiro, etiquetas ou administração (o Inventário abre só para consultar)', async () => {
   email = 'solicitante.teste@innomaker.test'; limparCache();
   const me = await (await fetch('/api/me')).json();
   estado.usuario = me.usuario;
-  for (const rota of ['pagamentos', 'centros-gastos', 'estoque', 'etiquetas']) assert.equal(Boolean(PAGINAS[rota].ver()), false, rota);
+  for (const rota of ['pagamentos', 'centros-gastos', 'etiquetas']) assert.equal(Boolean(PAGINAS[rota].ver()), false, rota);
+  assert.equal(PAGINAS.estoque.ver, undefined);
   for (const rota of ['acessos', 'configuracoes', 'auditoria', 'indicadores', 'emails']) assert.equal(PAGINAS[rota].adm, true, rota);
 });
 
@@ -352,7 +353,36 @@ test('Suprimentos vê Etiquetas, Excel e Registrar chegada no Inventário', asyn
   assert.equal(Boolean(PAGINAS.etiquetas.ver()), true);
   const el = new Saida();
   await PAGINAS.estoque.montar(el, new URLSearchParams());
-  for (const t of ['href="#/etiquetas"', '/api/exportar/estoque', 'data-acao="chegada"']) assert.ok(el.texto().includes(t), t);
+  for (const t of ['href="#/etiquetas"', '/api/exportar/estoque', 'data-acao="chegada"', 'Valor dos itens encontrados', 'Valor total', 'data-sel-todos']) assert.ok(el.texto().includes(t), t);
+  const item = new Saida();
+  await PAGINAS['estoque-item'].montar(item, new URLSearchParams({ id: ids.estoque }));
+  for (const t of ['data-acao="editar"', 'data-acao="transferir"', 'data-acao="historico"', 'Valor total do item']) assert.ok(item.texto().includes(t), t);
+});
+
+test('Inventário para todos: quem não é do Estoque nem de Suprimentos só consulta, sem valores', async () => {
+  email = 'solicitante.teste@innomaker.test'; limparCache();
+  estado.usuario = (await (await fetch('/api/me')).json()).usuario;
+  try {
+    // Um item só no menu, sem restrição, fora do grupo Suprimentos.
+    const app = await readFile(new URL('../public/js/app.js', import.meta.url), 'utf8');
+    const linhas = app.split('\n').filter((l) => l.includes("rota: 'estoque'"));
+    assert.equal(linhas.length, 1);
+    assert.doesNotMatch(linhas[0], /ver:/);
+    assert.ok(!PAGINAS.estoque.ver && !PAGINAS.estoque.adm);
+    const el = new Saida();
+    await PAGINAS.estoque.montar(el, new URLSearchParams());
+    const lista = el.texto();
+    assert.ok(lista.includes('Aqui você só consulta') && lista.includes('/api/exportar/estoque') && lista.includes('data-acao="vermais"'));
+    for (const t of ['href="#/etiquetas"', 'data-acao="chegada"', 'data-acao="etiquetasQr"', 'data-sel-todos', 'Valor', 'R$', 'data-acao="baixa"']) assert.ok(!lista.includes(t), t);
+    const item = new Saida();
+    await PAGINAS['estoque-item'].montar(item, new URLSearchParams({ id: ids.estoque }));
+    const ficha = item.texto();
+    assert.ok(ficha.includes('Movimentações') && ficha.includes('Dados do item'));
+    for (const t of ['data-acao="editar"', 'data-acao="transferir"', 'data-acao="baixa"', 'data-acao="historico"', 'data-acao="etiqueta"', 'data-acao="estorno"', 'Valor', 'R$', 'Adicionar foto', 'Pedir reposição']) assert.ok(!ficha.includes(t), t);
+  } finally {
+    email = 'rebecacarvalho.innomaker@gmail.com'; limparCache();
+    estado.usuario = (await (await fetch('/api/me')).json()).usuario;
+  }
 });
 
 test('etiquetas de 1 a 100 cabem na grade e mantêm fonte positiva', () => {

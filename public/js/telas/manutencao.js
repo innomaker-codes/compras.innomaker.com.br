@@ -3,7 +3,7 @@
 // O FAQ (assunto Manutenção) fica em telas/faq.js; o manual, em telas/manual.js (GUIAS_MANUTENCAO).
 import {
   api, h, avisar, formulario, dialogoEnvio, verHistorico, tabela, acoes, aoClicar, aoDigitar, cabecalho, abas,
-  numeros, moeda, num, dataBR, dataHora, dataCurta, normal, selo, confirmar, enviarArquivo, emCache, estado, pode, hojeISO,
+  numeros, moeda, num, dataBR, dataHora, dataCurta, normal, selo, confirmar, enviarArquivo, emCache, estado, hojeISO,
   codigoPequeno, campoHtml,
 } from '../ui.js';
 import { barrasSimples, ajustarBarras } from '../graficos.js';
@@ -544,7 +544,7 @@ export const equipamento = {
         h`${e.situacao !== 'DESCARTADO' ? h`<button class="btn btn-principal" data-acao="solicitar">Solicitar manutenção</button>` : ''}
           ${e.pode_editar ? h`<button class="btn" data-acao="ligar">Equipamento principal</button>` : ''}
           ${e.papel.gestor ? h`<button class="btn" data-acao="plano">Novo plano preventivo</button>` : ''}
-          ${pode('estoque', 'suprimentos', 'consulta') ? h`<a class="btn" href="#/estoque-item?id=${e.id}">Ficha do inventário</a>` : ''}`)}
+          <a class="btn" href="#/estoque-item?id=${e.id}">Ficha do inventário</a>`)}
         ${e.bloqueio ? h`<div class="nota nota-alerta"><strong>Indisponível para uso e empréstimo:</strong> ${e.bloqueio}.</div>` : ''}
         <div class="ficha-equipamento">
           ${e.imagem_id ? h`<a class="ficha-foto pequena" href="${fotoUrl(e.imagem_id)}" target="_blank" rel="noopener"><img src="${fotoUrl(e.imagem_id)}" alt="Foto de ${e.nome}"></a>` : ''}
@@ -576,7 +576,7 @@ export const equipamento = {
       ligar: async () => {
         const lista = (await api('/api/manutencao/equipamentos')).filter((x) => x.id !== e.id);
         const inv = await api(`/api/manutencao/equipamentos/${e.id}`);
-        const ver = pode('estoque', 'suprimentos', 'consulta') ? await api(`/api/estoque/${e.id}`).catch(() => null) : null;
+        const ver = await api(`/api/estoque/${e.id}`).catch(() => null);
         return formulario({
           titulo: `Equipamento principal de ${e.nome}`,
           descricao: 'Ex.: a bateria pertence ao drone. Se ela "impede o uso", o drone fica indisponível enquanto a bateria estiver em manutenção ou inoperante.',

@@ -7,6 +7,7 @@ import { obterBanco } from '../db/index.js';
 import { texto, id, idOpcional, inteiro, bool, email, motivo, versao, opcao, erro } from '../lib/http.js';
 import { acessaProjeto, cuidaDoCentro, AREAS_VEEM_PEDIDOS } from '../lib/regras.js';
 import { PERFIS, NOME_PERFIL, perfilDe, gravarPerfil, perfilPadrao } from '../lib/fin-base.js';
+import { AREAS_GEREM_ESTOQUE } from '../lib/estoque.js';
 
 // ---------------- Acessos ----------------
 export const rotasUsuarios = Router();
@@ -310,7 +311,8 @@ rotasHistorico.get('/:entidade/:id', async (req, res) => {
 async function podeVerHistorico(db, user, entidade, registro) {
   if (user.adm) return true;
   const n = Number(registro);
-  if (entidade === 'estoque') return pode(user, 'estoque', 'suprimentos', 'consulta');
+  // O histórico do item guarda o valor unitário (antes e depois): só quem vê o valor.
+  if (entidade === 'estoque') return pode(user, ...AREAS_GEREM_ESTOQUE);
   // Pedido e item: a regra do pedido (quem vê todos, quem pediu e quem cuida do centro).
   if (entidade === 'pedido' || entidade === 'item') {
     if (pode(user, ...AREAS_VEEM_PEDIDOS)) return true;

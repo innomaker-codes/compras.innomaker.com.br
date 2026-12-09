@@ -9,11 +9,14 @@ import {
 } from '../lib/http.js';
 import { centroOu404, conferirQuantidade, conferirCategoria } from '../lib/regras.js';
 import { idsComArea } from '../lib/avisos.js';
-import { criarItensEstoque, manutencaoDe, saldoItem, SALDO_SQL, SALDO_TOTAL_SQL, CLASSIFICACOES } from '../lib/estoque.js';
+import {
+  criarItensEstoque, manutencaoDe, saldoItem, SALDO_SQL, SALDO_TOTAL_SQL, CLASSIFICACOES, AREAS_GEREM_ESTOQUE, semValor,
+} from '../lib/estoque.js';
 
 export const rotasEstoque = Router();
 
-const VER = ['estoque', 'suprimentos', 'consulta'];
+// Todos veem o Inventário (só leitura e sem o valor). Estoque e Suprimentos veem o valor e alteram.
+const GERE = AREAS_GEREM_ESTOQUE;
 
 const SELECT_ESTOQUE = `
   select e.*, ${SALDO_SQL} as saldo, ${SALDO_TOTAL_SQL} as saldo_total,
@@ -24,13 +27,14 @@ const SELECT_ESTOQUE = `
     left join locais l on l.id = e.local_id
     left join centros_custo c on c.id = e.centro_id`;
 
-rotasEstoque.get('/estoque', exigir(...VER), async (req, res) => {
+rotasEstoque.get('/estoque', async (req, res) => {
   const db = await obterBanco();
   const r = await db.query(`${SELECT_ESTOQUE} order by e.prefixo, e.curto, e.seq`);
-  res.json(r.rows);
+  res.json(pode(req.user, ...GERE) ? r.rows : r.rows.map(semValor));
 });
 
-rotasEstoque.get('/estoque/resumo', exigir(...VER), async (_req, res) => {
+// O resumo é só de valores: fica com quem vê o valor.
+rotasEstoque.get('/estoque/resumo', exigir(...GERE), async (_req, res) => {
   const db = await obterBanco();
   const [porLocal, porCentro, porClasse] = await Promise.all([
     db.query(`select coalesce(l.caminho, 'Sem local') as nome, count(*)::int as itens, sum(s.saldo * e.unitario) as valor
@@ -45,18 +49,12 @@ rotasEstoque.get('/estoque/resumo', exigir(...VER), async (_req, res) => {
   res.json({ por_local: porLocal.rows, por_centro: porCentro.rows, por_classe: porClasse.rows });
 });
 
-// Histórico do item e a origem dele (compra, pedido, material do projeto).
-// Quem só pede empréstimo LAVA vê a ficha dos equipamentos do catálogo (foto e dados), sem valores
-// nem movimentações.
+// Ficha do item: dados, origem (compra, pedido), transferências e movimentações. As movimentações não
+// têm valor; quem não é do Estoque nem de Suprimentos recebe a ficha sem o valor unitário.
 rotasEstoque.get('/estoque/:id', async (req, res) => {
   const db = await obterBanco();
   const e = (await db.query(`${SELECT_ESTOQUE} where e.id = $1`, [id(req.params.id)])).rows[0];
   if (!e) throw erro(404, 'Item de estoque não encontrado.');
-  if (!pode(req.user, ...VER)) {
-    if (!e.emprestavel_lava || !pode(req.user, 'solicitacao')) throw erro(403, 'Você não tem permissão para esta ação.');
-    const { unitario: _u, saldo_total: _s, centro_id: _c, centro_codigo: _cc, centro_nome: _cn, responsavel: _r, ...publicoLava } = e;
-    return res.json({ ...publicoLava, movimentos: [], origem_compra: null });
-  }
   e.movimentos = (await db.query(
     `select m.*, u.nome as usuario_nome, c.codigo as centro_codigo, c.nome as centro_nome,
             (select x.id from estoque_movimentos x where x.estorno_de = m.id) as estornado_por
@@ -77,7 +75,7 @@ rotasEstoque.get('/estoque/:id', async (req, res) => {
        from estoque_transferencias t left join locais de on de.id = t.de_local_id join locais pa on pa.id = t.para_local_id
        left join usuarios u on u.id = t.usuario_id where t.item_id = $1 order by t.id desc`, [e.id],
   )).rows;
-  res.json(e);
+  res.json(pode(req.user, ...GERE) ? e : semValor(e));
 });
 
 // Foto de item: imagem enviada pela própria pessoa e ainda não ligada a outro registro.

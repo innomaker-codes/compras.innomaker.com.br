@@ -52,6 +52,8 @@ const MENU = [
   { rota: 'minhas-manutencoes', rotulo: 'Manutenção', icone: 'chave', n: ['om_atendo'] },
   // Serviços: todos os projetos, para qualquer pessoa (os números só para quem pode ver).
   { rota: 'projetos', rotulo: 'Serviços', icone: 'servicos' },
+  // Inventário: todos consultam (sem valores e sem alterar); Estoque e Suprimentos gerenciam.
+  { rota: 'estoque', rotulo: 'Inventário', icone: 'arquivo' },
   { rota: 'emprestimos-lava', rotulo: 'Empréstimos LAVA', icone: 'pacote', ver: () => pode('solicitacao', 'estoque', 'suprimentos'), n: ['emprestimos_atrasados'], alerta: true },
   // Manutenção: técnicos (grupo Compras_Manutencao) veem ativos e OMs; gestor, Diretor e ADM veem tudo.
   { grupo: 'Manutenção', ver: equipeManutencao },
@@ -59,12 +61,10 @@ const MENU = [
   { rota: 'manutencao', rotulo: 'Ordens de manutenção', icone: 'lista', ver: equipeManutencao, n: ['om_triagem'], alerta: true },
   { rota: 'manutencao-planos', rotulo: 'Planos preventivos', icone: 'repetir', ver: gestaoManutencao },
   { rota: 'manutencao-indicadores', rotulo: 'Indicadores', icone: 'barras', ver: gestaoManutencao },
-  // Consulta (só leitura) também vê o Inventário.
-  { grupo: 'Suprimentos', ver: () => pode('suprimentos', 'estoque', 'consulta') },
+  { grupo: 'Suprimentos', ver: () => pode('suprimentos') },
   { rota: 'cotacoes', rotulo: 'Cotações', icone: 'etiqueta', ver: () => pode('suprimentos'), n: ['para_cotar', 'listas_cotar'] },
   { rota: 'comprar', rotulo: 'Comprar', icone: 'carrinho', ver: () => pode('suprimentos'), n: ['comprar'] },
   { rota: 'acompanhamento', rotulo: 'Acompanhamento', icone: 'caminhao', ver: () => pode('suprimentos'), n: ['atrasadas', 'documentos_pedidos'], alerta: true },
-  { rota: 'estoque', rotulo: 'Inventário', icone: 'arquivo', ver: () => pode('suprimentos', 'estoque', 'consulta') },
   { rota: 'fornecedores', rotulo: 'Fornecedores', icone: 'pessoas', ver: () => pode('suprimentos') },
   { grupo: 'Financeiro', ver: () => pode('financeiro') },
   { rota: 'financeiro', rotulo: 'Visão geral', icone: 'barras', ver: verFinanceiro },

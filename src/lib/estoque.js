@@ -4,6 +4,11 @@
 import { erro, texto } from './http.js';
 import { proximo, codigoCurto, pad } from './codigos.js';
 
+// Inventário (decidido em 09/12/2026): todos veem o que há, onde está e para qual projeto vai. O valor
+// e as alterações ficam com Estoque e Suprimentos (e o ADM). O valor unitário é o único valor do item.
+export const AREAS_GEREM_ESTOQUE = ['estoque', 'suprimentos'];
+export const semValor = ({ unitario: _u, ...resto }) => resto;
+
 export const CLASSIFICACOES = {
   ATI: 'Ativo / Bem Permanente',
   TEC: 'Componente / Equipamento Técnico',

@@ -9,7 +9,7 @@ import {
   CUSTOS_SQL, projetoOu404, exigirVerProjeto, exigirAcessoProjeto, APROVADOR_REEMBOLSO_SQL, ITEM_AGUARDA_SQL, APROVADOR_ITEM_SQL, ESTADOS_APROVACAO_SQL,
   AREAS_VEEM_PEDIDOS, PEDIDO_VISIVEL_SQL, acessaProjeto, cuidaDoCentro,
 } from '../lib/regras.js';
-import { SALDO_SQL, SALDO_TOTAL_SQL } from '../lib/estoque.js';
+import { SALDO_SQL, SALDO_TOTAL_SQL, AREAS_GEREM_ESTOQUE } from '../lib/estoque.js';
 import { SELECT_ITENS } from './pedidos.js';
 import { contarAcertos } from './fin-acertos.js';
 import { processarFilaEmails } from '../lib/email.js';
@@ -159,12 +159,11 @@ rotasPainel.get('/busca', async (req, res) => {
     );
     forn.rows.forEach((f) => out.push({ tipo: 'Fornecedor', titulo: f.nome, sub: f.documento, link: `fornecedores?q=${encodeURIComponent(f.nome)}` }));
   }
-  if (pode(u, 'estoque', 'suprimentos', 'consulta')) {
-    const est = await db.query(
-      `select id, codigo, nome, serie from estoque_itens where lower(codigo) like $1 or lower(nome) like $1 or lower(serie) like $1 or lower(codigo_antigo) like $1 order by codigo limit 10`, [like],
-    );
-    est.rows.forEach((e) => out.push({ tipo: 'Estoque', titulo: e.codigo, sub: `${e.nome}${e.serie ? ` · série ${e.serie}` : ''}`, link: `estoque-item?id=${e.id}` }));
-  }
+  // Inventário: todos acham (a ficha do item tem Solicitar manutenção para os equipamentos).
+  const est = await db.query(
+    `select id, codigo, nome, serie from estoque_itens where lower(codigo) like $1 or lower(nome) like $1 or lower(serie) like $1 or lower(codigo_antigo) like $1 order by codigo limit 10`, [like],
+  );
+  est.rows.forEach((e) => out.push({ tipo: 'Estoque', titulo: e.codigo, sub: `${e.nome}${e.serie ? ` · série ${e.serie}` : ''}`, link: `estoque-item?id=${e.id}` }));
   const reemb = await db.query(
     `select id, codigo from reembolsos where lower(codigo) like $1 and ($2 or solicitante_id = $3 or favorecido_id = $3) order by id desc limit 5`,
     [like, pode(u, 'financeiro'), u.id],
@@ -178,13 +177,6 @@ rotasPainel.get('/busca', async (req, res) => {
       order by m.id desc limit 8`, [like, man.ve_tudo, u.id],
   );
   oms.rows.forEach((m) => out.push({ tipo: 'Manutenção', titulo: m.codigo, sub: m.nome, link: `om?id=${m.id}` }));
-  // Equipamentos (ficha de manutenção): qualquer pessoa acha, para solicitar manutenção.
-  if (!pode(u, 'estoque', 'suprimentos', 'consulta')) {
-    const eqs = await db.query(
-      `select id, codigo, nome from estoque_itens where manutencao and ativo and (lower(codigo) like $1 or lower(nome) like $1 or lower(serie) like $1) order by nome limit 8`, [like],
-    );
-    eqs.rows.forEach((e) => out.push({ tipo: 'Equipamento', titulo: e.nome, sub: e.codigo, link: `equipamento?id=${e.id}` }));
-  }
   res.json(out);
 });
 
@@ -396,8 +388,10 @@ const EXPORTS = {
       ['Valor cotado', (l) => (l.cotacao_total == null ? '' : Number(l.cotacao_total))], ['Valor comprado', (l) => (l.compra_valor == null ? '' : Number(l.compra_valor))],
       ['Compra', 'compra_situacao'], ['Data da compra', 'data_compra'], ['Previsão', 'previsao_entrega'], ['Pago em', 'pago_em'], ['Quitado no histórico', (l) => l.pago_legado ? 'Sim' : '']],
   },
+  // Inventário: todos baixam; o valor unitário sai só para Estoque, Suprimentos e ADM.
   estoque: {
-    areas: ['estoque', 'suprimentos', 'consulta'],
+    areas: null,
+    colunasPara: (user, colunas) => (pode(user, ...AREAS_GEREM_ESTOQUE) ? colunas : colunas.filter(([titulo]) => titulo !== 'Valor unitário')),
     async dados(db) {
       return (await db.query(`select e.*, ${SALDO_SQL} as saldo, ${SALDO_TOTAL_SQL} as saldo_total, l.caminho as local_nome, c.codigo as centro_codigo, c.nome as centro_nome
         from estoque_itens e left join locais l on l.id = e.local_id left join centros_custo c on c.id = e.centro_id order by e.codigo`)).rows;
@@ -448,5 +442,6 @@ rotasPainel.get('/exportar/:tipo', async (req, res) => {
   const linhas = await def.dados(db, req.query, req.user);
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
   res.setHeader('Content-Disposition', `attachment; filename="${req.params.tipo}-${new Date().toISOString().slice(0, 10)}.csv"`);
-  res.send(csv(req.query.visao === 'cliente' && def.colunasCliente ? def.colunasCliente : def.colunas, linhas));
+  const colunas = req.query.visao === 'cliente' && def.colunasCliente ? def.colunasCliente : def.colunas;
+  res.send(csv(def.colunasPara ? def.colunasPara(req.user, colunas) : colunas, linhas));
 });

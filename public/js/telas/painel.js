@@ -23,7 +23,7 @@ export const inicio = {
           ${tarefas.length ? h`<ul class="pendencias">${tarefas.map(([texto, n, rota]) => h`<li><a href="#/${rota}"><span>${texto}</span><strong>${n}</strong></a></li>`)}</ul>` : h`<p class="vazio">Tudo em dia. Nenhuma pendência para seu perfil.</p>`}</section>
           <section class="bloco"><h2>Acesso rápido</h2><div class="atalhos"><a href="#/projetos"><strong>Lista de materiais</strong><span>Previstos, não previstos e resumo por projeto</span></a>
           ${pode('minhas', 'solicitacao') ? h`<a href="#/minhas"><strong>Minhas solicitações</strong><span>Pedidos, decisões e acompanhamento</span></a>` : ''}
-          ${pode('estoque', 'suprimentos', 'consulta') ? h`<a href="#/estoque"><strong>Inventário</strong><span>Saldo, localização e movimentações</span></a>` : ''}<a href="#/manual"><strong>Manual do sistema</strong><span>Tudo o que dá para fazer, passo a passo</span></a></div></section>
+          <a href="#/estoque"><strong>Inventário</strong><span>O que há no estoque e onde está</span></a><a href="#/manual"><strong>Manual do sistema</strong><span>Tudo o que dá para fazer, passo a passo</span></a></div></section>
           <section class="bloco"><h2>Projetos</h2>${tabela({ linhas: ativos.slice(0, 8), colunas: [
             { titulo: 'Projeto', valor: (x) => h`<a href="#/projeto?id=${x.id}">${x.nome}</a>` }, { titulo: 'Lista prevista', valor: (x) => x.fechamento_estado === 'APROVADO' ? h`<span class="selo">Aprovada</span>` : x.fechamento_estado ? h`<span class="selo alerta">Em aprovação</span>` : h`<span class="selo off">Em edição</span>` },
             { titulo: 'Realizado', classe: 'num', valor: (x) => moeda(x.realizado) },

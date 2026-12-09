@@ -76,6 +76,17 @@ const SECOES = [
     'Todos os produtos pedidos, da solicitação à entrega, com filtros de mês de solicitação, de compra e de pagamento.',
     'Suprimentos, Financeiro e a área Consulta veem todos os itens; Gerente, Diretor e o substituto deles, só os itens dos centros de que cuidam. Exportar CSV sai com o que está na tela.',
   ]],
+  ['inventario', 'Minhas', 'Inventário', 'estoque', 'Todos consultam; Estoque e Suprimentos gerenciam', [
+    'Todos veem o Inventário: o que há, quanto está disponível, onde está guardado, para qual projeto vai, a foto e as movimentações. Quem não é do Estoque nem de Suprimentos só consulta: não vê valores, não vê o histórico de alterações e não tem botões que mudam alguma coisa.',
+    'O Inventário tem ativos (ATI), equipamentos técnicos (TEC) e consumíveis (CON). Cada item tem um ID permanente; equipamentos têm uma linha por unidade, com série e QR.',
+    'Registrar chegada (Estoque e Suprimentos): vinda de uma compra (Suprimentos registra o recebimento em Acompanhamento; a inspeção libera a entrada) ou avulsa (material antigo, doação, sobra).',
+    'Dar baixa (só o Estoque): quantidade, centro de custo de destino e data. Unidade de equipamento sai inteira. Consumível para projeto com etiqueta obrigatória pede a confirmação da etiqueta. Baixa errada pode ser estornada com motivo.',
+    'Na ficha do item, Estoque e Suprimentos têm foto, transferência de local, estoque mínimo (aviso para repor e botão Pedir reposição), valor e histórico. Equipamento tem a parte de manutenção, com Solicitar manutenção para todos.',
+    'Etiquetas com QR (Estoque e Suprimentos): marque os itens e imprima. O QR abre a ficha do item para qualquer pessoa.',
+    'Excel: Estoque e Suprimentos baixam com o valor unitário; os demais, sem ele.',
+    '"Passível de manutenção" marca o que é equipamento para o módulo Manutenção.',
+    'Locais podem ter sublocais (ex.: LAVA › Armário 2, Almoxarifado › Prateleira 3): em Locais de estoque, use Novo sublocal. O local marcado como "Local dos empréstimos LAVA" faz tudo o que está nele e nos sublocais entrar no catálogo de empréstimos.',
+  ]],
 
   // ---------------- Serviços ----------------
   ['servicos', 'Serviços (projetos)', 'Os projetos em Serviços', 'projetos', 'Quem está no projeto', [
@@ -128,15 +139,6 @@ const SECOES = [
     'Quando chegar, registre o recebimento (pode ser parcial) e escolha o inspetor. A inspeção libera a entrada no estoque.',
     'Quando o Financeiro pede a nota fiscal ou o boleto de uma compra, o pedido aparece aqui para Suprimentos anexar.',
     'As previsões de entrega e as datas desejadas ficam no Calendário (camada Compras).',
-  ]],
-  ['inventario', 'Suprimentos', 'Inventário', 'estoque', 'Estoque e Suprimentos (Consulta só lê)', [
-    'O Inventário tem ativos (ATI), equipamentos técnicos (TEC) e consumíveis (CON). Cada item tem um ID permanente; equipamentos têm uma linha por unidade, com série e QR.',
-    'Registrar chegada: vinda de uma compra (Suprimentos registra o recebimento em Acompanhamento; a inspeção libera a entrada) ou avulsa (material antigo, doação, sobra).',
-    'Dar baixa: quantidade, centro de custo de destino e data. Unidade de equipamento sai inteira. Consumível para projeto com etiqueta obrigatória pede a confirmação da etiqueta. Baixa errada pode ser estornada com motivo.',
-    'Na ficha do item: foto, transferência de local, estoque mínimo (aviso para repor e botão Pedir reposição), histórico e a parte de manutenção do equipamento.',
-    'Etiquetas com QR: marque os itens e imprima. O QR abre a ficha do item; para quem não é do Estoque, abre a ficha de manutenção, com Solicitar manutenção.',
-    '"Passível de manutenção" marca o que é equipamento para o módulo Manutenção.',
-    'Locais podem ter sublocais (ex.: LAVA › Armário 2, Almoxarifado › Prateleira 3): em Locais de estoque, use Novo sublocal. O local marcado como "Local dos empréstimos LAVA" faz tudo o que está nele e nos sublocais entrar no catálogo de empréstimos.',
   ]],
   ['etiquetas', 'Suprimentos', 'Etiquetas de projeto', 'etiquetas', 'Estoque e Suprimentos', [
     'Escolha o projeto (ou digite o nome) e a quantidade, de 1 a 100. A prévia ajusta a grade e a letra.',

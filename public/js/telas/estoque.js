@@ -1,10 +1,12 @@
 import { api, h, avisar, formulario, dialogoEnvio, painel, verHistorico, tabela, aoClicar, aoDigitar, selecionados, cabecalho, abas, acoes, numeros, moeda, num, dataBR, dataCurta, normal, pode, hojeISO, opcoesLista, opcoesLocais, opcoesCentros, opcoesResponsaveis, campoHtml, confirmar, enviarArquivo } from '../ui.js';
 import { imprimirEtiquetasQr } from '../qr.js';
 import { locais as locaisTela } from './cadastros.js';
-import { equipamento as fichaEquipamento, seloSituacao, solicitarManutencao } from './manutencao.js';
+import { seloSituacao, solicitarManutencao } from './manutencao.js';
 
 const CLASSES = { ATI: 'Ativo / Bem permanente', TEC: 'Componente / Equipamento técnico', CON: 'Consumível / Uso e consumo' };
 const classes = Object.entries(CLASSES).map(([valor, rotulo]) => ({ valor, rotulo }));
+// Todos veem o Inventário. Valor, alterações, etiquetas e histórico: só Estoque e Suprimentos (e o ADM).
+const gere = () => pode('estoque', 'suprimentos');
 const decimal = (s) => { const t = String(s ?? '').trim(); return Number(t.includes(',') ? t.replace(/\./g, '').replace(',', '.') : t); };
 const options = (lista) => lista.map((c) => h`<option value="${c.valor}">${c.rotulo}</option>`);
 const camposInventario = (responsaveis) => [
@@ -33,8 +35,8 @@ function escolherImagem() {
 // Ficha completa do item: foto grande, dados e, para o Estoque, editar, trocar foto e dar baixa.
 export async function verMaisItem(id, aoConcluir = async () => {}) {
   const e = await api(`/api/estoque/${id}`);
-  // Editar os dados e a foto: Estoque e Suprimentos. Dar baixa: só o Estoque.
-  const edita = pode('estoque', 'suprimentos');
+  // Editar os dados e a foto: Estoque e Suprimentos. Dar baixa: só o Estoque. Os demais só olham.
+  const edita = gere();
   const baixa = pode('estoque');
   const dlg = painel({ titulo: e.nome, descricao: `${CLASSES[e.prefixo]} · ${e.categoria} · ${e.codigo}`, lateral: true, corpo: h`
     <figure class="ficha-foto">${e.imagem_id
@@ -47,10 +49,10 @@ export async function verMaisItem(id, aoConcluir = async () => {}) {
       <dt>Modelo / referência</dt><dd>${e.referencia || '—'}</dd><dt>Responsável</dt><dd>${e.responsavel || '—'}</dd>
       <dt>Manual</dt><dd>${/^https?:\/\//i.test(e.manual) ? h`<a href="${e.manual}" target="_blank" rel="noopener noreferrer">Abrir manual</a>` : e.manual || '—'}</dd>
       <dt>Descrição</dt><dd>${e.descricao || '—'}</dd><dt>Observações</dt><dd>${e.observacoes || '—'}</dd>
-      ${pode('estoque', 'suprimentos', 'consulta') ? h`<dt>Valor unitário</dt><dd>${moeda(e.unitario)}</dd>` : ''}
+      ${edita ? h`<dt>Valor unitário</dt><dd>${moeda(e.unitario)}</dd>` : ''}
       ${e.emprestavel_lava ? h`<dt>Empréstimos LAVA</dt><dd>${num(e.em_posse_lava)} em posse · ${num(e.em_manutencao_lava)} em manutenção</dd>` : ''}</dl>
     <div class="acoes">${edita ? h`<button class="btn btn-principal" data-editar>Editar</button>` : ''}${baixa && Number(e.saldo) > 0 ? h`<button class="btn" data-baixa>Dar baixa</button>` : ''}
-      ${pode('estoque', 'suprimentos', 'consulta') ? h`<a class="btn" href="#/estoque-item?id=${e.id}">Movimentações e histórico</a>` : ''}</div>` });
+      <a class="btn" href="#/estoque-item?id=${e.id}">${edita ? 'Movimentações e histórico' : 'Movimentações'}</a></div>` });
   const depois = async () => { dlg.close(); await aoConcluir(); };
   dlg.querySelector('[data-editar]')?.addEventListener('click', () => editarItem(e, depois).catch((x) => avisar(x.message, 'erro')));
   dlg.querySelector('[data-baixa]')?.addEventListener('click', () => baixar(e, depois).catch((x) => avisar(x.message, 'erro')));
@@ -91,14 +93,17 @@ async function editarItem(e, aoConcluir) {
 }
 
 export const estoque = {
-  titulo: 'Inventário', ver: () => pode('estoque', 'suprimentos', 'consulta'), entidades: ['estoque', 'local', 'centro_custo'],
+  titulo: 'Inventário', entidades: ['estoque', 'local', 'centro_custo'],
   async montar(el, params) {
     let dados = [];
     let aba = params.get('aba') === 'locais' && pode('estoque') ? 'locais' : 'itens';
     let telaLocais = null;
     const f = { busca: params.get('q') || '', prefixo: '', local: '', centro: '', saldo: 'disponivel' };
     const [locais, centros] = await Promise.all([opcoesLocais(), opcoesCentros()]);
-    el.innerHTML = h`${cabecalho('Inventário', 'Ativos, equipamentos e consumíveis em estoque, com histórico de entradas e baixas.', h`${pode('estoque', 'suprimentos') ? h`<a class="btn" href="#/etiquetas">Etiquetas</a>` : ''}<a class="btn" href="/api/exportar/estoque">Excel</a>${pode('estoque', 'suprimentos') ? h`<button class="btn btn-principal" data-acao="chegada">Registrar chegada</button>` : ''}`)}
+    const edita = gere();
+    el.innerHTML = h`${cabecalho('Inventário', edita ? 'Ativos, equipamentos e consumíveis em estoque, com histórico de entradas e baixas.'
+      : 'O que há no estoque, onde está e para qual projeto vai. Aqui você só consulta: sem valores e sem alterações.',
+    h`${edita ? h`<a class="btn" href="#/etiquetas">Etiquetas</a>` : ''}<a class="btn" href="/api/exportar/estoque">Excel</a>${edita ? h`<button class="btn btn-principal" data-acao="chegada">Registrar chegada</button>` : ''}`)}
       ${pode('estoque') ? h`<div data-abas-inv></div>` : ''}<div data-locais hidden></div><div data-itens>
       <div data-kpis></div><div class="filtros">
       <label>Buscar<input type="search" data-filtro="busca" value="${f.busca}" placeholder="ID, produto ou série"></label>
@@ -106,7 +111,7 @@ export const estoque = {
       <label>Local<select data-filtro="local"><option value="">Todos</option>${options(locais)}</select></label>
       <label>Destino<select data-filtro="centro"><option value="">Todos</option><option value="geral">Uso geral</option>${options(centros)}</select></label>
       <label>Disponibilidade<select data-filtro="saldo"><option value="disponivel">Com saldo disponível</option><option value="zerado">Sem saldo disponível</option><option value="todos">Todos</option><option value="minimo">No estoque mínimo (repor)</option></select></label>
-      </div><div class="filtros"><span class="espaco"></span><button class="btn" data-acao="etiquetasQr">Etiquetas com QR das marcadas</button></div><div data-lista></div></div>`.toString();
+      </div>${edita ? h`<div class="filtros"><span class="espaco"></span><button class="btn" data-acao="etiquetasQr">Etiquetas com QR das marcadas</button></div>` : ''}<div data-lista></div></div>`.toString();
     // Abas Itens e Locais (gerir, editar e excluir os locais de estoque).
     const trocarAba = async () => {
       const caixa = el.querySelector('[data-abas-inv]');
@@ -120,18 +125,20 @@ export const estoque = {
       const linhas = dados.filter((e) => (!b || normal(`${e.codigo} ${e.codigo_antigo || ''} ${e.nome} ${e.serie} ${e.categoria} ${e.referencia} ${e.responsavel}`).includes(b)) && (!f.prefixo || e.prefixo === f.prefixo)
         && (!f.local || String(e.local_id) === f.local) && (!f.centro || (f.centro === 'geral' ? !e.centro_id : String(e.centro_id) === f.centro))
         && (f.saldo === 'todos' || (f.saldo === 'minimo' ? abaixoMinimo(e) : f.saldo === 'zerado' ? Number(e.saldo) <= 0 : Number(e.saldo) > 0)));
-      el.querySelector('[data-kpis]').innerHTML = numeros([['Itens encontrados', String(linhas.length)], ['Valor dos itens encontrados', moeda(linhas.reduce((s, e) => s + Number(e.saldo_total) * Number(e.unitario), 0))], ['Unidades sem série', String(linhas.filter((e) => e.manutencao && !e.serie && Number(e.saldo_total) > 0).length)]]).toString();
-      el.querySelector('[data-lista]').innerHTML = tabela({ linhas, vazio: 'Nenhum item com esses filtros. Registre uma chegada para começar.', selecionar: {}, colunas: [
+      el.querySelector('[data-kpis]').innerHTML = numeros([['Itens encontrados', String(linhas.length)],
+        edita && ['Valor dos itens encontrados', moeda(linhas.reduce((s, e) => s + Number(e.saldo_total) * Number(e.unitario), 0))],
+        ['Unidades sem série', String(linhas.filter((e) => e.manutencao && !e.serie && Number(e.saldo_total) > 0).length)]].filter(Boolean)).toString();
+      el.querySelector('[data-lista]').innerHTML = tabela({ linhas, vazio: edita ? 'Nenhum item com esses filtros. Registre uma chegada para começar.' : 'Nenhum item com esses filtros.', selecionar: edita ? {} : undefined, colunas: [
         { titulo: '', valor: (e) => h`<button type="button" class="miniatura-botao" data-acao="vermais" data-id="${e.id}" aria-label="Ver mais de ${e.nome}">${miniatura(e)}</button>` },
         { titulo: 'Produto / ID', ordem: (e) => normal(e.nome), valor: (e) => h`<button type="button" class="link forte" data-acao="vermais" data-id="${e.id}">${e.nome}</button><span class="sub">${e.codigo}</span>` },
         { titulo: 'Classificação', valor: (e) => h`${CLASSES[e.prefixo]}<span class="sub">${e.categoria}</span>` },
         { titulo: 'Série', valor: (e) => e.serie || (e.manutencao ? h`<span class="selo alerta">Sem número de série</span>` : '—') },
         { titulo: 'Disponível', classe: 'num', ordem: (e) => Number(e.saldo), valor: (e) => h`<strong>${num(e.saldo)}</strong> ${e.unidade}${abaixoMinimo(e) ? h`<span class="sub"><span class="selo alerta">No mínimo (${num(e.estoque_minimo)})</span></span>` : ''}${e.emprestavel_lava ? h`<span class="sub">${num(e.em_posse_lava)} em posse · ${num(e.em_manutencao_lava)} em manutenção</span>` : ''}` },
         { titulo: 'Local / Destino', valor: (e) => h`${e.local_nome || '—'}<span class="sub">${e.centro_nome || 'Uso geral'}</span>` },
-        { titulo: 'Valor total', classe: 'num', valor: (e) => moeda(Number(e.saldo_total) * Number(e.unitario)) },
+        edita && { titulo: 'Valor total', classe: 'num', valor: (e) => moeda(Number(e.saldo_total) * Number(e.unitario)) },
         { titulo: '', valor: (e) => acoes([{ acao: 'vermais', id: e.id, rotulo: 'Ver mais' }],
           [pode('estoque') && Number(e.saldo) > 0 && { acao: 'baixa', id: e.id, rotulo: 'Dar baixa' }]) },
-      ] }).toString();
+      ].filter(Boolean) }).toString();
     };
     const carregar = async () => { dados = await api('/api/estoque'); desenhar(); };
     aoDigitar(el.querySelector('[data-itens]'), (c, v) => { f[c] = v; desenhar(); });
@@ -230,29 +237,29 @@ async function baixar(e, aoConcluir) {
   aoEnviar: async (d, opId) => { const r = await api(`/api/estoque/${e.id}/baixas`, { metodo: 'POST', opId, dados: { ...d, quantidade: e.manutencao ? e.saldo : d.quantidade, versao: e.versao } }); avisar('Baixa registrada.'); await aoConcluir(); return r; } });
 }
 
-// O QR da etiqueta abre esta tela. Quem não tem acesso ao Inventário (qualquer funcionário) vê a
-// ficha de manutenção do equipamento, com "Solicitar manutenção".
+// O QR da etiqueta abre esta tela, para todos. Quem não é do Estoque nem de Suprimentos só consulta: sem
+// valores, sem histórico (ele guarda o valor) e sem botões que alteram; equipamento tem Solicitar manutenção.
 export const estoqueItem = {
   titulo: 'Item do inventário', menu: 'estoque', entidades: ['estoque', 'manutencao'],
   async montar(el, params) {
-    if (!estoque.ver()) return fichaEquipamento.montar(el, params);
+    const edita = gere();
     let e;
     let man = null;
     const carregar = async () => {
       e = await api(`/api/estoque/${params.get('id')}`);
       man = e.manutencao ? await api(`/api/manutencao/equipamentos/${e.id}`).catch(() => null) : null;
-      el.innerHTML = h`<a class="voltar" href="#/estoque">Voltar ao estoque</a>${cabecalho(e.nome, e.codigo, h`<button class="btn" data-acao="etiqueta">Etiqueta com QR</button>${pode('estoque', 'suprimentos') ? h`<button class="btn" data-acao="transferir">Transferir de local</button>` : ''}${pode('estoque', 'suprimentos') ? h`<button class="btn" data-acao="editar">Editar</button>` : ''}${pode('estoque') && Number(e.saldo) > 0 ? h`<button class="btn btn-principal" data-acao="baixa">Dar baixa</button>` : ''}<button class="btn" data-acao="historico">Histórico</button>`)}
-        ${abaixoMinimo(e) ? h`<div class="nota nota-alerta"><strong>No estoque mínimo:</strong> ${num(e.saldo)} ${e.unidade} disponíveis (mínimo ${num(e.estoque_minimo)}). ${pode('solicitacao') ? h`<a href="${linkReposicao(e)}">Pedir reposição</a>` : ''}</div>` : ''}
-        ${numeros([['Disponível', `${num(e.saldo)} ${e.unidade}`, e.estoque_minimo != null ? `mínimo ${num(e.estoque_minimo)}` : ''], ['Em posse LAVA', num(e.em_posse_lava)], ['Em manutenção LAVA', num(e.em_manutencao_lava)], ['Valor total do item', moeda(Number(e.saldo_total) * Number(e.unitario))], ['Local', e.local_nome || '—'], ['Destino', e.centro_nome || 'Uso geral']])}
+      el.innerHTML = h`<a class="voltar" href="#/estoque">Voltar ao estoque</a>${cabecalho(e.nome, e.codigo, edita ? h`<button class="btn" data-acao="etiqueta">Etiqueta com QR</button><button class="btn" data-acao="transferir">Transferir de local</button><button class="btn" data-acao="editar">Editar</button>${pode('estoque') && Number(e.saldo) > 0 ? h`<button class="btn btn-principal" data-acao="baixa">Dar baixa</button>` : ''}<button class="btn" data-acao="historico">Histórico</button>` : '')}
+        ${abaixoMinimo(e) ? h`<div class="nota nota-alerta"><strong>No estoque mínimo:</strong> ${num(e.saldo)} ${e.unidade} disponíveis (mínimo ${num(e.estoque_minimo)}). ${edita && pode('solicitacao') ? h`<a href="${linkReposicao(e)}">Pedir reposição</a>` : ''}</div>` : ''}
+        ${numeros([['Disponível', `${num(e.saldo)} ${e.unidade}`, e.estoque_minimo != null ? `mínimo ${num(e.estoque_minimo)}` : ''], ['Em posse LAVA', num(e.em_posse_lava)], ['Em manutenção LAVA', num(e.em_manutencao_lava)], edita && ['Valor total do item', moeda(Number(e.saldo_total) * Number(e.unitario))], ['Local', e.local_nome || '—'], ['Destino', e.centro_nome || 'Uso geral']].filter(Boolean))}
         ${man ? h`<section class="bloco bloco-manutencao"><h2>Manutenção</h2>
           <p>${seloSituacao(man)} · ${man.oms.filter((x) => ['EM_ANALISE', 'EM_ANDAMENTO', 'AGUARDANDO_PECA', 'AGUARDANDO_TERCEIRO'].includes(x.estado)).length} abertas${man.proxima_preventiva ? ` · próxima preventiva ${dataBR(man.proxima_preventiva)}` : ''}${man.pai_nome ? ` · componente de ${man.pai_nome}` : ''}${man.filhos.length ? ` · ${man.filhos.length} componentes` : ''}</p>
           <div class="acoes"><a class="btn" href="#/equipamento?id=${e.id}">Ficha de manutenção</a><button class="btn btn-principal" data-acao="manutencao">Solicitar manutenção</button></div></section>` : ''}
         ${e.emprestavel_lava ? h`<p class="nota">Guardado em ${e.local_nome}, por isso está no <a href="#/emprestimos-lava">catálogo de empréstimos LAVA</a>. Quantidade total: ${num(e.saldo_total)} ${e.unidade}. Os equipamentos em posse ou manutenção ficam fora do disponível.</p>` : ['ATI', 'TEC'].includes(e.prefixo) ? h`<p class="nota">Para emprestar este equipamento no LAVA, transfira-o para um local do LAVA (por exemplo, um armário).</p>` : ''}
         <section class="bloco"><h2>Dados do item</h2>
-        <button type="button" class="ficha-foto pequena" data-acao="foto" aria-label="Ver foto e dados">${e.imagem_id ? h`<img src="${urlFoto(e.imagem_id)}" alt="Foto de ${e.nome}">` : h`<span class="sem-foto">${pode('estoque', 'suprimentos') ? 'Adicionar foto' : 'Sem foto'}</span>`}</button>
+        <button type="button" class="ficha-foto pequena" data-acao="foto" aria-label="Ver foto e dados">${e.imagem_id ? h`<img src="${urlFoto(e.imagem_id)}" alt="Foto de ${e.nome}">` : h`<span class="sem-foto">${edita ? 'Adicionar foto' : 'Sem foto'}</span>`}</button>
         <dl class="ficha"><dt>Classificação</dt><dd>${CLASSES[e.prefixo]}</dd>${e.codigo_antigo ? h`<dt>Código antigo</dt><dd>${e.codigo_antigo}</dd>` : ''}<dt>Categoria</dt><dd>${e.categoria}</dd><dt>Manutenção</dt><dd>${e.manutencao ? 'Controle individual por unidade' : 'Controle por quantidade'}</dd><dt>Série</dt><dd>${e.serie || (e.manutencao ? 'Unidade sem número de série' : 'Não se aplica')}</dd><dt>Descrição</dt><dd>${e.descricao || '—'}</dd><dt>Observações</dt><dd>${e.observacoes || '—'}</dd></dl>
         <dl class="ficha"><dt>Modelo / referência</dt><dd>${e.referencia || '—'}</dd><dt>Responsável</dt><dd>${e.responsavel || '—'}</dd><dt>Manual</dt><dd>${/^https?:\/\//i.test(e.manual) ? h`<a href="${e.manual}" target="_blank" rel="noopener noreferrer">Abrir manual</a>` : e.manual || '—'}</dd></dl>
-        ${e.origem_compra ? h`<p>Origem: <a href="#/pedido?id=${e.origem_compra.pedido_id}">${e.origem_compra.pedido_codigo}</a>, ${e.origem_compra.fornecedor}. Inspeção por ${e.origem_compra.inspetor_nome || '—'} em ${dataCurta(e.origem_compra.concluida_em)}.</p>` : h`<p class="sub">Origem: chegada avulsa.</p>`}</section>
+        ${e.origem_compra ? h`<p>Origem: ${edita || pode('consulta', 'financeiro') ? h`<a href="#/pedido?id=${e.origem_compra.pedido_id}">${e.origem_compra.pedido_codigo}</a>` : e.origem_compra.pedido_codigo}, ${e.origem_compra.fornecedor}. Inspeção por ${e.origem_compra.inspetor_nome || '—'} em ${dataCurta(e.origem_compra.concluida_em)}.</p>` : h`<p class="sub">Origem: chegada avulsa.</p>`}</section>
         ${(e.transferencias || []).length ? h`<h2>Transferências de local</h2>${tabela({ linhas: e.transferencias, colunas: [
           { titulo: 'Data', valor: (t) => dataCurta(t.criado_em) }, { titulo: 'De', valor: (t) => t.de_local || '—' }, { titulo: 'Para', valor: (t) => t.para_local },
           { titulo: 'Quem / motivo', valor: (t) => h`${t.usuario_nome || '—'}<span class="sub">${t.motivo}</span>` },

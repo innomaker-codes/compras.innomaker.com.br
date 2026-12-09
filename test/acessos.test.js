@@ -260,3 +260,53 @@ test('Início: reembolsos a aprovar do Financeiro contam só os que ele aprova',
   assert.ok(todos > 0, 'há reembolsos esperando o Gerente ou o Diretor');
   assert.ok(p.reembolsos_aprovar < todos);
 });
+
+// Inventário para todos (09/12/2026): quem não é do Estoque nem de Suprimentos vê o que há, onde está e
+// as movimentações, mas não vê valores nem altera nada.
+test('Inventário: todos consultam sem valores; Estoque e Suprimentos veem o valor e alteram', async () => {
+  const local = ok(await chamar(P.est, 'GET', '/api/locais')).find((l) => l.ativo);
+  const item = ok(await chamar(P.est, 'POST', '/api/estoque', {
+    classificacao: 'CON', nome: 'Parafuso do teste de acesso', categoria: 'Ferramentas', unidade: 'un', quantidade: 5, unitario: 12.5, local_id: local.id,
+  }), 201).criados[0];
+  const outro = ok(await chamar(P.est, 'GET', '/api/locais')).find((l) => l.ativo && l.id !== local.id);
+  const centro = ok(await chamar(P.adm, 'GET', '/api/centros')).find((c) => c.ativo);
+  for (const quem of [P.sol, P.fin]) {
+    const lista = ok(await chamar(quem, 'GET', '/api/estoque'));
+    const daLista = lista.find((e) => e.id === item.id);
+    assert.ok(daLista, quem);
+    assert.ok(lista.every((e) => !('unitario' in e)), `${quem}: lista sem valor`);
+    assert.equal(Number(daLista.saldo), 5);
+    const ficha = ok(await chamar(quem, 'GET', `/api/estoque/${item.id}`));
+    assert.ok(!('unitario' in ficha), `${quem}: ficha sem valor`);
+    assert.equal(ficha.local_id, local.id);
+    assert.ok(ficha.movimentos.some((m) => m.tipo === 'ENTRADA'));
+    assert.ok(Array.isArray(ficha.transferencias));
+    // O resumo (só valores) e o histórico (guarda o valor antes e depois) ficam fechados.
+    assert.equal((await chamar(quem, 'GET', '/api/estoque/resumo')).status, 403);
+    assert.equal((await chamar(quem, 'GET', `/api/historico/estoque/${item.id}`)).status, 403);
+    // Excel sem a coluna do valor.
+    const csv = (await chamar(quem, 'GET', '/api/exportar/estoque')).corpo;
+    assert.ok(csv.includes(item.codigo) && !csv.includes('Valor unitário'), `${quem}: Excel sem valor`);
+    // Nada altera.
+    const v = ficha.versao;
+    assert.equal((await chamar(quem, 'POST', '/api/estoque', { classificacao: 'CON', nome: 'X', categoria: 'Ferramentas', unidade: 'un', quantidade: 1, local_id: local.id })).status, 403);
+    assert.equal((await chamar(quem, 'PUT', `/api/estoque/${item.id}`, { local_id: local.id, versao: v, nome: 'Outro nome', motivo: 'Tentativa' })).status, 403);
+    assert.equal((await chamar(quem, 'PUT', `/api/estoque/${item.id}/imagem`, { imagem_id: null, versao: v })).status, 403);
+    assert.equal((await chamar(quem, 'POST', `/api/estoque/${item.id}/transferir`, { local_id: outro.id, motivo: 'Tentativa', versao: v })).status, 403);
+    assert.equal((await chamar(quem, 'POST', `/api/estoque/${item.id}/baixas`, { quantidade: 1, centro_id: centro.id, versao: v })).status, 403);
+  }
+  // A busca do topo acha o item para todos.
+  assert.ok(ok(await chamar(P.sol, 'GET', `/api/busca?q=${encodeURIComponent(item.codigo)}`)).some((b) => b.tipo === 'Estoque' && b.link === `estoque-item?id=${item.id}`));
+  // Estoque e Suprimentos veem o valor, o resumo, o histórico e o Excel completo.
+  for (const quem of [P.est, P.sup, P.adm]) {
+    assert.equal(Number(ok(await chamar(quem, 'GET', `/api/estoque/${item.id}`)).unitario), 12.5, quem);
+    assert.ok(ok(await chamar(quem, 'GET', '/api/estoque')).find((e) => e.id === item.id).unitario != null, quem);
+    ok(await chamar(quem, 'GET', '/api/estoque/resumo'));
+    ok(await chamar(quem, 'GET', `/api/historico/estoque/${item.id}`));
+    assert.ok((await chamar(quem, 'GET', '/api/exportar/estoque')).corpo.includes('Valor unitário'), quem);
+  }
+  // O item continua como estava.
+  const depois = ok(await chamar(P.est, 'GET', `/api/estoque/${item.id}`));
+  assert.equal(depois.nome, 'Parafuso do teste de acesso');
+  assert.equal(Number(depois.saldo), 5);
+});
