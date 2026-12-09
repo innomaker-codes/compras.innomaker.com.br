@@ -5,11 +5,13 @@ import {
   passaSituacao, opcoesPessoas, opcoesLista, limparCache, numeros, selo, confirmar, codigoPequeno,
 } from '../ui.js';
 import { PERFIS_TXT } from './fin-comum.js';
+import { eventosAdm, estruturaAdm } from './rh-central.js';
 
 const ENTIDADES = {
   centro_custo: 'Centro de custo', fornecedor: 'Fornecedor', local: 'Local', lista: 'Lista', usuario: 'Acesso',
   configuracao: 'Configuração', material: 'Material', fechamento: 'Fechamento', pedido: 'Pedido', item: 'Item de pedido',
   compra: 'Compra', inspecao: 'Inspeção', estoque: 'Estoque', reembolso: 'Reembolso', voucher: 'Voucher', email: 'E-mail',
+  rh_evento: 'Evento (calendário)', rh_tipo_evento: 'Tipo de evento', rh_estrutura: 'Estrutura organizacional', rh_planilha: 'Planilha de horas',
 };
 export { ENTIDADES };
 
@@ -707,64 +709,82 @@ export const acessos = {
 };
 
 // =====================================================================
+// Abas (09/12/2026): Regras gerais | Eventos | Estrutura organizacional (estas duas vieram da Central de RH antiga).
 export const configuracoes = {
   titulo: 'Configurações',
   adm: true,
-  entidades: ['configuracao'],
-  async montar(el) {
-    let dados = [];
-    el.innerHTML = h`${cabecalho('Configurações', 'Regras gerais do sistema. Toda alteração pede motivo e fica na auditoria.')}
-      <section class="bloco atalhos-config"><h2>Outros cadastros e registros</h2><div class="atalhos">
-        <a href="#/listas"><strong>Categorias e unidades</strong><span>Siglas das categorias e unidades de medida</span></a>
-        <a href="#/locais"><strong>Locais de estoque</strong><span>Onde os materiais ficam guardados</span></a>
-        <a href="#/emails"><strong>E-mails</strong><span>Fila de envio, erros e reenvio</span></a>
-        <a href="#/auditoria"><strong>Auditoria</strong><span>Tudo o que foi gravado, por quem e por quê</span></a>
-        <a href="#/manual"><strong>Como usar</strong><span>Orientações para cada etapa</span></a>
-      </div></section>
-      <div data-lista></div>`.toString();
-    const lista = el.querySelector('[data-lista]');
-    const mostrar = (c) => {
-      if (c.tipo === 'bool') return c.valor ? 'Ligado' : 'Desligado';
-      if (c.tipo === 'categorias') return c.valor?.length ? c.valor.join(', ') : 'Nenhuma';
-      if (c.tipo === 'email') return c.valor || 'Não informado';
-      return String(c.valor ?? '');
+  entidades: ['configuracao', 'rh_evento', 'rh_estrutura'],
+  async montar(el, params) {
+    let aba = ['regras', 'eventos', 'estrutura'].includes(params?.get('aba')) ? params.get('aba') : 'regras';
+    let filho = null;
+    const desenhar = async () => {
+      el.innerHTML = h`${cabecalho('Configurações', {
+        regras: 'Regras gerais do sistema. Toda alteração pede motivo e fica na auditoria.',
+        eventos: 'Eventos da empresa no calendário de todos e no banco de horas.',
+        estrutura: 'Cargos, setores, departamentos e tipos de evento.',
+      }[aba])}
+        ${abas([['regras', 'Regras gerais'], ['eventos', 'Eventos'], ['estrutura', 'Estrutura organizacional']], aba)}<div data-aba></div>`.toString();
+      const alvo = el.querySelector('[data-aba]');
+      filho = await ({ regras: regrasGerais, eventos: eventosAdm, estrutura: estruturaAdm })[aba](alvo);
     };
-    const desenhar = () => {
-      lista.innerHTML = tabela({
-        linhas: dados,
-        colunas: [
-          { titulo: 'Configuração', valor: (c) => h`${c.rotulo}<span class="sub">${c.ajuda}</span>` },
-          { titulo: 'Valor atual', valor: (c) => h`<strong>${mostrar(c)}</strong>` },
-          { titulo: 'Alterada', valor: (c) => (c.atualizado_por_nome ? h`${dataCurta(c.atualizado_em)}<span class="sub">${c.atualizado_por_nome}</span>` : 'Valor inicial') },
-          { titulo: '', valor: (c) => acoes([{ acao: 'alterar', id: c.chave, rotulo: 'Alterar' }], [{ acao: 'historico', id: c.chave, rotulo: 'Histórico' }]) },
-        ],
-      }).toString();
-    };
-    const carregar = async () => { dados = await api('/api/configuracoes'); desenhar(); };
-    aoClicar(el, {
-      alterar: async (chave) => {
-        const c = dados.find((x) => x.chave === chave);
-        let campo;
-        if (c.tipo === 'bool') campo = { nome: 'valor', rotulo: c.rotulo, tipo: 'checkbox', largo: true };
-        else if (c.tipo === 'inteiro') campo = { nome: 'valor', rotulo: c.rotulo, tipo: 'numero', min: c.min, maxNum: c.max, obrigatorio: true, ajuda: `De ${c.min} a ${c.max}.` };
-        else if (c.tipo === 'email') campo = { nome: 'valor', rotulo: c.rotulo, tipo: 'email', max: 254, largo: true };
-        else campo = { nome: 'valor', rotulo: c.rotulo, tipo: 'checks', opcoes: await opcoesLista('CATEGORIA') };
-        await formulario({
-          titulo: c.rotulo, descricao: c.ajuda, campos: [campo], valores: { valor: c.valor }, pedirMotivo: true,
-          aoEnviar: async (d, opId) => {
-            const r = await api(`/api/configuracoes/${c.chave}`, { metodo: 'PUT', dados: d, opId });
-            avisar('Configuração salva.');
-            await carregar();
-            return r;
-          },
-        });
-      },
-      historico: (chave) => { const c = dados.find((x) => x.chave === chave); verHistorico('configuracao', c.chave, c.rotulo); },
-    });
-    await carregar();
-    return { recarregar: carregar };
+    aoClicar(el, { aba: async (a) => { if (a !== aba) { aba = a; await desenhar(); } } });
+    await desenhar();
+    return { recarregar: () => filho?.recarregar?.() };
   },
 };
+
+async function regrasGerais(el) {
+  let dados = [];
+  el.innerHTML = h`<section class="bloco atalhos-config"><h2>Outros cadastros e registros</h2><div class="atalhos">
+      <a href="#/listas"><strong>Categorias e unidades</strong><span>Siglas das categorias e unidades de medida</span></a>
+      <a href="#/locais"><strong>Locais de estoque</strong><span>Onde os materiais ficam guardados</span></a>
+      <a href="#/emails"><strong>E-mails</strong><span>Fila de envio, erros e reenvio</span></a>
+      <a href="#/auditoria"><strong>Auditoria</strong><span>Tudo o que foi gravado, por quem e por quê</span></a>
+      <a href="#/manual"><strong>Como usar</strong><span>Orientações para cada etapa</span></a>
+    </div></section>
+    <div data-lista></div>`.toString();
+  const lista = el.querySelector('[data-lista]');
+  const mostrar = (c) => {
+    if (c.tipo === 'bool') return c.valor ? 'Ligado' : 'Desligado';
+    if (c.tipo === 'categorias') return c.valor?.length ? c.valor.join(', ') : 'Nenhuma';
+    if (c.tipo === 'email') return c.valor || 'Não informado';
+    return String(c.valor ?? '');
+  };
+  const desenhar = () => {
+    lista.innerHTML = tabela({
+      linhas: dados,
+      colunas: [
+        { titulo: 'Configuração', valor: (c) => h`${c.rotulo}<span class="sub">${c.ajuda}</span>` },
+        { titulo: 'Valor atual', valor: (c) => h`<strong>${mostrar(c)}</strong>` },
+        { titulo: 'Alterada', valor: (c) => (c.atualizado_por_nome ? h`${dataCurta(c.atualizado_em)}<span class="sub">${c.atualizado_por_nome}</span>` : 'Valor inicial') },
+        { titulo: '', valor: (c) => acoes([{ acao: 'alterar', id: c.chave, rotulo: 'Alterar' }], [{ acao: 'historico', id: c.chave, rotulo: 'Histórico' }]) },
+      ],
+    }).toString();
+  };
+  const carregar = async () => { dados = await api('/api/configuracoes'); desenhar(); };
+  aoClicar(el, {
+    alterar: async (chave) => {
+      const c = dados.find((x) => x.chave === chave);
+      let campo;
+      if (c.tipo === 'bool') campo = { nome: 'valor', rotulo: c.rotulo, tipo: 'checkbox', largo: true };
+      else if (c.tipo === 'inteiro') campo = { nome: 'valor', rotulo: c.rotulo, tipo: 'numero', min: c.min, maxNum: c.max, obrigatorio: true, ajuda: `De ${c.min} a ${c.max}.` };
+      else if (c.tipo === 'email') campo = { nome: 'valor', rotulo: c.rotulo, tipo: 'email', max: 254, largo: true };
+      else campo = { nome: 'valor', rotulo: c.rotulo, tipo: 'checks', opcoes: await opcoesLista('CATEGORIA') };
+      await formulario({
+        titulo: c.rotulo, descricao: c.ajuda, campos: [campo], valores: { valor: c.valor }, pedirMotivo: true,
+        aoEnviar: async (d, opId) => {
+          const r = await api(`/api/configuracoes/${c.chave}`, { metodo: 'PUT', dados: d, opId });
+          avisar('Configuração salva.');
+          await carregar();
+          return r;
+        },
+      });
+    },
+    historico: (chave) => { const c = dados.find((x) => x.chave === chave); verHistorico('configuracao', c.chave, c.rotulo); },
+  });
+  await carregar();
+  return { recarregar: carregar };
+}
 
 // =====================================================================
 export const auditoria = {

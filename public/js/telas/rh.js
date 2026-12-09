@@ -6,9 +6,12 @@
 //  - Aprovações › Folgas e férias e Aprovações › Folha do mês.
 import {
   api, h, avisar, formulario, confirmar, painel, tabela, acoes, cabecalho, abas, numeros, dataBR, dataHora, moeda, num,
-  hojeISO, mesISO, opcoesPessoas, pode,
+  hojeISO, mesISO, pode, normal,
 } from '../ui.js';
 import { pedir, clicar, telaHoras } from './engenharia.js';
+import {
+  verFicha, editarFicha, imprimirCrachas, exportarResumo, exportarFichas, relatorioMensal, fotoOuIniciais,
+} from './rh-central.js';
 
 const VINCULO = { CLT: 'CLT', ESTAGIO: 'Estágio', PJ: 'PJ', BOLSISTA: 'Bolsista' };
 const TIPO = { FERIAS: 'Férias', FOLGA: 'Folga do banco', ATESTADO: 'Atestado', PROVA: 'Dia de prova' };
@@ -17,7 +20,6 @@ const ESTADO = {
   APROVADO: ['Aprovado', ''], RECUSADO: ['Recusado', 'vermelho'], CANCELADO: ['Cancelado', 'off'],
 };
 const SEMANA = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
-const DIAS = [['0', 'Dom'], ['1', 'Seg'], ['2', 'Ter'], ['3', 'Qua'], ['4', 'Qui'], ['5', 'Sex'], ['6', 'Sáb']];
 const hm = (min) => {
   if (min == null) return '—';
   const a = Math.abs(Math.round(min));
@@ -34,7 +36,7 @@ const mesBR = (m) => m.split('-').reverse().join('/');
 function avisoPonto(d) {
   if (!d.ponto.ligado) return h`<p class="nota alerta">A ligação com o PontoFácil ainda não foi configurada no servidor. Enquanto isso, o banco de horas fica sem batidas.</p>`;
   if (!d.ponto.vinculado) {
-    return h`<p class="nota alerta">${d.papeis.pede_ajuste || !d.papeis.altera ? 'Seu cadastro ainda não está ligado' : 'Este funcionário ainda não está ligado'} a uma pessoa do PontoFácil. ${d.papeis.altera ? 'Ligue em Funcionários › Editar cadastro.' : 'Peça ao RH para ligar.'}</p>`;
+    return h`<p class="nota alerta">${d.papeis.pede_ajuste || !d.papeis.altera ? 'Seu cadastro ainda não está ligado' : 'Este funcionário ainda não está ligado'} a uma pessoa do PontoFácil. ${d.papeis.altera ? 'Ligue em Funcionários › Editar ficha.' : 'Peça ao RH para ligar.'}</p>`;
   }
   return h`<p class="sub">Batidas do PontoFácil${d.ponto.atualizado_em ? `, atualizadas em ${dataHora(d.ponto.atualizado_em)}` : ''} (a cada 10 minutos). ✎ = batida incluída ou corrigida à mão.${d.ponto.erro ? h` <span class="texto-alerta">Última tentativa falhou: ${d.ponto.erro}</span>` : ''}</p>`;
 }
@@ -55,14 +57,14 @@ async function telaBanco(el, { usuarioId = null } = {}) {
         ['Saldo no mês', hm(d.periodo.saldo)],
         ['Previsto no mês', hmSemSinal(d.periodo.previsto)],
         ['Trabalhado', hmSemSinal(d.periodo.trabalhado), d.periodo.creditado !== d.periodo.trabalhado ? `${hmSemSinal(d.periodo.creditado)} com as horas em dobro` : ''],
-        ['Abonado', hmSemSinal(d.periodo.abono), 'feriados, férias, folgas e atestados'],
+        ['Abonado', hmSemSinal(d.periodo.abono), 'feriados, eventos, férias, folgas e atestados'],
       ])}
       ${d.creditos_lista.length ? h`<p class="nota">Créditos e débitos no mês: ${d.creditos_lista.map((c) => `${dataBR(c.data)} ${Number(c.horas) > 0 ? '+' : ''}${num(c.horas)} h (${c.motivo || c.tipo})`).join(' · ')}</p>` : ''}
       ${tabela({
         linhas: d.dias.map((x) => ({ ...x, id: x.data })),
         classeLinha: (x) => (x.feriado ? 'off' : x.saldo < 0 ? 'atrasada' : ''),
         colunas: [
-          { titulo: 'Dia', valor: (x) => h`${dataBR(x.data).slice(0, 5)}<span class="sub">${SEMANA[new Date(`${x.data}T00:00:00Z`).getUTCDay()]}</span>` },
+          { titulo: 'Dia', valor: (x) => h`${dataBR(x.data).slice(0, 5)}<span class="sub">${SEMANA[new Date(`${x.data}T00:00:00Z`).getUTCDay()]}</span>${x.eventos?.length ? h`<span class="sub">📅 ${x.eventos.join(', ')}</span>` : ''}` },
           { titulo: 'Marcações', valor: (x) => (x.marcacoes.length ? x.marcacoes.map((m) => `${m.tipo === 'ENTRADA' ? '▸' : '◂'} ${m.hora}${m.manual ? '✎' : ''}`).join('  ') : h`<span class="sub">—</span>`) },
           { titulo: 'Previsto', classe: 'num', valor: (x) => hmSemSinal(x.previsto) },
           { titulo: 'Trabalhado', classe: 'num', valor: (x) => h`${hmSemSinal(x.trabalhado)}${x.dobra && x.trabalhado ? h`<span class="sub">em dobro</span>` : ''}` },
@@ -336,58 +338,91 @@ export const rh = {
 
 async function funcionarios(el, { abrirBanco }) {
   let lista = [];
+  const f = { busca: '', situacao: 'ativos' };
   // Pessoas do PontoFácil livres (ou a já ligada a este funcionário).
   const opcoesPonto = async (uid) => (await api('/api/rh/ponto/pessoas'))
     .filter((p) => !p.usuario_id || String(p.usuario_id) === String(uid))
     .map((p) => ({ valor: p.id, rotulo: `${p.nome}${p.email ? ` · ${p.email}` : ''}${p.ativo ? '' : ' (saiu do PontoFácil)'}` }));
-  const camposCadastro = async (novo, uid) => [
-    ...(novo ? [{ nome: 'usuario_id', rotulo: 'Pessoa (quem já entrou no sistema)', tipo: 'select', obrigatorio: true, largo: true, opcoes: (await api('/api/rh/sem-cadastro')).map((p) => ({ valor: p.id, rotulo: `${p.nome} (${p.email})` })) }] : []),
-    { nome: 'matricula', rotulo: 'Matrícula (crachá)' },
-    { nome: 'cargo', rotulo: 'Cargo' },
-    { nome: 'setor', rotulo: 'Setor' },
-    { nome: 'vinculo', rotulo: 'Vínculo', tipo: 'select', vazio: false, opcoes: Object.entries(VINCULO).map(([valor, rotulo]) => ({ valor, rotulo })) },
-    { nome: 'admissao', rotulo: 'Admissão', tipo: 'data' },
-    ...(novo ? [] : [{ nome: 'desligamento', rotulo: 'Desligamento', tipo: 'data' }]),
-    { nome: 'gestor_id', rotulo: 'Gestor (aprova folgas e férias)', tipo: 'select', opcoes: await opcoesPessoas(), vazio: 'Sem gestor' },
-    { nome: 'diretor_id', rotulo: 'Diretor (aprova férias)', tipo: 'select', opcoes: await opcoesPessoas(), vazio: 'Sem diretor (o ADM aprova)' },
-    { nome: 'ponto_id', rotulo: 'Pessoa no PontoFácil (de onde vêm as batidas)', tipo: 'select', largo: true, opcoes: await opcoesPonto(uid), vazio: 'Sem vínculo (com o mesmo e-mail, liga sozinho)' },
-    { nome: 'banco_inicio', rotulo: 'Início do banco de horas', tipo: 'data', ajuda: 'Vazio: conta a partir da primeira batida no PontoFácil.' },
-    ...(novo ? [{ nome: 'salario', rotulo: 'Salário mensal (R$)', tipo: 'moeda' }] : []),
-    { nome: 'observacao', rotulo: 'Observação', largo: true, max: 500 },
-  ];
+  const desenharLista = () => {
+    const b = normal(f.busca);
+    const linhas = lista.filter((x) => (f.situacao === 'todos' || (f.situacao === 'ativos' ? !x.desligamento : x.desligamento))
+      && (!b || normal(`${x.nome} ${x.nome_social || ''} ${x.email} ${x.matricula} ${x.cargo} ${x.setor} ${x.departamento}`).includes(b)));
+    el.querySelector('[data-lista]').innerHTML = tabela({
+      linhas: linhas.map((x) => ({ ...x, id: x.usuario_id })),
+      vazio: 'Nenhum funcionário com esses filtros.',
+      classeLinha: (x) => (x.desligamento ? 'off' : ''),
+      colunas: [
+        { titulo: 'Pessoa', ordem: (x) => x.nome, valor: (x) => h`<div class="pessoa-linha">${fotoOuIniciais(x)}<div><strong>${x.nome_social || x.nome}</strong><span class="sub">${x.matricula ? `${x.matricula} · ` : ''}${x.email}</span>${x.desligamento ? '' : x.ponto_id ? h`<span class="sub">PontoFácil: ${x.ponto_nome || x.ponto_id}</span>` : h`<span class="selo alerta">sem vínculo com o PontoFácil</span>`}</div></div>` },
+        { titulo: 'Cargo', ordem: (x) => x.cargo || '', valor: (x) => h`${x.cargo || '—'}<span class="sub">${[x.departamento, x.setor, VINCULO[x.vinculo]].filter(Boolean).join(' · ')}</span>` },
+        { titulo: 'Admissão', ordem: (x) => x.admissao || '', valor: (x) => h`${x.admissao ? dataBR(x.admissao) : '—'}${x.desligamento ? h`<span class="sub">desligado em ${dataBR(x.desligamento)}</span>` : ''}` },
+        { titulo: 'Aprovam', valor: (x) => h`Gestor: ${x.gestor_nome || '—'}<span class="sub">Diretor: ${x.diretor_nome || 'ADM'}</span>` },
+        { titulo: 'Salário', classe: 'num', ordem: (x) => Number(x.salario || 0), valor: (x) => (x.salario ? h`${moeda(x.salario)}<span class="sub">hora ${moeda(Number(x.salario) / 220)}</span>` : h`<span class="selo vermelho">sem salário</span>`) },
+        { titulo: '', valor: (x) => acoes([{ acao: 'ver', id: x.usuario_id, rotulo: 'Ver ficha' }, { acao: 'banco', id: x.usuario_id, rotulo: 'Ponto e banco' }], [
+          { acao: 'editar', id: x.usuario_id, rotulo: 'Editar ficha' }, { acao: 'salarios', id: x.usuario_id, rotulo: 'Salário' },
+          { acao: 'jornadas', id: x.usuario_id, rotulo: 'Jornada (planilha de horas)' }, { acao: 'cracha', id: x.usuario_id, rotulo: 'Imprimir crachá' },
+        ]) },
+      ],
+    }).toString();
+    el.querySelector('[data-contagem]').textContent = `${linhas.length} de ${lista.length}`;
+  };
   const carregar = async () => {
     lista = await api('/api/rh/funcionarios');
-    el.innerHTML = h`<div class="filtros"><span class="sub">${lista.filter((f) => !f.desligamento).length} funcionários ativos</span><span class="espaco"></span>
-        <button class="btn btn-principal" data-acao="novo">Incluir funcionário</button></div>
-      ${tabela({
-        linhas: lista.map((f) => ({ ...f, id: f.usuario_id })),
-        vazio: 'Nenhum funcionário cadastrado. Inclua as pessoas que já entraram no sistema.',
-        classeLinha: (f) => (f.desligamento ? 'off' : ''),
-        colunas: [
-          { titulo: 'Pessoa', ordem: (f) => f.nome, valor: (f) => h`<strong>${f.nome}</strong><span class="sub">${f.matricula ? `${f.matricula} · ` : ''}${f.email}</span>${f.desligamento ? '' : f.ponto_id ? h`<span class="sub">PontoFácil: ${f.ponto_nome || f.ponto_id}</span>` : h`<span class="selo alerta">sem vínculo com o PontoFácil</span>`}` },
-          { titulo: 'Cargo', valor: (f) => h`${f.cargo || '—'}<span class="sub">${[f.setor, VINCULO[f.vinculo]].filter(Boolean).join(' · ')}</span>` },
-          { titulo: 'Admissão', ordem: (f) => f.admissao || '', valor: (f) => h`${f.admissao ? dataBR(f.admissao) : '—'}${f.desligamento ? h`<span class="sub">desligado em ${dataBR(f.desligamento)}</span>` : ''}` },
-          { titulo: 'Aprovam', valor: (f) => h`Gestor: ${f.gestor_nome || '—'}<span class="sub">Diretor: ${f.diretor_nome || 'ADM'}</span>` },
-          { titulo: 'Salário', classe: 'num', ordem: (f) => Number(f.salario || 0), valor: (f) => (f.salario ? h`${moeda(f.salario)}<span class="sub">hora ${moeda(Number(f.salario) / 220)}</span>` : h`<span class="selo vermelho">sem salário</span>`) },
-          { titulo: '', valor: (f) => acoes([{ acao: 'banco', id: f.usuario_id, rotulo: 'Ponto e banco' }], [
-            { acao: 'editar', id: f.usuario_id, rotulo: 'Editar cadastro' }, { acao: 'salarios', id: f.usuario_id, rotulo: 'Salário' }, { acao: 'jornadas', id: f.usuario_id, rotulo: 'Jornada' },
-          ]) },
-        ],
-      })}`.toString();
+    const ativos = lista.filter((x) => !x.desligamento);
+    el.querySelector('[data-kpis]').innerHTML = numeros([
+      ['Funcionários ativos', String(ativos.length)],
+      ['Sem vínculo com o PontoFácil', String(ativos.filter((x) => !x.ponto_id).length)],
+      ['Sem salário', String(ativos.filter((x) => !x.salario).length), 'ficam fora da folha'],
+      ['Departamentos', String(new Set(ativos.map((x) => x.departamento).filter(Boolean)).size)],
+    ]).toString();
+    desenharLista();
   };
+  el.innerHTML = h`<p class="nota">Todo login do sistema já aparece aqui como funcionário: o RH completa a ficha (dados pessoais, cargo, departamento, salário, ponto). A jornada de cada pessoa é a Planilha de Horas (Tarefas › Planilha de Horas).</p>
+    <div data-kpis></div>
+    <div class="filtros">
+      <label>Pesquisar<input type="search" data-filtro="busca" placeholder="Nome, e-mail, matrícula, cargo ou departamento"></label>
+      <label>Situação<select data-filtro="situacao"><option value="ativos">Ativos</option><option value="inativos">Inativos</option><option value="todos">Todos</option></select></label>
+      <span class="sub" data-contagem></span><span class="espaco"></span>
+      <button class="btn" data-acao="relatorio">Relatório mensal</button>
+      <button class="btn" data-acao="crachas">Crachás de todos</button>
+      <button class="btn" data-acao="resumo">Exportar resumo (CSV)</button>
+      <button class="btn" data-acao="fichas">Fichas completas (CSV)</button>
+      <button class="btn btn-principal" data-acao="novo">Incluir funcionário</button>
+    </div>
+    <div data-lista></div>`.toString();
+  el.addEventListener('input', (ev) => { const c = ev.target.dataset.filtro; if (c) { f[c] = ev.target.value; desenharLista(); } });
   clicar(el, {
     banco: (uid) => abrirBanco(uid),
+    ver: (uid) => verFicha(uid),
+    cracha: (uid) => imprimirCrachas(uid),
+    crachas: () => imprimirCrachas(),
+    resumo: () => exportarResumo(),
+    fichas: () => exportarFichas(),
+    relatorio: () => relatorioMensal(),
     novo: async () => {
-      await pedir(formulario, { titulo: 'Incluir funcionário', descricao: 'A jornada começa como segunda a sexta, 08:00–18:00 com almoço das 12:00 às 13:00; ajuste em Jornada.', campos: await camposCadastro(true), valores: { vinculo: 'CLT' }, largo: true,
-        aoEnviar: (dados, opId) => api('/api/rh/funcionarios', { metodo: 'POST', dados, opId }) });
+      const sem = await api('/api/rh/sem-cadastro');
+      if (!sem.length) {
+        avisar('Todos que já entraram no sistema estão na lista. Para alguém que ainda não entrou, use ADM › Usuários › Pré-cadastrar pessoa: a pessoa aparece aqui na hora.');
+        return;
+      }
+      await pedir(formulario, {
+        titulo: 'Incluir funcionário', descricao: 'Depois complete a ficha em Editar ficha.', largo: true,
+        campos: [
+          { nome: 'usuario_id', rotulo: 'Pessoa (quem já entrou no sistema)', tipo: 'select', obrigatorio: true, largo: true, opcoes: sem.map((p) => ({ valor: p.id, rotulo: `${p.nome} (${p.email})` })) },
+          { nome: 'matricula', rotulo: 'Matrícula (crachá)' },
+          { nome: 'cargo', rotulo: 'Cargo' },
+          { nome: 'vinculo', rotulo: 'Vínculo', tipo: 'select', vazio: false, opcoes: Object.entries(VINCULO).map(([valor, rotulo]) => ({ valor, rotulo })) },
+          { nome: 'admissao', rotulo: 'Admissão', tipo: 'data' },
+          { nome: 'salario', rotulo: 'Salário mensal (R$)', tipo: 'moeda' },
+        ],
+        valores: { vinculo: 'CLT' },
+        aoEnviar: (dados, opId) => api('/api/rh/funcionarios', { metodo: 'POST', dados, opId }),
+      });
       avisar('Funcionário incluído.');
       await carregar();
     },
     editar: async (uid) => {
-      const { funcionario: f } = await api(`/api/rh/funcionarios/${uid}`);
-      await pedir(formulario, { titulo: `Cadastro de ${f.nome}`, campos: await camposCadastro(false, uid), valores: f, largo: true,
-        aoEnviar: (dados, opId) => api(`/api/rh/funcionarios/${uid}`, { metodo: 'PUT', dados: { ...dados, versao: f.versao }, opId }) });
-      avisar('Cadastro salvo.');
+      if (!(await editarFicha(uid, opcoesPonto))) return;
+      avisar('Ficha salva.');
       await carregar();
     },
     salarios: async (uid) => {
@@ -406,26 +441,8 @@ async function funcionarios(el, { abrirBanco }) {
       avisar('Salário salvo.');
       await carregar();
     },
-    jornadas: async (uid) => {
-      const x = await api(`/api/rh/funcionarios/${uid}`);
-      const atual = x.jornadas[0] || { dias_semana: [1, 2, 3, 4, 5], entrada: '08:00', intervalo_inicio: '12:00', intervalo_fim: '13:00', saida: '18:00' };
-      await pedir(formulario, {
-        titulo: `Jornada de ${x.funcionario.nome}`, descricao: 'O previsto de cada dia sai da jornada vigente nele (entrada a saída, menos o intervalo).',
-        campos: [
-          { nome: 'historico', tipo: 'html', html: h`<ul class="lista-simples">${x.jornadas.map((j) => h`<li>Desde ${dataBR(j.inicio)}: ${j.dias_semana.map((dd) => SEMANA[dd]).join(', ')} · ${j.entrada}–${j.saida}${j.intervalo_inicio ? ` (intervalo ${j.intervalo_inicio}–${j.intervalo_fim})` : ''}</li>`)}</ul>` },
-          { nome: 'inicio', rotulo: 'Vale a partir de', tipo: 'data', obrigatorio: true },
-          { nome: 'dias_semana', rotulo: 'Dias de trabalho', tipo: 'checks', opcoes: DIAS.map(([valor, rotulo]) => ({ valor, rotulo })) },
-          { nome: 'entrada', rotulo: 'Entrada', placeholder: 'HH:MM', obrigatorio: true },
-          { nome: 'intervalo_inicio', rotulo: 'Início do intervalo', placeholder: 'HH:MM' },
-          { nome: 'intervalo_fim', rotulo: 'Fim do intervalo', placeholder: 'HH:MM' },
-          { nome: 'saida', rotulo: 'Saída', placeholder: 'HH:MM', obrigatorio: true },
-        ],
-        valores: { ...atual, inicio: hojeISO(), dias_semana: atual.dias_semana.map(String) },
-        aoEnviar: (dados, opId) => api(`/api/rh/funcionarios/${uid}/jornadas`, { metodo: 'POST', dados, opId }),
-      });
-      avisar('Jornada salva.');
-      await carregar();
-    },
+    // A jornada agora é a Planilha de Horas (blocos de meia hora), em Tarefas.
+    jornadas: (uid) => { location.hash = `#/tarefas?aba=planilha&pessoa=${uid}`; },
   });
   await carregar();
   return { recarregar: carregar };
@@ -440,7 +457,7 @@ async function bancoDeTodos(el, { pessoa }) {
     ? h`<p class="nota alerta">A ligação com o PontoFácil não está configurada no servidor (PONTO_URL, PONTO_USUARIO e PONTO_SENHA no .env). Sem ela, não chegam batidas.</p>`
     : h`<p class="sub">PontoFácil: ${s.em ? `atualizado em ${dataHora(s.em)} · ${s.pessoas} pessoas · ${s.batidas} batidas` : 'ainda não atualizado'} (a cada 10 minutos).
         ${s.erro ? h`<span class="texto-alerta">Última tentativa (${dataHora(s.tentativa_em)}) falhou: ${s.erro}</span>` : ''}
-        ${s.sem_vinculo?.length ? h`<span class="texto-alerta">Sem vínculo com o PontoFácil: ${s.sem_vinculo.join(', ')} (ligue em Funcionários › Editar cadastro).</span>` : ''}</p>`);
+        ${s.sem_vinculo?.length ? h`<span class="texto-alerta">Sem vínculo com o PontoFácil: ${s.sem_vinculo.join(', ')} (ligue em Funcionários › Editar ficha).</span>` : ''}</p>`);
   const desenhar = async () => {
     const status = await api('/api/rh/ponto/status');
     el.innerHTML = h`<div class="filtros"><label>Funcionário<select data-pessoa>${lista.map((f) => h`<option value="${f.usuario_id}" ${String(f.usuario_id) === String(atual) ? 'selected' : ''}>${f.nome}</option>`)}</select></label>

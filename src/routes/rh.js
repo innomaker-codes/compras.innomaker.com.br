@@ -252,7 +252,8 @@ rotasRH.get('/rh/funcionarios/:id', exigirRH, async (req, res) => {
        from rh_jornadas where usuario_id = $1 order by inicio desc`, [f.usuario_id],
   )).rows;
   const ficha = (await db.query('select cpf, foto, dados, versao from rh_fichas where usuario_id = $1', [f.usuario_id])).rows[0] || { cpf: '', foto: '', dados: {} };
-  res.json({ funcionario: { ...f, credito_inicial_horas: Number(f.credito_inicial_min || 0) / 60 }, ficha, salarios, jornadas });
+  const nomes = (await db.query('select (select nome from usuarios where id = $1) as gestor_nome, (select nome from usuarios where id = $2) as diretor_nome', [f.gestor_id, f.diretor_id])).rows[0];
+  res.json({ funcionario: { ...f, ...nomes, credito_inicial_horas: Number(f.credito_inicial_min || 0) / 60 }, ficha, salarios, jornadas });
 });
 
 // Fichas completas (exportação em CSV e crachás): só o RH.
