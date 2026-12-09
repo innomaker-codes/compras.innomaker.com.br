@@ -155,7 +155,7 @@ export async function carregarCronograma(q, user, c) {
     `select t.id, t.pai_id, t.ordem, t.nome, t.descricao, t.duracao, t.marco, t.inicio_fixo::text as inicio_fixo, t.prazo::text as prazo,
             t.progresso, t.situacao, t.responsavel_id, u.nome as responsavel_nome, t.horas_previstas,
             t.inicio::text as inicio, t.fim::text as fim, t.folga, t.critica, t.resumo,
-            t.base_inicio::text as base_inicio, t.base_fim::text as base_fim, t.base_duracao, t.versao,
+            t.base_inicio::text as base_inicio, t.base_fim::text as base_fim, t.base_duracao, t.conferencia, t.versao,
             (select count(*)::int from eng_comentarios x where x.tarefa_id = t.id) as comentarios,
             coalesce((select sum(h.horas) from eng_horas h where h.tarefa_id = t.id and h.estado = 'APROVADA'), 0) as horas_aprovadas,
             coalesce((select sum(h.horas) from eng_horas h where h.tarefa_id = t.id and h.estado = 'AGUARDANDO'), 0) as horas_aguardando

@@ -308,7 +308,7 @@ rotasEngenharia.put('/eng/tarefas/:id', mutacao(async ({ q, user, auditar, avisa
   return { corpo: { id: t.id } };
 }));
 
-// Andamento (situação e %): também o responsável pela tarefa (quadro, Minhas tarefas).
+// Andamento (situação e %): também o responsável pela tarefa (quadro e aba Tarefas).
 rotasEngenharia.put('/eng/tarefas/:id/andamento', mutacao(async ({ q, user, auditar, avisar, notificar }, req) => {
   const t = await tarefaOu404(q, id(req.params.id), true);
   const c = await projetoEng(q, t.centro_id);
@@ -521,7 +521,7 @@ rotasEngenharia.post('/eng/projetos/:id/msproject', mutacao(async ({ q, user, au
   return { corpo: { tarefas: lido.tarefas.length, avisos } };
 }));
 
-// ---------------- Minhas tarefas ----------------
+// ---------------- Tarefas da pessoa nos cronogramas (a tela é a aba Tarefas, em src/routes/tarefas.js) ----------------
 
 rotasEngenharia.get('/eng/minhas-tarefas', async (req, res) => {
   const db = await obterBanco();

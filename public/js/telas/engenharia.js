@@ -15,6 +15,22 @@ const diaN = (iso) => Date.parse(`${iso}T00:00:00Z`) / DIA_MS;
 const isoN = (n) => new Date(n * DIA_MS).toISOString().slice(0, 10);
 const horas = (v) => `${num(v)} h`;
 const seloSituacao = (s) => h`<span class="selo ${COR_SITUACAO[s]}">${SITUACAO[s]}</span>`;
+// Conferência da tarefa feita (aba Tarefas): o Gerente confere ou devolve o que o responsável concluiu.
+const CONFERENCIA = { PENDENTE: ['ambar', 'Esperando conferência'], DEVOLVIDA: ['vermelho', 'Devolvida'], CONFERIDA: ['', 'Conferida'] };
+const seloConferencia = (c) => (CONFERENCIA[c] ? h`<span class="selo ${CONFERENCIA[c][0]}">${CONFERENCIA[c][1]}</span>` : '');
+// Ausências da equipe (férias, folga e atestado de dia inteiro, aprovados no RH).
+const ESTADO_AUSENCIA = { PENDENTE: ['ambar', 'Esperando decisão'], APLICADA: ['', 'Datas ajustadas'], IGNORADA: ['off', 'Datas mantidas'] };
+const seloAusencia = (e) => h`<span class="selo ${ESTADO_AUSENCIA[e][0]}">${ESTADO_AUSENCIA[e][1]}</span>`;
+const periodo = (a) => (a.fim !== a.inicio ? `${dataBR(a.inicio)} a ${dataBR(a.fim)}` : dataBR(a.inicio));
+// O aviso e o painel das ausências ficam para quem edita o cronograma ou decide (Gerente, Diretor, ADM).
+const veAusencias = (d) => Boolean(d.papeis.edita || d.ausencias.some((a) => a.decide));
+function avisoAusencias(d) {
+  if (!d.ausencias?.length || !veAusencias(d)) return '';
+  const decidir = d.ausencias.filter((a) => a.estado === 'PENDENTE' && a.decide).length;
+  return h`<div class="nota alerta"><strong>Ausências da equipe neste projeto${decidir ? ` (${decidir} ${decidir === 1 ? 'espera' : 'esperam'} a sua decisão)` : ''}:</strong>
+    <ul>${d.ausencias.map((a) => h`<li>${a.nome} · ${a.tipo} · ${periodo(a)} ${seloAusencia(a.estado)}</li>`)}</ul>
+    <button type="button" class="btn btn-pequeno${decidir ? ' btn-principal' : ''}" data-acao="ausencias">${decidir ? 'Decidir as datas' : 'Ver as ausências'}</button></div>`;
+}
 // Cancelar uma janela (formulário ou confirmação) resolve null: a ação para ali, sem aviso nem recarga.
 // Guarda uma preferência no navegador (a escala do Gantt); sem armazenamento (modo privado, testes), segue sem guardar.
 function lembrar(chave, valor) {
@@ -76,6 +92,7 @@ export const cronograma = {
     let escala = lembrar('gantt-escala') || 'dia';
     let d;
     let abrirTarefa = params.get('tarefa');
+    let abrirAusencias = params.get('ausencias') === '1';
 
     const desenhar = () => {
       const r = d.resumo;
@@ -97,6 +114,7 @@ export const cronograma = {
           d.papeis.ve_custo && ['Custo de HH', moeda(r.custo), 'horas aprovadas × valor da hora'],
         ])}
         ${d.avisos.length ? h`<div class="nota alerta"><strong>Compras que podem atrasar tarefas:</strong><ul>${d.avisos.map((a) => h`<li><a href="#" data-acao="tarefa" data-id="${a.tarefa_id}">${a.texto}</a></li>`)}</ul></div>` : ''}
+        ${avisoAusencias(d)}
         ${abas([['gantt', 'Gantt'], ['quadro', 'Quadro'], ['lista', 'Lista'], ['horas', 'Horas']], vista)}
         <div data-vista></div>`.toString();
       const alvo = el.querySelector('[data-vista]');
@@ -115,6 +133,56 @@ export const cronograma = {
       d = await api(`/api/eng/projetos/${centroId}`);
       desenhar();
       if (abrirTarefa) { const t = abrirTarefa; abrirTarefa = null; detalhe(t); }
+      if (abrirAusencias) { abrirAusencias = false; if (veAusencias(d)) await verAusencias(); }
+    };
+
+    // Ausências da equipe: o que muda nas datas e a decisão do Gerente (mudar, manter, desfazer).
+    const verAusencias = async () => {
+      const lista = await api(`/api/eng/projetos/${centroId}/ausencias`);
+      const dlg = painel({
+        titulo: 'Ausências da equipe', lateral: true,
+        descricao: 'Férias, folgas e atestados de dia inteiro, já aprovados no RH, de quem tem tarefa aberta neste projeto. As datas das tarefas só mudam quando o Gerente aprova (o Diretor, se o ausente for o Gerente).',
+        corpo: lista.length ? h`<div class="eng-ausencias">${lista.map((a) => h`<section class="bloco">
+            <h3>${a.nome} ${seloAusencia(a.estado)}</h3>
+            <p class="sub">${a.tipo} · ${periodo(a)}</p>
+            ${a.decidido_por_nome ? h`<p class="sub">${a.estado === 'APLICADA' ? 'Datas ajustadas' : 'Datas mantidas'} por ${a.decidido_por_nome} em ${dataHora(a.decidido_em)}${a.motivo ? ` · ${a.motivo}` : ''}</p>` : ''}
+            ${a.estado === 'APLICADA'
+              ? h`<p>As datas já contam a ausência.${a.tarefas.length ? ` Tarefas no período: ${a.tarefas.map((t) => t.nome).join(', ')}.` : ''}</p>`
+              : a.mudancas.length
+                ? h`<p>Se mudar as datas:</p>${tabela({ linhas: a.mudancas, colunas: [
+                  { titulo: 'Tarefa', valor: (m) => m.nome },
+                  { titulo: 'Hoje', valor: (m) => `${dataBR(m.inicio_antes)} a ${dataBR(m.fim_antes)}` },
+                  { titulo: 'Com a ausência', valor: (m) => h`${dataBR(m.inicio)} a <strong>${dataBR(m.fim)}</strong>` },
+                ] })}`
+                : h`<p class="sub">As datas não mudam: a ausência cai em dias sem trabalho nas tarefas.</p>`}
+            <div class="acoes">${a.decide
+              ? (a.estado === 'APLICADA'
+                ? h`<button class="btn" data-acao="decidir" data-id="${a.pedido_id}:nao">Desfazer (voltar as datas)</button>`
+                : h`<button class="btn btn-principal" data-acao="decidir" data-id="${a.pedido_id}:sim">Mudar as datas</button>${a.estado === 'PENDENTE' ? h`<button class="btn" data-acao="decidir" data-id="${a.pedido_id}:nao">Manter as datas</button>` : ''}`)
+              : a.estado === 'PENDENTE' ? h`<span class="sub">Quem decide é o Gerente do projeto (ou o Diretor, se o ausente for o Gerente).</span>` : ''}</div>
+          </section>`)}</div>` : h`<p class="sub">Nenhuma ausência da equipe atinge as tarefas deste projeto.</p>`,
+      });
+      clicar(dlg, {
+        decidir: async (alvo) => {
+          const [pid, como] = alvo.split(':');
+          const a = lista.find((x) => String(x.pedido_id) === pid);
+          const aplicar = como === 'sim';
+          const desfazer = !aplicar && a.estado === 'APLICADA';
+          await pedir(formulario, {
+            titulo: aplicar ? `Mudar as datas pela ausência de ${a.nome}?` : desfazer ? `Voltar as datas de antes da ausência de ${a.nome}?` : `Manter as datas apesar da ausência de ${a.nome}?`,
+            descricao: aplicar
+              ? `${a.mudancas.length ? `${a.mudancas.length} ${a.mudancas.length === 1 ? 'tarefa muda' : 'tarefas mudam'} de data, como na tabela. ` : ''}${a.nome} recebe um aviso. Dá para desfazer depois.`
+              : desfazer ? 'As tarefas voltam a ser calculadas sem a ausência. Ela fica só como aviso.' : 'A ausência fica só como aviso. Dá para mudar as datas depois.',
+            campos: [{ nome: 'motivo', rotulo: 'Observação (opcional)', tipo: 'texto', largo: true, max: 300 }],
+            botao: aplicar ? 'Mudar as datas' : desfazer ? 'Voltar as datas' : 'Manter as datas',
+            aoEnviar: (dados, opId) => api(`/api/eng/projetos/${centroId}/ausencias/${pid}`, { metodo: 'POST', dados: { aplicar, motivo: dados.motivo || '' }, opId }),
+          });
+          dlg.close();
+          avisar(aplicar ? 'Datas ajustadas pela ausência.' : desfazer ? 'As datas voltaram ao que eram sem a ausência.' : 'Datas mantidas. A ausência fica só como aviso.');
+          await carregar();
+          await verAusencias();
+        },
+      });
     };
 
     const porId = (tid) => d.tarefas.find((t) => String(t.id) === String(tid));
@@ -173,7 +241,7 @@ export const cronograma = {
         descricao: h`${t.resumo ? 'Fase' : t.marco ? 'Marco' : 'Tarefa'} · ${t.inicio ? `${dataBR(t.inicio)} a ${dataBR(t.fim)}` : 'sem datas'}${t.critica ? ' · caminho crítico' : ''}`,
         corpo: h`<div class="eng-detalhe">
           <dl class="ficha">
-            <dt>Situação</dt><dd>${seloSituacao(t.situacao)} ${t.progresso}%${t.atrasada ? h` <span class="selo vermelho">Atrasada</span>` : ''}</dd>
+            <dt>Situação</dt><dd>${seloSituacao(t.situacao)} ${t.progresso}%${t.atrasada ? h` <span class="selo vermelho">Atrasada</span>` : ''} ${seloConferencia(t.conferencia)}${t.conferencia ? h` <a href="#/tarefas?ver=eng-${t.id}">ver na aba Tarefas</a>` : ''}</dd>
             <dt>Responsável</dt><dd>${t.responsavel_nome || '—'}</dd>
             <dt>Duração</dt><dd>${t.duracao} ${t.duracao === 1 ? 'dia' : 'dias'} de trabalho${t.folga != null && !t.resumo ? h`<span class="sub">folga: ${t.folga} ${t.folga === 1 ? 'dia' : 'dias'}</span>` : ''}</dd>
             ${t.prazo ? h`<dt>Prazo</dt><dd>${dataBR(t.prazo)}${t.fim > t.prazo ? h` <span class="selo vermelho">fim passa do prazo</span>` : ''}</dd>` : ''}
@@ -290,6 +358,7 @@ export const cronograma = {
       aba: (v) => { vista = v; desenhar(); },
       escala: (v) => { escala = v; lembrar('gantt-escala', v); desenhar(); },
       tarefa: (tid) => detalhe(tid),
+      ausencias: () => verAusencias(),
       nova: () => nova(),
       editar: (tid) => editar(tid),
       mover: (alvo) => { const [tid, como] = alvo.split(':'); return mover(tid, como); },
@@ -368,6 +437,20 @@ function gantt(d, escala) {
     ? Array.from({ length: total }, (_, k) => { const iso = isoN(ini + k); return h`<span style="left:${k * L}px;width:${L}px" class="${iso === hojeISO() ? 'hoje' : ''}">${Number(iso.slice(8))}</span>`; })
     : Array.from({ length: total }, (_, k) => { const iso = isoN(ini + k); return new Date((ini + k) * DIA_MS).getUTCDay() === 1 ? h`<span style="left:${k * L}px;width:${L * 7}px">${iso.slice(8)}/${iso.slice(5, 7)}</span>` : ''; });
   const linhaDe = new Map(d.tarefas.map((t, i) => [t.id, i]));
+  // Dias de ausência de cada pessoa (qualquer decisão: a marca avisa mesmo quando as datas foram mantidas).
+  const ausentes = new Map();
+  for (const a of d.ausencias || []) {
+    for (const dia of a.dias) ausentes.set(`${a.usuario_id}:${dia}`, `${a.nome}: ${a.tipo.toLowerCase()} (${ESTADO_AUSENCIA[a.estado][1].toLowerCase()})`);
+  }
+  const marcasAusencia = (t) => {
+    if (!t.responsavel_id || t.resumo || !ausentes.size) return '';
+    const marcas = [];
+    for (let n = ini; n <= fim; n++) {
+      const titulo = ausentes.get(`${t.responsavel_id}:${isoN(n)}`);
+      if (titulo) marcas.push(h`<i class="g-ausencia" style="left:${(n - ini) * L}px;width:${L}px" title="${titulo}"></i>`);
+    }
+    return marcas;
+  };
   const barras = d.tarefas.map((t, i) => {
     if (!t.inicio) return '';
     const left = x(t.inicio);
@@ -378,7 +461,7 @@ function gantt(d, escala) {
     if (t.marco) barra = h`<button type="button" class="g-marco${t.critica ? ' critica' : ''}" style="left:${left + L / 2 - 8}px" data-acao="tarefa" data-id="${t.id}" title="${titulo}" aria-label="${titulo}"></button>`;
     else if (t.resumo) barra = h`<button type="button" class="g-resumo" style="left:${left}px;width:${w}px" data-acao="tarefa" data-id="${t.id}" title="${titulo}" aria-label="${titulo}"><i style="width:${t.progresso}%"></i></button>`;
     else barra = h`<button type="button" class="g-barra${t.critica ? ' critica' : ''}${t.atrasada ? ' atrasada' : ''}" style="left:${left}px;width:${w}px" data-acao="tarefa" data-id="${t.id}" title="${titulo}" aria-label="${titulo}"><i style="width:${t.progresso}%"></i>${escala === 'dia' && w > 60 ? h`<span>${t.responsavel_nome ? t.responsavel_nome.split(' ')[0] : ''}</span>` : ''}</button>`;
-    return h`<div class="g-linha" style="top:${i * ALT}px">${base}${barra}</div>`;
+    return h`<div class="g-linha" style="top:${i * ALT}px">${marcasAusencia(t)}${base}${barra}</div>`;
   });
   // Ligações: da ponta da predecessora até a ponta da sucessora (conforme o tipo).
   const setas = d.dependencias.map((l) => {
@@ -399,7 +482,7 @@ function gantt(d, escala) {
   }).join('');
   const alturaTotal = d.tarefas.length * ALT;
   return h`<div class="filtros"><div class="segmentos"><div role="group" aria-label="Escala">${[['dia', 'Dias'], ['semana', 'Semanas']].map(([v, r]) => h`<button type="button" class="segmento" data-acao="escala" data-id="${v}" aria-pressed="${String(escala === v)}">${r}</button>`)}</div></div>
-      <span class="legenda-gantt"><i class="lg-normal"></i>Tarefa <i class="lg-critica"></i>Caminho crítico <i class="lg-base"></i>Linha de base <i class="lg-folga"></i>Sem trabalho</span></div>
+      <span class="legenda-gantt"><i class="lg-normal"></i>Tarefa <i class="lg-critica"></i>Caminho crítico <i class="lg-base"></i>Linha de base <i class="lg-folga"></i>Sem trabalho${d.ausencias?.length ? h` <i class="lg-ausencia"></i>Ausência do responsável` : ''}</span></div>
     <div class="gantt" style="--alt:${ALT}px">
       <div class="g-tabela">
         <div class="g-cab"><span>Tarefa</span><span>Dias</span><span>Início</span><span>Fim</span></div>
@@ -438,7 +521,7 @@ function quadro(d) {
             <a href="#" data-acao="tarefa" data-id="${t.id}" class="forte">${t.nome}</a>
             ${t.pai_id && fases.get(t.pai_id) ? h`<span class="sub">${fases.get(t.pai_id)}</span>` : ''}
             <span class="sub">${t.responsavel_nome || 'Sem responsável'} · ${t.fim ? `até ${dataBR(t.fim)}` : 'sem data'}</span>
-            <div class="cartao-pe">${t.atrasada ? h`<span class="selo vermelho">Atrasada</span>` : ''}${t.critica ? h`<span class="selo ambar">Crítica</span>` : ''}${t.comentarios ? h`<span class="sub">${t.comentarios} coment.</span>` : ''}${t.compras.some((c) => c.aviso) ? h`<span class="selo vermelho">Compra</span>` : ''}
+            <div class="cartao-pe">${seloConferencia(t.conferencia)}${t.atrasada ? h`<span class="selo vermelho">Atrasada</span>` : ''}${t.critica ? h`<span class="selo ambar">Crítica</span>` : ''}${t.comentarios ? h`<span class="sub">${t.comentarios} coment.</span>` : ''}${t.compras.some((c) => c.aviso) ? h`<span class="selo vermelho">Compra</span>` : ''}
               ${mexe ? outros.map((o) => h`<button type="button" class="btn btn-pequeno" data-acao="andar" data-id="${t.id}:${o}" title="Mover para ${SITUACAO[o]}">${SITUACAO[o]}</button>`) : ''}</div>
           </article>`;
         })}</section>`;
@@ -458,7 +541,7 @@ function listaTarefas(d) {
       { titulo: 'Dias', classe: 'num', valor: (t) => (t.marco ? 'Marco' : t.duracao) },
       { titulo: 'Início', valor: (t) => (t.inicio ? dataBR(t.inicio) : '—') },
       { titulo: 'Fim', valor: (t) => h`${t.fim ? dataBR(t.fim) : '—'}${t.base_fim && t.base_fim !== t.fim ? h`<span class="sub">base ${dataBR(t.base_fim)}</span>` : ''}` },
-      { titulo: 'Situação', valor: (t) => h`${seloSituacao(t.situacao)}<span class="sub">${t.progresso}%</span>` },
+      { titulo: 'Situação', valor: (t) => h`${seloSituacao(t.situacao)} ${seloConferencia(t.conferencia)}<span class="sub">${t.progresso}%</span>` },
       { titulo: 'Horas', classe: 'num', valor: (t) => (Number(t.horas_aprovadas) || Number(t.horas_aguardando) ? h`${horas(t.horas_aprovadas)}${Number(t.horas_aguardando) ? h`<span class="sub">+${num(t.horas_aguardando)} aguardando</span>` : ''}` : '—') },
       edita && { titulo: '', valor: (t) => acoes([{ acao: 'editar', id: t.id, rotulo: 'Editar' }], [
         { acao: 'mover', id: `${t.id}:cima`, rotulo: 'Subir' }, { acao: 'mover', id: `${t.id}:baixo`, rotulo: 'Descer' },

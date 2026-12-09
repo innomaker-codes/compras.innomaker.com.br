@@ -79,7 +79,7 @@ Com ela, o site importa e exporta projetos do MS Project.
 | Foco | Cronograma e tarefas juntos: as mesmas tarefas em Gantt (datas, dependências, caminho crítico, linha de base) e em quadro (a fazer, fazendo, feito), com responsável, prazo e comentários. |
 | MS Project | Importar e exportar o XML (MSPDI) que o MS Project e o ProjectLibre salvam, no próprio sistema. Sem .mpp e sem serviço extra. |
 | Quem edita | Gerente e Diretor do projeto, mais a nova área Engenharia (grupo do login ou extra em ADM › Acessos). O grupo do projeto vê o cronograma e atualiza só as próprias tarefas. |
-| Menu | Novo grupo Engenharia com Serviços (sai de Minhas), Cronogramas e Minhas tarefas. Cada projeto ganha a parte Engenharia, que reúne a lista de compras (tudo o que já existe em Serviços), o cronograma (estilo MS Project) e as tarefas (estilo ClickUp). |
+| Menu | Novo grupo Engenharia com Serviços (sai de Minhas) e Cronogramas. Minhas tarefas virou a aba Tarefas, no alto do menu (09/12/2026, ver abaixo). Cada projeto ganha a parte Engenharia, que reúne a lista de compras (tudo o que já existe em Serviços), o cronograma (estilo MS Project) e as tarefas (estilo ClickUp). |
 | Centros | Todos os projetos (PRJ). Manutenção e Suprimentos continuam com o Calendário que já têm. |
 | Ligações | Compras (solicitações ligadas à tarefa; aviso quando a entrega passa do início da tarefa), Calendário (camada Engenharia), Avisos (sino e e-mail ao receber tarefa e quando ela atrasa) e Horas. |
 | Dias de trabalho | O Gerente escolhe os dias da semana de trabalho do projeto (padrão: segunda a sexta; pode incluir sábado e domingo). Os feriados vêm do calendário de feriados e o Gerente não os altera. |
@@ -97,3 +97,14 @@ Com ela, o site importa e exporta projetos do MS Project.
   Amarante, 10/01: só aparece no calendário dos bancos (Febraban); conferir a lei municipal.
 - Feriados "internacionais": não há lista oficial; ficou decidido usar as datas mundiais que já são
   feriado nacional.
+
+### Tarefas e ausências (09/12/2026)
+
+| Assunto | Decisão |
+|---|---|
+| Aba Tarefas | No alto do menu, junto de Calendário e Meu RH, no lugar de Minhas tarefas (o endereço antigo leva para ela). Reúne as tarefas do cronograma e as avulsas, em Comigo, Para conferir, Que passei e Concluídas. |
+| Tarefa avulsa | Quem cuida de alguma área ou projeto (Gerente, Gestor, Diretor ou substituto) e o ADM passam para outra pessoa. Quem passou confere; o ADM também pode. |
+| Conferência | Concluir deixa a tarefa esperando conferência e avisa quem confere: no cronograma, o Gerente do projeto (se ele for o responsável, o Diretor); quem edita o cronograma também pode conferir. Devolver volta para Fazendo com o motivo. Ninguém confere a própria tarefa. O cronograma mostra o selo (esperando conferência, devolvida, conferida). |
+| Anotações e conversa | Só quem recebeu escreve anotações; quem confere lê. A conversa é entre quem recebeu e quem confere, com aviso a cada mensagem. No cronograma, a conversa é a mesma dos comentários da tarefa. |
+| Ausências | Férias, folga e atestado de dia inteiro, já aprovados no RH, de quem tem tarefa aberta no projeto: aviso no alto do cronograma, dias riscados no Gantt e a camada Engenharia do Calendário. Folga de poucas horas não mexe nas datas. |
+| Quem decide as datas | O Gerente do projeto (o Diretor, se o ausente for o Gerente; o ADM sempre; nunca a própria pessoa). "Mudar as datas" recalcula as tarefas da pessoa e as que dependem delas e avisa a pessoa; "Manter as datas" deixa só o aviso. Dá para desfazer. A equipe vê "Ausente", sem o motivo. |

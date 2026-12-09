@@ -35,6 +35,10 @@ const SECOES = [
     'O menu manda: cada pessoa vê no menu só as telas que pode abrir, e uma tela fora do menu dela não abre.',
     'Férias: em Aprovações › Substituto nas férias, cadastre quem aprova no seu lugar por um período. A decisão fica registrada como "substituto de".',
   ]],
+  ['fluxograma', 'Começo', 'Fluxograma do sistema', '', 'Todos', [
+    h`O fluxograma mostra, num desenho só, o caminho de cada assunto (compras, cotações, tarefas, ponto, ausências, RH e Financeiro) e quem age em cada etapa: <a href="https://claude.ai/artifact/Rs22WQ6AKmm9uyTG6SBj9k?sk=uJ8LsYCa_HSB-kvT_OynRA" target="_blank" rel="noopener">abrir o fluxograma</a> (abre numa aba nova).`,
+    'Dentro do sistema, cada pedido também tem o botão Fluxo de compra, com o caminho daquele pedido.',
+  ]],
 
   // ---------------- Minhas ----------------
   ['solicitar', 'Minhas', 'Pedir uma compra', 'solicitar', 'Todos', [
@@ -48,6 +52,7 @@ const SECOES = [
     'Em Minhas › Solicitações, a aba Compras separa Em andamento, Rascunhos salvos e Concluídos. A aba Reembolsos mostra os seus reembolsos.',
     'Abra o pedido para ver a situação de cada item, quem decidiu e por quê, as cotações, a compra, a entrega e os documentos.',
     'Item devolvido para correção aparece em destaque: corrija e use Reenviar (vira uma nova revisão R01, R02…).',
+    'Suprimentos pediu alteração ou mais detalhes na cotação? O item aparece em destaque com a pergunta. Corrija o item (se precisar) e use Responder a Suprimentos: a resposta é obrigatória e o item volta direto para a cotação, sem passar de novo pela aprovação da necessidade.',
     'Fluxo de compra mostra o caminho completo de uma compra, com quem age em cada etapa.',
   ]],
   ['aprovacoes', 'Minhas', 'Aprovações', 'aprovacoes', 'Gerentes, Gestores e Diretores', [
@@ -70,7 +75,16 @@ const SECOES = [
 
   ['calendario', 'Minhas', 'Calendário', 'calendario', 'Todos', [
     'Um calendário só, em camadas: Minhas datas (para todos), Compras (Suprimentos e Consulta veem todas; Gerente, Diretor e substituto, as dos centros de que cuidam), Financeiro (vencimentos), Empréstimos LAVA (Estoque e Suprimentos) e Manutenção (gestão).',
+    'Camada Engenharia: férias, folgas e atestados aprovados de quem tem tarefa nos projetos de que você cuida. Clique para abrir as ausências no cronograma do projeto.',
     'Ligue e desligue as camadas; a escolha fica guardada no navegador.',
+  ]],
+  ['tarefas', 'Minhas', 'Tarefas', 'tarefas', 'Todos (passam tarefa: Gerentes, Gestores, Diretores e ADM)', [
+    'Tarefas fica no alto do menu, junto do Calendário e do Meu RH. Reúne as tarefas dos cronogramas dos projetos e as tarefas avulsas (fora de projeto).',
+    'As abas: Comigo (o que você recebeu e ainda não acabou), Para conferir (o que concluíram e espera você), Que passei (o que você passou para outras pessoas) e Concluídas. O número no menu soma as novas, as devolvidas e as que esperam a sua conferência.',
+    'Nova tarefa (Gerente, Gestor ou Diretor de alguma área ou projeto, e o ADM): o que fazer, para quem, o prazo, a área ou projeto (opcional) e os detalhes. A pessoa recebe um aviso. Ninguém passa tarefa para si mesmo.',
+    'Abra a tarefa: Começar, Concluir (com um comentário opcional), Anotações (só quem recebeu escreve; quem confere também lê) e a Conversa com quem passou a tarefa. Cada mensagem avisa a outra pessoa.',
+    'Concluiu? A tarefa fica "Esperando conferência" e quem passou (no cronograma, o Gerente do projeto; se ele for o responsável, o Diretor) é avisado. Conferir aprova; Devolver volta a tarefa para Fazendo, com o que falta, e você é avisado.',
+    'Quem passou uma tarefa avulsa pode alterar ou cancelar (com motivo) enquanto ela está aberta. As tarefas do cronograma têm os botões Abrir no cronograma e Lançar horas.',
   ]],
   ['consulta', 'Minhas', 'Consulta', 'consulta', 'Suprimentos, Financeiro, Consulta e quem cuida de centros de custo', [
     'Todos os produtos pedidos, da solicitação à entrega, com filtros de mês de solicitação, de compra e de pagamento.',
@@ -119,10 +133,14 @@ const SECOES = [
     'Quadro: arraste o cartão entre A fazer, Fazendo e Feito. Lista: suba, desça, coloque uma tarefa dentro de uma fase ou tire dela.',
     'Clique numa tarefa para ver o detalhe: responsável, datas, andamento, ligações, comentários, compras ligadas (com aviso se a compra pode atrasar a tarefa) e horas lançadas.',
     'MS Project: exporte o cronograma em XML (abre no Project) ou importe um XML salvo no Project. A importação substitui as tarefas e só vale antes de haver horas lançadas.',
+    'Conferência: tarefa concluída pelo responsável mostra "Esperando conferência" até o Gerente conferir na aba Tarefas; depois, "Conferida". Tarefa devolvida mostra "Devolvida" e volta para Fazendo. As suas tarefas, em todos os projetos, ficam na aba Tarefas (no alto do menu). Quando uma tarefa atrasa, você e o Gerente recebem um aviso uma vez.',
   ]],
-  ['minhas-tarefas', 'Engenharia', 'Minhas tarefas', 'minhas-tarefas', 'Todos', [
-    'Mostra as tarefas em que você é o responsável, em todos os projetos, com as atrasadas primeiro. Você muda a situação e o andamento (%) das suas tarefas.',
-    'Quando uma tarefa atrasa, você e o Gerente do projeto recebem um aviso uma vez.',
+  ['ausencias-cronograma', 'Engenharia', 'Ausências da equipe no cronograma', 'cronogramas', 'Gerente e Diretor do projeto (decidem); Engenharia e ADM (veem)', [
+    'Férias, folgas e atestados de dia inteiro, já aprovados no RH, de quem tem tarefa aberta no projeto aparecem no cronograma: um aviso no alto e, no Gantt, dias riscados na linha das tarefas da pessoa. Folga de poucas horas aparece no Calendário, mas não mexe nas datas.',
+    'O sistema mostra como ficariam as datas sem a pessoa nesses dias, mas nada muda sozinho. O Gerente do projeto decide em Ver as ausências (ou Decidir as datas): Mudar as datas (as tarefas da pessoa, e as que dependem delas, andam para frente; a pessoa é avisada) ou Manter as datas (a ausência fica só como aviso).',
+    'Mudou de ideia? Desfazer volta as datas; Mudar as datas vale também depois de ter mantido. Tudo fica no histórico do cronograma.',
+    'Quem decide: o Gerente do projeto; se o ausente for o Gerente, o Diretor; o ADM sempre. Ninguém decide sobre a própria ausência. O número ao lado de Cronogramas no menu mostra as ausências que esperam você.',
+    'O resto da equipe vê só "Ausente" nos dias, sem o motivo.',
   ]],
   ['horas', 'Engenharia', 'Horas nos projetos', 'meu-rh', 'Todos', [
     'As horas são lançadas no Meu RH, aba Horas nos projetos: escolha a tarefa, o dia e quantas horas. Não vale dia futuro nem mais de 24 h no dia.',
@@ -135,13 +153,16 @@ const SECOES = [
   ]],
   // ---------------- RH ----------------
   ['meu-rh', 'RH', 'Meu RH', 'meu-rh', 'Todos', [
-    'Banco de horas: o seu ponto do mês, dia a dia, com o previsto, o trabalhado e o saldo. Só o RH altera o ponto.',
+    'Banco de horas: o seu ponto do mês, dia a dia, com o previsto, o trabalhado e o saldo. As batidas vêm do relógio de ponto (PontoFácil) e se atualizam sozinhas a cada poucos minutos; ninguém lança ponto à mão no sistema.',
+    'Ponto errado ou faltando? No dia, use ⋯ › Pedir ajuste do ponto: incluir uma batida que faltou, corrigir a hora ou o tipo de uma batida, ou tirar uma batida a mais. Explique o motivo e, se tiver, anexe o comprovante. O RH decide; aprovado, a correção vai para o PontoFácil (com o seu motivo) e o saldo se atualiza. O pedido e a resposta ficam em "Pedidos de ajuste do ponto no mês".',
     'Pedidos: peça férias (15 dias, depois de um ano de empresa), folga (usa o seu saldo do banco), atestado e dia de prova (com o documento). O pedido passa pelo RH, depois pelo seu Gestor e pelo Diretor.',
     'Horas nos projetos: lance aqui as horas trabalhadas nas tarefas dos projetos.',
   ]],
   ['central-rh', 'RH', 'Central de RH', 'rh', 'Grupo RH', [
     'Só o grupo RH vê e altera esta tela. Funcionários: cadastre a pessoa, o vínculo (CLT, estágio, PJ, bolsista), o Gestor, o Diretor, a jornada e o salário mensal.',
-    'Banco de horas de todos: lance e corrija o ponto e faça ajustes no saldo, com motivo.',
+    'Ponto pelo PontoFácil: no cadastro do funcionário, escolha a "Pessoa no PontoFácil" (o sistema já liga sozinho quem tem o mesmo e-mail). Quem está sem vínculo aparece assim na lista. Em Banco de horas de todos, a linha do alto mostra quando o ponto foi lido pela última vez; Atualizar agora lê na hora.',
+    'Ajustes de ponto: os pedidos de ajuste chegam em Pedidos (e em Aprovações). Aprovar manda a correção para o PontoFácil, com o motivo e quem aprovou; se o PontoFácil não responder, o pedido continua pendente para tentar de novo. Recusar pede motivo. O seu próprio pedido só o ADM decide.',
+    'Banco de horas de todos: faça ajustes no saldo, com motivo.',
     'Pedidos: veja todos e decida os que esperam o RH.',
     'Folha do mês: gere a folha com o salário de cada pessoa. Ela vai para o Diretor aprovar (Aprovações › Folha do mês); aprovada, vira um título por pessoa em Contas a pagar do Financeiro, com vencimento no 5º dia útil.',
   ]],
@@ -161,9 +182,12 @@ const SECOES = [
     'Escolha a proposta (com mais de uma, a escolha pede justificativa) e envie para a aprovação comercial: Gerente e, acima da alçada, Diretor.',
     'Em aprovação mostra quem precisa decidir agora e há quanto tempo; Reenviar pedido de aprovação avisa essa pessoa (uma vez por dia).',
     'A aba Listas mostra as cotações de listas de materiais pedidas pelos projetos: cote cada material e conclua.',
+    'No ⋯ de cada item, em Para cotar: Pedir alteração ou detalhes (Suprimentos) manda a sua pergunta para quem pediu. O item sai da cotação até a pessoa responder (ou corrigir) e volta direto para Para cotar, sem nova aprovação da necessidade. As propostas já incluídas continuam guardadas.',
+    'Só o ADM: Cancelar item (em todas as abas de Cotações, com motivo; quem pediu é avisado) e Trocar centro de custo (em Para cotar, antes da aprovação comercial).',
   ]],
   ['comprar', 'Suprimentos', 'Comprar', 'comprar', 'Suprimentos', [
     'Em Comprar ficam os itens aprovados. Registre fornecedor, data, valor, forma de pagamento, quem paga (empresa ou funcionário) e os documentos.',
+    'Trocar o fornecedor ou o valor antes de comprar: se o novo total for igual ou menor que o aprovado, a compra segue aprovada, direto para Comprar, e o Gerente só recebe um aviso. Se ficar mais caro, volta para a aprovação comercial como reajuste.',
     'Compra paga por funcionário gera um reembolso para ele. Frete ou outras despesas pagas à parte entram como despesas da compra, cada uma com quem pagou e o comprovante.',
     'Escolheu a pessoa errada? Em Acompanhamento › Corrigir quem pagou, troque a pessoa (do valor da compra ou de uma despesa à parte) com o motivo, enquanto o Financeiro não registrou o pagamento do reembolso. As duas pessoas são avisadas.',
     'Cancelar uma compra cancela junto o reembolso dela; se já foi pago, vira um estorno a receber. A tela mostra tudo o que muda antes de confirmar.',
@@ -171,6 +195,7 @@ const SECOES = [
   ['acompanhamento', 'Suprimentos', 'Acompanhamento e recebimento', 'acompanhamento', 'Suprimentos', [
     'Acompanhamento lista as compras feitas: previsão, transporte, rastreio, pagamento e documentos. Atrasadas aparecem em destaque.',
     'Quando chegar, registre o recebimento (pode ser parcial) e escolha o inspetor. A inspeção libera a entrada no estoque.',
+    'Chegou mais do que foi comprado (bonificação, envio a mais do fornecedor)? Registre a quantidade que chegou e explique nas observações: o sistema aceita, guarda quanto veio a mais e avisa quem pediu e Suprimentos. O que veio a mais entra no estoque pelo mesmo valor unitário da compra.',
     'Quando o Financeiro pede a nota fiscal ou o boleto de uma compra, o pedido aparece aqui para Suprimentos anexar.',
     'As previsões de entrega e as datas desejadas ficam no Calendário (camada Compras).',
   ]],

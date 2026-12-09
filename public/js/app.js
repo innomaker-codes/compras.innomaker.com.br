@@ -60,7 +60,7 @@ const MENU = [
   // Manutenção: técnicos (grupo Compras_Manutencao) veem ativos e OMs; gestor, Diretor e ADM veem tudo.
   { grupo: 'Engenharia' },
   { rota: 'projetos', rotulo: 'Serviços', icone: 'servicos' },
-  { rota: 'cronogramas', rotulo: 'Cronogramas', icone: 'barras' },
+  { rota: 'cronogramas', rotulo: 'Cronogramas', icone: 'barras', n: ['ausencias_cronograma'] },
   { grupo: 'RH', ver: () => pode('rh') },
   { rota: 'rh', rotulo: 'Central de RH', icone: 'pessoas', ver: () => pode('rh'), n: ['rh_aprovar'] },
   { grupo: 'Manutenção', ver: equipeManutencao },

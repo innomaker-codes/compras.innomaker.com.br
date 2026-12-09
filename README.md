@@ -158,13 +158,14 @@ O fluxo é local ao novo sistema; não sincroniza automaticamente os Apps Script
 ## Engenharia e RH
 
 Em **Engenharia > Cronogramas** cada projeto tem Gantt (ligações, caminho crítico, linha de base,
-feriados), quadro e lista de tarefas, com importação e exportação do MS Project (XML). **Minhas tarefas**
-mostra as tarefas de cada pessoa. As horas são lançadas no **Meu RH**, aprovadas em **Aprovações > Horas**
+feriados, ausências da equipe), quadro e lista de tarefas, com importação e exportação do MS Project (XML).
+A aba **Tarefas** (no alto do menu) reúne as tarefas do cronograma e as avulsas, com conferência de quem passou. As horas são lançadas no **Meu RH**, aprovadas em **Aprovações > Horas**
 e fechadas por mês pelo Financeiro em **HH dos projetos**. Decisões em [`docs/engenharia.md`](docs/engenharia.md).
 
-A **Central de RH** (só o grupo `RH`, variável `GRUPO_RH`) cadastra funcionários, jornada, salário,
-ponto e banco de horas, decide pedidos e gera a folha do mês; o Diretor aprova e o Financeiro recebe
-em Contas a pagar. Cada pessoa vê o seu banco de horas e faz pedidos no **Meu RH**. Decisões em
+A **Central de RH** (só o grupo `RH`, variável `GRUPO_RH`) cadastra funcionários, jornada, salário e
+banco de horas, decide pedidos e ajustes de ponto e gera a folha do mês; o Diretor aprova e o Financeiro recebe
+em Contas a pagar. O ponto vem do PontoFácil (variáveis `PONTO_URL`, `PONTO_USUARIO` e `PONTO_SENHA` no
+.env do servidor). Cada pessoa vê o seu banco de horas, pede ajuste do ponto e faz pedidos no **Meu RH**. Decisões em
 [`docs/rh.md`](docs/rh.md).
 
 ## Próximas melhorias
