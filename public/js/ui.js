@@ -250,6 +250,8 @@ export function situacaoItem(i) {
 // ---------- Diálogos ----------
 function abrirDialogo({ titulo, descricao, corpo, rodape, largo = false, lateral = false }) {
   const dlg = document.createElement('dialog');
+  // Os formulários abertos pelas telas do HTML.RH mantêm sua tipografia e seus componentes.
+  if ([...document.querySelectorAll?.('[data-rh-visual]') || []].some((e) => !e.closest('[hidden]'))) dlg.setAttribute('data-rh-visual', '');
   if (largo) dlg.classList.add('largo');
   if (lateral) dlg.classList.add('lateral-dlg');
   dlg.innerHTML = h`

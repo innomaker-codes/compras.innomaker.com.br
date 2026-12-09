@@ -323,20 +323,23 @@ test('perfis de solicitante não liberam financeiro, etiquetas ou administraçã
 });
 
 test('telas juntadas: os endereços antigos levam à tela única e as únicas abrem para todos', async () => {
-  const leva = { 'minhas-inspecoes': 'inspecoes', 'inspecoes-geral': 'inspecoes', 'calendario-geral': 'calendario', 'manutencao-calendario': 'calendario', vouchers: 'centros-gastos', 'financeiro-teste': 'financeiro' };
+  // Calendário e Inspeções ficam dentro de Tarefas (09/12/2026): o Calendário é uma aba e as inspeções são cartões do quadro.
+  const leva = { calendario: 'tarefas', 'minhas-inspecoes': 'tarefas', 'inspecoes-geral': 'inspecoes', 'calendario-geral': 'tarefas', 'manutencao-calendario': 'tarefas', vouchers: 'centros-gastos', 'financeiro-teste': 'financeiro' };
   for (const [antigo, novo] of Object.entries(leva)) {
     assert.equal(PAGINAS[antigo].redireciona, novo, antigo);
     assert.equal(typeof PAGINAS[novo].montar, 'function', novo);
   }
-  assert.equal(PAGINAS['minhas-inspecoes'].parametros, 'escopo=minhas');
-  // As telas únicas não são mais só do ADM.
-  for (const rota of ['inspecoes', 'calendario']) assert.ok(!PAGINAS[rota].adm && !PAGINAS[rota].ver, rota);
-  // Cadastro de centros de custo é aba da mesma tela (o menu dela é Centros de custo).
-  assert.equal(PAGINAS.centros.menu, 'centros-gastos');
+  assert.equal(PAGINAS.calendario.parametros, 'aba=calendario');
+  assert.equal(PAGINAS['calendario-geral'].parametros, 'aba=calendario');
+  // As telas únicas não são mais só do ADM; a de Inspeções fica sob o menu Tarefas.
+  for (const rota of ['inspecoes', 'tarefas']) assert.ok(!PAGINAS[rota].adm && !PAGINAS[rota].ver, rota);
+  assert.equal(PAGINAS.inspecoes.menu, 'tarefas');
+  // O cadastro de centros de custo é do ADM (ADM › Centros de custo); o Financeiro fica com gastos, vouchers e tetos.
+  assert.equal(PAGINAS.centros.menu, undefined);
   // O menu tem um item só por assunto.
   const app = await readFile(new URL('../public/js/app.js', import.meta.url), 'utf8');
-  for (const rota of ['calendario', 'inspecoes', 'centros-gastos']) assert.equal([...app.matchAll(new RegExp(`rota: '${rota}'`, 'g'))].length, 1, rota);
-  for (const antigo of ['minhas-inspecoes', 'calendario-geral', 'inspecoes-geral', 'manutencao-calendario', 'vouchers']) assert.doesNotMatch(app, new RegExp(`rota: '${antigo}'`), antigo);
+  for (const rota of ['tarefas', 'centros', 'centros-gastos', 'disponibilidade']) assert.equal([...app.matchAll(new RegExp(`rota: '${rota}'`, 'g'))].length, 1, rota);
+  for (const antigo of ['calendario', 'inspecoes', 'minhas-inspecoes', 'calendario-geral', 'inspecoes-geral', 'manutencao-calendario', 'vouchers']) assert.doesNotMatch(app, new RegExp(`rota: '${antigo}'`), antigo);
   // O manual não mostra "Abrir a tela" para o que a pessoa não abre.
   const { abre } = await import('../public/js/ui.js');
   estado.podeAbrir = (rota) => rota !== 'acompanhamento';

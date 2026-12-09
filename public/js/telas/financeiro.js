@@ -514,7 +514,7 @@ export const centrosGastos = {
     let vouchersPorCentro = new Map();
     let pedidos = [];
     const f = { busca: '', tipo: '', centro: '' };
-    el.innerHTML = h`${cabecalho('Centros de custo', 'Gasto de cada centro de custo ativo (projetos e áreas) comparado com o voucher e o teto de gastos. Clique no centro para abrir o dashboard dele. Alterações de voucher vão como pedido para o ADM aprovar.')}
+    el.innerHTML = h`${cabecalho('Centros de custo', 'Gastos, vouchers e tetos de cada centro de custo ativo (projetos e áreas). Clique no centro para abrir o dashboard dele. Alterações de voucher vão como pedido para o ADM aprovar; o cadastro (Gerente, Diretor, se recebe compras) fica em ADM › Centros de custo.')}
       <div data-kpis></div>
       <div data-pedidos></div>
       <div class="filtros">

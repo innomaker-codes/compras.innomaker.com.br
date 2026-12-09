@@ -2,7 +2,6 @@
 import * as cadastros from './telas/cadastros.js';
 import { projetos, projeto, dashboard } from './telas/materiais.js';
 import { solicitar, aprovacoes, minhas, pedido, cotacoes, comprar, acompanhamento, inspecoes, consulta } from './telas/compras.js';
-import { calendarioGeral } from './telas/calendario.js';
 import { estoque, estoqueItem, etiquetas } from './telas/estoque.js';
 import { reembolsos, centrosGastos } from './telas/financeiro.js';
 import { inicio, indicadores, emails } from './telas/painel.js';
@@ -48,6 +47,7 @@ import { faq } from './telas/faq.js';
 import * as eng from './telas/engenharia.js';
 import * as rh from './telas/rh.js';
 import { tarefas } from './telas/tarefas.js';
+import { disponibilidade } from './telas/disponibilidade.js';
 
 export const PAGINAS = {
   financeiro: financeiroOficial(finRel.finPainel, 'fin-painel'),
@@ -56,9 +56,13 @@ export const PAGINAS = {
   inicio, projetos, projeto, dashboard, solicitar, aprovacoes, minhas, pedido, cotacoes, comprar,
   acompanhamento, consulta,
   // Uma tela por assunto, para todos (cada pessoa vê o que é seu ou de que cuida). Os endereços antigos levam a elas.
-  calendario: calendarioGeral, inspecoes,
-  'calendario-geral': leva('calendario'), 'manutencao-calendario': leva('calendario'),
-  'inspecoes-geral': leva('inspecoes'), 'minhas-inspecoes': leva('inspecoes', 'escopo=minhas'),
+  // Calendário e Inspeções saíram do menu (09/12/2026): o Calendário é uma aba de Tarefas e as inspeções
+  // pendentes são cartões do quadro de Tarefas; a tela completa de Inspeções continua (aberta pelo quadro).
+  calendario: leva('tarefas', 'aba=calendario'), inspecoes: { ...inspecoes, menu: 'tarefas' },
+  'calendario-geral': leva('tarefas', 'aba=calendario'), 'manutencao-calendario': leva('tarefas', 'aba=calendario'),
+  'inspecoes-geral': leva('inspecoes'), 'minhas-inspecoes': leva('tarefas'),
+  // Engenharia › Disponibilidade (da Central de RH antiga): Gerentes e Diretores dos centros, RH e ADM.
+  disponibilidade,
   // Vouchers ficam em Centros de custo › Gastos, vouchers e tetos.
   vouchers: leva('centros-gastos'),
   pagamentos: financeiroOficial(contasPagar, 'pagamentos'), reembolsos: financeiroOficial(reembolsos, 'reembolsos'),

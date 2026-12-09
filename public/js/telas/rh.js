@@ -9,8 +9,9 @@ import {
   hojeISO, mesISO, pode, normal,
 } from '../ui.js';
 import { pedir, clicar, telaHoras } from './engenharia.js';
+import { visualRh, cabecalhoRh } from '../rh-visual.js';
 import {
-  verFicha, editarFicha, imprimirCrachas, exportarResumo, exportarFichas, relatorioMensal, fotoOuIniciais,
+  verFicha, editarFicha, imprimirCrachas, exportarResumo, exportarFichas, relatorioMensal, fotoOuIniciais, baixarCsv,
 } from './rh-central.js';
 
 const VINCULO = { CLT: 'CLT', ESTAGIO: 'Estágio', PJ: 'PJ', BOLSISTA: 'Bolsista' };
@@ -42,26 +43,32 @@ function avisoPonto(d) {
 }
 
 async function telaBanco(el, { usuarioId = null } = {}) {
+  visualRh(el);
   let mes = mesISO();
+  let modo = 'mensal';
+  let referencia = hojeISO();
+  let busca = '';
+  const somar = (iso, n) => new Date(Date.parse(`${iso}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
   let d;
   const carregar = async () => {
-    d = await api(`/api/rh/banco?mes=${mes}${usuarioId ? `&usuario_id=${usuarioId}` : ''}`);
+    const seg = somar(referencia, -((new Date(`${referencia}T00:00:00Z`).getUTCDay() + 6) % 7));
+    const intervalo = modo === 'semanal' ? `&de=${seg}&ate=${somar(seg, 6)}` : modo === 'todos' ? '&todos=1' : '';
+    d = await api(`/api/rh/banco?mes=${mes}${intervalo}${usuarioId ? `&usuario_id=${usuarioId}` : ''}`);
     const altera = d.papeis.altera;
     const pede = d.papeis.pede_ajuste;
-    el.innerHTML = h`<div class="filtros"><label>Mês<input type="month" data-mes value="${mes}"></label>
+    const linhas = d.dias.filter((x) => !busca || normal(`${dataBR(x.data)} ${x.eventos?.join(' ')} ${x.pedidos.join(' ')} ${x.marcacoes.map((m) => m.hora).join(' ')}`).includes(normal(busca)));
+    el.innerHTML = h`<div class="filtros"><div class="field">Período<div class="segmentos"><div role="group" aria-label="Período">${[['semanal', 'Semanal'], ['mensal', 'Mensal'], ['todos', 'Todos']].map(([v, r]) => h`<button type="button" class="segmento" data-acao="periodoBanco" data-id="${v}" aria-pressed="${String(modo === v)}">${r}</button>`)}</div></div></div>
+        ${modo === 'mensal' ? h`<label>Mês<input type="month" data-mes value="${mes}"></label>` : modo === 'semanal' ? h`<label>Semana de<input type="date" data-referencia value="${referencia}"></label>` : ''}
+        <label>Pesquisar<input type="search" data-busca-banco value="${busca}" placeholder="Data, abono ou observação"></label>
         <span class="sub">${d.funcionario.nome} · ${d.funcionario.cargo || 'sem cargo'} · ${VINCULO[d.funcionario.vinculo]}</span><span class="espaco"></span>
+        <button class="btn" data-acao="csvBanco">Exportar registros (CSV)</button>
         ${altera ? h`<button class="btn" data-acao="ajuste">Ajuste no banco</button>` : ''}</div>
       ${avisoPonto(d)}
-      ${numeros([
-        ['Saldo do banco', hm(d.saldo), d.inicio_banco ? `desde ${dataBR(d.inicio_banco)} até ${dataBR(d.ate)}` : 'ainda sem batidas'],
-        ['Saldo no mês', hm(d.periodo.saldo)],
-        ['Previsto no mês', hmSemSinal(d.periodo.previsto)],
-        ['Trabalhado', hmSemSinal(d.periodo.trabalhado), d.periodo.creditado !== d.periodo.trabalhado ? `${hmSemSinal(d.periodo.creditado)} com as horas em dobro` : ''],
-        ['Abonado', hmSemSinal(d.periodo.abono), 'feriados, eventos, férias, folgas e atestados'],
-      ])}
+      <div class="bank-summary"><div class="big"><small>Saldo do banco</small><strong class="${d.saldo < 0 ? 'neg' : 'pos'}">${hm(d.saldo)}</strong><em>${d.inicio_banco ? `desde ${dataBR(d.inicio_banco)} até ${dataBR(d.ate)}` : 'ainda sem batidas'}</em></div>
+        ${[['Saldo no período', hm(d.periodo.saldo)], ['Previsto', hmSemSinal(d.periodo.previsto)], ['Trabalhado', hmSemSinal(d.periodo.trabalhado)], ['Abonado', hmSemSinal(d.periodo.abono)]].map(([r, v]) => h`<div><small>${r}</small><strong>${v}</strong></div>`)}</div>
       ${d.creditos_lista.length ? h`<p class="nota">Créditos e débitos no mês: ${d.creditos_lista.map((c) => `${dataBR(c.data)} ${Number(c.horas) > 0 ? '+' : ''}${num(c.horas)} h (${c.motivo || c.tipo})`).join(' · ')}</p>` : ''}
       ${tabela({
-        linhas: d.dias.map((x) => ({ ...x, id: x.data })),
+        linhas: linhas.map((x) => ({ ...x, id: x.data })),
         classeLinha: (x) => (x.feriado ? 'off' : x.saldo < 0 ? 'atrasada' : ''),
         colunas: [
           { titulo: 'Dia', valor: (x) => h`${dataBR(x.data).slice(0, 5)}<span class="sub">${SEMANA[new Date(`${x.data}T00:00:00Z`).getUTCDay()]}</span>${x.eventos?.length ? h`<span class="sub">📅 ${x.eventos.join(', ')}</span>` : ''}` },
@@ -74,9 +81,13 @@ async function telaBanco(el, { usuarioId = null } = {}) {
         ].filter(Boolean),
       })}
       ${d.ajustes.length ? h`<section class="bloco"><h2>Pedidos de ajuste do ponto no mês</h2>${tabelaAjustes(d.ajustes.map((a) => ({ ...a, pode_cancelar: a.estado === 'PENDENTE' && (pede || altera) })))}</section>` : ''}`.toString();
-    el.querySelector('[data-mes]').addEventListener('change', async (ev) => { if (ev.target.value) { mes = ev.target.value; await carregar(); } });
+    el.querySelector('[data-mes]')?.addEventListener('change', async (ev) => { if (ev.target.value) { mes = ev.target.value; await carregar(); } });
+    el.querySelector('[data-referencia]')?.addEventListener('change', async (ev) => { if (ev.target.value) { referencia = ev.target.value; await carregar(); } });
+    el.querySelector('[data-busca-banco]').addEventListener('change', async (ev) => { busca = ev.target.value; await carregar(); });
   };
   clicar(el, {
+    periodoBanco: async (v) => { if (['semanal', 'mensal', 'todos'].includes(v)) { modo = v; await carregar(); } },
+    csvBanco: () => baixarCsv(`banco-${d.funcionario.usuario_id}-${mes}.csv`, [['Data', 'Previsto (min)', 'Trabalhado (min)', 'Abono (min)', 'Saldo (min)', 'Marcações'], ...d.dias.map((x) => [dataBR(x.data), x.previsto, x.trabalhado, x.abono, x.saldo, x.marcacoes.map((m) => `${m.tipo} ${m.hora}`).join(' / ')])]),
     // Batida que faltou, errada ou a mais: a pessoa pede, o RH aprova e o sistema grava no PontoFácil.
     pedirAjuste: async (data) => {
       const dia = d.dias.find((x) => x.data === data) || { marcacoes: [] };
@@ -237,6 +248,7 @@ export const meuRh = {
   titulo: 'Banco de Horas',
   entidades: ['rh', 'rh_pedido', 'eng_horas'],
   async montar(el, params) {
+    visualRh(el);
     if (params.get('aba') === 'pedidos') { location.replace('#/minhas?tipo=ferias'); return undefined; }
     let aba = params.get('aba') || 'banco';
     const tarefa = params.get('tarefa');
@@ -244,7 +256,7 @@ export const meuRh = {
     const eu = await api('/api/rh/eu');
     const desenhar = async () => {
       const f = eu.funcionario;
-      el.innerHTML = h`${cabecalho('Banco de Horas', f ? h`${f.cargo || 'Funcionário'}${f.setor ? ` · ${f.setor}` : ''} · ${VINCULO[f.vinculo]}${f.admissao ? ` · desde ${dataBR(f.admissao)}` : ''}${f.gestor ? ` · Gestor: ${f.gestor}` : ''}` : 'Seu banco de horas, seus pedidos e as horas nos projetos.')}
+      el.innerHTML = h`${cabecalhoRh('Banco de Horas', 'Saldo, jornada registrada, abonos e pedidos de ajuste.')}
         ${abas([['banco', 'Banco de horas'], ['horas', 'Horas nos projetos']], aba)}<div data-aba></div>`.toString();
       const alvo = el.querySelector('[data-aba]');
       if (aba === 'horas') { filho = await telaHoras(alvo, { tarefaInicial: tarefa }); return; }
@@ -291,6 +303,7 @@ export async function solicitarFeriasFolga(tipo = '') {
 
 // Solicitações › Férias e folgas: os pedidos da pessoa ao RH, com o saldo do banco.
 export async function feriasEFolgas(el) {
+  visualRh(el);
   const carregar = async () => {
     const lista = await api('/api/rh/pedidos?escopo=meus');
     const eu = await api('/api/rh/eu');
@@ -319,12 +332,13 @@ export const rh = {
   titulo: 'RH',
   entidades: ['rh', 'rh_pedido', 'rh_folha'],
   async montar(el, params) {
+    visualRh(el);
     // Ajustes saiu: quem aprova a folha agora é o centro marcado em ADM › Centros de custo.
     let aba = params.get('aba') === 'ajustes' ? 'folha' : params.get('aba') || 'funcionarios';
     let pessoa = params.get('pessoa') || '';
     let filho = null;
     const desenhar = async () => {
-      el.innerHTML = h`${cabecalho('RH', 'Funcionários, salário, jornada, ponto e banco de horas, pedidos e a folha do mês. Só o grupo RH vê esta área.')}
+      el.innerHTML = h`${cabecalhoRh(aba === 'funcionarios' ? 'Gestão de funcionários' : aba === 'banco' ? 'Banco de Horas' : aba === 'pedidos' ? 'Folga e Férias' : 'Folha do mês', { funcionarios: 'Cadastros, fichas individuais, crachás e exportação da equipe.', banco: 'Saldo, jornada registrada, abonos e pedidos de ajuste.', pedidos: 'Solicitações de folga e férias e o acompanhamento de cada pedido.', folha: 'Salários, conferência e geração da folha do mês.' }[aba])}
         ${abas([['funcionarios', 'Funcionários'], ['banco', 'Ponto e banco de horas'], ['pedidos', 'Pedidos'], ['folha', 'Folha do mês']], aba)}<div data-aba></div>`.toString();
       const alvo = el.querySelector('[data-aba]');
       const telas = { funcionarios, banco: bancoDeTodos, pedidos: pedidosDeTodos, folha };
@@ -347,22 +361,12 @@ async function funcionarios(el, { abrirBanco }) {
     const b = normal(f.busca);
     const linhas = lista.filter((x) => (f.situacao === 'todos' || (f.situacao === 'ativos' ? !x.desligamento : x.desligamento))
       && (!b || normal(`${x.nome} ${x.nome_social || ''} ${x.email} ${x.matricula} ${x.cargo} ${x.setor} ${x.departamento}`).includes(b)));
-    el.querySelector('[data-lista]').innerHTML = tabela({
-      linhas: linhas.map((x) => ({ ...x, id: x.usuario_id })),
-      vazio: 'Nenhum funcionário com esses filtros.',
-      classeLinha: (x) => (x.desligamento ? 'off' : ''),
-      colunas: [
-        { titulo: 'Pessoa', ordem: (x) => x.nome, valor: (x) => h`<div class="pessoa-linha">${fotoOuIniciais(x)}<div><strong>${x.nome_social || x.nome}</strong><span class="sub">${x.matricula ? `${x.matricula} · ` : ''}${x.email}</span>${x.desligamento ? '' : x.ponto_id ? h`<span class="sub">PontoFácil: ${x.ponto_nome || x.ponto_id}</span>` : h`<span class="selo alerta">sem vínculo com o PontoFácil</span>`}</div></div>` },
-        { titulo: 'Cargo', ordem: (x) => x.cargo || '', valor: (x) => h`${x.cargo || '—'}<span class="sub">${[x.departamento, x.setor, VINCULO[x.vinculo]].filter(Boolean).join(' · ')}</span>` },
-        { titulo: 'Admissão', ordem: (x) => x.admissao || '', valor: (x) => h`${x.admissao ? dataBR(x.admissao) : '—'}${x.desligamento ? h`<span class="sub">desligado em ${dataBR(x.desligamento)}</span>` : ''}` },
-        { titulo: 'Aprovam', valor: (x) => h`Gestor: ${x.gestor_nome || '—'}<span class="sub">Diretor: ${x.diretor_nome || 'ADM'}</span>` },
-        { titulo: 'Salário', classe: 'num', ordem: (x) => Number(x.salario || 0), valor: (x) => (x.salario ? h`${moeda(x.salario)}<span class="sub">hora ${moeda(Number(x.salario) / 220)}</span>` : h`<span class="selo vermelho">sem salário</span>`) },
-        { titulo: '', valor: (x) => acoes([{ acao: 'ver', id: x.usuario_id, rotulo: 'Ver ficha' }, { acao: 'banco', id: x.usuario_id, rotulo: 'Ponto e banco' }], [
-          { acao: 'editar', id: x.usuario_id, rotulo: 'Editar ficha' }, { acao: 'salarios', id: x.usuario_id, rotulo: 'Salário' },
-          { acao: 'jornadas', id: x.usuario_id, rotulo: 'Jornada (planilha de horas)' }, { acao: 'cracha', id: x.usuario_id, rotulo: 'Imprimir crachá' },
-        ]) },
-      ],
-    }).toString();
+    el.querySelector('[data-lista]').innerHTML = h`<div class="cards">${linhas.length ? linhas.map((x) => h`<article class="person ${x.desligamento ? 'inactive' : ''}">
+      <button type="button" class="person-main" data-acao="ver" data-id="${x.usuario_id}" aria-label="${'Abrir ficha de ' + (x.nome_social || x.nome)}">${fotoOuIniciais(x)}<span><strong>${x.nome_social || x.nome}</strong><small>${x.cargo || 'Cargo não informado'}</small><small class="sub">${x.departamento || 'Sem departamento'}</small></span></button>
+      <div class="person-meta"><span class="tag ${x.desligamento ? 'gray' : ''}">${x.desligamento ? 'Inativo' : 'Ativo'}</span><span class="tag gray">${VINCULO[x.vinculo]}</span>${x.matricula ? h`<span class="tag gray">${x.matricula}</span>` : ''}</div>
+      <div class="person-actions"><button type="button" data-acao="ver" data-id="${x.usuario_id}">Ver ficha</button><button type="button" class="person-edit" data-acao="editar" data-id="${x.usuario_id}">Editar ficha</button><button type="button" data-acao="cracha" data-id="${x.usuario_id}">Crachá</button></div>
+      <div class="person-secondary"><button type="button" class="btn small ghost" data-acao="banco" data-id="${x.usuario_id}">Banco de horas</button><button type="button" class="btn small ghost" data-acao="salarios" data-id="${x.usuario_id}">Salário</button><button type="button" class="btn small ghost" data-acao="jornadas" data-id="${x.usuario_id}">Planilha de horas</button></div>
+    </article>`) : h`<p class="empty employee-empty">Nenhum funcionário com esses filtros.</p>`}</div>`.toString();
     el.querySelector('[data-contagem]').textContent = `${linhas.length} de ${lista.length}`;
   };
   const carregar = async () => {
@@ -401,7 +405,7 @@ async function funcionarios(el, { abrirBanco }) {
     novo: async () => {
       const sem = await api('/api/rh/sem-cadastro');
       if (!sem.length) {
-        avisar('Todos que já entraram no sistema estão na lista. Para alguém que ainda não entrou, use ADM › Usuários › Pré-cadastrar pessoa: a pessoa aparece aqui na hora.');
+        avisar('Todos que já entraram no sistema estão na lista. Para alguém que ainda não entrou, use ADM › Acessos › Pré-cadastrar pessoa: a pessoa aparece aqui na hora.');
         return;
       }
       await pedir(formulario, {
@@ -485,7 +489,7 @@ async function pedidosDeTodos(el) {
     const [lista, ajustesPonto] = await Promise.all([api(`/api/rh/pedidos?escopo=${escopo}`), api(`/api/rh/ajustes-ponto?escopo=${escopo}`)]);
     el.innerHTML = h`<div class="filtros"><div class="segmentos"><div role="group" aria-label="Pedidos">${[['aprovar', 'Esperando você'], ['todos', 'Todos']].map(([v, r]) => h`<button type="button" class="segmento" data-acao="ver" data-id="${v}" aria-pressed="${String(ver === v)}">${r}</button>`)}</div></div></div>
       ${tabelaPedidos(lista, { mostraPessoa: true, decide: ver === 'aprovar' })}
-      <section class="bloco"><h2>Ajustes de ponto</h2><p class="sub">Pedidos feitos no Meu RH. Aprovado, o ajuste é gravado no PontoFácil com o motivo.</p>${tabelaAjustes(ajustesPonto, { mostraPessoa: true })}</section>`.toString();
+      <section class="bloco"><h2>Ajustes de ponto</h2><p class="sub">Pedidos feitos no Banco de Horas. Aprovado, o ajuste é gravado no PontoFácil com o motivo.</p>${tabelaAjustes(ajustesPonto, { mostraPessoa: true })}</section>`.toString();
   };
   clicar(el, { ver: async (v) => { ver = v; await carregar(); }, ...acoesPedidos(() => carregar()), ...acoesAjustes(() => carregar()) });
   await carregar();

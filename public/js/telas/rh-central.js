@@ -9,6 +9,7 @@ import {
 } from '../ui.js';
 import { pedir, clicar } from './engenharia.js';
 import { svgQr } from '../qr.js';
+import { visualRh, cabecalhoRh } from '../rh-visual.js';
 
 const MODO = { DIA: 'Só o dia inteiro', PERIODO: 'Período (datas, sem horas)', HORAS: 'Dia e horas' };
 const CORES = [['#4caf50', 'Verde (padrão)'], ['#22c55e', 'Verde-claro'], ['#64748b', 'Cinza'], ['#dc2626', 'Vermelho'], ['#f59e0b', 'Laranja'],
@@ -53,12 +54,13 @@ function imprimir(html, classe) {
 const SUBS = [['CARGO', 'Cargos', 'cargo'], ['SETOR', 'Setores', 'setor'], ['DEPARTAMENTO', 'Departamentos', 'departamento'], ['TIPOS', 'Tipos de eventos', 'tipo de evento']];
 
 export async function estruturaAdm(el) {
+  visualRh(el);
   let sub = 'CARGO';
   let lista = [];
   let tipos = [];
   const desenhar = () => {
     const [, rotulo, singular] = SUBS.find(([v]) => v === sub);
-    el.innerHTML = h`<p class="nota">Listas da ficha do funcionário (cargo, setor e departamento são listas separadas) e os tipos de evento do calendário. Renomear atualiza os funcionários; só exclui o que ninguém usa.</p>
+    el.innerHTML = h`${cabecalhoRh('Estrutura Organizacional', 'Cargos, setores, departamentos e tipos de eventos da empresa.')}
       <div class="filtros"><div class="segmentos"><div role="group" aria-label="Estrutura">${SUBS.map(([v, r]) => h`<button type="button" class="segmento" data-acao="sub" data-id="${v}" aria-pressed="${String(sub === v)}">${r}</button>`)}</div></div>
         <span class="espaco"></span><button class="btn btn-principal" data-acao="novo">${sub === 'TIPOS' ? 'Novo tipo de evento' : `Cadastrar ${singular}`}</button></div>
       ${sub === 'TIPOS' ? tabela({
@@ -174,6 +176,7 @@ export const periodoEvento = (e) => `${dataBR(e.data)}${e.data_fim && e.data_fim
 export const horarioEvento = (e) => (e.hora_inicio ? `${e.hora_inicio}–${e.hora_fim}` : 'Dia inteiro');
 
 export async function eventosAdm(el) {
+  visualRh(el);
   const f = { busca: '', tipo: '', mes: '' };
   let lista = [];
   let tipos = [];
@@ -203,7 +206,7 @@ export async function eventosAdm(el) {
     }).toString();
     pintar(el);
   };
-  el.innerHTML = h`<p class="nota">Eventos da empresa (reunião, recesso, férias coletivas, feira...). Valem na hora, sem aprovação, e aparecem no Calendário de todos. O tipo decide se o evento abona as horas previstas ou se as horas trabalhadas contam em dobro no banco de horas. Os feriados ficam em ADM › Feriados.</p>
+  el.innerHTML = h`${cabecalhoRh('Eventos', 'Lista e gerenciamento dos eventos da empresa.')}
     <div data-kpis></div>
     <div class="filtros">
       <label>Pesquisar evento<input type="search" data-filtro="busca" placeholder="Título, tipo, organizador ou pessoa"></label>
@@ -370,7 +373,7 @@ export async function editarFicha(uid, opcoesPonto) {
     sec('Ponto e banco de horas'),
     { nome: 'ponto_id', rotulo: 'Pessoa no PontoFácil (de onde vêm as batidas)', tipo: 'select', largo: true, opcoes: await opcoesPonto(uid), vazio: 'Sem vínculo (com o mesmo e-mail, liga sozinho)' },
     { nome: 'banco_inicio', rotulo: 'Início da apuração do banco', tipo: 'data', ajuda: 'Vazio: conta a partir da primeira batida no PontoFácil.' },
-    { nome: 'credito_inicial_horas', rotulo: 'Crédito inicial (horas)', tipo: 'decimal', ajuda: 'Saldo de abertura do banco (ex.: 12,5 ou −3). Entra no primeiro dia da apuração.' },
+    { nome: 'credito_inicial_horas', rotulo: 'Crédito inicial (horas)', tipo: 'decimal', ajuda: 'Saldo de abertura do banco (ex.: 12,5 ou -3). Entra no primeiro dia da apuração.' },
     sec('Contato'),
     { nome: 'telefone', rotulo: 'Telefone', max: 20 },
     { nome: 'email_pessoal', rotulo: 'E-mail pessoal', tipo: 'email', max: 160 },

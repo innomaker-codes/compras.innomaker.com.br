@@ -410,3 +410,107 @@ select[size] option:checked { background: var(--verde-claro); color: var(--tinta
   .g-cab, .g-lin { grid-template-columns: minmax(0, 1fr); }
   .g-cab span:not(:first-child), .g-lin span { display: none; }
 }
+
+/* ---------------- Central de RH antiga trazida para cá (09/12/2026) ---------------- */
+/* Calendário: eventos da empresa e férias e folgas da equipe. A cor do tipo de evento vem do cadastro (--cam). */
+.cam-eventos { --cam: #4caf50; }
+.cam-equipe { --cam: #8b5cf6; }
+/* Tipo de evento (cor e ícone do cadastro; a cor é aplicada por JavaScript em --cor). */
+.chip-tipo { --cor: #4caf50; display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
+.chip-tipo i { width: 10px; height: 10px; border-radius: 50%; background: var(--cor); flex: none; }
+
+/* Funcionários: foto ou iniciais. */
+.pessoa-linha { display: flex; align-items: flex-start; gap: 10px; }
+.avatar { width: 38px; height: 38px; border-radius: 50%; object-fit: cover; flex: none; background: var(--verde-claro); }
+.avatar.iniciais, .foto-ficha.iniciais { display: inline-grid; place-items: center; color: var(--verde-forte); font-weight: 700; font-size: 14px; }
+.foto-ficha { width: 92px; height: 110px; border-radius: 10px; object-fit: cover; background: var(--verde-claro); flex: none; }
+.foto-ficha.iniciais { font-size: 28px; }
+.ficha-topo { display: flex; align-items: flex-start; gap: 16px; margin-bottom: 8px; }
+.ficha-topo h3 { margin: 0; }
+.ficha-topo .btn { margin: 6px 6px 0 0; }
+.ficha-topo small { display: block; color: var(--tinta-2); margin-top: 4px; }
+.secao-form { margin: 10px 0 0; padding-top: 10px; border-top: 1px solid var(--linha); font-size: 15px; }
+
+/* Crachás: 85 × 54 mm, 10 por folha A4 (2 × 5), como na Central de RH antiga. */
+@page crachas { size: A4 portrait; margin: 0; }
+.folha-crachas { page: crachas; width: 210mm; height: 296mm; display: grid; grid-template-columns: repeat(2, 85mm); grid-template-rows: repeat(5, 54mm);
+  column-gap: 10mm; row-gap: 3mm; padding: 7.5mm 15mm; box-sizing: border-box; overflow: hidden; break-after: page; background: #fff; color: #000; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+.folha-crachas:last-child { break-after: auto; }
+.cracha { position: relative; width: 85mm; height: 54mm; overflow: hidden; break-inside: avoid; background: #fff; font-family: Arial, sans-serif; }
+.cracha-fundo { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: fill; z-index: 0; }
+.cracha-foto { position: absolute; left: 4.4%; top: 14.4%; width: 23.8%; height: 56.6%; border-radius: 9%; background: #fff; z-index: 1; overflow: hidden;
+  display: flex; justify-content: center; align-items: center; color: #306b3c; font-size: 10px; text-align: center; font-weight: 700; }
+.cracha-foto img { width: 100%; height: 100%; object-fit: cover; object-position: center top; }
+.cracha-pessoa { position: absolute; left: 37.5%; right: 30%; top: 31%; z-index: 1; color: #1b2720; display: flex; flex-direction: column; gap: 2.4px; }
+.cracha-pessoa strong { font-size: 12px; font-weight: 800; line-height: 1.15; overflow-wrap: anywhere; text-transform: uppercase; }
+.cracha-pessoa.nome-m strong { font-size: 10px; }
+.cracha-pessoa.nome-p strong { font-size: 8.5px; }
+.cracha-pessoa span { font-size: 9px; color: #357d42; font-weight: 700; line-height: 1.1; text-transform: uppercase; overflow-wrap: anywhere; }
+.cracha-pessoa small { font-size: 8px; font-weight: 650; color: #616c66; overflow-wrap: anywhere; line-height: 1.1; }
+.cracha-qr { position: absolute; bottom: 7%; right: 4%; width: 24%; aspect-ratio: 1; background: #fff; z-index: 1; }
+.cracha-qr svg { width: 100%; height: 100%; display: block; }
+.cracha-qr.vazio { display: grid; place-items: center; padding: 3px; color: #8b4545; text-align: center; font-size: 7px; border: 1px dashed #d4c8c8; box-sizing: border-box; }
+
+/* Relatório mensal do banco de horas (impressão). */
+.relatorio-banco { font-family: Arial, sans-serif; color: #000; }
+.relatorio-banco h1 { font-size: 16pt; margin: 0 0 4px; }
+.relatorio-banco h2 { font-size: 12pt; margin: 14px 0 2px; }
+.relatorio-banco article { break-inside: avoid-page; }
+.relatorio-banco table { width: 100%; border-collapse: collapse; font-size: 8pt; margin: 4px 0 8px; }
+.relatorio-banco th, .relatorio-banco td { border: 1px solid #999; padding: 3px 5px; text-align: left; }
+.relatorio-banco tr.soma td { font-weight: 700; background: #f0f0f0; }
+.relatorio-banco .assinaturas { display: grid; grid-template-columns: repeat(3, 1fr); gap: 24px; margin-top: 48px; }
+.relatorio-banco .assinaturas span { border-top: 1px solid #000; padding-top: 4px; text-align: center; font-size: 9pt; }
+
+/* Tarefas › Planilha de Horas: 7 dias × 36 meias horas. */
+.planilha-caixa { overflow: auto; max-width: 100%; margin: 8px 0 14px; }
+.planilha-horas, .mapa-calor { border-collapse: collapse; font-size: 12px; min-width: 560px; width: 100%; user-select: none; }
+.planilha-horas th, .mapa-calor th { padding: 2px 6px; font-weight: 600; color: var(--tinta-2); text-align: center; white-space: nowrap; }
+.planilha-horas tbody th, .mapa-calor tbody th { text-align: right; font-variant-numeric: tabular-nums; vertical-align: top; font-size: 11px; }
+.planilha-horas td { height: 16px; border: 1px solid var(--linha); background: var(--superficie); }
+.planilha-horas.editavel td[data-k] { cursor: crosshair; touch-action: none; }
+.planilha-horas tbody tr:nth-child(even) td { border-bottom-color: var(--linha-forte); }
+.planilha-horas td.b-T, .pincel-T i { background: #4caf50; }
+.planilha-horas td.b-A, .pincel-A i { background: #f59e0b; }
+.planilha-horas td.b-E, .pincel-E i { background: #2563eb; }
+.pincel-apagar i { background: var(--superficie); border: 1px solid var(--linha-forte); }
+.planilha-horas tfoot td { text-align: center; font-weight: 600; padding: 4px 2px; height: auto; font-variant-numeric: tabular-nums; }
+.pinceis .segmento { display: inline-flex; align-items: center; gap: 6px; }
+.pinceis .segmento i { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
+
+/* Engenharia › Disponibilidade: mapa de calor (7 níveis de verde). */
+.mapa-calor td { padding: 1px; }
+.mapa-calor td button { display: block; width: 100%; min-height: 18px; border: 0; border-radius: 3px; font: inherit; font-size: 11px; cursor: pointer; padding: 0; color: var(--tinta); }
+.mapa-calor th .sub { display: block; font-weight: 400; }
+.calor-0 { background: var(--papel); color: var(--tinta-2) !important; }
+.calor-1 { background: #e3f4e4; }
+.calor-2 { background: #c6e8c8; }
+.calor-3 { background: #a2d8a6; }
+.calor-4 { background: #78c47e; }
+.calor-5 { background: #4caf50; color: #fff !important; }
+.calor-6 { background: #2e7d32; color: #fff !important; }
+.mapa-calor td button.marcada { outline: 2px solid #1b2720; outline-offset: -2px; font-weight: 700; }
+.legenda-calor { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; font-size: 12px; color: var(--tinta-2); margin: 6px 0; }
+.legenda-calor i { width: 18px; height: 12px; border-radius: 2px; display: inline-block; }
+.legenda-calor .marca-pessoa { margin-left: 12px; color: var(--tinta); font-weight: 600; }
+.lista-escolha { display: grid; gap: 4px; max-height: 50vh; overflow: auto; margin: 8px 0; }
+.lista-escolha label[hidden] { display: none; }
+
+/* Tarefas › Quadro (kanban com arrastar). */
+.quadro { display: grid; grid-template-columns: repeat(4, minmax(220px, 1fr)); gap: 12px; overflow-x: auto; padding-bottom: 6px; }
+.coluna-quadro { background: var(--papel); border: 1px solid var(--linha); border-radius: 10px; padding: 10px; min-width: 0; display: flex; flex-direction: column; }
+.coluna-quadro h3 { margin: 0 0 8px; font-size: 14px; display: flex; align-items: center; gap: 6px; }
+.coluna-quadro .cont { background: var(--superficie); border: 1px solid var(--linha); border-radius: 999px; padding: 0 8px; font-size: 12px; font-weight: 600; }
+.cartoes { display: grid; gap: 8px; align-content: start; min-height: 80px; flex: 1; }
+.cartao, .cartao-insp { display: grid; gap: 3px; background: var(--superficie); border: 1px solid var(--linha); border-left: 3px solid var(--linha-forte); border-radius: 8px; padding: 9px 10px; cursor: pointer; font-size: 14px; }
+.cartao { cursor: grab; }
+.cartao:hover, .cartao-insp:hover, .cartao:focus-visible, .cartao-insp:focus-visible { border-color: var(--verde); }
+.cartao.atrasada { border-left-color: var(--vermelho); }
+.cartao.devolvida { border-left-color: var(--ambar); }
+.cartao-insp { border-left-color: #2563eb; }
+.cartao-insp .selo { justify-self: start; }
+.cartao-pe { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 12px; color: var(--tinta-2); }
+.cartao-fantasma { opacity: .4; }
+.col-feito .cartao { opacity: .85; }
+@media (max-width: 900px) { .quadro { grid-template-columns: repeat(4, minmax(240px, 80vw)); } }
+@media print { .quadro { display: block; } .coluna-quadro { break-inside: avoid; margin-bottom: 8px; } }

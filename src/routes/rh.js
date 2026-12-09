@@ -421,6 +421,16 @@ rotasRH.get('/rh/banco', async (req, res) => {
   exigirVerPessoa(req.user, usuarioId);
   const f = await funcionarioOu404(db, usuarioId);
   const p = periodoDe(req);
+  if (req.query.todos === '1') {
+    const batidas = await marcacoesDoPonto(db, f.ponto_id);
+    p.de = f.banco_inicio || [...batidas.keys()].sort()[0] || `${hojeISO().slice(0, 7)}-01`;
+    p.ate = hojeISO();
+    if (p.de > p.ate) p.de = p.ate;
+  } else if (req.query.de || req.query.ate) {
+    p.de = dataISO(req.query.de, 'Início');
+    p.ate = dataISO(req.query.ate, 'Fim');
+    if (p.ate < p.de || Date.parse(p.ate) - Date.parse(p.de) > 366 * 86400000) throw erro(400, 'Escolha um período de até um ano.');
+  }
   const banco = await dadosDoBanco(db, f, p.de, p.ate);
   const ajustes = (await db.query(`${AJUSTE_SQL} where a.usuario_id = $1 and a.data between $2 and $3 order by a.id desc`, [f.usuario_id, p.de, p.ate])).rows;
   const st = await statusPonto(db);

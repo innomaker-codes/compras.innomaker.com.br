@@ -87,7 +87,11 @@ export const cronograma = {
   async montar(el, params) {
     const centroId = params.get('id');
     // Sem projeto escolhido (endereço incompleto): a lista é Engenharia › Projetos.
-    if (!/^\d+$/.test(centroId || '')) { location.replace('#/projetos'); return undefined; }
+    if (!/^\d+$/.test(centroId || '')) {
+      el.innerHTML = h`${cabecalho('Cronograma', 'Cada projeto tem o seu cronograma: escolha o projeto em Engenharia › Projetos e abra a aba Cronograma.')}
+        <p><a class="btn btn-principal" href="#/projetos">Abrir Engenharia › Projetos</a></p>`.toString();
+      return undefined;
+    }
     let vista = params.get('vista') || 'gantt';
     let escala = lembrar('gantt-escala') || 'dia';
     let d;
@@ -553,7 +557,7 @@ function listaTarefas(d) {
 
 function horasDoProjeto(d) {
   const folhas = d.tarefas.filter((t) => !t.resumo && (Number(t.horas_aprovadas) || Number(t.horas_aguardando) || t.horas_previstas));
-  return h`<p class="nota">Horas lançadas pelas pessoas nas tarefas (Minhas › Meu RH › Horas nos projetos). Quem aprova é o Gerente do projeto, em Aprovações › Horas.${d.papeis.ve_custo ? ' O custo usa o valor da hora de cada pessoa (salário ÷ 220), cadastrado pelo RH.' : ''}</p>
+  return h`<p class="nota">Horas lançadas pelas pessoas nas tarefas (Banco de Horas › Horas nos projetos). Quem aprova é o Gerente do projeto, em Aprovações › Horas.${d.papeis.ve_custo ? ' O custo usa o valor da hora de cada pessoa (salário ÷ 220), cadastrado pelo RH.' : ''}</p>
     ${tabela({
       linhas: folhas,
       vazio: 'Nenhuma hora lançada neste projeto.',

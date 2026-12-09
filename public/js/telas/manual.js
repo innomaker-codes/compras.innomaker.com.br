@@ -49,11 +49,15 @@ const SECOES = [
     'Precisa de mais um item num pedido que já foi feito? Abra o pedido e use Adicionar itens: o Gestor é avisado.',
   ]],
   ['minhas', 'Minhas', 'Acompanhar as minhas solicitações', 'minhas', 'Todos', [
-    'Em Minhas › Solicitações, a aba Compras separa Em andamento, Rascunhos salvos e Concluídos. A aba Reembolsos mostra os seus reembolsos.',
+    'Em Minhas › Solicitações, a aba Compras separa Em andamento, Rascunhos salvos e Concluídos. A aba Reembolsos mostra os seus reembolsos; Manutenção, as ordens que você pediu e as que atende; Férias e folgas, os seus pedidos de férias, folga, atestado e dia de prova.',
     'Abra o pedido para ver a situação de cada item, quem decidiu e por quê, as cotações, a compra, a entrega e os documentos.',
     'Item devolvido para correção aparece em destaque: corrija e use Reenviar (vira uma nova revisão R01, R02…).',
     'Suprimentos pediu alteração ou mais detalhes na cotação? O item aparece em destaque com a pergunta. Corrija o item (se precisar) e use Responder a Suprimentos: a resposta é obrigatória e o item volta direto para a cotação, sem passar de novo pela aprovação da necessidade.',
     'Fluxo de compra mostra o caminho completo de uma compra, com quem age em cada etapa.',
+  ]],
+  ['ferias-folgas', 'Minhas', 'Férias e folgas', 'minhas?tipo=ferias', 'Todos', [
+    'Em Minhas › Solicitações, use Solicitar férias ou folga (ou a aba Férias e folgas): férias (15 dias, depois de um ano de empresa), folga (usa o seu saldo do banco de horas), atestado e dia de prova (estes dois com o documento).',
+    'O pedido passa pelo RH, depois pelo seu Gestor e pelo Diretor. Você é avisado a cada passo; aprovado, ele entra no banco de horas e no Calendário.',
   ]],
   ['aprovacoes', 'Minhas', 'Aprovações', 'aprovacoes', 'Gerentes, Gestores e Diretores', [
     'Em Minhas › Aprovações, a aba Compras mostra os itens e as listas previstas que esperam você; a aba Reembolsos, os reembolsos; Horas, as horas lançadas nos seus projetos; Folgas e férias, os pedidos de RH de quem você é Gestor ou Diretor; e Folha do mês, a folha que o RH mandou para você aprovar.',
@@ -67,24 +71,33 @@ const SECOES = [
     'O Gerente do centro aprova; o Financeiro paga e anexa o comprovante. Quem pediu ou vai receber não aprova nem paga o próprio reembolso.',
     'Reembolso devolvido para correção volta para você corrigir e reenviar.',
   ]],
-  ['inspecoes', 'Minhas', 'Inspeções', 'inspecoes', 'Quem foi escolhido como inspetor; Suprimentos e Estoque veem todas', [
-    'Quando uma compra chega, Suprimentos ou o Estoque escolhe quem confere. Ela aparece em Minhas › Inspeções (Suprimentos e Estoque também têm a aba Todas).',
-    'Informe a quantidade aprovada. O que tiver defeito fica fora do estoque e precisa de uma tratativa: troca, devolução ou nova cotação.',
+  ['inspecoes', 'Minhas', 'Inspeções', 'tarefas', 'Quem foi escolhido como inspetor; Suprimentos e Estoque veem todas', [
+    'Quando uma compra chega, Suprimentos ou o Estoque escolhe quem confere. A inspeção vira um cartão na coluna A fazer do quadro de Tarefas de quem vai conferir. Suprimentos e Estoque têm o filtro Inspeções de todos (e a tela completa de Inspeções, com as concluídas).',
+    'Clique no cartão e informe a quantidade aprovada. O que tiver defeito fica fora do estoque e precisa de uma tratativa: troca, devolução ou nova cotação.',
     'Os itens aprovados entram no inventário com classificação, local e destino; equipamentos têm uma linha por unidade, com a série.',
   ]],
 
-  ['calendario', 'Minhas', 'Calendário', 'calendario', 'Todos', [
-    'Um calendário só, em camadas: Minhas datas (para todos), Compras (Suprimentos e Consulta veem todas; Gerente, Diretor e substituto, as dos centros de que cuidam), Financeiro (vencimentos), Empréstimos LAVA (Estoque e Suprimentos) e Manutenção (gestão).',
+  ['calendario', 'Minhas', 'Calendário', 'tarefas?aba=calendario', 'Todos', [
+    'O Calendário é uma aba de Tarefas. É um calendário só, em camadas: Minhas datas (para todos), Compras (Suprimentos e Consulta veem todas; Gerente, Diretor e substituto, as dos centros de que cuidam), Financeiro (vencimentos), Empréstimos LAVA (Estoque e Suprimentos) e Manutenção (gestão).',
+    'Para todos: Eventos da empresa (cadastrados pelo ADM, com a cor e o ícone do tipo), Férias e folgas da equipe (aprovadas; atestados e provas ficam só com o RH) e Feriados. O RH vê todas as ausências na camada RH.',
     'Camada Engenharia: férias, folgas e atestados aprovados de quem tem tarefa nos projetos de que você cuida. Clique para abrir as ausências no cronograma do projeto.',
     'Ligue e desligue as camadas; a escolha fica guardada no navegador.',
   ]],
   ['tarefas', 'Minhas', 'Tarefas', 'tarefas', 'Todos (passam tarefa: Gerentes, Gestores, Diretores e ADM)', [
-    'Tarefas fica no alto do menu, junto do Calendário e do Meu RH. Reúne as tarefas dos cronogramas dos projetos e as tarefas avulsas (fora de projeto).',
-    'As abas: Comigo (o que você recebeu e ainda não acabou), Para conferir (o que concluíram e espera você), Que passei (o que você passou para outras pessoas) e Concluídas. O número no menu soma as novas, as devolvidas e as que esperam a sua conferência.',
+    'Tarefas fica no alto do menu, junto do Banco de Horas, com três abas: Quadro, Calendário e Planilha de Horas. O Quadro reúne as tarefas dos cronogramas dos projetos, as tarefas avulsas (fora de projeto) e as inspeções que esperam você.',
+    'O Quadro tem as colunas A fazer, Fazendo, Esperando conferência e Concluídas. Arraste o cartão para começar, concluir, conferir ou devolver (é o mesmo que os botões da tarefa). Inspeção abre com um clique e não se arrasta. Prefere a tabela? Use Ver como › Lista.',
+    'Os filtros: Comigo (o que você recebeu e ainda não acabou), Para conferir (o que concluíram e espera você), Que passei (o que você passou para outras pessoas) e Concluídas. O número no menu soma as novas, as devolvidas, as que esperam a sua conferência e as inspeções.',
     'Nova tarefa (Gerente, Gestor ou Diretor de alguma área ou projeto, e o ADM): o que fazer, para quem, o prazo, a área ou projeto (opcional) e os detalhes. A pessoa recebe um aviso. Ninguém passa tarefa para si mesmo.',
     'Abra a tarefa: Começar, Concluir (com um comentário opcional), Anotações (só quem recebeu escreve; quem confere também lê) e a Conversa com quem passou a tarefa. Cada mensagem avisa a outra pessoa.',
     'Concluiu? A tarefa fica "Esperando conferência" e quem passou (no cronograma, o Gerente do projeto; se ele for o responsável, o Diretor) é avisado. Conferir aprova; Devolver volta a tarefa para Fazendo, com o que falta, e você é avisado.',
     'Quem passou uma tarefa avulsa pode alterar ou cancelar (com motivo) enquanto ela está aberta. As tarefas do cronograma têm os botões Abrir no cronograma e Lançar horas.',
+  ]],
+  ['planilha-horas', 'Minhas', 'Planilha de Horas', 'tarefas?aba=planilha', 'Todos veem a sua; RH e o Gestor ou Diretor da pessoa montam', [
+    'A Planilha de Horas é a jornada de cada pessoa, em blocos de meia hora, das 06:00 à meia-noite, de domingo a sábado. Trabalho conta no previsto do banco de horas; Almoço e Aula não contam.',
+    'Quem monta: o RH e o Gestor ou Diretor da pessoa (ninguém monta a própria). Escolha o pincel (Trabalho, Almoço, Aula ou Apagar) e clique ou arraste nos blocos. Os totais do dia e da semana aparecem embaixo.',
+    'Salvar horário pede o período (2026.1 ou 2026.2) e a data em que passa a valer. Criar uma nova versão guarda a anterior no histórico; Atualizar a última versão do período serve para corrigir um erro. A pessoa é avisada.',
+    'Adicionar plano de estudo: uma linha por disciplina ou compromisso e, se quiser, o PDF da grade da faculdade. Nova versão manual começa a grade do zero.',
+    'O banco de horas usa, em cada dia, a versão com a vigência mais recente até aquele dia. Sem planilha salva, vale a jornada antiga (segunda a sexta, 08:00 às 18:00 com almoço, se ninguém mudou).',
   ]],
   ['consulta', 'Minhas', 'Consulta', 'consulta', 'Suprimentos, Financeiro, Consulta e quem cuida de centros de custo', [
     'Todos os produtos pedidos, da solicitação à entrega, com filtros de mês de solicitação, de compra e de pagamento.',
@@ -126,45 +139,54 @@ const SECOES = [
 
   // ---------------- Empréstimos ----------------
   // ---------------- Engenharia ----------------
-  ['cronogramas', 'Engenharia', 'Cronogramas: Gantt, quadro e lista', 'cronogramas', 'Quem está no projeto (vê); Gerente, Diretor, Engenharia e ADM (alteram)', [
-    'Em Engenharia › Cronogramas aparecem os projetos que você acompanha, com o andamento, o fim previsto e as tarefas atrasadas. Abra um para ver o cronograma (também pelo botão "Cronograma e tarefas" na tela do projeto).',
+  ['cronogramas', 'Engenharia', 'Projetos: Lista de compras e Cronograma', 'projetos', 'Quem está no projeto (vê); Gerente, Diretor, Engenharia e ADM (alteram)', [
+    'Em Engenharia › Projetos aparecem os projetos, com a lista de compras e o andamento do cronograma (fim previsto e tarefas atrasadas). Entre pelo nome do projeto: ele tem as abas Lista de compras e Cronograma.',
     'Gantt: cada tarefa é uma barra; o losango é um marco; a barra escura agrupa as tarefas de uma fase. As setas são as ligações (termina-inicia, inicia-inicia, termina-termina, inicia-termina, com atraso ou adiantamento em dias). Vermelho é o caminho crítico: se atrasar, o projeto atrasa. A faixa cinza embaixo da barra é a linha de base.',
     'As datas se recalculam sozinhas pelos dias de trabalho do projeto (segunda a sexta, ou com sábado) e pelos feriados cadastrados pelo ADM.',
     'Quadro: arraste o cartão entre A fazer, Fazendo e Feito. Lista: suba, desça, coloque uma tarefa dentro de uma fase ou tire dela.',
     'Clique numa tarefa para ver o detalhe: responsável, datas, andamento, ligações, comentários, compras ligadas (com aviso se a compra pode atrasar a tarefa) e horas lançadas.',
     'MS Project: exporte o cronograma em XML (abre no Project) ou importe um XML salvo no Project. A importação substitui as tarefas e só vale antes de haver horas lançadas.',
-    'Conferência: tarefa concluída pelo responsável mostra "Esperando conferência" até o Gerente conferir na aba Tarefas; depois, "Conferida". Tarefa devolvida mostra "Devolvida" e volta para Fazendo. As suas tarefas, em todos os projetos, ficam na aba Tarefas (no alto do menu). Quando uma tarefa atrasa, você e o Gerente recebem um aviso uma vez.',
+    'Conferência: tarefa concluída pelo responsável mostra "Esperando conferência" até o Gerente conferir em Tarefas; depois, "Conferida". Tarefa devolvida mostra "Devolvida" e volta para Fazendo. As suas tarefas, em todos os projetos, ficam em Tarefas (no alto do menu). Quando uma tarefa atrasa, você e o Gerente recebem um aviso uma vez.',
   ]],
-  ['ausencias-cronograma', 'Engenharia', 'Ausências da equipe no cronograma', 'cronogramas', 'Gerente e Diretor do projeto (decidem); Engenharia e ADM (veem)', [
+  ['ausencias-cronograma', 'Engenharia', 'Ausências da equipe no cronograma', 'projetos', 'Gerente e Diretor do projeto (decidem); Engenharia e ADM (veem)', [
     'Férias, folgas e atestados de dia inteiro, já aprovados no RH, de quem tem tarefa aberta no projeto aparecem no cronograma: um aviso no alto e, no Gantt, dias riscados na linha das tarefas da pessoa. Folga de poucas horas aparece no Calendário, mas não mexe nas datas.',
     'O sistema mostra como ficariam as datas sem a pessoa nesses dias, mas nada muda sozinho. O Gerente do projeto decide em Ver as ausências (ou Decidir as datas): Mudar as datas (as tarefas da pessoa, e as que dependem delas, andam para frente; a pessoa é avisada) ou Manter as datas (a ausência fica só como aviso).',
     'Mudou de ideia? Desfazer volta as datas; Mudar as datas vale também depois de ter mantido. Tudo fica no histórico do cronograma.',
-    'Quem decide: o Gerente do projeto; se o ausente for o Gerente, o Diretor; o ADM sempre. Ninguém decide sobre a própria ausência. O número ao lado de Cronogramas no menu mostra as ausências que esperam você.',
+    'Quem decide: o Gerente do projeto; se o ausente for o Gerente, o Diretor; o ADM sempre. Ninguém decide sobre a própria ausência. O número ao lado de Projetos no menu mostra as ausências que esperam você.',
     'O resto da equipe vê só "Ausente" nos dias, sem o motivo.',
   ]],
-  ['horas', 'Engenharia', 'Horas nos projetos', 'meu-rh', 'Todos', [
-    'As horas são lançadas no Meu RH, aba Horas nos projetos: escolha a tarefa, o dia e quantas horas. Não vale dia futuro nem mais de 24 h no dia.',
+  ['horas', 'Engenharia', 'Horas nos projetos', 'meu-rh?aba=horas', 'Todos', [
+    'As horas são lançadas em Banco de Horas, aba Horas nos projetos: escolha a tarefa, o dia e quantas horas. Não vale dia futuro nem mais de 24 h no dia.',
     'O Gerente do projeto aprova (em Aprovações › Horas). Se quem lançou foi o Gerente, aprova o Diretor; se foi o Diretor, o ADM.',
     'No fim do mês o Financeiro fecha o HH (Financeiro › HH dos projetos): as horas aprovadas viram custo do projeto pelo valor da hora (salário do mês ÷ 220). Mês fechado não aceita mais horas.',
+  ]],
+  ['disponibilidade', 'Engenharia', 'Disponibilidade da equipe', 'disponibilidade', 'Gerentes e Diretores dos centros, RH e ADM', [
+    'Engenharia › Disponibilidade mostra, para a semana escolhida, quantas pessoas estão na jornada em cada meia hora (das 06:00 à meia-noite). Quanto mais escuro o verde, mais gente.',
+    'Vem da Planilha de Horas de cada pessoa. Feriados, férias, atestados de dia inteiro e eventos que abonam horas tiram a pessoa do bloco. Jornada prevista não quer dizer livre para reunião: confira com a pessoa.',
+    'Filtre por departamento, por projeto (quem tem tarefa aberta no cronograma) ou escolha as pessoas. Procurar pessoa destaca os blocos em que ela está na jornada. Clique num bloco para ver quem está e quem não está.',
+    'A aba Painel traz as pessoas consideradas, a maior disponibilidade, os blocos com alguém e os 8 melhores horários. Baixar CSV e Imprimir / PDF levam o que está na tela.',
   ]],
   ['feriados', 'Engenharia', 'Feriados', 'feriados', 'ADM', [
     'O ADM mantém os feriados (nacionais, do estado, da cidade e da empresa). Eles valem para os cronogramas, o banco de horas e o calendário.',
     'Os feriados padrão do ano entram sozinhos; os marcados "conferir" precisam ser confirmados.',
   ]],
   // ---------------- RH ----------------
-  ['meu-rh', 'RH', 'Meu RH', 'meu-rh', 'Todos', [
-    'Banco de horas: o seu ponto do mês, dia a dia, com o previsto, o trabalhado e o saldo. As batidas vêm do relógio de ponto (PontoFácil) e se atualizam sozinhas a cada poucos minutos; ninguém lança ponto à mão no sistema.',
-    'Ponto errado ou faltando? No dia, use ⋯ › Pedir ajuste do ponto: incluir uma batida que faltou, corrigir a hora ou o tipo de uma batida, ou tirar uma batida a mais. Explique o motivo e, se tiver, anexe o comprovante. O RH decide; aprovado, a correção vai para o PontoFácil (com o seu motivo) e o saldo se atualiza. O pedido e a resposta ficam em "Pedidos de ajuste do ponto no mês".',
-    'Pedidos: peça férias (15 dias, depois de um ano de empresa), folga (usa o seu saldo do banco), atestado e dia de prova (com o documento). O pedido passa pelo RH, depois pelo seu Gestor e pelo Diretor.',
+  ['meu-rh', 'RH', 'Banco de Horas', 'meu-rh', 'Todos', [
+    'Banco de Horas (no alto do menu): o seu ponto do mês, dia a dia, com o previsto (da sua Planilha de Horas), o trabalhado, os abonos e o saldo. As batidas vêm do relógio de ponto (PontoFácil) e se atualizam sozinhas a cada poucos minutos; ninguém lança ponto à mão no sistema.',
+    'Eventos da empresa aparecem no dia: os que abonam (recesso, Carnaval, férias coletivas…) tiram as horas previstas; os de horas em dobro (trabalho em evento) contam o trabalhado em dobro (menos para estagiários). Sábado e domingo também contam em dobro.',
+    'Ponto errado ou faltando? No dia, use ⋯ › Pedir ajuste do ponto: incluir uma batida que faltou, corrigir a hora ou o tipo de uma batida, ou tirar uma batida a mais. Explique o motivo e, se tiver, anexe o comprovante. O RH decide; aprovado, a correção vai para o PontoFácil (com o seu motivo) e o saldo se atualiza.',
+    'Férias, folgas, atestados e dias de prova são pedidos em Minhas › Solicitações › Férias e folgas.',
     'Horas nos projetos: lance aqui as horas trabalhadas nas tarefas dos projetos.',
   ]],
   ['central-rh', 'RH', 'Central de RH', 'rh', 'Grupo RH', [
-    'Só o grupo RH vê e altera esta tela. Funcionários: cadastre a pessoa, o vínculo (CLT, estágio, PJ, bolsista), o Gestor, o Diretor, a jornada e o salário mensal.',
-    'Ponto pelo PontoFácil: no cadastro do funcionário, escolha a "Pessoa no PontoFácil" (o sistema já liga sozinho quem tem o mesmo e-mail). Quem está sem vínculo aparece assim na lista. Em Banco de horas de todos, a linha do alto mostra quando o ponto foi lido pela última vez; Atualizar agora lê na hora.',
-    'Ajustes de ponto: os pedidos de ajuste chegam em Pedidos (e em Aprovações). Aprovar manda a correção para o PontoFácil, com o motivo e quem aprovou; se o PontoFácil não responder, o pedido continua pendente para tentar de novo. Recusar pede motivo. O seu próprio pedido só o ADM decide.',
-    'Banco de horas de todos: faça ajustes no saldo, com motivo.',
-    'Pedidos: veja todos e decida os que esperam o RH.',
-    'Folha do mês: gere a folha com o salário de cada pessoa. Ela vai para o Diretor aprovar (Aprovações › Folha do mês); aprovada, vira um título por pessoa em Contas a pagar do Financeiro, com vencimento no 5º dia útil.',
+    'Só o grupo RH vê e altera esta tela. Funcionários: todo login do sistema já aparece como funcionário (quem ainda não entrou, o ADM pré-cadastra em ADM › Acessos). O RH completa a ficha: dados pessoais (CPF, RG, CNH, CTPS, nascimento, tipo sanguíneo), contato e endereço, formação, cargo, setor, departamento, vínculo, Gestor, Diretor, PIX, observações e a foto.',
+    'Ver ficha mostra tudo em seções; Editar ficha altera. Cargo, setor e departamento novos entram sozinhos na Estrutura organizacional. O salário tem histórico próprio (ação Salário). Jornada abre a Planilha de Horas da pessoa (Tarefas).',
+    'Crachá: imprima o de uma pessoa ou os de todos (10 por folha A4, 85 × 54 mm, com foto, nome, cargo, matrícula e QR com o CPF). Exportar resumo (CSV) e Fichas completas (CSV) abrem no Excel (sem as fotos).',
+    'Crédito inicial (na ficha): o saldo de abertura do banco de horas da pessoa, no primeiro dia da apuração. Ninguém do RH muda o próprio.',
+    'Ponto pelo PontoFácil: na ficha, escolha a "Pessoa no PontoFácil" (o sistema já liga sozinho quem tem o mesmo e-mail). Em Ponto e banco de horas, a linha do alto mostra quando o ponto foi lido pela última vez; Atualizar agora lê na hora.',
+    'Relatório mensal: todos os funcionários do mês, com o dia a dia, o total, o saldo e as linhas de assinatura (Elaboração / RH, Conferência / Gestor, Aprovação / Direção). Abre a impressão; dá para salvar em PDF.',
+    'Ajustes de ponto: os pedidos chegam em Pedidos (e em Aprovações). Aprovar manda a correção para o PontoFácil, com o motivo e quem aprovou; se o PontoFácil não responder, o pedido continua pendente para tentar de novo. Recusar pede motivo. O seu próprio pedido só o ADM decide.',
+    'Folha do mês: gere a folha com o salário de cada pessoa (quem não tem salário fica fora). Ela vai para o Gerente e depois para o Diretor do centro de custo que o ADM marcou como "Aprova a folha do mês" (ADM › Centros de custo); aprovada, vira um título por pessoa em Contas a pagar do Financeiro, com vencimento no 5º dia útil.',
   ]],
   ['emprestimos', 'Empréstimos LAVA', 'Empréstimos de equipamentos LAVA', 'emprestimos-lava', 'Todos', [
     'Em Minhas › Empréstimos LAVA, abra Equipamentos, marque os itens (ou escolha um kit pronto) e use Solicitar empréstimo. Escolha o prazo: 2 ou 6 horas, 1 ou 3 dias, ou 1 semana. A confirmação já registra a retirada.',
@@ -235,6 +257,7 @@ const SECOES = [
   // ---------------- ADM ----------------
   ['centros', 'ADM', 'Centros de custo', 'centros', 'ADM', [
     'Projetos e áreas com Gerente (Gestor), Diretor, grupo de acesso e etiqueta obrigatória. Quem define os aprovadores é o ADM; o Financeiro pode propor a mudança.',
+    'Recebe compras: desmarcado, o centro some da escolha em Pedir uma compra (e nos itens). Aprova a folha do mês: um centro só; o Gerente dele aprova a folha primeiro e o Diretor depois.',
     'O centro de custo Manutenção (área) precisa existir e ter Gerente e Diretor: o Gerente é o gestor de manutenção.',
     'Centros com histórico são desativados com motivo, nunca apagados.',
   ]],
@@ -244,10 +267,11 @@ const SECOES = [
     'Ser Gerente, Diretor ou substituto não dá área nova: a pessoa vê os pedidos, as compras e os números dos centros de que cuida.',
     'Perfil no Financeiro: Administrador, Financeiro (operador), Aprovador ou Só leitura. Só Administrador e Financeiro pagam, anulam e estornam.',
   ]],
-  ['configuracoes', 'ADM', 'Configurações, e-mails e auditoria', 'configuracoes', 'ADM', [
-    'Configurações: regras gerais (lembretes de aprovação, alçadas, documentos obrigatórios, exceção de atraso no LAVA…). Toda mudança pede motivo.',
-    'Categorias e unidades, locais de estoque e a fila de e-mails (com reenvio dos que falharam).',
-    'Auditoria: tudo o que foi alterado, por quem, quando e por quê.',
+  ['configuracoes', 'ADM', 'Configurações, eventos e estrutura', 'configuracoes', 'ADM', [
+    'Regras gerais: lembretes de aprovação, alçadas, documentos obrigatórios, exceção de atraso no LAVA… Toda mudança pede motivo.',
+    'Eventos: o ADM cadastra direto (sem aprovação) reuniões, recesso, férias coletivas, feiras… com o tipo, a data (ou o período, ou o dia e as horas) e, se quiser, uma pessoa só. Aparecem no Calendário de todos; o tipo decide se abonam horas ou se as horas trabalhadas contam em dobro no banco. Feriados continuam em ADM › Feriados.',
+    'Estrutura organizacional: Cargos, Setores e Departamentos (as listas da ficha do funcionário; renomear atualiza os funcionários; só exclui o que ninguém usa) e Tipos de eventos (quem organiza, como as datas são preenchidas, abono, horas em dobro, cor e ícone; tipo com eventos não se exclui, desativa).',
+    'Categorias e unidades, locais de estoque e a fila de e-mails (com reenvio dos que falharam). Auditoria: tudo o que foi alterado, por quem, quando e por quê.',
   ]],
   ['importacoes', 'ADM', 'Importações e indicadores', 'importacoes', 'ADM', [
     'Importações traz dados de planilhas antigas (pedidos, inventário), com conferência antes de gravar.',

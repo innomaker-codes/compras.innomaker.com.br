@@ -6,6 +6,8 @@
 // Servidor: src/routes/rh-central.js (/api/rh/planilhas).
 import { api, h, avisar, formulario, confirmar, tabela, acoes, numeros, dataBR, dataHora, hojeISO } from '../ui.js';
 import { pedir, clicar } from './engenharia.js';
+import { visualRh, cabecalhoRh } from '../rh-visual.js';
+import { baixarCsv } from './rh-central.js';
 
 export const ORDEM_DIAS = [1, 2, 3, 4, 5, 6, 0];
 const NOME_DIA = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
@@ -27,6 +29,7 @@ export function totaisPlanilha(blocos) {
 }
 
 export async function planilhaHoras(el, params) {
+  visualRh(el);
   let pessoas = [];
   try { pessoas = await api('/api/rh/planilhas/pessoas'); } catch (e) { el.innerHTML = h`<p class="nota alerta">${e.message}</p>`.toString(); return null; }
   if (!pessoas.length) {
@@ -77,10 +80,12 @@ export async function planilhaHoras(el, params) {
 
   const desenhar = () => {
     const p = pessoas.find((x) => String(x.usuario_id) === String(pessoa));
-    el.innerHTML = h`<div class="filtros">
+    el.innerHTML = h`${cabecalhoRh('Planilha de Horas', 'Planejamento semanal da jornada em blocos de 30 minutos.')}
+      <div class="filtros">
         ${pessoas.length > 1 ? h`<label>Pessoa<select data-pessoa>${pessoas.map((x) => h`<option value="${x.usuario_id}" ${String(x.usuario_id) === String(pessoa) ? 'selected' : ''}>${x.nome}${x.departamento ? ` · ${x.departamento}` : ''}</option>`)}</select></label>` : h`<strong>${p.nome}</strong>`}
         <span class="espaco"></span>
         ${d.edita ? h`<button class="btn" data-acao="nova">Nova versão manual</button><button class="btn" data-acao="plano">Adicionar plano de estudo</button><button class="btn btn-principal" data-acao="salvar">Salvar horário</button>` : ''}
+        <button class="btn" data-acao="csv">Exportar horário (CSV)</button>
       </div>
       <p class="nota">${d.edita ? 'Escolha o pincel e clique (ou arraste) nos blocos de meia hora. Trabalho entra no previsto do banco de horas; Almoço e Aula não.' : 'Esta é a sua jornada. Quem monta é o RH ou o seu Gestor: peça a eles se algo mudou.'}</p>
       ${d.edita ? h`<div class="segmentos pinceis"><div role="group" aria-label="Pincel">${PINCEIS.map(([v, r]) => h`<button type="button" class="segmento pincel-${v || 'apagar'}" data-acao="pincel" data-id="${v}" aria-pressed="${String(pincel === v)}"><i></i>${r}</button>`)}</div></div>` : ''}
@@ -141,6 +146,11 @@ export async function planilhaHoras(el, params) {
   el.addEventListener('pointerleave', parar);
 
   clicar(el, {
+    csv: () => {
+      const p = pessoas.find((x) => String(x.usuario_id) === String(pessoa));
+      baixarCsv(`horario-${pessoa}.csv`, [['Funcionário', 'Dia', 'Início', 'Fim', 'Atividade'],
+        ...ORDEM_DIAS.flatMap((dia) => HORAS.filter((hh) => blocos[`${dia}-${hh}`]).map((hh) => [p.nome, NOME_DIA[dia], hh, HORAS[HORAS.indexOf(hh) + 1] || '24:00', PINCEIS.find(([tipo]) => tipo === blocos[`${dia}-${hh}`])[1]]))]);
+    },
     pincel: (v) => {
       pincel = v || '';
       el.querySelectorAll('[data-acao="pincel"]').forEach((b) => b.setAttribute('aria-pressed', String((b.dataset.id || '') === pincel)));

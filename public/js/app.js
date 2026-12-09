@@ -45,13 +45,11 @@ const MENU = [
   { rota: 'minhas', rotulo: 'Solicitações', icone: 'solicitacoes', n: ['correcoes', 'rascunhos', 'meus_reembolsos', 'om_atendo'] },
   // Aprovações tem duas abas: Compras e Reembolsos (o Gerente do centro aprova os reembolsos).
   { rota: 'aprovacoes', rotulo: 'Aprovações', icone: 'aprovacoes', n: ['aprovacoes'] },
-  // Uma tela por assunto, para todos: cada pessoa vê o que é seu ou de que cuida. Os endereços antigos
-  // (Suprimentos › Calendário, Calendário de manutenção, Minhas inspeções...) levam a estas.
-  { rota: 'calendario', rotulo: 'Calendário', icone: 'calendario' },
-  // Tarefas: as que recebi (cronograma e avulsas), as que espero conferir e as que passei.
-  { rota: 'tarefas', rotulo: 'Tarefas', icone: 'lista', n: ['tarefas_novas', 'tarefas_devolvidas', 'tarefas_conferir'] },
+  // Tarefas (decisões de 09/12/2026): quadro com as tarefas (cronograma e avulsas) e as inspeções, o Calendário
+  // único e a Planilha de Horas, em abas. Os endereços antigos (Calendário, Inspeções, Suprimentos › Calendário,
+  // Calendário de manutenção, Minhas inspeções...) levam para cá.
+  { rota: 'tarefas', rotulo: 'Tarefas', icone: 'lista', n: ['tarefas_novas', 'tarefas_devolvidas', 'tarefas_conferir', 'inspecoes_geral'] },
   { rota: 'meu-rh', rotulo: 'Banco de Horas', icone: 'pessoas' },
-  { rota: 'inspecoes', rotulo: 'Inspeções', icone: 'busca', n: ['inspecoes_geral'] },
   // Serviços: todos os projetos, para qualquer pessoa (os números só para quem pode ver).
   // Inventário: todos consultam (sem valores e sem alterar); Estoque e Suprimentos gerenciam.
   { rota: 'estoque', rotulo: 'Inventário', icone: 'arquivo' },
@@ -61,6 +59,9 @@ const MENU = [
   // Projetos (decisão de 09/12/2026): entra pelo nome do projeto e abre a Lista de compras e o Cronograma.
   // Os endereços antigos (Serviços, Cronogramas) levam para cá.
   { rota: 'projetos', rotulo: 'Projetos', icone: 'servicos', n: ['ausencias_cronograma'] },
+  // Disponibilidade (da Central de RH antiga): quem está na jornada em cada meia hora da semana. Para os
+  // Gerentes e Diretores dos centros, o RH e o ADM.
+  { rota: 'disponibilidade', rotulo: 'Disponibilidade', icone: 'grade', ver: () => estado.usuario.adm || pode('rh') || Boolean(estado.papeis?.aprova) },
   { grupo: 'RH', ver: () => pode('rh') },
   { rota: 'rh', rotulo: 'Central de RH', icone: 'pessoas', ver: () => pode('rh'), n: ['rh_aprovar'] },
   { grupo: 'Manutenção', ver: equipeManutencao },
