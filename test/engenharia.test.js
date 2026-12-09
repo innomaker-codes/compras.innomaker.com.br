@@ -12,6 +12,42 @@ process.env.ADMIN_EMAILS = 'rebecacarvalho.innomaker@gmail.com';
 process.env.ROTINAS = 'off';
 process.env.ANEXOS_DIR = './data/anexos-teste';
 
+// PontoFácil de mentira (local, só para o teste): login com cookie, pessoas, batidas e as correções.
+const http = await import('node:http');
+const ponto = { pessoas: [{ id: 501, name: 'Solicitante Teste', email: 'solicitante.teste@innomaker.test', role: 'Técnica' }], batidas: [], proximo: 9000, chamadas: [] };
+const pontoFalso = http.createServer((req, res) => {
+  let corpo = '';
+  req.on('data', (c) => { corpo += c; });
+  req.on('end', () => {
+    const json = corpo ? JSON.parse(corpo) : null;
+    const enviar = (status, dados, extra = {}) => { res.writeHead(status, { 'Content-Type': 'application/json', ...extra }); res.end(JSON.stringify(dados)); };
+    const deBrasilia = (t) => new Date(`${t.replace(' ', 'T')}-03:00`).toISOString();
+    if (req.url === '/api/login') {
+      return json?.username === 'teste' && json?.password === 'segredo'
+        ? enviar(200, { success: true, username: 'teste', role: 'admin' }, { 'Set-Cookie': 'connect.sid=abc; Path=/; HttpOnly' })
+        : enviar(401, { error: 'Usuário ou senha inválidos' });
+    }
+    if (!String(req.headers.cookie || '').includes('connect.sid=abc')) return enviar(401, { error: 'Não autenticado' });
+    ponto.chamadas.push({ metodo: req.method, url: req.url, corpo: json });
+    if (req.method === 'GET' && req.url === '/api/employees') return enviar(200, ponto.pessoas);
+    if (req.method === 'GET' && req.url === '/api/records') return enviar(200, ponto.batidas);
+    if (req.method === 'POST' && req.url === '/api/records/manual') {
+      const b = { id: ponto.proximo++, employee_id: json.employee_id, type: json.type, timestamp: deBrasilia(json.timestamp), notes: json.notes, edited_by: 'teste' };
+      ponto.batidas.push(b);
+      return enviar(201, b);
+    }
+    const m = req.url.match(/^\/api\/records\/(\d+)$/);
+    const b = m && ponto.batidas.find((x) => x.id === Number(m[1]));
+    if (b && req.method === 'PUT') { Object.assign(b, { type: json.type, timestamp: deBrasilia(json.timestamp), notes: json.notes, edited_by: 'teste' }); return enviar(200, b); }
+    if (b && req.method === 'DELETE') { ponto.batidas.splice(ponto.batidas.indexOf(b), 1); return enviar(200, { success: true }); }
+    return enviar(404, { error: 'Não encontrado' });
+  });
+});
+await new Promise((r) => pontoFalso.listen(0, '127.0.0.1', r));
+process.env.PONTO_URL = `http://127.0.0.1:${pontoFalso.address().port}`;
+process.env.PONTO_USUARIO = 'teste';
+process.env.PONTO_SENHA = 'segredo';
+
 const { criarServidor } = await import('../src/server.js');
 const { semear } = await import('../src/db/seed.js');
 const { obterBanco } = await import('../src/db/index.js');
@@ -35,7 +71,10 @@ before(async () => {
   await new Promise((r) => servidor.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${servidor.address().port}`;
 });
-after(() => new Promise((r) => servidor.close(r)));
+after(async () => {
+  await new Promise((r) => servidor.close(r));
+  await new Promise((r) => pontoFalso.close(r));
+});
 
 async function chamar(email, metodo, url, dados) {
   const headers = { Cookie: `dev_email=${email}`, Accept: 'application/json' };
@@ -205,7 +244,7 @@ test('RH: só o grupo RH cadastra; salário fica só com o RH; valor da hora = s
 });
 
 let diaPonto;
-test('RH: ponto lançado pelo RH, banco de horas com hora extra; a pessoa vê o seu e não altera', async () => {
+test('RH: batidas do PontoFácil (liga pelo e-mail), banco de horas com hora extra; a pessoa vê o seu e não altera', async () => {
   const feriados = new Set([
     ...(await chamar(RH, 'GET', `/api/feriados?ano=${hojeISO().slice(0, 4)}`)).corpo.feriados.filter((f) => f.conta).map((f) => f.data),
     ...(await chamar(RH, 'GET', `/api/feriados?ano=${Number(hojeISO().slice(0, 4)) - 1}`)).corpo.feriados.filter((f) => f.conta).map((f) => f.data),
@@ -214,17 +253,74 @@ test('RH: ponto lançado pelo RH, banco de horas com hora extra; a pessoa vê o 
   while ([0, 6].includes(semana(diaPonto)) || feriados.has(diaPonto)) diaPonto = somar(diaPonto, -1);
   const det = (await chamar(RH, 'GET', `/api/rh/funcionarios/${funcId}`)).corpo.funcionario;
   assert.equal((await chamar(RH, 'PUT', `/api/rh/funcionarios/${funcId}`, { ...det, gestor_id: det.gestor_id, banco_inicio: diaPonto, versao: det.versao })).status, 200);
-  const marcacoes = [{ hora: '08:00', tipo: 'ENTRADA' }, { hora: '12:00', tipo: 'SAIDA' }, { hora: '13:00', tipo: 'ENTRADA' }, { hora: '19:00', tipo: 'SAIDA' }];
-  assert.equal((await chamar(FUNC, 'PUT', '/api/rh/ponto', { usuario_id: funcId, data: diaPonto, marcacoes })).status, 403);
-  const r = await chamar(RH, 'PUT', '/api/rh/ponto', { usuario_id: funcId, data: diaPonto, marcacoes });
-  assert.equal(r.status, 200, JSON.stringify(r.corpo));
+  // No totem: 08:00–12:00 e 13:00–19:00 (horário de Brasília; o PontoFácil guarda em UTC).
+  const utc = (hora) => new Date(`${diaPonto}T${hora}:00-03:00`).toISOString();
+  [['08:00', 'Entrada'], ['12:00', 'Saída'], ['13:00', 'Entrada'], ['19:00', 'Saída']].forEach(([hora, type], k) => {
+    ponto.batidas.push({ id: 100 + k, employee_id: 501, type, timestamp: utc(hora), notes: 'Via Leitor QR', created_at: utc(hora) });
+  });
+  // O lançamento à mão saiu do sistema.
+  assert.equal((await chamar(RH, 'PUT', '/api/rh/ponto', { usuario_id: funcId, data: diaPonto, marcacoes: [] })).status, 404);
+  // Só o RH atualiza; a pessoa é ligada sozinha pelo mesmo e-mail.
+  assert.equal((await chamar(FUNC, 'POST', '/api/rh/ponto/sincronizar')).status, 403);
+  const s = await chamar(RH, 'POST', '/api/rh/ponto/sincronizar');
+  assert.equal(s.status, 200, JSON.stringify(s.corpo));
+  assert.equal(s.corpo.batidas, 4);
+  assert.equal(s.corpo.ligados, 1);
+  const status = (await chamar(RH, 'GET', '/api/rh/ponto/status')).corpo;
+  assert.equal(status.ligado, true);
+  assert.equal(status.ok, true);
+  assert.equal((await chamar(RH, 'GET', `/api/rh/funcionarios/${funcId}`)).corpo.funcionario.ponto_id, 501);
   const banco = (await chamar(FUNC, 'GET', `/api/rh/banco?mes=${diaPonto.slice(0, 7)}`)).corpo;
   const dia = banco.dias.find((d) => d.data === diaPonto);
+  assert.deepEqual(dia.marcacoes.map((m) => m.hora), ['08:00', '12:00', '13:00', '19:00']);
   assert.equal(dia.trabalhado, 600);
   assert.equal(dia.previsto, 540);
   assert.equal(dia.saldo, 60);
   assert.equal(banco.papeis.altera, false);
+  assert.equal(banco.papeis.pede_ajuste, true);
   assert.equal((await chamar(FUNC, 'GET', `/api/rh/banco?usuario_id=${await idDe(GERENTE)}`)).status, 403);
+});
+
+test('Ponto: a pessoa pede o ajuste no Meu RH, o RH aprova e o sistema grava no PontoFácil com o motivo', async () => {
+  // Pede para corrigir a entrada das 08:00 para 07:30.
+  const pedido = await chamar(FUNC, 'POST', '/api/rh/ajustes-ponto', { acao: 'ALTERAR', batida_id: 100, hora: '07:30', tipo: 'ENTRADA', motivo: 'Cheguei 07:30, o totem estava sem internet' });
+  assert.equal(pedido.status, 201, JSON.stringify(pedido.corpo));
+  assert.equal((await chamar(FUNC, 'POST', '/api/rh/ajustes-ponto', { acao: 'ALTERAR', batida_id: 100, hora: '07:40', tipo: 'ENTRADA', motivo: 'Pedido repetido' })).status, 409);
+  assert.equal((await chamar(FUNC, 'POST', '/api/rh/ajustes-ponto', { acao: 'EXCLUIR', batida_id: 999, motivo: 'Batida de outra pessoa' })).status, 400);
+  assert.ok((await chamar(RH, 'GET', '/api/painel')).corpo.pendencias.rh_aprovar >= 1);
+  const lista = (await chamar(RH, 'GET', '/api/rh/ajustes-ponto?escopo=aprovar')).corpo;
+  const a = lista.find((x) => x.id === pedido.corpo.id);
+  assert.equal(a.decide, true);
+  assert.deepEqual(a.antes, { data: diaPonto, hora: '08:00', tipo: 'ENTRADA' });
+  // Quem pediu não decide; o RH aprova e a correção vai para o PontoFácil.
+  assert.equal((await chamar(FUNC, 'POST', `/api/rh/ajustes-ponto/${a.id}/decidir`, { aprovar: true, versao: a.versao })).status, 403);
+  const antes = ponto.chamadas.length;
+  const ok = await chamar(RH, 'POST', `/api/rh/ajustes-ponto/${a.id}/decidir`, { aprovar: true, versao: a.versao });
+  assert.equal(ok.status, 200, JSON.stringify(ok.corpo));
+  assert.equal(ok.corpo.estado, 'APLICADO');
+  const put = ponto.chamadas.slice(antes).find((c) => c.metodo === 'PUT');
+  assert.equal(put.url, '/api/records/100');
+  assert.equal(put.corpo.timestamp, `${diaPonto} 07:30:00`);
+  assert.equal(put.corpo.type, 'Entrada');
+  assert.match(put.corpo.notes, /totem estava sem internet \| Ajuste pedido por .+ e aprovado no Compras por/);
+  let banco = (await chamar(FUNC, 'GET', `/api/rh/banco?mes=${diaPonto.slice(0, 7)}`)).corpo;
+  assert.equal(banco.dias.find((d) => d.data === diaPonto).trabalhado, 630);
+  assert.equal(banco.ajustes.find((x) => x.id === a.id).estado, 'APLICADO');
+  // Incluir uma batida e o RH recusar: nada vai para o PontoFácil.
+  const inc = await chamar(FUNC, 'POST', '/api/rh/ajustes-ponto', { acao: 'INCLUIR', data: diaPonto, hora: '20:00', tipo: 'ENTRADA', motivo: 'Voltei para terminar o relatório' });
+  assert.equal(inc.status, 201, JSON.stringify(inc.corpo));
+  const v = (await chamar(RH, 'GET', '/api/rh/ajustes-ponto?escopo=aprovar')).corpo.find((x) => x.id === inc.corpo.id).versao;
+  const n = ponto.chamadas.length;
+  assert.equal((await chamar(RH, 'POST', `/api/rh/ajustes-ponto/${inc.corpo.id}/decidir`, { aprovar: false, versao: v })).status, 400, 'recusa pede motivo');
+  assert.equal((await chamar(RH, 'POST', `/api/rh/ajustes-ponto/${inc.corpo.id}/decidir`, { aprovar: false, motivo: 'Sem autorização de hora extra', versao: v })).corpo.estado, 'RECUSADO');
+  assert.equal(ponto.chamadas.length, n);
+  // A próxima atualização mantém a correção (veio do próprio PontoFácil).
+  assert.equal((await chamar(RH, 'POST', '/api/rh/ponto/sincronizar')).status, 200);
+  banco = (await chamar(FUNC, 'GET', `/api/rh/banco?mes=${diaPonto.slice(0, 7)}`)).corpo;
+  const dia = banco.dias.find((d) => d.data === diaPonto);
+  assert.equal(dia.marcacoes[0].hora, '07:30');
+  assert.equal(dia.marcacoes[0].manual, true);
+  assert.equal(dia.saldo, 90);
 });
 
 test('RH: folga do banco passa por RH e Gestor e desconta na aprovação final; saldo insuficiente é recusado', async () => {

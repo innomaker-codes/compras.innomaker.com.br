@@ -57,7 +57,9 @@ rotasPainel.get('/painel', async (req, res) => {
   // Engenharia: horas lançadas que esperam esta pessoa. RH: pedidos (férias, folga, atestado, prova) e a folha do mês.
   p.horas_aprovar = await n(`select count(*)::int as n from eng_horas h join centros_custo c on c.id = h.centro_id
       where h.estado = 'AGUARDANDO' and ${DECIDE_HORAS_SQL('$1', '$2')}`, [u.id, u.adm]);
-  p.rh_aprovar = await n(`select count(*)::int as n from rh_pedidos p where p.estado like 'PENDENTE%' and ${DECIDE_PEDIDO_SQL}`, [u.id, pode(u, 'rh'), u.adm]);
+  p.rh_aprovar = await n(`select count(*)::int as n from rh_pedidos p where p.estado like 'PENDENTE%' and ${DECIDE_PEDIDO_SQL}`, [u.id, pode(u, 'rh'), u.adm])
+    // Ajustes de ponto pedidos no Meu RH: o RH decide (o próprio, só o ADM).
+    + (pode(u, 'rh') ? await n(`select count(*)::int as n from rh_ajustes_ponto where estado = 'PENDENTE' and (usuario_id <> $1 or $2)`, [u.id, Boolean(u.adm)]) : 0);
   p.folha_aprovar = await n(`select count(*)::int as n from rh_folhas fo where ${DECIDE_FOLHA_SQL}`, [u.id, u.adm]);
   p.aprovacoes += p.horas_aprovar + p.rh_aprovar + p.folha_aprovar;
   // Tarefas (aba Tarefas): as que recebi em aberto, as atrasadas e as que esperam a minha conferência.

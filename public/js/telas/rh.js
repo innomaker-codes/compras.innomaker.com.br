@@ -1,12 +1,12 @@
 // RH (docs/rh.md): a Central de RH trazida do "Sistema Innomaker".
 //  - RH (só o grupo RH): funcionários, salário, jornada, ponto e banco de horas de cada pessoa, pedidos,
-//    folha do mês e ajustes.
-//  - Meu RH (cada pessoa): o próprio banco de horas, os pedidos (férias, folga, atestado, prova) e as
-//    horas lançadas nos projetos.
+//    folha do mês e ajustes. As batidas vêm do PontoFácil (ninguém lança ponto aqui).
+//  - Meu RH (cada pessoa): o próprio banco de horas (com "Pedir ajuste do ponto"), os pedidos (férias,
+//    folga, atestado, prova) e as horas lançadas nos projetos.
 //  - Aprovações › Folgas e férias e Aprovações › Folha do mês.
 import {
   api, h, avisar, formulario, confirmar, painel, tabela, acoes, cabecalho, abas, numeros, dataBR, dataHora, moeda, num,
-  hojeISO, mesISO, opcoesPessoas,
+  hojeISO, mesISO, opcoesPessoas, pode,
 } from '../ui.js';
 import { pedir, clicar, telaHoras } from './engenharia.js';
 
@@ -30,17 +30,28 @@ const mesBR = (m) => m.split('-').reverse().join('/');
 
 // ---------------- Banco de horas (o da pessoa ou, para o RH, o de qualquer funcionário) ----------------
 
+// De onde vêm as batidas: o PontoFácil (o totem com QR). Mostra se a pessoa está ligada e quando foi a última cópia.
+function avisoPonto(d) {
+  if (!d.ponto.ligado) return h`<p class="nota alerta">A ligação com o PontoFácil ainda não foi configurada no servidor. Enquanto isso, o banco de horas fica sem batidas.</p>`;
+  if (!d.ponto.vinculado) {
+    return h`<p class="nota alerta">${d.papeis.pede_ajuste || !d.papeis.altera ? 'Seu cadastro ainda não está ligado' : 'Este funcionário ainda não está ligado'} a uma pessoa do PontoFácil. ${d.papeis.altera ? 'Ligue em Funcionários › Editar cadastro.' : 'Peça ao RH para ligar.'}</p>`;
+  }
+  return h`<p class="sub">Batidas do PontoFácil${d.ponto.atualizado_em ? `, atualizadas em ${dataHora(d.ponto.atualizado_em)}` : ''} (a cada 10 minutos). ✎ = batida incluída ou corrigida à mão.${d.ponto.erro ? h` <span class="texto-alerta">Última tentativa falhou: ${d.ponto.erro}</span>` : ''}</p>`;
+}
+
 async function telaBanco(el, { usuarioId = null } = {}) {
   let mes = mesISO();
   let d;
   const carregar = async () => {
     d = await api(`/api/rh/banco?mes=${mes}${usuarioId ? `&usuario_id=${usuarioId}` : ''}`);
     const altera = d.papeis.altera;
+    const pede = d.papeis.pede_ajuste;
     el.innerHTML = h`<div class="filtros"><label>Mês<input type="month" data-mes value="${mes}"></label>
         <span class="sub">${d.funcionario.nome} · ${d.funcionario.cargo || 'sem cargo'} · ${VINCULO[d.funcionario.vinculo]}</span><span class="espaco"></span>
-        ${altera ? h`<button class="btn" data-acao="ajuste">Ajuste no banco</button><button class="btn btn-principal" data-acao="ponto" data-id="${hojeISO()}">Lançar ponto</button>` : ''}</div>
+        ${altera ? h`<button class="btn" data-acao="ajuste">Ajuste no banco</button>` : ''}</div>
+      ${avisoPonto(d)}
       ${numeros([
-        ['Saldo do banco', hm(d.saldo), d.inicio_banco ? `desde ${dataBR(d.inicio_banco)} até ${dataBR(d.ate)}` : 'ainda sem ponto lançado'],
+        ['Saldo do banco', hm(d.saldo), d.inicio_banco ? `desde ${dataBR(d.inicio_banco)} até ${dataBR(d.ate)}` : 'ainda sem batidas'],
         ['Saldo no mês', hm(d.periodo.saldo)],
         ['Previsto no mês', hmSemSinal(d.periodo.previsto)],
         ['Trabalhado', hmSemSinal(d.periodo.trabalhado), d.periodo.creditado !== d.periodo.trabalhado ? `${hmSemSinal(d.periodo.creditado)} com as horas em dobro` : ''],
@@ -52,41 +63,60 @@ async function telaBanco(el, { usuarioId = null } = {}) {
         classeLinha: (x) => (x.feriado ? 'off' : x.saldo < 0 ? 'atrasada' : ''),
         colunas: [
           { titulo: 'Dia', valor: (x) => h`${dataBR(x.data).slice(0, 5)}<span class="sub">${SEMANA[new Date(`${x.data}T00:00:00Z`).getUTCDay()]}</span>` },
-          { titulo: 'Marcações', valor: (x) => (x.marcacoes.length ? h`${x.marcacoes.map((m) => `${m.tipo === 'ENTRADA' ? '▸' : '◂'} ${m.hora}`).join('  ')}${x.observacao ? h`<span class="sub">${x.observacao}</span>` : ''}` : h`<span class="sub">—</span>`) },
+          { titulo: 'Marcações', valor: (x) => (x.marcacoes.length ? x.marcacoes.map((m) => `${m.tipo === 'ENTRADA' ? '▸' : '◂'} ${m.hora}${m.manual ? '✎' : ''}`).join('  ') : h`<span class="sub">—</span>`) },
           { titulo: 'Previsto', classe: 'num', valor: (x) => hmSemSinal(x.previsto) },
           { titulo: 'Trabalhado', classe: 'num', valor: (x) => h`${hmSemSinal(x.trabalhado)}${x.dobra && x.trabalhado ? h`<span class="sub">em dobro</span>` : ''}` },
           { titulo: 'Abono', valor: (x) => (x.abono ? h`${hmSemSinal(x.abono)}<span class="sub">${[x.feriado ? 'feriado' : '', ...x.pedidos.map((p) => TIPO[p].toLowerCase())].filter(Boolean).join(', ')}</span>` : '—') },
           { titulo: 'Saldo', classe: 'num', valor: (x) => (x.saldo == null ? h`<span class="sub">${x.data > hojeISO() || x.data === hojeISO() ? 'ainda não conta' : 'antes do banco'}</span>` : hm(x.saldo)) },
-          altera && { titulo: '', valor: (x) => (x.data <= hojeISO() ? acoes([{ acao: 'ponto', id: x.data, rotulo: x.marcacoes.length ? 'Corrigir' : 'Lançar' }]) : '') },
+          pede && { titulo: '', valor: (x) => (x.data <= hojeISO() ? acoes([], [{ acao: 'pedirAjuste', id: x.data, rotulo: 'Pedir ajuste do ponto' }]) : '') },
         ].filter(Boolean),
-      })}`.toString();
+      })}
+      ${d.ajustes.length ? h`<section class="bloco"><h2>Pedidos de ajuste do ponto no mês</h2>${tabelaAjustes(d.ajustes.map((a) => ({ ...a, pode_cancelar: a.estado === 'PENDENTE' && (pede || altera) })))}</section>` : ''}`.toString();
     el.querySelector('[data-mes]').addEventListener('change', async (ev) => { if (ev.target.value) { mes = ev.target.value; await carregar(); } });
   };
   clicar(el, {
-    ponto: async (data) => {
-      const dia = d.dias.find((x) => x.data === data) || { marcacoes: [], observacao: '' };
-      // Até 4 pares de entrada e saída (o almoço é marcado: saída e nova entrada).
-      const pares = [0, 1, 2, 3].map((k) => ({ e: dia.marcacoes.filter((m) => m.tipo === 'ENTRADA')[k]?.hora || '', s: dia.marcacoes.filter((m) => m.tipo === 'SAIDA')[k]?.hora || '' }));
-      const campos = [{ nome: 'data', rotulo: 'Dia', tipo: 'data', obrigatorio: true }];
-      pares.forEach((_, k) => campos.push({ nome: `e${k}`, rotulo: `Entrada ${k + 1}`, placeholder: 'HH:MM' }, { nome: `s${k}`, rotulo: `Saída ${k + 1}`, placeholder: 'HH:MM' }));
-      campos.push({ nome: 'observacao', rotulo: 'Observação', largo: true, max: 300 });
-      const valores = { data, observacao: dia.observacao };
-      pares.forEach((p, k) => { valores[`e${k}`] = p.e; valores[`s${k}`] = p.s; });
+    // Batida que faltou, errada ou a mais: a pessoa pede, o RH aprova e o sistema grava no PontoFácil.
+    pedirAjuste: async (data) => {
+      const dia = d.dias.find((x) => x.data === data) || { marcacoes: [] };
+      const nomeBatida = (m) => `${m.tipo === 'ENTRADA' ? 'entrada' : 'saída'} das ${m.hora}`;
+      const opcoes = [{ valor: 'INCLUIR', rotulo: 'Incluir uma batida que faltou' },
+        ...dia.marcacoes.map((m) => ({ valor: `ALTERAR:${m.id}`, rotulo: `Corrigir a ${nomeBatida(m)}` })),
+        ...dia.marcacoes.map((m) => ({ valor: `EXCLUIR:${m.id}`, rotulo: `Apagar a ${nomeBatida(m)} (batida a mais)` }))];
       await pedir(formulario, {
-        titulo: `Ponto de ${d.funcionario.nome}`, descricao: 'Deixe tudo vazio para apagar o ponto do dia. Saída antes da entrada conta como trabalho depois da meia-noite.',
-        campos, valores, largo: true,
+        titulo: `Pedir ajuste do ponto: ${dataBR(data)}`,
+        descricao: 'O RH confere e, aprovado, a correção é gravada no PontoFácil com o seu motivo. Você recebe um aviso com a decisão.',
+        campos: [
+          { nome: 'acao', rotulo: 'O que fazer', tipo: 'select', opcoes, vazio: false, largo: true },
+          { nome: 'tipo', rotulo: 'Entrada ou saída', tipo: 'select', vazio: false, opcoes: [{ valor: 'ENTRADA', rotulo: 'Entrada' }, { valor: 'SAIDA', rotulo: 'Saída' }] },
+          { nome: 'hora', rotulo: 'Hora certa', placeholder: 'HH:MM' },
+          { nome: 'motivo', rotulo: 'Motivo', tipo: 'textarea', obrigatorio: true, max: 500, ajuda: 'Ex.: esqueci de bater a saída; o totem estava sem internet.' },
+          { nome: 'documento_id', rotulo: 'Comprovante (opcional)', tipo: 'arquivo', docTipo: 'COMPROVANTE' },
+        ],
+        aoMontar: (_dlg, form) => {
+          const rotulo = (n) => form.querySelector(`label[for="c-${n}"]`);
+          const ver = () => {
+            const [acao, bid] = form.elements.acao.value.split(':');
+            rotulo('tipo').hidden = acao === 'EXCLUIR';
+            rotulo('hora').hidden = acao === 'EXCLUIR';
+            const m = bid && dia.marcacoes.find((x) => String(x.id) === bid);
+            if (acao === 'ALTERAR' && m) { form.elements.tipo.value = m.tipo; form.elements.hora.value = m.hora; }
+          };
+          form.elements.acao.addEventListener('change', ver);
+          ver();
+        },
         aoEnviar: (dados, opId) => {
-          const marcacoes = [];
-          [0, 1, 2, 3].forEach((k) => {
-            if (dados[`e${k}`]) marcacoes.push({ hora: dados[`e${k}`].trim(), tipo: 'ENTRADA' });
-            if (dados[`s${k}`]) marcacoes.push({ hora: dados[`s${k}`].trim(), tipo: 'SAIDA' });
-          });
-          return api('/api/rh/ponto', { metodo: 'PUT', dados: { usuario_id: d.funcionario.usuario_id, data: dados.data, marcacoes, observacao: dados.observacao }, opId });
+          const [acao, bid] = dados.acao.split(':');
+          if (acao !== 'EXCLUIR' && !/^\d{1,2}:\d{2}$/.test(dados.hora.trim())) throw new Error('Informe a hora certa (HH:MM).');
+          return api('/api/rh/ajustes-ponto', { metodo: 'POST', opId, dados: {
+            // Corrigir ou apagar: o dia é o da própria batida (a saída de madrugada é do dia seguinte).
+            acao, batida_id: bid || null, data: acao === 'INCLUIR' ? data : '', hora: acao === 'EXCLUIR' ? '' : dados.hora.trim(), tipo: acao === 'EXCLUIR' ? '' : dados.tipo, motivo: dados.motivo, documento_id: dados.documento_id,
+          } });
         },
       });
-      avisar('Ponto salvo.');
+      avisar('Pedido de ajuste enviado ao RH.');
       await carregar();
     },
+    ...acoesAjustes(() => carregar()),
     ajuste: async () => {
       await pedir(formulario, {
         titulo: 'Ajuste no banco de horas', descricao: 'Crédito (positivo) ou débito (negativo), com o motivo. Fica no histórico.',
@@ -105,6 +135,53 @@ async function telaBanco(el, { usuarioId = null } = {}) {
   await carregar();
   return { recarregar: carregar };
 }
+
+// ---------------- Ajustes de ponto ----------------
+
+const ACAO_AJUSTE = { INCLUIR: 'Incluir batida', ALTERAR: 'Corrigir batida', EXCLUIR: 'Apagar batida' };
+const ESTADO_AJUSTE = { PENDENTE: ['Com o RH', 'off'], APLICADO: ['Gravado no PontoFácil', ''], RECUSADO: ['Recusado', 'vermelho'], CANCELADO: ['Cancelado', 'off'] };
+const batidaTxt = (b) => (b?.hora ? `${b.tipo === 'ENTRADA' ? 'entrada' : 'saída'} ${b.hora}` : '');
+
+function tabelaAjustes(lista, { mostraPessoa = false } = {}) {
+  return tabela({
+    linhas: lista,
+    vazio: 'Nenhum pedido de ajuste.',
+    colunas: [
+      mostraPessoa && { titulo: 'Pessoa', ordem: (a) => a.pessoa, valor: (a) => h`<strong>${a.pessoa}</strong>` },
+      { titulo: 'Dia', ordem: (a) => a.data, valor: (a) => dataBR(a.data) },
+      { titulo: 'Pedido', valor: (a) => h`${ACAO_AJUSTE[a.acao]}<span class="sub">${a.acao === 'INCLUIR' ? batidaTxt(a) : a.acao === 'EXCLUIR' ? batidaTxt(a.antes) : `${batidaTxt(a.antes)} → ${batidaTxt(a)}`}</span>` },
+      { titulo: 'Motivo', valor: (a) => h`${a.motivo}${a.documento_id ? h`<span class="sub"><a href="/api/documentos/${a.documento_id}" target="_blank" rel="noopener">Comprovante</a></span>` : ''}` },
+      { titulo: 'Situação', valor: (a) => h`<span class="selo ${ESTADO_AJUSTE[a.estado][1]}">${ESTADO_AJUSTE[a.estado][0]}</span>${a.decidido_por_nome ? h`<span class="sub">${a.decidido_por_nome} · ${dataHora(a.decidido_em)}</span>` : ''}${a.motivo_recusa ? h`<span class="sub">${a.motivo_recusa}</span>` : ''}` },
+      { titulo: '', valor: (a) => acoes([
+        a.decide && { acao: 'aprovarAjuste', id: `${a.id}:${a.versao}`, rotulo: 'Aprovar e gravar', principal: true },
+        a.decide && { acao: 'recusarAjuste', id: `${a.id}:${a.versao}`, rotulo: 'Recusar' },
+      ], [a.pode_cancelar && { acao: 'cancelarAjuste', id: a.id, rotulo: 'Cancelar pedido', perigo: true }]) },
+    ].filter(Boolean),
+  });
+}
+
+const acoesAjustes = (recarregar) => ({
+  aprovarAjuste: async (alvo) => {
+    const [aid, versao] = alvo.split(':');
+    await pedir(confirmar, { titulo: 'Aprovar o ajuste?', descricao: 'A correção é gravada agora no PontoFácil, com o motivo e o seu nome.', botao: 'Aprovar e gravar',
+      aoEnviar: (_m, opId) => api(`/api/rh/ajustes-ponto/${aid}/decidir`, { metodo: 'POST', dados: { aprovar: true, versao: Number(versao) }, opId }) });
+    avisar('Ajuste aprovado e gravado no PontoFácil.');
+    await recarregar();
+  },
+  recusarAjuste: async (alvo) => {
+    const [aid, versao] = alvo.split(':');
+    await pedir(formulario, { titulo: 'Recusar o ajuste', descricao: 'Nada muda no PontoFácil. A pessoa recebe o motivo.', campos: [{ nome: 'motivo', rotulo: 'Motivo', obrigatorio: true, largo: true, max: 500 }], botao: 'Recusar', perigo: true,
+      aoEnviar: (dados, opId) => api(`/api/rh/ajustes-ponto/${aid}/decidir`, { metodo: 'POST', dados: { aprovar: false, motivo: dados.motivo, versao: Number(versao) }, opId }) });
+    avisar('Ajuste recusado.');
+    await recarregar();
+  },
+  cancelarAjuste: async (aid) => {
+    await pedir(confirmar, { titulo: 'Cancelar o pedido de ajuste?', botao: 'Cancelar pedido', perigo: true,
+      aoEnviar: (_m, opId) => api(`/api/rh/ajustes-ponto/${aid}/cancelar`, { metodo: 'POST', dados: {}, opId }) });
+    avisar('Pedido de ajuste cancelado.');
+    await recarregar();
+  },
+});
 
 // ---------------- Pedidos ----------------
 
@@ -234,7 +311,11 @@ export const rh = {
 
 async function funcionarios(el, { abrirBanco }) {
   let lista = [];
-  const camposCadastro = async (novo) => [
+  // Pessoas do PontoFácil livres (ou a já ligada a este funcionário).
+  const opcoesPonto = async (uid) => (await api('/api/rh/ponto/pessoas'))
+    .filter((p) => !p.usuario_id || String(p.usuario_id) === String(uid))
+    .map((p) => ({ valor: p.id, rotulo: `${p.nome}${p.email ? ` · ${p.email}` : ''}${p.ativo ? '' : ' (saiu do PontoFácil)'}` }));
+  const camposCadastro = async (novo, uid) => [
     ...(novo ? [{ nome: 'usuario_id', rotulo: 'Pessoa (quem já entrou no sistema)', tipo: 'select', obrigatorio: true, largo: true, opcoes: (await api('/api/rh/sem-cadastro')).map((p) => ({ valor: p.id, rotulo: `${p.nome} (${p.email})` })) }] : []),
     { nome: 'matricula', rotulo: 'Matrícula (crachá)' },
     { nome: 'cargo', rotulo: 'Cargo' },
@@ -244,7 +325,8 @@ async function funcionarios(el, { abrirBanco }) {
     ...(novo ? [] : [{ nome: 'desligamento', rotulo: 'Desligamento', tipo: 'data' }]),
     { nome: 'gestor_id', rotulo: 'Gestor (aprova folgas e férias)', tipo: 'select', opcoes: await opcoesPessoas(), vazio: 'Sem gestor' },
     { nome: 'diretor_id', rotulo: 'Diretor (aprova férias)', tipo: 'select', opcoes: await opcoesPessoas(), vazio: 'Sem diretor (o ADM aprova)' },
-    { nome: 'banco_inicio', rotulo: 'Início do banco de horas', tipo: 'data', ajuda: 'Vazio: conta a partir do primeiro ponto lançado.' },
+    { nome: 'ponto_id', rotulo: 'Pessoa no PontoFácil (de onde vêm as batidas)', tipo: 'select', largo: true, opcoes: await opcoesPonto(uid), vazio: 'Sem vínculo (com o mesmo e-mail, liga sozinho)' },
+    { nome: 'banco_inicio', rotulo: 'Início do banco de horas', tipo: 'data', ajuda: 'Vazio: conta a partir da primeira batida no PontoFácil.' },
     ...(novo ? [{ nome: 'salario', rotulo: 'Salário mensal (R$)', tipo: 'moeda' }] : []),
     { nome: 'observacao', rotulo: 'Observação', largo: true, max: 500 },
   ];
@@ -257,7 +339,7 @@ async function funcionarios(el, { abrirBanco }) {
         vazio: 'Nenhum funcionário cadastrado. Inclua as pessoas que já entraram no sistema.',
         classeLinha: (f) => (f.desligamento ? 'off' : ''),
         colunas: [
-          { titulo: 'Pessoa', ordem: (f) => f.nome, valor: (f) => h`<strong>${f.nome}</strong><span class="sub">${f.matricula ? `${f.matricula} · ` : ''}${f.email}</span>` },
+          { titulo: 'Pessoa', ordem: (f) => f.nome, valor: (f) => h`<strong>${f.nome}</strong><span class="sub">${f.matricula ? `${f.matricula} · ` : ''}${f.email}</span>${f.desligamento ? '' : f.ponto_id ? h`<span class="sub">PontoFácil: ${f.ponto_nome || f.ponto_id}</span>` : h`<span class="selo alerta">sem vínculo com o PontoFácil</span>`}` },
           { titulo: 'Cargo', valor: (f) => h`${f.cargo || '—'}<span class="sub">${[f.setor, VINCULO[f.vinculo]].filter(Boolean).join(' · ')}</span>` },
           { titulo: 'Admissão', ordem: (f) => f.admissao || '', valor: (f) => h`${f.admissao ? dataBR(f.admissao) : '—'}${f.desligamento ? h`<span class="sub">desligado em ${dataBR(f.desligamento)}</span>` : ''}` },
           { titulo: 'Aprovam', valor: (f) => h`Gestor: ${f.gestor_nome || '—'}<span class="sub">Diretor: ${f.diretor_nome || 'ADM'}</span>` },
@@ -278,7 +360,7 @@ async function funcionarios(el, { abrirBanco }) {
     },
     editar: async (uid) => {
       const { funcionario: f } = await api(`/api/rh/funcionarios/${uid}`);
-      await pedir(formulario, { titulo: `Cadastro de ${f.nome}`, campos: await camposCadastro(false), valores: f, largo: true,
+      await pedir(formulario, { titulo: `Cadastro de ${f.nome}`, campos: await camposCadastro(false, uid), valores: f, largo: true,
         aoEnviar: (dados, opId) => api(`/api/rh/funcionarios/${uid}`, { metodo: 'PUT', dados: { ...dados, versao: f.versao }, opId }) });
       avisar('Cadastro salvo.');
       await carregar();
@@ -328,12 +410,28 @@ async function bancoDeTodos(el, { pessoa }) {
   const lista = (await api('/api/rh/funcionarios')).filter((f) => !f.desligamento);
   let atual = pessoa || lista[0]?.usuario_id || '';
   let filho = null;
+  // Situação da cópia do PontoFácil, com o "Atualizar agora".
+  const situacao = (s) => (!s.ligado
+    ? h`<p class="nota alerta">A ligação com o PontoFácil não está configurada no servidor (PONTO_URL, PONTO_USUARIO e PONTO_SENHA no .env). Sem ela, não chegam batidas.</p>`
+    : h`<p class="sub">PontoFácil: ${s.em ? `atualizado em ${dataHora(s.em)} · ${s.pessoas} pessoas · ${s.batidas} batidas` : 'ainda não atualizado'} (a cada 10 minutos).
+        ${s.erro ? h`<span class="texto-alerta">Última tentativa (${dataHora(s.tentativa_em)}) falhou: ${s.erro}</span>` : ''}
+        ${s.sem_vinculo?.length ? h`<span class="texto-alerta">Sem vínculo com o PontoFácil: ${s.sem_vinculo.join(', ')} (ligue em Funcionários › Editar cadastro).</span>` : ''}</p>`);
   const desenhar = async () => {
-    el.innerHTML = h`<div class="filtros"><label>Funcionário<select data-pessoa>${lista.map((f) => h`<option value="${f.usuario_id}" ${String(f.usuario_id) === String(atual) ? 'selected' : ''}>${f.nome}</option>`)}</select></label></div><div data-banco></div>`.toString();
+    const status = await api('/api/rh/ponto/status');
+    el.innerHTML = h`<div class="filtros"><label>Funcionário<select data-pessoa>${lista.map((f) => h`<option value="${f.usuario_id}" ${String(f.usuario_id) === String(atual) ? 'selected' : ''}>${f.nome}</option>`)}</select></label>
+        <span class="espaco"></span>${status.ligado ? h`<button class="btn" data-acao="sincronizar">Atualizar agora</button>` : ''}</div>
+      ${situacao(status)}<div data-banco></div>`.toString();
     if (!lista.length) { el.querySelector('[data-banco]').innerHTML = h`<div class="bloco vazio-grande">Cadastre os funcionários primeiro.</div>`.toString(); return; }
     el.querySelector('[data-pessoa]').addEventListener('change', async (ev) => { atual = ev.target.value; await desenhar(); });
     filho = await telaBanco(el.querySelector('[data-banco]'), { usuarioId: atual });
   };
+  clicar(el, {
+    sincronizar: async () => {
+      const r = await api('/api/rh/ponto/sincronizar', { metodo: 'POST', dados: {} });
+      avisar(`PontoFácil atualizado: ${r.batidas} batidas${r.ligados ? `, ${r.ligados} pessoa(s) ligada(s) pelo e-mail` : ''}.`);
+      await desenhar();
+    },
+  });
   await desenhar();
   return { recarregar: () => filho?.recarregar?.() };
 }
@@ -341,11 +439,13 @@ async function bancoDeTodos(el, { pessoa }) {
 async function pedidosDeTodos(el) {
   let ver = 'aprovar';
   const carregar = async () => {
-    const lista = await api(`/api/rh/pedidos?escopo=${ver === 'aprovar' ? 'aprovar' : 'todos'}`);
+    const escopo = ver === 'aprovar' ? 'aprovar' : 'todos';
+    const [lista, ajustesPonto] = await Promise.all([api(`/api/rh/pedidos?escopo=${escopo}`), api(`/api/rh/ajustes-ponto?escopo=${escopo}`)]);
     el.innerHTML = h`<div class="filtros"><div class="segmentos"><div role="group" aria-label="Pedidos">${[['aprovar', 'Esperando você'], ['todos', 'Todos']].map(([v, r]) => h`<button type="button" class="segmento" data-acao="ver" data-id="${v}" aria-pressed="${String(ver === v)}">${r}</button>`)}</div></div></div>
-      ${tabelaPedidos(lista, { mostraPessoa: true, decide: ver === 'aprovar' })}`.toString();
+      ${tabelaPedidos(lista, { mostraPessoa: true, decide: ver === 'aprovar' })}
+      <section class="bloco"><h2>Ajustes de ponto</h2><p class="sub">Pedidos feitos no Meu RH. Aprovado, o ajuste é gravado no PontoFácil com o motivo.</p>${tabelaAjustes(ajustesPonto, { mostraPessoa: true })}</section>`.toString();
   };
-  clicar(el, { ver: async (v) => { ver = v; await carregar(); }, ...acoesPedidos(() => carregar()) });
+  clicar(el, { ver: async (v) => { ver = v; await carregar(); }, ...acoesPedidos(() => carregar()), ...acoesAjustes(() => carregar()) });
   await carregar();
   return { recarregar: carregar };
 }
@@ -424,11 +524,14 @@ async function ajustes(el) {
 
 export async function aprovarPedidosRh(el) {
   const carregar = async () => {
-    const lista = await api('/api/rh/pedidos?escopo=aprovar');
-    el.innerHTML = lista.length ? tabelaPedidos(lista, { mostraPessoa: true, decide: true }).toString()
+    // Ajustes de ponto: só o grupo RH decide.
+    const [lista, ajustesPonto] = await Promise.all([api('/api/rh/pedidos?escopo=aprovar'), pode('rh') ? api('/api/rh/ajustes-ponto?escopo=aprovar') : []]);
+    el.innerHTML = lista.length || ajustesPonto.length
+      ? h`${lista.length ? tabelaPedidos(lista, { mostraPessoa: true, decide: true }) : ''}
+        ${ajustesPonto.length ? h`<section class="bloco"><h2>Ajustes de ponto</h2>${tabelaAjustes(ajustesPonto, { mostraPessoa: true })}</section>` : ''}`.toString()
       : h`<div class="bloco vazio-grande"><strong>Nenhum pedido esperando por você.</strong><p>Férias, folgas, atestados e dias de prova das pessoas de quem você é Gestor ou Diretor aparecem aqui.</p></div>`.toString();
   };
-  clicar(el, acoesPedidos(() => carregar()));
+  clicar(el, { ...acoesPedidos(() => carregar()), ...acoesAjustes(() => carregar()) });
   await carregar();
   return { recarregar: carregar };
 }
