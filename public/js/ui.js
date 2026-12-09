@@ -56,7 +56,7 @@ export async function api(url, { metodo = 'GET', dados, opId } = {}) {
       try { ultima = Number(sessionStorage.getItem('ida_login') || 0); } catch { /* sem armazenamento */ }
       if (Date.now() - ultima > 60 * 1000) {
         try { sessionStorage.setItem('ida_login', String(Date.now())); } catch { /* sem armazenamento */ }
-        location.href = corpo.loginUrl;
+        location.href = loginComVolta(corpo.loginUrl, location.hash);
         await new Promise(() => {});
       }
       const e = new Error('O login foi feito, mas o sistema não conseguiu confirmar sua sessão. Aguarde um minuto e recarregue a página; se continuar, avise o administrador.');
@@ -68,6 +68,27 @@ export async function api(url, { metodo = 'GET', dados, opId } = {}) {
     throw e;
   }
   return corpo;
+}
+
+// O login volta para a tela que estava aberta (ex.: a ficha do item lida pelo QR no celular sem login).
+// O destino vai no endereço de retorno do Authelia como ?volta=/estoque-item?id=5; o "#" não passa
+// pelo login. Sem isso, a pessoa entrava e caía no Início.
+export function loginComVolta(loginUrl, hash) {
+  const destino = String(hash || '').replace(/^#/, '');
+  if (!destinoDaVolta(`?volta=${encodeURIComponent(destino)}`)) return loginUrl;
+  try {
+    const u = new URL(loginUrl);
+    const rd = new URL(u.searchParams.get('rd'));
+    rd.searchParams.set('volta', destino);
+    u.searchParams.set('rd', rd.toString());
+    return u.toString();
+  } catch { return loginUrl; }
+}
+
+// Na volta do login: a tela pedida (só telas do sistema, "/nome-da-tela" com parâmetros).
+export function destinoDaVolta(search) {
+  const v = new URLSearchParams(search || '').get('volta') || '';
+  return /^\/[a-z0-9][a-z0-9-]*(\?[^#]*)?$/i.test(v) ? v : null;
 }
 
 // Envia um arquivo e devolve { id, nome }. O tipo real é conferido no servidor.

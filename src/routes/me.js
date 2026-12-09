@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { modoDev } from '../config.js';
+import { modoDev, config } from '../config.js';
 import { AREAS, permissoesEfetivas } from '../lib/auth.js';
 import { obterBanco } from '../db/index.js';
 import { email as validarEmail, erro } from '../lib/http.js';
@@ -7,7 +7,8 @@ import { email as validarEmail, erro } from '../lib/http.js';
 export const rotasMe = Router();
 
 rotasMe.get('/me', (req, res) => {
-  res.json({ usuario: req.user, areas: AREAS, modoTeste: modoDev });
+  // urlBase: o endereço oficial do sistema, que vai no QR das etiquetas (não o de quem imprimiu).
+  res.json({ usuario: req.user, areas: AREAS, modoTeste: modoDev, urlBase: config.urlBase });
 });
 
 // Rotas públicas só do modo de teste (sem Authelia): listar e trocar a pessoa simulada.

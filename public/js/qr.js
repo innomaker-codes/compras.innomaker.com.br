@@ -1,7 +1,8 @@
 // QR code nas etiquetas do inventário. O QR leva o link da ficha do item: a câmera do celular abre a ficha
-// direto (com o login normal), e lá estão a baixa, a transferência e a reposição.
+// direto. Sem login no celular, o login volta para a ficha (ui.js, loginComVolta). Equipamento mostra
+// Solicitar manutenção no alto; para Estoque e Suprimentos, lá estão a baixa, a transferência e a reposição.
 import qrcode from './vendor/qrcode.js';
-import { h, seguro } from './ui.js';
+import { h, seguro, estado } from './ui.js';
 
 // SVG do QR em quadradinhos (nítido na impressão, sem imagem).
 export function svgQr(texto, { margem = 2 } = {}) {
@@ -15,7 +16,9 @@ export function svgQr(texto, { margem = 2 } = {}) {
   return `<svg class="qr" viewBox="0 0 ${lado} ${lado}" shape-rendering="crispEdges" role="img" aria-label="QR code"><rect width="${lado}" height="${lado}" fill="#fff"/><path d="${d}" fill="#000"/></svg>`;
 }
 
-export const linkItem = (id) => `${location.origin}/#/estoque-item?id=${id}`;
+// Sempre o endereço oficial do sistema (vem do servidor): etiqueta impressa de outro endereço
+// (IP, localhost) não abriria fora da rede.
+export const linkItem = (id) => `${estado.urlBase || location.origin}/#/estoque-item?id=${id}`;
 
 // Folha A4 de etiquetas (3 colunas × 8 linhas por folha), uma por item: QR, ID e nome.
 export function imprimirEtiquetasQr(itens) {

@@ -82,7 +82,7 @@ const SECOES = [
     'Registrar chegada (Estoque e Suprimentos): vinda de uma compra (Suprimentos registra o recebimento em Acompanhamento; a inspeção libera a entrada) ou avulsa (material antigo, doação, sobra).',
     'Dar baixa (só o Estoque): quantidade, centro de custo de destino e data. Unidade de equipamento sai inteira. Consumível para projeto com etiqueta obrigatória pede a confirmação da etiqueta. Baixa errada pode ser estornada com motivo.',
     'Na ficha do item, Estoque e Suprimentos têm foto, transferência de local, estoque mínimo (aviso para repor e botão Pedir reposição), valor e histórico. Equipamento tem a parte de manutenção, com Solicitar manutenção para todos.',
-    'Etiquetas com QR (Estoque e Suprimentos): marque os itens e imprima. O QR abre a ficha do item para qualquer pessoa.',
+    'Etiquetas com QR (Estoque e Suprimentos): marque os itens e imprima. O QR abre a ficha do item para qualquer pessoa, mesmo sem login no celular: depois de entrar, a ficha abre. Em equipamento, Solicitar manutenção fica no alto da ficha.',
     'Excel: Estoque e Suprimentos baixam com o valor unitário; os demais, sem ele.',
     '"Passível de manutenção" marca o que é equipamento para o módulo Manutenção.',
     'Locais podem ter sublocais (ex.: LAVA › Armário 2, Almoxarifado › Prateleira 3): em Locais de estoque, use Novo sublocal. O local marcado como "Local dos empréstimos LAVA" faz tudo o que está nele e nos sublocais entrar no catálogo de empréstimos.',

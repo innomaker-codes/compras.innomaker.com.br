@@ -1,6 +1,6 @@
 // Início da aplicação: carrega quem está logado, monta o menu, navega entre telas,
 // mantém a conexão de tempo real, a busca única e o sino de avisos.
-import { estado, api, h, seguro, esc, avisar, nomeArea, pode, dataHora, limparCache } from './ui.js';
+import { estado, api, h, seguro, esc, avisar, nomeArea, pode, dataHora, limparCache, destinoDaVolta } from './ui.js';
 import { PAGINAS } from './paginas.js';
 import { tocar, somLigado, ligarSom } from './som.js';
 
@@ -434,6 +434,9 @@ async function iniciar() {
   document.addEventListener('dialogo-fechado', () => { if (recarregarPendente) recarregarSePossivel(); });
   document.addEventListener('recarregar-pagina', () => { recarregarPendente = true; });
   document.addEventListener('pendencias', atualizarPendenciasLogo);
+  // Volta do login (ex.: QR do item lido no celular): abre a tela que a pessoa tinha aberto.
+  const volta = destinoDaVolta(location.search);
+  if (volta) history.replaceState(null, '', `${location.pathname}#${volta}`);
 
   let me;
   try {
@@ -454,6 +457,7 @@ async function iniciar() {
   estado.usuario = me.usuario;
   estado.areas = me.areas;
   estado.modoTeste = me.modoTeste;
+  estado.urlBase = me.urlBase;
   estado.podeAbrir = podeAbrir;
   document.getElementById('pessoa').innerHTML = h`<strong>${me.usuario.nome}</strong><span>${me.usuario.email}</span>`.toString();
   if (me.modoTeste) montarModoTeste().catch((e) => avisar(e.message, 'erro'));

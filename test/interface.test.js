@@ -23,7 +23,8 @@ class Saida {
 }
 globalThis.document = { addEventListener() {}, title: '' };
 const { PAGINAS } = await import('../public/js/paginas.js');
-const { estado, limparCache, campoHtml } = await import('../public/js/ui.js');
+const { estado, limparCache, campoHtml, loginComVolta, destinoDaVolta } = await import('../public/js/ui.js');
+const { linkItem } = await import('../public/js/qr.js');
 const { gradeEtiquetas } = await import('../public/js/telas/estoque.js');
 const { criarServidor } = await import('../src/server.js');
 const { semear } = await import('../src/db/seed.js');
@@ -390,5 +391,53 @@ test('etiquetas de 1 a 100 cabem na grade e mantêm fonte positiva', () => {
     const g = gradeEtiquetas(n, 'Adaptações da SABESP');
     assert.ok(g.colunas * g.linhas >= n);
     assert.ok(g.fonte > 0 && g.fonte <= 38);
+  }
+});
+
+// QR das etiquetas (09/12/2026): o QR não abria a ficha. Desde 08/12 o roteador fechava a ficha do item
+// para quem não é do Inventário ("Sem acesso"), e o login sempre voltava para o Início, perdendo o item.
+test('QR do item: o login volta para a ficha lida no celular', () => {
+  const login = 'https://auth.innomaker.com.br/?rd=' + encodeURIComponent('https://compras.innomaker.com.br/');
+  const ida = new URL(loginComVolta(login, '#/estoque-item?id=42'));
+  const rd = new URL(ida.searchParams.get('rd'));
+  assert.equal(rd.origin, 'https://compras.innomaker.com.br');
+  assert.equal(rd.searchParams.get('volta'), '/estoque-item?id=42');
+  assert.equal(destinoDaVolta(rd.search), '/estoque-item?id=42');
+  // Sem tela aberta, o login fica como era.
+  for (const vazio of ['', '#', '#/']) assert.equal(loginComVolta(login, vazio), login);
+  // Na volta, só telas do sistema.
+  for (const ruim of ['?volta=//site.com', '?volta=https://site.com', '?volta=/%5Csite.com', '?volta=javascript:x', '?volta=']) assert.equal(destinoDaVolta(ruim), null, ruim);
+  assert.equal(destinoDaVolta('?volta=%2Fequipamento%3Fid%3D7'), '/equipamento?id=7');
+});
+
+test('QR do item: leva o endereço oficial do sistema e a ficha abre para todos', async () => {
+  const me = await (await fetch('/api/me')).json();
+  assert.match(me.urlBase, /^https?:\/\//);
+  estado.urlBase = 'https://compras.innomaker.com.br';
+  try { assert.equal(linkItem(5), 'https://compras.innomaker.com.br/#/estoque-item?id=5'); } finally { delete estado.urlBase; }
+  // As telas que o QR abre não ficam presas a um item restrito do menu.
+  const app = await readFile(new URL('../public/js/app.js', import.meta.url), 'utf8');
+  for (const rota of ['estoque-item', 'equipamento']) {
+    const p = PAGINAS[rota];
+    assert.ok(!p.ver && !p.adm, rota);
+    const linha = app.split('\n').find((l) => l.includes(`rota: '${p.menu || rota}'`));
+    assert.ok(linha && !/ver:/.test(linha), `${rota}: item do menu ${p.menu} não pode ter restrição`);
+  }
+  // Quem só consulta, lendo o QR de um equipamento, tem Solicitar manutenção no alto e nada que altere.
+  email = 'solicitante.teste@innomaker.test'; limparCache();
+  estado.usuario = (await (await fetch('/api/me')).json()).usuario;
+  try {
+    const el = new Saida();
+    await PAGINAS['estoque-item'].montar(el, new URLSearchParams({ id: ids.equipamento }));
+    const t = el.texto();
+    const botao = t.indexOf('data-acao="manutencao"');
+    const bloco = t.indexOf('Manutenção</h2>');
+    assert.ok(botao >= 0 && (bloco < 0 || botao < bloco), 'Solicitar manutenção no alto');
+    assert.equal([...t.matchAll(/data-acao="manutencao"/g)].length, 1, 'um botão só');
+    assert.ok(t.includes('href="#/equipamento?id='));
+    for (const x of ['data-acao="editar"', 'data-acao="baixa"', 'data-acao="historico"', 'R$']) assert.ok(!t.includes(x), x);
+  } finally {
+    email = 'rebecacarvalho.innomaker@gmail.com'; limparCache();
+    estado.usuario = (await (await fetch('/api/me')).json()).usuario;
   }
 });
