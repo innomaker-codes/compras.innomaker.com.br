@@ -1,6 +1,6 @@
 // Engenharia (docs/engenharia.md): cronogramas dos projetos no jeito do MS Project (Gantt com ligações,
 // caminho crítico e linha de base), as mesmas tarefas em quadro (a fazer, fazendo, feito) e em lista,
-// Minhas tarefas, horas nos projetos (HH), aprovação das horas, feriados (ADM) e HH dos projetos (Financeiro).
+// horas nos projetos (HH), aprovação das horas, feriados (ADM) e HH dos projetos (Financeiro).
 import {
   api, h, seguro, avisar, formulario, confirmar, painel, tabela, acoes, aoClicar, cabecalho, abas, numeros,
   dataBR, dataHora, moeda, num, hojeISO, mesISO, estado, opcoesPessoas, selecionados,
@@ -483,50 +483,6 @@ function horasDoProjeto(d) {
       ].filter(Boolean),
     })}`;
 }
-
-// ---------------- Minhas tarefas ----------------
-
-export const minhasTarefas = {
-  titulo: 'Minhas tarefas',
-  entidades: ['cronograma'],
-  async montar(el) {
-    let ver = 'abertas';
-    const carregar = async () => {
-      const todas = await api('/api/eng/minhas-tarefas');
-      const linhas = todas.filter((t) => (ver === 'abertas' ? t.situacao !== 'FEITO' : true));
-      el.innerHTML = h`${cabecalho('Minhas tarefas', 'As tarefas dos cronogramas em que você é o responsável. Atualize a situação e lance as horas trabalhadas.')}
-        <div class="filtros"><div class="segmentos"><div role="group" aria-label="Tarefas">${[['abertas', 'Em aberto'], ['todas', 'Todas']].map(([v, r]) => h`<button type="button" class="segmento" data-acao="ver" data-id="${v}" aria-pressed="${String(ver === v)}">${r}</button>`)}</div></div></div>
-        ${tabela({
-          linhas,
-          vazio: ver === 'abertas' ? 'Nenhuma tarefa em aberto com você.' : 'Nenhuma tarefa com você.',
-          classeLinha: (t) => (t.atrasada ? 'atrasada' : ''),
-          colunas: [
-            { titulo: 'Tarefa', ordem: (t) => t.nome, valor: (t) => h`<a class="forte" href="#/cronograma?id=${t.centro_id}&tarefa=${t.id}">${t.nome}</a><span class="sub">${t.projeto}</span>` },
-            { titulo: 'Período', ordem: (t) => t.fim || '', valor: (t) => (t.inicio ? h`${dataBR(t.inicio)} a ${dataBR(t.fim)}${t.atrasada ? h` <span class="selo vermelho">Atrasada</span>` : ''}` : '—') },
-            { titulo: 'Situação', valor: (t) => h`${seloSituacao(t.situacao)}<span class="sub">${t.progresso}%</span>` },
-            { titulo: 'Minhas horas', classe: 'num', valor: (t) => (Number(t.minhas_horas) ? horas(t.minhas_horas) : '—') },
-            { titulo: '', valor: (t) => (t.projeto_ativo ? acoes([
-              t.situacao === 'A_FAZER' && { acao: 'andar', id: `${t.id}:FAZENDO:${t.versao}`, rotulo: 'Comecei' },
-              t.situacao === 'FAZENDO' && { acao: 'andar', id: `${t.id}:FEITO:${t.versao}`, rotulo: 'Terminei', principal: true },
-              { acao: 'horas', id: t.id, rotulo: 'Lançar horas' },
-            ]) : '') },
-          ],
-        })}`.toString();
-    };
-    clicar(el, {
-      ver: async (v) => { ver = v; await carregar(); },
-      andar: async (alvo) => {
-        const [tid, situacao, versao] = alvo.split(':');
-        await api(`/api/eng/tarefas/${tid}/andamento`, { metodo: 'PUT', dados: { situacao, versao: Number(versao) } });
-        avisar(situacao === 'FEITO' ? 'Tarefa marcada como feita.' : 'Tarefa em andamento.');
-        await carregar();
-      },
-      horas: (tid) => { location.hash = `#/meu-rh?aba=horas&tarefa=${tid}`; },
-    });
-    await carregar();
-    return { recarregar: carregar };
-  },
-};
 
 // ---------------- Horas nos projetos (Meu RH › Horas nos projetos) ----------------
 

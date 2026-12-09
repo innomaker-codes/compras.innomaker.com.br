@@ -47,6 +47,8 @@ const MENU = [
   // Uma tela por assunto, para todos: cada pessoa vê o que é seu ou de que cuida. Os endereços antigos
   // (Suprimentos › Calendário, Calendário de manutenção, Minhas inspeções...) levam a estas.
   { rota: 'calendario', rotulo: 'Calendário', icone: 'calendario' },
+  // Tarefas: as que recebi (cronograma e avulsas), as que espero conferir e as que passei.
+  { rota: 'tarefas', rotulo: 'Tarefas', icone: 'lista', n: ['tarefas_novas', 'tarefas_devolvidas', 'tarefas_conferir'] },
   { rota: 'meu-rh', rotulo: 'Meu RH', icone: 'pessoas' },
   { rota: 'inspecoes', rotulo: 'Inspeções', icone: 'busca', n: ['inspecoes_geral'] },
   // Manutenção: quem pede e quem atende (técnico) acompanha aqui.
@@ -59,7 +61,6 @@ const MENU = [
   { grupo: 'Engenharia' },
   { rota: 'projetos', rotulo: 'Serviços', icone: 'servicos' },
   { rota: 'cronogramas', rotulo: 'Cronogramas', icone: 'barras' },
-  { rota: 'minhas-tarefas', rotulo: 'Minhas tarefas', icone: 'lista', n: ['tarefas_atrasadas'], alerta: true },
   { grupo: 'RH', ver: () => pode('rh') },
   { rota: 'rh', rotulo: 'Central de RH', icone: 'pessoas', ver: () => pode('rh'), n: ['rh_aprovar'] },
   { grupo: 'Manutenção', ver: equipeManutencao },

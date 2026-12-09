@@ -47,6 +47,7 @@ const cadastroFinanceiro = (tela) => ({
 import { faq } from './telas/faq.js';
 import * as eng from './telas/engenharia.js';
 import * as rh from './telas/rh.js';
+import { tarefas } from './telas/tarefas.js';
 
 export const PAGINAS = {
   financeiro: financeiroOficial(finRel.finPainel, 'fin-painel'),
@@ -105,8 +106,10 @@ export const PAGINAS = {
   'manutencao-indicadores': manutencao.manutencaoIndicadores, 
   // FAQ e manual da manutenção viraram o FAQ e o Manual do site inteiro; os endereços antigos continuam abrindo.
   'manutencao-faq': faq, 'manutencao-manual': manual,
-  // Engenharia: cronogramas (Gantt, quadro, lista), Minhas tarefas, feriados (ADM) e HH dos projetos (Financeiro).
-  cronogramas: eng.cronogramas, cronograma: eng.cronograma, 'minhas-tarefas': eng.minhasTarefas, feriados: eng.feriados,
+  // Engenharia: cronogramas (Gantt, quadro, lista), feriados (ADM) e HH dos projetos (Financeiro).
+  cronogramas: eng.cronogramas, cronograma: eng.cronograma, feriados: eng.feriados,
+  // Tarefas: as do cronograma e as avulsas de cada pessoa. "Minhas tarefas" (antigo) leva para cá.
+  tarefas, 'minhas-tarefas': leva('tarefas'),
   'fin-hh': { ...eng.finHH, menu: 'fin-hh', ver: veFinanceiro },
   // RH: a Central de RH (grupo RH) e o Meu RH de cada pessoa; as horas nos projetos ficam no Meu RH.
   rh: { ...rh.rh, ver: () => pode('rh') }, 'meu-rh': rh.meuRh, horas: leva('meu-rh', 'aba=horas'),
