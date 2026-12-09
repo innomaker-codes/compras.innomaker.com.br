@@ -71,4 +71,29 @@ Com ela, o site importa e exporta projetos do MS Project.
 
 ## Decisões
 
-A fechar antes de implementar.
+09/12/2026:
+
+| Assunto | Decisão |
+|---|---|
+| Caminho | Construir dentro do sistema: mesmo login, ligado aos projetos de Serviços, ao grupo do projeto, à lista de materiais e às compras. Nada de plataforma separada. |
+| Foco | Cronograma e tarefas juntos: as mesmas tarefas em Gantt (datas, dependências, caminho crítico, linha de base) e em quadro (a fazer, fazendo, feito), com responsável, prazo e comentários. |
+| MS Project | Importar e exportar o XML (MSPDI) que o MS Project e o ProjectLibre salvam, no próprio sistema. Sem .mpp e sem serviço extra. |
+| Quem edita | Gerente e Diretor do projeto, mais a nova área Engenharia (grupo do login ou extra em ADM › Acessos). O grupo do projeto vê o cronograma e atualiza só as próprias tarefas. |
+| Menu | Novo grupo Engenharia com Serviços (sai de Minhas), Cronogramas e Minhas tarefas. Cada projeto ganha a parte Engenharia, que reúne a lista de compras (tudo o que já existe em Serviços), o cronograma (estilo MS Project) e as tarefas (estilo ClickUp). |
+| Centros | Todos os projetos (PRJ). Manutenção e Suprimentos continuam com o Calendário que já têm. |
+| Ligações | Compras (solicitações ligadas à tarefa; aviso quando a entrega passa do início da tarefa), Calendário (camada Engenharia), Avisos (sino e e-mail ao receber tarefa e quando ela atrasa) e Horas. |
+| Dias de trabalho | O Gerente escolhe os dias da semana de trabalho do projeto (padrão: segunda a sexta; pode incluir sábado e domingo). Os feriados vêm do calendário de feriados e o Gerente não os altera. |
+| Feriados | Calendário de feriados cuidado pelo ADM, já preenchido com os nacionais, os do estado do Rio de Janeiro e os de São Gonçalo. "Internacionais" = as datas mundiais que já são feriado aqui (Ano-Novo, Sexta-feira Santa, Dia do Trabalho, Natal), marcadas também como internacionais. Datas sem confirmação na pesquisa (Carnaval, Corpus Christi, 10/01 em São Gonçalo) entram marcadas "conferir", para o ADM decidir. |
+| Horas e HH | As horas têm custo (HH). O valor da hora de cada pessoa tem data de início (aumento não muda o passado); Financeiro e ADM cadastram. O Gerente vê o custo de HH por tarefa, por pessoa e o total do projeto. |
+| HH no Financeiro | Rateio automático por projeto: débito em custo de mão de obra do projeto e crédito numa conta redutora da despesa de pessoal (contas escolhidas em Financeiro › Ajustes). O salário não muda e o total da DRE também não; o custo passa para o projeto e entra no lucro. Proposta: fechamento mensal (um lançamento por projeto no mês), a confirmar. |
+| Apontamento de horas | A Central de RH vem para este sistema (hoje está no "Sistema Innomaker", outro sistema, com login e banco próprios). As horas são lançadas no RH e ligadas ao projeto e à tarefa. O porte do RH é um projeto à parte, com decisões próprias. |
+
+### Pesquisa de feriados (09/12/2026)
+
+- Estado do Rio de Janeiro: São Jorge, 23/04 (Lei Estadual 5.198/2008), confirmado. Carnaval: as
+  fontes tratam como ponto facultativo (decreto estadual a cada ano). Corpus Christi: notícias de
+  2025 falam em feriado estadual e de 2026 em ponto facultativo; conferir.
+- São Gonçalo: aniversário da cidade, 22/09 (emancipação em 1890), confirmado. São Gonçalo do
+  Amarante, 10/01: só aparece no calendário dos bancos (Febraban); conferir a lei municipal.
+- Feriados "internacionais": não há lista oficial; ficou decidido usar as datas mundiais que já são
+  feriado nacional.
