@@ -48,6 +48,8 @@ Nenhuma parte do sistema novo depende de planilhas. Elas são lidas uma única v
 | Menu lateral | Grupos em lista suspensa (abre e fecha): Minhas (Solicitações com Rascunhos, Aprovações, Calendário, Inspeções, Serviços, Inventário), Suprimentos (Cotações, Comprar, Acompanhamento, Fornecedores), Financeiro (Contas a pagar, Reembolsos, ..., Centros de custo com Vouchers), ADM (Indicadores, Acessos, Configurações...); Consulta é um link direto (todos os pedidos para quem vê todos; os dos seus centros para Gerente, Diretor e substituto). Categorias e unidades, Locais, E-mails, Auditoria e Como usar ficam em Configurações; Inventário (estoque) fica no alto do menu, para todos, com Etiquetas dentro dele (só Estoque e Suprimentos). |
 | Centros de custo | O Financeiro cria, altera e ativa/desativa, mas a mudança fica pendente até o ADM aprovar. O ADM altera direto. |
 | Ícone e marca | Ícone da aba verde e preto no tema claro e branco no tema escuro; logo branco no menu. Originais em `docs/marca`. |
+| Engenharia | Cronogramas (Gantt, quadro, lista, MS Project), Minhas tarefas, horas aprovadas Gerente → Diretor → ADM e HH fechado por mês pelo Financeiro. Detalhes em `docs/engenharia.md`. |
+| RH | Só o grupo RH altera; cada pessoa vê e pede o que é seu; o RH define o salário; o Diretor aprova a folha; o Financeiro paga. Valor da hora = salário ÷ 220. Detalhes em `docs/rh.md`. |
 
 ## Regras gerais
 

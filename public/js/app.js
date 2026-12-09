@@ -47,15 +47,21 @@ const MENU = [
   // Uma tela por assunto, para todos: cada pessoa vê o que é seu ou de que cuida. Os endereços antigos
   // (Suprimentos › Calendário, Calendário de manutenção, Minhas inspeções...) levam a estas.
   { rota: 'calendario', rotulo: 'Calendário', icone: 'calendario' },
+  { rota: 'meu-rh', rotulo: 'Meu RH', icone: 'pessoas' },
   { rota: 'inspecoes', rotulo: 'Inspeções', icone: 'busca', n: ['inspecoes_geral'] },
   // Manutenção: quem pede e quem atende (técnico) acompanha aqui.
   { rota: 'minhas-manutencoes', rotulo: 'Manutenção', icone: 'chave', n: ['om_atendo'] },
   // Serviços: todos os projetos, para qualquer pessoa (os números só para quem pode ver).
-  { rota: 'projetos', rotulo: 'Serviços', icone: 'servicos' },
   // Inventário: todos consultam (sem valores e sem alterar); Estoque e Suprimentos gerenciam.
   { rota: 'estoque', rotulo: 'Inventário', icone: 'arquivo' },
   { rota: 'emprestimos-lava', rotulo: 'Empréstimos LAVA', icone: 'pacote', ver: () => pode('solicitacao', 'estoque', 'suprimentos'), n: ['emprestimos_atrasados'], alerta: true },
   // Manutenção: técnicos (grupo Compras_Manutencao) veem ativos e OMs; gestor, Diretor e ADM veem tudo.
+  { grupo: 'Engenharia' },
+  { rota: 'projetos', rotulo: 'Serviços', icone: 'servicos' },
+  { rota: 'cronogramas', rotulo: 'Cronogramas', icone: 'barras' },
+  { rota: 'minhas-tarefas', rotulo: 'Minhas tarefas', icone: 'lista', n: ['tarefas_atrasadas'], alerta: true },
+  { grupo: 'RH', ver: () => pode('rh') },
+  { rota: 'rh', rotulo: 'Central de RH', icone: 'pessoas', ver: () => pode('rh'), n: ['rh_aprovar'] },
   { grupo: 'Manutenção', ver: equipeManutencao },
   { rota: 'manutencao-ativos', rotulo: 'Painel de ativos', icone: 'grade', ver: equipeManutencao },
   { rota: 'manutencao', rotulo: 'Ordens de manutenção', icone: 'lista', ver: equipeManutencao, n: ['om_triagem'], alerta: true },
@@ -78,10 +84,12 @@ const MENU = [
   { rota: 'fin-config', rotulo: 'Ajustes', icone: 'ajustes', ver: verFinanceiro },
   // Centros de custo (Financeiro e ADM): uma tela só, com as abas Gastos, vouchers e tetos e Cadastro.
   // O Financeiro propõe mudanças no cadastro e nos vouchers; quem decide é o ADM.
+  { rota: 'fin-hh', rotulo: 'HH dos projetos', icone: 'pessoas', ver: verFinanceiro },
   { rota: 'centros-gastos', rotulo: 'Centros de custo', icone: 'pizza', ver: verFinanceiro, n: ['centros_pendentes'], alerta: true },
   { grupo: 'ADM', ver: () => estado.usuario.adm },
   { rota: 'indicadores', rotulo: 'Indicadores', icone: 'barras', ver: () => estado.usuario.adm },
   { rota: 'acessos', rotulo: 'Acessos', icone: 'acesso', ver: () => estado.usuario.adm },
+  { rota: 'feriados', rotulo: 'Feriados', icone: 'calendario', ver: () => estado.usuario.adm },
   // Cadastros financeiros: só o ADM cadastra e altera.
   { rota: 'clientes', rotulo: 'Clientes', icone: 'pessoas', ver: () => estado.usuario.adm },
   { rota: 'importacoes', rotulo: 'Importações', icone: 'enviar', ver: () => estado.usuario.adm },

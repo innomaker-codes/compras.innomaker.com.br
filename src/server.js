@@ -38,6 +38,9 @@ import { rotasFinPlanejamento } from './routes/fin-planejamento.js';
 import { rotasFinCobranca } from './routes/fin-cobranca.js';
 import { rotasFinRelatorios } from './routes/fin-relatorios.js';
 import { rotasFinIntegracoes } from './routes/fin-integracoes.js';
+import { rotasEngenharia } from './routes/engenharia.js';
+import { rotasFinHH } from './routes/fin-hh.js';
+import { rotasRH } from './routes/rh.js';
 import { iniciarRotinas } from './lib/rotinas.js';
 
 const raiz = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -87,6 +90,8 @@ export async function criarServidor() {
   app.use('/api/fin/extratos', express.json({ limit: '3mb' }));
   // Importação da lista de materiais por planilha (até 2000 linhas).
   app.use(/^\/api\/projetos\/\d+\/materiais\/importar$/, express.json({ limit: '5mb' }));
+  // Arquivo XML do MS Project (cronograma importado).
+  app.use(/^\/api\/eng\/projetos\/\d+\/msproject$/, express.json({ limit: '15mb' }));
   app.use(express.json({ limit: '1mb' }));
 
   // Gravações só por JSON e vindas do próprio site (impede que outro site faça ações em nome da pessoa).
@@ -160,6 +165,9 @@ export async function criarServidor() {
   api.use(rotasFinCobranca);
   api.use(rotasFinRelatorios);
   api.use(rotasFinIntegracoes);
+  api.use(rotasFinHH);
+  api.use(rotasEngenharia);
+  api.use(rotasRH);
   api.use((_req, res) => res.status(404).json({ erro: 'Rota não encontrada.' }));
   app.use('/api', api);
 

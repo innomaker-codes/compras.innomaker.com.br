@@ -45,8 +45,9 @@ const ok = (r, status = 200) => { assert.equal(r.status, status, JSON.stringify(
 
 test('Calendário único: cada pessoa recebe só as camadas que são dela; o ADM, todas', async () => {
   const camadas = async (quem) => ok(await chamar(quem, 'GET', '/api/calendario/geral?mes=2030-01')).camadas.map((c) => c.id);
-  assert.deepEqual(await camadas(P.adm), ['MINHAS', 'COMPRAS', 'FINANCEIRO', 'LAVA', 'MANUTENCAO']);
-  assert.deepEqual(await camadas(P.sol), ['MINHAS']);
+  assert.deepEqual(await camadas(P.adm), ['MINHAS', 'COMPRAS', 'FINANCEIRO', 'LAVA', 'MANUTENCAO', 'ENGENHARIA', 'RH', 'FERIADOS']);
+  // Feriados valem para todos.
+  assert.deepEqual(await camadas(P.sol), ['MINHAS', 'FERIADOS']);
   const sup = await camadas(P.sup);
   assert.ok(sup.includes('COMPRAS') && sup.includes('LAVA') && !sup.includes('FINANCEIRO') && !sup.includes('MANUTENCAO'));
   assert.ok((await camadas(P.fin)).includes('FINANCEIRO'));

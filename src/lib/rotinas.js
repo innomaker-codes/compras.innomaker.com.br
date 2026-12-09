@@ -5,6 +5,7 @@
 //  - limpeza de operações antigas (proteção contra envio duplicado): de madrugada.
 // A tabela "rotinas" guarda a última execução, então reiniciar o servidor não repete nada.
 import { obterBanco } from '../db/index.js';
+import { avisosEngenharia } from './engenharia-avisos.js';
 import { processarFilaEmails } from './email.js';
 import { notificar } from './avisos.js';
 import { emitir, emitirPara } from './realtime.js';
@@ -158,6 +159,7 @@ async function tique() {
     if (agora.getUTCDay() === 1 && hora >= 9) await rodarUmaVezPorDia(db, 'pendencias_semana', enviarPendenciasSemana);
     if (hora >= 3) await rodarUmaVezPorDia(db, 'limpeza', limpar);
     if (hora >= 6) await rodarUmaVezPorDia(db, 'preventivas', abrirPreventivas);
+    if (hora >= 7) await rodarUmaVezPorDia(db, 'engenharia', () => avisosEngenharia(db));
     await processarFilaEmails();
   } catch (e) {
     console.error('[rotinas]', e.message);

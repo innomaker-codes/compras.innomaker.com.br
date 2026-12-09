@@ -155,6 +155,18 @@ Com as rotinas habilitadas, o sistema avisa 30 minutos antes do prazo e uma vez 
 O envio por e-mail depende do SMTP; sem SMTP, os e-mails ficam como simulados.
 O fluxo é local ao novo sistema; não sincroniza automaticamente os Apps Script ou o aplicativo externo de manutenção.
 
+## Engenharia e RH
+
+Em **Engenharia > Cronogramas** cada projeto tem Gantt (ligações, caminho crítico, linha de base,
+feriados), quadro e lista de tarefas, com importação e exportação do MS Project (XML). **Minhas tarefas**
+mostra as tarefas de cada pessoa. As horas são lançadas no **Meu RH**, aprovadas em **Aprovações > Horas**
+e fechadas por mês pelo Financeiro em **HH dos projetos**. Decisões em [`docs/engenharia.md`](docs/engenharia.md).
+
+A **Central de RH** (só o grupo `RH`, variável `GRUPO_RH`) cadastra funcionários, jornada, salário,
+ponto e banco de horas, decide pedidos e gera a folha do mês; o Diretor aprova e o Financeiro recebe
+em Contas a pagar. Cada pessoa vê o seu banco de horas e faz pedidos no **Meu RH**. Decisões em
+[`docs/rh.md`](docs/rh.md).
+
 ## Próximas melhorias
 
 [`docs/melhorias-mercado.md`](docs/melhorias-mercado.md): o que os sistemas de compras e inventário do mercado fazem e o que dá para trazer, por prioridade.

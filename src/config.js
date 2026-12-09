@@ -32,6 +32,10 @@ export const config = {
     // Técnicos de manutenção: veem o menu Manutenção (Painel de ativos, OMs, FAQ e Manual).
     // Qualquer funcionário pode receber uma OM; o gestor é o Gerente do centro de custo Manutenção.
     manutencao: env.GRUPO_MANUTENCAO || 'Compras_Manutencao',
+    // Engenharia: edita o cronograma e as tarefas de todos os projetos (o Gerente e o Diretor editam os seus).
+    engenharia: env.GRUPO_ENGENHARIA || 'Compras_Engenharia',
+    // RH: vê e altera o RH de todos (funcionários, salário, ponto, banco de horas, pedidos e folha).
+    rh: env.GRUPO_RH || 'RH',
   },
   // Endereço público do site, usado nos links dos e-mails.
   urlBase: (env.URL_BASE || `http://localhost:${env.PORT || 3000}`).replace(/\/+$/, ''),

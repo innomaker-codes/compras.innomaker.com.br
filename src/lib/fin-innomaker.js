@@ -3,9 +3,9 @@
 export const GRUPOS_INNOMAKER = [
   ['3.10', 'Receitas operacionais Innomaker', 'RECEITA', 'C', 'RB', ['Venda de projetos', 'Venda de editais', 'Venda de serviços']],
   ['3.90', 'Tributos sobre receitas', 'DEDUCAO', 'D', 'DED', ['PIS', 'COFINS', 'ISS']],
-  ['4.10', 'Custos variáveis de projetos', 'CUSTO', 'D', 'CD', ['Custos de projetos', 'Custos de editais', 'Custos de serviços']],
+  ['4.10', 'Custos variáveis de projetos', 'CUSTO', 'D', 'CD', ['Custos de projetos', 'Custos de editais', 'Custos de serviços', 'Mão de obra de projetos (HH)']],
   ['4.20', 'Despesas administrativas', 'DESPESA', 'D', 'DO', ['Telefone e internet', 'Celular', 'Aluguel e condomínio', 'Água', 'IPTU', 'Starlink', 'Café', 'Outras despesas administrativas']],
-  ['4.21', 'Despesas com pessoal', 'DESPESA', 'D', 'DO', ['Salários de funcionários', 'Bolsa de estágio', 'VT e VR', 'Rescisão', 'FGTS e DARF', 'INSS, federação e sindicato', 'Pró-labore', 'Plano de saúde', 'Outras despesas com pessoal']],
+  ['4.21', 'Despesas com pessoal', 'DESPESA', 'D', 'DO', ['Salários de funcionários', 'Bolsa de estágio', 'VT e VR', 'Rescisão', 'FGTS e DARF', 'INSS, federação e sindicato', 'Pró-labore', 'Plano de saúde', 'Outras despesas com pessoal', '(-) Mão de obra apropriada a projetos (HH)']],
   ['4.22', 'Serviços de terceiros', 'DESPESA', 'D', 'DO', ['Contador', 'TI', 'Advogado', 'Motoboy', 'Impressão de cartões', 'Outros serviços de terceiros']],
   ['4.23', 'Materiais e equipamentos', 'DESPESA', 'D', 'DO', ['Manutenção de equipamentos de informática', 'Softwares e certificado digital', 'Materiais de expediente, manutenção e limpeza', 'Manutenção de veículos, barcos e drones', 'Outras despesas com materiais']],
   ['4.24', 'Marketing', 'DESPESA', 'D', 'DO', ['Papelaria', 'Hospedagem e domínio de site', 'Mídias e propaganda', 'Eventos e networking', 'Outras despesas de marketing']],
@@ -13,6 +13,8 @@ export const GRUPOS_INNOMAKER = [
   ['1.50', 'Aquisições de bens materiais', 'ATIVO', 'D', '', ['Equipamentos de informática', 'Reformas e estrutura', 'Mobiliário', 'Barcos, drones e robôs para serviços', 'Outros bens materiais']],
   ['6.10', 'Tributos sobre o lucro', 'IR', 'D', 'IR', ['IRPJ', 'CSLL']],
 ];
+
+// 4.10.04 e 4.21.10 (migração 053): custo de HH dos projetos (Engenharia) e a redutora da despesa com pessoal.
 
 // Contas do plano genérico inicial que duplicam a estrutura Innomaker: ficam inativas (migração 048).
 export const CONTAS_GENERICAS_SQL = String.raw`codigo ~ '^3\.(1|2|9)(\.|$)' or codigo ~ '^4\.[0-7](\.|$)' or codigo = '6.1.01'`;

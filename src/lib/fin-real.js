@@ -24,6 +24,9 @@ import { valorEmpresaSql } from './despesas.js';
 
 export const CONTA_PROJETO = '4.10.01';
 export const CONTA_A_CLASSIFICAR = '4.99.01';
+// Custo de HH (Engenharia): o fechamento mensal lança nelas (src/lib/engenharia-hh.js); ninguém escolhe à mão.
+export const CONTA_HH_CUSTO = { codigo: '4.10.04', nome: 'Mão de obra de projetos (HH)' };
+export const CONTA_HH_REDUTORA = { codigo: '4.21.10', nome: '(-) Mão de obra apropriada a projetos (HH)' };
 // Formas de pagamento das telas Contas a pagar e Reembolsos (LEGADO = pagamentos importados do histórico).
 export const FORMAS_REAIS = ['PIX', 'BOLETO', 'TRANSFERENCIA', 'CARTAO', 'DINHEIRO', 'LEGADO'];
 export const NOME_FORMA = { PIX: 'Pix', BOLETO: 'Boleto', TRANSFERENCIA: 'Transferência', CARTAO: 'Cartão', DINHEIRO: 'Dinheiro', LEGADO: 'Histórico importado' };
@@ -33,7 +36,7 @@ export const FORMAS_BANCO = ['PIX', 'BOLETO', 'TRANSFERENCIA', 'CARTAO', 'DINHEI
 export const INICIO_PADRAO = '2026-01-01';
 // Linhas que quem paga pode escolher para uma compra ou despesa de reembolso: despesas, custos e bens
 // (imobilizado), menos a própria "a classificar".
-export const LINHAS_DRE_SQL = `k.analitica and k.ativo and k.codigo <> '${CONTA_A_CLASSIFICAR}' and (k.tipo in ('DESPESA', 'CUSTO') or k.codigo like '1.50.%')`;
+export const LINHAS_DRE_SQL = `k.analitica and k.ativo and k.codigo not in ('${CONTA_A_CLASSIFICAR}', '${CONTA_HH_CUSTO.codigo}', '${CONTA_HH_REDUTORA.codigo}') and (k.tipo in ('DESPESA', 'CUSTO') or k.codigo like '1.50.%')`;
 
 export async function linhaDreValida(q, contaId, rotulo = 'Linha da DRE') {
   const k = (await q.query(`select k.id, k.codigo, k.nome from fin_contas k where k.id = $1 and ${LINHAS_DRE_SQL}`, [contaId])).rows[0];
@@ -91,7 +94,7 @@ async function nomeLivreCentro(q, tipo, nome, refId, excetoId = null) {
   return usado ? `${nome.slice(0, 110)} (${refId})` : nome;
 }
 
-async function centroLigado(q, centroId) {
+export async function centroLigado(q, centroId) {
   const ja = (await q.query('select * from fin_centros where centro_ref = $1', [centroId])).rows[0];
   if (ja) return ja;
   const c = (await q.query('select * from centros_custo where id = $1', [centroId])).rows[0];
@@ -153,7 +156,7 @@ async function atualizarFornecedor(q, fornecedorId) {
   [ja.id, f.nome.slice(0, 160), digitos(f.documento), f.email.slice(0, 160), f.telefone.slice(0, 40)]);
 }
 
-async function colaboradorLigado(q, usuarioId) {
+export async function colaboradorLigado(q, usuarioId) {
   const ja = (await q.query('select id from fin_pessoas where usuario_ref = $1', [usuarioId])).rows[0];
   if (ja) return ja.id;
   const u = (await q.query('select nome, email from usuarios where id = $1', [usuarioId])).rows[0];
@@ -596,4 +599,22 @@ export async function limparLancamentosDeTeste(q) {
     if (depois[t] < antes[t]) throw new Error(`${t} perderia registros (${antes[t]} → ${depois[t]}). Nada foi alterado.`);
   }
   return { antes, depois };
+}
+
+// Folha do mês aprovada pelo Diretor (src/routes/rh.js): um título a pagar por pessoa, na conta de salários
+// (estagiário: bolsa de estágio). Grava no Financeiro mesmo quando quem aprova não é do Financeiro.
+export async function garantirTituloFolha(ctx, { folhaId, mes, usuarioId, nome, vinculo, salario, vencimento }) {
+  const { q } = ctx;
+  return comAreaFinanceiro(q, async () => {
+    const conta = await contaPorCodigo(q, vinculo === 'ESTAGIO' ? '4.21.02' : '4.21.01');
+    const [a, m] = mes.split('-').map(Number);
+    const competencia = new Date(Date.UTC(a, m, 0)).toISOString().slice(0, 10);
+    const rotulo = `${String(m).padStart(2, '0')}/${a}`;
+    return garantirTitulo(ctx, {
+      chave: `folha:${folhaId}:${usuarioId}`, origem: 'FOLHA', origemId: folhaId,
+      colaborador_id: await colaboradorLigado(q, usuarioId),
+      descricao: `${vinculo === 'ESTAGIO' ? 'Bolsa de estágio' : 'Salário'} ${rotulo} · ${nome}`, documento: `FOLHA ${rotulo}`,
+      competencia, vencimento, valor: cent(salario), conta, area_id: null, projeto_id: null, motivo: 'Folha recusada',
+    });
+  });
 }

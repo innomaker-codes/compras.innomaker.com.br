@@ -93,7 +93,7 @@ for (const quem of ['adm@teste.invalid', 'fin@teste.invalid']) {
       if (pagina.ver && !pagina.ver()) continue;
       await t.test(rota, async () => {
         const el = new Saida();
-        const id = rota === 'projeto' ? projeto?.id : rota === 'pedido' ? pedido?.id : '';
+        const id = ['projeto', 'cronograma'].includes(rota) ? projeto?.id : rota === 'pedido' ? pedido?.id : '';
         if (['projeto', 'pedido'].includes(rota) && !id) return;
         if (['estoque-item', 'om', 'equipamento'].includes(rota)) return; // este pacote não tem item de estoque nem manutenção
         const params = new URLSearchParams(id ? { id: String(id) } : {});

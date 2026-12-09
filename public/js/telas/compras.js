@@ -791,11 +791,14 @@ async function abrirSubstitutos() {
 
 export const aprovacoes = {
   titulo: 'Aprovações',
-  entidades: ['pedido', 'fechamento', 'reembolso', 'fin'],
+  entidades: ['pedido', 'fechamento', 'reembolso', 'fin', 'eng_horas', 'rh_pedido', 'rh_folha'],
   async montar(el, params) {
-    // Central única: compras, reembolsos e, para o Financeiro, alçadas de pagamentos.
+    // Central única: compras, reembolsos, horas nos projetos, folgas e férias, folha do mês e, para o
+    // Financeiro, alçadas de pagamentos. As abas de fora (horas, RH, folha, pagamentos) montam a tela delas aqui dentro.
     const vePagamentos = pode('financeiro');
-    let tipo = params?.get('tipo') === 'pagamentos' && vePagamentos ? 'pagamentos' : params?.get('tipo') === 'reembolsos' ? 'reembolsos' : 'compras';
+    const EMBUTIDAS = ['pagamentos', 'horas', 'rh', 'folha'];
+    const pedido = params?.get('tipo');
+    let tipo = pedido === 'pagamentos' ? (vePagamentos ? 'pagamentos' : 'compras') : ['reembolsos', 'horas', 'rh', 'folha'].includes(pedido) ? pedido : 'compras';
     let visaoPagamentos = null;
     let geracao = 0;
     let modo = 'pendentes';
@@ -826,7 +829,7 @@ export const aprovacoes = {
     // Cada aba monta o seu filtro numa caixa nova: na mesma caixa, os campos de uma aba (Situação,
     // Origem) continuavam ligados ao filtro da outra e escondiam itens sem mostrar o motivo.
     const montarFiltros = () => {
-      if (tipo === 'pagamentos') return;
+      if (EMBUTIDAS.includes(tipo)) return;
       let caixa = el.querySelector('[data-filtros]');
       if (caixa.replaceWith) {
         const nova = caixa.cloneNode(false);
@@ -840,18 +843,34 @@ export const aprovacoes = {
       el.querySelector('[data-abas]').innerHTML = abas([
         ['compras', 'Compras', dados.itens.length + dados.fechamentos.length],
         ['reembolsos', 'Reembolsos', dados.reembolsos.length],
+        ['horas', 'Horas', estado.pendencias?.horas_aprovar || 0],
+        ['rh', 'Folgas e férias', estado.pendencias?.rh_aprovar || 0],
+        ...(estado.pendencias?.folha_aprovar ? [['folha', 'Folha do mês', estado.pendencias.folha_aprovar]] : tipo === 'folha' ? [['folha', 'Folha do mês']] : []),
         ...(vePagamentos ? [['pagamentos', 'Pagamentos']] : []),
       ], tipo).toString();
-      el.querySelector('[data-modo]').hidden = tipo === 'pagamentos';
-      el.querySelector('[data-filtros]').hidden = tipo === 'pagamentos';
-      if (tipo === 'pagamentos') {
+      const embutida = EMBUTIDAS.includes(tipo);
+      el.querySelector('[data-modo]').hidden = embutida;
+      el.querySelector('[data-filtros]').hidden = embutida;
+      if (embutida) {
         const corpo = el.querySelector('[data-corpo]');
-        corpo.innerHTML = '<div data-aprovacoes-pagamentos></div>';
-        const alvo = corpo.querySelector('[data-aprovacoes-pagamentos]');
-        // As abas de situação da fila financeira pertencem apenas a ela.
+        corpo.innerHTML = tipo === 'pagamentos' ? '<div data-aprovacoes-embutida data-aprovacoes-pagamentos></div>' : '<div data-aprovacoes-embutida></div>';
+        const alvo = corpo.querySelector('[data-aprovacoes-embutida]');
+        // Os botões e abas da tela embutida pertencem apenas a ela.
         alvo.addEventListener('click', (ev) => ev.stopPropagation());
-        const { finAprovacoes } = await import('./fin-config.js');
-        const handle = await finAprovacoes.montar(alvo, params, { embutido: true });
+        let handle;
+        if (tipo === 'pagamentos') {
+          const { finAprovacoes } = await import('./fin-config.js');
+          handle = await finAprovacoes.montar(alvo, params, { embutido: true });
+        } else if (tipo === 'horas') {
+          const { aprovarHoras } = await import('./engenharia.js');
+          handle = await aprovarHoras(alvo);
+        } else if (tipo === 'rh') {
+          const { aprovarPedidosRh } = await import('./rh.js');
+          handle = await aprovarPedidosRh(alvo);
+        } else {
+          const { aprovarFolha } = await import('./rh.js');
+          handle = await aprovarFolha(alvo);
+        }
         if (rodada === geracao) visaoPagamentos = handle;
         return;
       }
@@ -920,7 +939,7 @@ export const aprovacoes = {
         : h`<div class="bloco vazio-grande"><strong>Nada esperando por você.</strong><p>Quando um pedido ou uma lista precisar da sua decisão, ele aparece aqui e você recebe um aviso.</p></div>`).toString();
     };
     const carregar = async () => {
-      if (tipo === 'pagamentos' && visaoPagamentos) return visaoPagamentos.recarregar();
+      if (EMBUTIDAS.includes(tipo) && visaoPagamentos) return visaoPagamentos.recarregar();
       dados = await api('/api/aprovacoes');
       await desenhar();
     };

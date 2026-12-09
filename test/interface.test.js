@@ -86,8 +86,8 @@ test('Financeiro oficial reúne todas as telas em abas internas e mantém o aces
   }
   const { navegacaoFinanceiro } = await import('../public/js/financeiro-nav.js');
   const destinos = new Set();
-  // Consolidadas em outras telas, ou telas sozinhas no menu (Acertos), não têm abas internas.
-  const consolidadas = new Set(['fin-painel', 'fin-pagar', 'fin-aprovacoes', 'fin-baixas', 'fin-comprovantes', 'fin-acertos']);
+  // Consolidadas em outras telas, ou telas sozinhas no menu (Acertos, HH dos projetos), não têm abas internas.
+  const consolidadas = new Set(['fin-painel', 'fin-pagar', 'fin-aprovacoes', 'fin-baixas', 'fin-comprovantes', 'fin-acertos', 'fin-hh']);
   for (const rota of Object.keys(PAGINAS).filter((r) => r.startsWith('fin-'))) {
     assert.ok(atalhos.has(PAGINAS[rota].menu), `${rota}: atalho lateral inexistente`);
     const nav = navegacaoFinanceiro(rota).toString();

@@ -4,7 +4,7 @@ import { Router } from 'express';
 import { exigir, pode } from '../lib/auth.js';
 import { mutacao } from '../lib/mutacao.js';
 import { obterBanco, comoSistema } from '../db/index.js';
-import { texto, id, erro } from '../lib/http.js';
+import { texto, id, erro, hojeISO } from '../lib/http.js';
 import {
   CUSTOS_SQL, projetoOu404, exigirVerProjeto, exigirAcessoProjeto, APROVADOR_REEMBOLSO_SQL, ITEM_AGUARDA_SQL, APROVADOR_ITEM_SQL, ESTADOS_APROVACAO_SQL,
   AREAS_VEEM_PEDIDOS, PEDIDO_VISIVEL_SQL, acessaProjeto, cuidaDoCentro,
@@ -17,6 +17,8 @@ import { valorEmpresaSql } from '../lib/despesas.js';
 import { papelManutencao } from '../lib/manutencao.js';
 import { gravaNoFinanceiro } from '../lib/fin-base.js';
 import { assuntosQueCuida } from '../lib/faq.js';
+import { DECIDE_HORAS_SQL } from '../lib/engenharia-hh.js';
+import { DECIDE_PEDIDO_SQL, DECIDE_FOLHA_SQL } from './rh.js';
 
 export const rotasPainel = Router();
 
@@ -51,6 +53,14 @@ rotasPainel.get('/painel', async (req, res) => {
     ? await n(`select count(*)::int as n from inspecoes where estado = 'PENDENTE'`) : p.inspecoes;
   p.aprovacoes_compras = p.aprovacoes;
   p.aprovacoes += p.aprovacoes_reembolsos;
+  // Engenharia: horas lançadas que esperam esta pessoa. RH: pedidos (férias, folga, atestado, prova) e a folha do mês.
+  p.horas_aprovar = await n(`select count(*)::int as n from eng_horas h join centros_custo c on c.id = h.centro_id
+      where h.estado = 'AGUARDANDO' and ${DECIDE_HORAS_SQL('$1', '$2')}`, [u.id, u.adm]);
+  p.rh_aprovar = await n(`select count(*)::int as n from rh_pedidos p where p.estado like 'PENDENTE%' and ${DECIDE_PEDIDO_SQL}`, [u.id, pode(u, 'rh'), u.adm]);
+  p.folha_aprovar = await n(`select count(*)::int as n from rh_folhas fo where ${DECIDE_FOLHA_SQL}`, [u.id, u.adm]);
+  p.aprovacoes += p.horas_aprovar + p.rh_aprovar + p.folha_aprovar;
+  p.tarefas_atrasadas = await n(`select count(*)::int as n from eng_tarefas where responsavel_id = $1 and not resumo and situacao <> 'FEITO' and fim < $2`, [u.id, hojeISO()]);
+  p.minhas_tarefas = await n(`select count(*)::int as n from eng_tarefas where responsavel_id = $1 and not resumo and situacao <> 'FEITO'`, [u.id]);
   if (pode(u, 'suprimentos')) {
     p.para_cotar = await n(`select count(*)::int as n from pedido_itens where estado in ('NAO_ENVIADO', 'NOVA_COTACAO')`);
     p.comprar = await n(`select count(*)::int as n from pedido_itens i where i.estado = 'APROVADO'

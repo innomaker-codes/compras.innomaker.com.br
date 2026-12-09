@@ -378,7 +378,8 @@ export const projeto = {
       const sit = p.situacao_lista;
       el.querySelector('[data-topo]').innerHTML = h`
         ${cabecalho(p.nome, h`${p.tem_voucher ? h`<span class="selo azul">Projeto com voucher</span>` : selo(SIT_LISTA, sit)} Gerente: ${p.gerente_nome || '—'} · Diretor: ${p.diretor_nome || '—'}${codigoPequeno(p.codigo)}`,
-          h`${p.ativo && !p.tem_voucher && mexeNaLista() ? h`<button class="btn" data-acao="pedirCotacao">${p.funcionario ? 'Pedir cotação' : 'Pedir cotação a Suprimentos'}</button>` : ''}
+          h`<a class="btn" href="#/cronograma?id=${p.id}">Cronograma e tarefas</a>
+            ${p.ativo && !p.tem_voucher && mexeNaLista() ? h`<button class="btn" data-acao="pedirCotacao">${p.funcionario ? 'Pedir cotação' : 'Pedir cotação a Suprimentos'}</button>` : ''}
             ${p.pode_editar && p.ve_numeros && sit === 'ABERTA' && !p.tem_voucher ? h`<button class="btn" data-acao="fechar">Fechar lista prevista</button>` : ''}
             ${p.pode_teto ? h`<button class="btn" data-acao="teto">Teto de gastos</button>` : ''}
             ${p.tem_voucher && p.ativo && pode('solicitacao') ? h`<a class="btn btn-principal" href="#/solicitar?centro=${p.id}">Solicitar compra</a>`

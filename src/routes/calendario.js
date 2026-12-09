@@ -10,6 +10,7 @@ import { papelManutencao, ABERTAS_SQL } from '../lib/manutencao.js';
 import { eventosManutencao } from './manutencao.js';
 
 export const rotasCalendario = Router();
+const NOME_PEDIDO = { FERIAS: 'Férias', FOLGA: 'Folga', ATESTADO: 'Atestado', PROVA: 'Dia de prova' };
 
 export const CAMADAS = {
   MINHAS: 'Minhas datas',
@@ -17,6 +18,9 @@ export const CAMADAS = {
   FINANCEIRO: 'Financeiro',
   LAVA: 'Empréstimos LAVA',
   MANUTENCAO: 'Manutenção',
+  ENGENHARIA: 'Engenharia',
+  RH: 'RH',
+  FERIADOS: 'Feriados',
 };
 
 // Camadas que a pessoa vê.
@@ -27,6 +31,11 @@ export async function camadasDe(db, user) {
   if (pode(user, 'financeiro')) lista.push('FINANCEIRO');
   if (pode(user, 'estoque', 'suprimentos')) lista.push('LAVA');
   if ((await papelManutencao(db, user)).gestao) lista.push('MANUTENCAO');
+  // Engenharia: a área Engenharia vê as tarefas de todos os projetos; os outros, as suas e as dos centros de que cuidam.
+  if (pode(user, 'engenharia') || (user.cuida || []).length
+    || (await db.query('select 1 from eng_tarefas where responsavel_id = $1 limit 1', [user.id])).rows.length) lista.push('ENGENHARIA');
+  if (pode(user, 'rh')) lista.push('RH');
+  lista.push('FERIADOS');
   return lista;
 }
 
@@ -63,6 +72,13 @@ rotasCalendario.get('/calendario/geral', async (req, res) => {
     `select m.id, m.codigo, m.data_prevista, m.tecnico_id, e.nome from manutencoes m join estoque_itens e on e.id = m.estoque_id
       where (m.solicitante_id = $1 or m.tecnico_id = $1) and m.estado in ${ABERTAS_SQL} and m.data_prevista between $2 and $3`, [u.id, ini, fim])).rows) {
     add('MINHAS', { data: r.data_prevista, tipo: 'MINHA_OM', titulo: `${r.codigo} ${r.nome}`, sub: r.tecnico_id === u.id ? 'OM que atendo' : 'OM que pedi', link: `om?id=${r.id}`, atrasado: iso(r.data_prevista) < hoje });
+  }
+
+  // ---- Minhas férias, folgas e atestados aprovados.
+  for (const r of (await db.query(
+    `select tipo, greatest(inicio, $2::date)::text as dia, inicio::text as inicio, fim::text as fim, horas from rh_pedidos
+      where usuario_id = $1 and estado = 'APROVADO' and daterange(inicio, fim, '[]') && daterange($2::date, $3::date, '[]')`, [u.id, ini, fim])).rows) {
+    add('MINHAS', { data: r.dia, tipo: 'MEU_RH', titulo: `${NOME_PEDIDO[r.tipo]}${r.inicio !== r.fim ? ` até ${r.fim.split('-').reverse().join('/')}` : ''}`, sub: r.horas ? `${String(r.horas).replace('.', ',')} h` : 'Dia inteiro', link: 'meu-rh?aba=pedidos' });
   }
 
   // ---- Compras: previsão de entrega e data desejada dos pedidos ainda não entregues (como o calendário de Suprimentos).
@@ -116,6 +132,36 @@ rotasCalendario.get('/calendario/geral', async (req, res) => {
         atrasado: ev.status === 'ATRASADA', finalizado: ev.tipo === 'FINALIZADA',
       });
     }
+  }
+
+  // ---- Engenharia: fim das tarefas e marcos dos cronogramas.
+  if (camadas.includes('ENGENHARIA')) {
+    const todas = pode(u, 'engenharia');
+    for (const r of (await db.query(
+      `select t.id, t.nome, t.fim, t.marco, t.situacao, t.critica, t.centro_id, c.nome as projeto, r.nome as responsavel
+         from eng_tarefas t join centros_custo c on c.id = t.centro_id left join usuarios r on r.id = t.responsavel_id
+        where not t.resumo and t.fim between $1 and $2 and ($3 or t.responsavel_id = $4 or t.centro_id = any($5::int[]))`,
+      [ini, fim, todas, u.id, u.cuida || []])).rows) {
+      add('ENGENHARIA', {
+        data: r.fim, tipo: r.marco ? 'MARCO' : 'TAREFA', titulo: `${r.marco ? 'Marco: ' : ''}${r.nome}`, link: `cronograma?id=${r.centro_id}&tarefa=${r.id}`,
+        sub: `${r.projeto}${r.responsavel ? ` · ${r.responsavel}` : ''}${r.critica ? ' · caminho crítico' : ''}`,
+        atrasado: r.situacao !== 'FEITO' && iso(r.fim) < hoje, finalizado: r.situacao === 'FEITO',
+      });
+    }
+  }
+
+  // ---- RH: férias, folgas e atestados aprovados de todos.
+  if (camadas.includes('RH')) {
+    for (const r of (await db.query(
+      `select p.tipo, greatest(p.inicio, $1::date)::text as dia, p.fim::text as fim, u.nome from rh_pedidos p join usuarios u on u.id = p.usuario_id
+        where p.estado = 'APROVADO' and daterange(p.inicio, p.fim, '[]') && daterange($1::date, $2::date, '[]')`, [ini, fim])).rows) {
+      add('RH', { data: r.dia, tipo: 'RH', titulo: `${NOME_PEDIDO[r.tipo]}: ${r.nome}`, sub: `até ${r.fim.split('-').reverse().join('/')}`, link: 'rh?aba=pedidos' });
+    }
+  }
+
+  // ---- Feriados do calendário (ADM › Feriados).
+  for (const r of (await db.query('select data, nome, abrangencia from feriados where conta and data between $1 and $2', [ini, fim])).rows) {
+    add('FERIADOS', { data: r.data, tipo: 'FERIADO', titulo: r.nome, sub: { NACIONAL: 'Feriado nacional', ESTADUAL: 'Feriado estadual (RJ)', MUNICIPAL: 'Feriado municipal (São Gonçalo)', EMPRESA: 'Folga da empresa' }[r.abrangencia] });
   }
 
   eventos.sort((x, y) => x.data.localeCompare(y.data) || camadas.indexOf(x.camada) - camadas.indexOf(y.camada));

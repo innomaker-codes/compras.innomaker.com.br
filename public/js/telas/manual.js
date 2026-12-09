@@ -8,7 +8,7 @@ const SECOES = [
   // ---------------- Começo ----------------
   ['primeiros-passos', 'Começo', 'Primeiros passos', 'inicio', 'Todos', [
     'Você entra com o login da Innomaker (o mesmo dos outros sistemas). As telas que aparecem no menu dependem das suas áreas e dos centros de custo em que você é Gerente ou Diretor.',
-    'O menu da esquerda é dividido em grupos (Minhas, Manutenção, Suprimentos, Financeiro, ADM). Clique no nome do grupo para abrir ou fechar. O número ao lado de cada tela é o que espera por você. No pé do menu ficam o Manual e o FAQ.',
+    'O menu da esquerda é dividido em grupos (Minhas, Engenharia, RH, Manutenção, Suprimentos, Financeiro, ADM). Clique no nome do grupo para abrir ou fechar. O número ao lado de cada tela é o que espera por você. No pé do menu ficam o Manual e o FAQ.',
     'No celular, use o botão Menu no topo. Todas as telas funcionam no celular; as tabelas viram cartões.',
     'A Busca do topo (atalho: tecla /) encontra pedidos, materiais, fornecedores, itens do estoque, equipamentos e ordens de manutenção.',
     'O Início mostra o que está pendente com você e os atalhos mais usados.',
@@ -51,7 +51,7 @@ const SECOES = [
     'Fluxo de compra mostra o caminho completo de uma compra, com quem age em cada etapa.',
   ]],
   ['aprovacoes', 'Minhas', 'Aprovações', 'aprovacoes', 'Gerentes, Gestores e Diretores', [
-    'Em Minhas › Aprovações, a aba Compras mostra os itens e as listas previstas que esperam você; a aba Reembolsos, os reembolsos.',
+    'Em Minhas › Aprovações, a aba Compras mostra os itens e as listas previstas que esperam você; a aba Reembolsos, os reembolsos; Horas, as horas lançadas nos seus projetos; Folgas e férias, os pedidos de RH de quem você é Gestor ou Diretor; e Folha do mês, a folha que o RH mandou para você aprovar.',
     'Marque vários itens e decida de uma vez: aprovar, recusar ou pedir alteração. Recusa e alteração pedem motivo.',
     '"Já decidi" mostra o que você já aprovou ou recusou.',
     'Se você não decidir, o sistema manda lembretes depois de alguns dias úteis e, no fim, avisa quem pediu e o ADM.',
@@ -111,6 +111,40 @@ const SECOES = [
   ]],
 
   // ---------------- Empréstimos ----------------
+  // ---------------- Engenharia ----------------
+  ['cronogramas', 'Engenharia', 'Cronogramas: Gantt, quadro e lista', 'cronogramas', 'Quem está no projeto (vê); Gerente, Diretor, Engenharia e ADM (alteram)', [
+    'Em Engenharia › Cronogramas aparecem os projetos que você acompanha, com o andamento, o fim previsto e as tarefas atrasadas. Abra um para ver o cronograma (também pelo botão "Cronograma e tarefas" na tela do projeto).',
+    'Gantt: cada tarefa é uma barra; o losango é um marco; a barra escura agrupa as tarefas de uma fase. As setas são as ligações (termina-inicia, inicia-inicia, termina-termina, inicia-termina, com atraso ou adiantamento em dias). Vermelho é o caminho crítico: se atrasar, o projeto atrasa. A faixa cinza embaixo da barra é a linha de base.',
+    'As datas se recalculam sozinhas pelos dias de trabalho do projeto (segunda a sexta, ou com sábado) e pelos feriados cadastrados pelo ADM.',
+    'Quadro: arraste o cartão entre A fazer, Fazendo e Feito. Lista: suba, desça, coloque uma tarefa dentro de uma fase ou tire dela.',
+    'Clique numa tarefa para ver o detalhe: responsável, datas, andamento, ligações, comentários, compras ligadas (com aviso se a compra pode atrasar a tarefa) e horas lançadas.',
+    'MS Project: exporte o cronograma em XML (abre no Project) ou importe um XML salvo no Project. A importação substitui as tarefas e só vale antes de haver horas lançadas.',
+  ]],
+  ['minhas-tarefas', 'Engenharia', 'Minhas tarefas', 'minhas-tarefas', 'Todos', [
+    'Mostra as tarefas em que você é o responsável, em todos os projetos, com as atrasadas primeiro. Você muda a situação e o andamento (%) das suas tarefas.',
+    'Quando uma tarefa atrasa, você e o Gerente do projeto recebem um aviso uma vez.',
+  ]],
+  ['horas', 'Engenharia', 'Horas nos projetos', 'meu-rh', 'Todos', [
+    'As horas são lançadas no Meu RH, aba Horas nos projetos: escolha a tarefa, o dia e quantas horas. Não vale dia futuro nem mais de 24 h no dia.',
+    'O Gerente do projeto aprova (em Aprovações › Horas). Se quem lançou foi o Gerente, aprova o Diretor; se foi o Diretor, o ADM.',
+    'No fim do mês o Financeiro fecha o HH (Financeiro › HH dos projetos): as horas aprovadas viram custo do projeto pelo valor da hora (salário do mês ÷ 220). Mês fechado não aceita mais horas.',
+  ]],
+  ['feriados', 'Engenharia', 'Feriados', 'feriados', 'ADM', [
+    'O ADM mantém os feriados (nacionais, do estado, da cidade e da empresa). Eles valem para os cronogramas, o banco de horas e o calendário.',
+    'Os feriados padrão do ano entram sozinhos; os marcados "conferir" precisam ser confirmados.',
+  ]],
+  // ---------------- RH ----------------
+  ['meu-rh', 'RH', 'Meu RH', 'meu-rh', 'Todos', [
+    'Banco de horas: o seu ponto do mês, dia a dia, com o previsto, o trabalhado e o saldo. Só o RH altera o ponto.',
+    'Pedidos: peça férias (15 dias, depois de um ano de empresa), folga (usa o seu saldo do banco), atestado e dia de prova (com o documento). O pedido passa pelo RH, depois pelo seu Gestor e pelo Diretor.',
+    'Horas nos projetos: lance aqui as horas trabalhadas nas tarefas dos projetos.',
+  ]],
+  ['central-rh', 'RH', 'Central de RH', 'rh', 'Grupo RH', [
+    'Só o grupo RH vê e altera esta tela. Funcionários: cadastre a pessoa, o vínculo (CLT, estágio, PJ, bolsista), o Gestor, o Diretor, a jornada e o salário mensal.',
+    'Banco de horas de todos: lance e corrija o ponto e faça ajustes no saldo, com motivo.',
+    'Pedidos: veja todos e decida os que esperam o RH.',
+    'Folha do mês: gere a folha com o salário de cada pessoa. Ela vai para o Diretor aprovar (Aprovações › Folha do mês); aprovada, vira um título por pessoa em Contas a pagar do Financeiro, com vencimento no 5º dia útil.',
+  ]],
   ['emprestimos', 'Empréstimos LAVA', 'Empréstimos de equipamentos LAVA', 'emprestimos-lava', 'Todos', [
     'Em Minhas › Empréstimos LAVA, abra Equipamentos, marque os itens (ou escolha um kit pronto) e use Solicitar empréstimo. Escolha o prazo: 2 ou 6 horas, 1 ou 3 dias, ou 1 semana. A confirmação já registra a retirada.',
     'Equipamento em manutenção, inoperante ou com um componente parado aparece como Indisponível, com o motivo, e não pode ser retirado.',

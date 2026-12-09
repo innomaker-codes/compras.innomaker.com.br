@@ -8,6 +8,7 @@ const GRUPOS = [
   ['Contas a pagar', 'pagamentos', [['pagamentos', 'Contas a pagar']]],
   ['Reembolsos', 'reembolsos', [['reembolsos', 'Reembolsos']]],
   ['Acertos', 'fin-acertos', [['fin-acertos', 'Acertos']]],
+  ['HH dos projetos', 'fin-hh', [['fin-hh', 'HH dos projetos']]],
   ['Contas a receber', 'fin-receber', [['fin-receber', 'Contas a receber'], ['fin-aging', 'Atrasos', OUTRA]]],
   ['Caixa', 'fin-fluxo', [
     ['fin-fluxo', 'Fluxo de caixa'], ['fin-bancos', 'Contas bancárias'], ['fin-extrato', 'Importar extrato'], ['fin-conciliacao', 'Conciliação'],

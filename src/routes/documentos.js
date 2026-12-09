@@ -77,6 +77,12 @@ async function podeBaixar(db, user, d) {
     const r = (await db.query(sql, [d.entidade_id])).rows[0];
     return Boolean(r && ([r.solicitante_id, r.gerente_id, r.diretor_id].includes(user.id) || cuidaDoCentro(user, r.centro_id)));
   }
+  // Comprovante de pedido do RH (atestado, prova): o RH e o Gestor ou Diretor do pedido.
+  if (d.entidade === 'rh_pedido') {
+    if (pode(user, 'rh')) return true;
+    const r = (await db.query('select gestor_id, diretor_id from rh_pedidos where id = $1', [d.entidade_id])).rows[0];
+    return Boolean(r && [r.gestor_id, r.diretor_id].includes(user.id));
+  }
   if (d.entidade === 'despesa' || d.entidade === 'pagamento') {
     if (pode(user, 'financeiro')) return true;
     const sql = d.entidade === 'despesa'

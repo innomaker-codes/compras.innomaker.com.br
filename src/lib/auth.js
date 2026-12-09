@@ -25,6 +25,8 @@ export const AREAS = [
   { id: 'suprimentos', nome: 'Suprimentos' },
   { id: 'estoque', nome: 'Estoque' },
   { id: 'manutencao', nome: 'Manutenção (técnico)' },
+  { id: 'engenharia', nome: 'Engenharia' },
+  { id: 'rh', nome: 'RH' },
   { id: 'financeiro', nome: 'Financeiro' },
   { id: 'consulta', nome: 'Consulta' },
   { id: 'adm', nome: 'ADM' },
@@ -41,13 +43,15 @@ export function areasDosGrupos() {
   dar(g.financeiro, ['financeiro', 'consulta']);
   dar(g.suprimentos, ['suprimentos', 'consulta']);
   dar(g.manutencao, ['manutencao']);
+  dar(g.engenharia, ['engenharia']);
+  dar(g.rh, ['rh']);
   return mapa;
 }
 export const GRUPOS_CONHECIDOS = () => Object.keys(areasDosGrupos());
 // Áreas que todo funcionário já tem pelo grupo obrigatório: não são oferecidas nem guardadas como extra.
 export const AREAS_DE_TODOS = ['solicitacao', 'minhas'];
 // Grupos do Authelia na ordem em que aparecem em ADM › Acessos (a tabela sai do mesmo mapa de areasDosGrupos).
-export const GRUPOS_EM_ORDEM = ['funcionarios', 'admin', 'financeiro', 'suprimentos', 'manutencao'];
+export const GRUPOS_EM_ORDEM = ['funcionarios', 'admin', 'financeiro', 'suprimentos', 'manutencao', 'engenharia', 'rh'];
 
 const normalGrupos = (grupos) => (grupos || []).map((x) => String(x).trim().toLowerCase());
 export const temFuncionarios = (grupos) => normalGrupos(grupos).includes(config.grupos.funcionarios.toLowerCase());
