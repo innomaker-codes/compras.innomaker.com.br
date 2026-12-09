@@ -10,6 +10,7 @@ import { pode } from './auth.js';
 import { editaLista, acessaProjeto, cuidaDoCentro, veNumeros, projetoOu404 } from './regras.js';
 import { agendar } from './cronograma.js';
 import { datasDeFeriado } from './feriados.js';
+import { diasAplicados, ausenciasDoProjeto, decideAusencia } from './ausencias.js';
 
 export const SITUACOES_TAREFA = ['A_FAZER', 'FAZENDO', 'FEITO'];
 export const DIAS_PADRAO = [1, 2, 3, 4, 5];
@@ -53,24 +54,44 @@ export function situacaoPeloProgresso(progresso, situacaoAtual = 'A_FAZER') {
 
 // Recalcula as datas de todas as tarefas do projeto e guarda as que mudaram. Erro do cronograma
 // (ligações em ciclo, fase dentro de si mesma) volta como 400 e nada é gravado.
-export async function recalcular(q, centroId) {
+// Calcula as datas do projeto. As ausências que o Gerente aprovou (e, na simulação, uma ausência a mais:
+// { usuario_id, dias }) tiram dias de trabalho só das tarefas da pessoa.
+async function calcularAgenda(q, centroId, extra = null) {
   const tarefas = (await q.query(
-    `select id, pai_id, nome, duracao, marco, inicio_fixo::text as inicio_fixo, progresso, situacao,
+    `select id, pai_id, nome, duracao, marco, inicio_fixo::text as inicio_fixo, progresso, situacao, responsavel_id,
             inicio::text as inicio, fim::text as fim, folga, critica, resumo
        from eng_tarefas where centro_id = $1 order by ordem, id`, [centroId],
   )).rows;
   if (!tarefas.length) return null;
   const deps = (await q.query('select tarefa_id, predecessora_id, tipo, defasagem from eng_dependencias where centro_id = $1', [centroId])).rows;
   const cfg = await configProjeto(q, centroId);
-  let r;
+  const ausencias = await diasAplicados(q, centroId);
+  if (extra) ausencias.set(extra.usuario_id, [...(ausencias.get(extra.usuario_id) || []), ...extra.dias]);
   try {
-    r = agendar({
-      tarefas, dependencias: deps, inicioProjeto: cfg.inicio || hojeISO(),
+    const r = agendar({
+      tarefas: tarefas.map((t) => ({ ...t, ausencias: ausencias.get(t.responsavel_id) || [] })),
+      dependencias: deps, inicioProjeto: cfg.inicio || hojeISO(),
       calendario: { diasSemana: cfg.dias_semana?.length ? cfg.dias_semana : DIAS_PADRAO, feriados: await datasDeFeriado(q) },
     });
+    return { tarefas, r };
   } catch (e) {
     throw erro(400, e.message);
   }
+}
+
+// O que muda nas datas se a ausência for aplicada (sem gravar nada): as tarefas que andam.
+export async function simularAusencia(q, centroId, extra) {
+  const x = await calcularAgenda(q, centroId, extra);
+  if (!x) return [];
+  const antes = new Map(x.tarefas.map((t) => [t.id, t]));
+  return x.r.tarefas.filter((t) => !t.resumo && (antes.get(t.id).inicio !== t.inicio || antes.get(t.id).fim !== t.fim))
+    .map((t) => ({ id: t.id, nome: t.nome, inicio_antes: antes.get(t.id).inicio, fim_antes: antes.get(t.id).fim, inicio: t.inicio, fim: t.fim }));
+}
+
+export async function recalcular(q, centroId) {
+  const x = await calcularAgenda(q, centroId);
+  if (!x) return null;
+  const { tarefas, r } = x;
   const antes = new Map(tarefas.map((t) => [t.id, t]));
   for (const t of r.tarefas) {
     const a = antes.get(t.id);
@@ -164,6 +185,11 @@ export async function carregarCronograma(q, user, c) {
   )).rows;
   const lista = [...porId.values()];
   const folhas = lista.filter((t) => !t.resumo);
+  // Ausências da equipe: o motivo (férias, folga) só para quem edita o cronograma; os outros veem "Ausente".
+  const edita = editaCronograma(user, c);
+  const ausencias = (await ausenciasDoProjeto(q, c.id)).map((a) => ({
+    ...a, tipo: edita ? a.tipo : 'Ausente', motivo: edita ? a.motivo : '', decide: decideAusencia(user, c, a.usuario_id) && c.ativo !== false,
+  }));
   const peso = folhas.reduce((s, t) => s + Math.max(1, t.duracao), 0);
   return {
     projeto: { id: c.id, nome: c.nome, codigo: c.codigo, ativo: c.ativo, gerente_id: c.gerente_id, diretor_id: c.diretor_id },
@@ -172,6 +198,7 @@ export async function carregarCronograma(q, user, c) {
     dependencias,
     feriados,
     avisos,
+    ausencias,
     resumo: {
       inicio: datas.length ? lista.filter((t) => t.inicio).map((t) => t.inicio).sort()[0] : null,
       fim: lista.filter((t) => t.fim).map((t) => t.fim).sort().at(-1) || null,

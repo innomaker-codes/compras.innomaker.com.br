@@ -123,7 +123,7 @@ export const pagamentos = {
       const partes = [];
       partes.push(nf ? (nf.divergencias.length ? h`<span class="selo perigo">NF ${nf.numero}: não bate</span><span class="sub texto-perigo">${nf.divergencias.join('; ')}</span>`
         : h`<span class="selo">NF ${nf.numero} confere</span>`) : h`<span class="sub">sem XML da nota</span>`);
-      partes.push(esperado > 0 ? (recebido >= esperado - 0.0005 ? h`<span class="sub">recebido ${recebido} de ${esperado}</span>` : h`<span class="sub texto-alerta">recebido ${recebido} de ${esperado}</span>`) : '');
+      partes.push(esperado > 0 ? (recebido > esperado + 0.0005 ? h`<span class="sub texto-alerta">recebido ${recebido} de ${esperado} (veio a mais: confira a nota)</span>` : recebido >= esperado - 0.0005 ? h`<span class="sub">recebido ${recebido} de ${esperado}</span>` : h`<span class="sub texto-alerta">recebido ${recebido} de ${esperado}</span>`) : '');
       return h`${partes}`;
     };
     // Previsão: o que vence, agrupado por semana.

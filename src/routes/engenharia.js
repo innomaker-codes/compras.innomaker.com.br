@@ -14,11 +14,13 @@ import { exigir } from '../lib/auth.js';
 import { veNumeros } from '../lib/regras.js';
 import {
   veCronograma, editaCronograma, atualizaTarefa, exigirVerCronograma, exigirEditarCronograma, projetoEng, configProjeto,
-  garantirConfig, situacaoPeloProgresso, recalcular, recalcularTodos, carregarCronograma, atrasada, avisoCompra,
+  garantirConfig, situacaoPeloProgresso, recalcular, recalcularTodos, carregarCronograma, atrasada, avisoCompra, simularAusencia,
   COMPRAS_DA_TAREFA_SQL, SITUACOES_TAREFA, DIAS_PADRAO,
 } from '../lib/engenharia.js';
 import { DECIDE_HORAS_SQL, aprovadorHoras, CUSTO_HORA_SQL } from '../lib/engenharia-hh.js';
 import { exportarMspdi, importarMspdi } from '../lib/msproject.js';
+import { ausenciasDoProjeto, diasDoPedido, decideAusencia } from '../lib/ausencias.js';
+import { camposConferencia, conferentesEng, avisarConclusao, linkTarefa as linkNaAba } from '../lib/tarefas.js';
 import { feriadosEmDia, semearFeriados } from '../lib/feriados.js';
 
 export const rotasEngenharia = Router();
@@ -30,7 +32,7 @@ const linkTarefa = (centroId, tarefaId) => `cronograma?id=${centroId}&tarefa=${t
 const TAREFA_SQL = `select id, centro_id, pai_id, ordem, nome, descricao, duracao, marco, inicio_fixo::text as inicio_fixo,
   prazo::text as prazo, progresso, situacao, responsavel_id, horas_previstas, inicio::text as inicio, fim::text as fim, folga,
   critica, resumo, base_inicio::text as base_inicio, base_fim::text as base_fim, base_duracao, ms_uid, criado_por, criado_em,
-  atualizado_em, versao from eng_tarefas where id = $1`;
+  atualizado_em, conferencia, versao from eng_tarefas where id = $1`;
 async function tarefaOu404(q, tarefaId, travar = false) {
   const t = (await q.query(`${TAREFA_SQL} ${travar ? 'for update' : ''}`, [tarefaId])).rows[0];
   if (!t) throw erro(404, 'Tarefa não encontrada.');
@@ -79,9 +81,10 @@ async function conferirFase(q, centroId, paiId, tarefaId = null) {
   if (!p || p.centro_id !== centroId) throw erro(400, 'A fase escolhida não é deste projeto.');
 }
 
+// Avisos da tarefa vão para a aba Tarefas de quem recebeu (lá tem anotações, conversa e conclusão).
 async function avisarResponsavel(notificar, c, t, user, titulo) {
   if (t.responsavel_id && t.responsavel_id !== user.id) {
-    await notificar([t.responsavel_id], { titulo, texto: `Projeto ${c.nome}.`, link: linkTarefa(c.id, t.id) });
+    await notificar([t.responsavel_id], { titulo, texto: `Projeto ${c.nome}.`, link: linkNaAba('eng', t.id) });
   }
 }
 
@@ -148,6 +151,55 @@ rotasEngenharia.post('/eng/projetos/:id/linha-base', mutacao(async ({ q, user, a
   await q.query('update eng_projetos set linha_base_em = now(), linha_base_por = $2 where centro_id = $1', [c.id, user.id]);
   await auditar('cronograma', c.id, 'LINHA_BASE', null, { tarefas: r.rowCount });
   avisar('cronograma', c.id);
+}));
+
+// ---------------- Ausências da equipe (decisões de 09/12/2026) ----------------
+// Férias, folga e atestado de dia inteiro, aprovados no RH, de quem tem tarefa aberta no projeto. O
+// sistema mostra as novas datas; elas só mudam quando o Gerente aprova (o Diretor, se o ausente for o
+// Gerente; o ADM sempre). "Manter as datas" deixa a ausência só como aviso. Dá para mudar de ideia.
+rotasEngenharia.get('/eng/projetos/:id/ausencias', async (req, res) => {
+  const db = await obterBanco();
+  const c = await projetoEng(db, id(req.params.id));
+  exigirVerCronograma(req.user, c);
+  if (!editaCronograma(req.user, c) && !decideAusencia(req.user, c, null)) throw erro(403, 'As ausências da equipe ficam para o Gerente, o Diretor e a Engenharia.');
+  const lista = await ausenciasDoProjeto(db, c.id);
+  for (const a of lista) {
+    a.decide = decideAusencia(req.user, c, a.usuario_id) && c.ativo !== false;
+    // Pendente ou mantida: o que mudaria. Aplicada: o que volta se desfizer (já está nas datas).
+    a.mudancas = a.estado === 'APLICADA' ? [] : await simularAusencia(db, c.id, { usuario_id: a.usuario_id, dias: a.dias });
+  }
+  res.json(lista);
+});
+
+rotasEngenharia.post('/eng/projetos/:id/ausencias/:pedido', mutacao(async ({ q, user, auditar, avisar, notificar }, req) => {
+  const c = await projetoEng(q, id(req.params.id));
+  exigirVerCronograma(user, c);
+  if (c.ativo === false) throw erro(400, `O projeto ${c.nome} está desativado: o cronograma fica só para consulta.`);
+  const p = await diasDoPedido(q, id(req.params.pedido, 'Ausência'));
+  if (!p || !p.dias.length) throw erro(404, 'Esta ausência não existe mais ou não é de dia inteiro (pode ter sido cancelada no RH).');
+  if (p.usuario_id === user.id && !user.adm) throw erro(403, 'Você não decide sobre a sua própria ausência: o Diretor do projeto ou o ADM decide.');
+  if (!decideAusencia(user, c, p.usuario_id)) throw erro(403, 'Quem decide é o Gerente do projeto (ou o Diretor, se o ausente for o Gerente).');
+  const aplicar = bool(req.body.aplicar);
+  const motivoTxt = texto(req.body.motivo, 'Motivo', { max: 300 });
+  const antes = (await q.query('select estado from eng_ausencias where centro_id = $1 and pedido_id = $2', [c.id, p.pedido_id])).rows[0];
+  const mudancas = aplicar ? await simularAusencia(q, c.id, { usuario_id: p.usuario_id, dias: p.dias }) : [];
+  await q.query(
+    `insert into eng_ausencias (centro_id, pedido_id, estado, motivo, decidido_por) values ($1, $2, $3, $4, $5)
+     on conflict (centro_id, pedido_id) do update set estado = $3, motivo = $4, decidido_por = $5, decidido_em = now()`,
+    [c.id, p.pedido_id, aplicar ? 'APLICADA' : 'IGNORADA', motivoTxt, user.id],
+  );
+  await recalcular(q, c.id);
+  const periodo = `${p.inicio.split('-').reverse().join('/')}${p.fim !== p.inicio ? ` a ${p.fim.split('-').reverse().join('/')}` : ''}`;
+  await auditar('cronograma', c.id, aplicar ? 'AUSENCIA_APLICADA' : 'AUSENCIA_MANTIDA', antes ? { estado: antes.estado } : null,
+    { pessoa: p.nome, periodo, tarefas: mudancas.map((m) => `${m.nome}: ${m.fim_antes} → ${m.fim}`) }, motivoTxt);
+  if (aplicar && mudancas.length && p.usuario_id !== user.id) {
+    await notificar([p.usuario_id], {
+      titulo: `Datas das suas tarefas em ${c.nome} ajustadas pela sua ausência`,
+      texto: `${periodo}: ${mudancas.map((m) => m.nome).join(', ')}.`, link: `cronograma?id=${c.id}`, email: false,
+    });
+  }
+  avisar('cronograma', c.id);
+  return { corpo: { estado: aplicar ? 'APLICADA' : 'IGNORADA', mudancas } };
 }));
 
 // Ordem e fases: a tela manda a lista inteira, na ordem em que aparece, com a fase de cada tarefa.
@@ -243,9 +295,13 @@ rotasEngenharia.put('/eng/tarefas/:id', mutacao(async ({ q, user, auditar, avisa
   const d = lerTarefa(req.body);
   await conferirPessoa(q, d.responsavel_id);
   await conferirFase(q, c.id, d.pai_id, t.id);
-  const campos = { ...d, ...(t.resumo ? {} : lerAndamento(req.body, t)) };
+  const andamento = t.resumo ? {} : lerAndamento(req.body, t);
+  const campos = { ...d, ...andamento, ...(andamento.situacao ? camposConferencia(t, andamento.situacao, { porResponsavel: t.responsavel_id === user.id, usuarioId: user.id }) : {}) };
   const novo = await atualizarComVersao(q, 'eng_tarefas', t.id, versao(req.body.versao), campos);
   await recalcular(q, c.id);
+  if (campos.conferencia === 'PENDENTE') {
+    await avisarConclusao(q, notificar, { ids: conferentesEng(c, novo).filter((u) => u !== user.id), tipo: 'eng', id: t.id, nome: novo.nome, pessoa: user.nome, contexto: `Projeto ${c.nome}` });
+  }
   if (novo.responsavel_id !== t.responsavel_id) await avisarResponsavel(notificar, c, novo, user, `Nova tarefa para você: ${novo.nome}`);
   await auditar('eng_tarefa', t.id, 'ALTERAR', t, novo);
   avisar('cronograma', c.id);
@@ -253,7 +309,7 @@ rotasEngenharia.put('/eng/tarefas/:id', mutacao(async ({ q, user, auditar, avisa
 }));
 
 // Andamento (situação e %): também o responsável pela tarefa (quadro, Minhas tarefas).
-rotasEngenharia.put('/eng/tarefas/:id/andamento', mutacao(async ({ q, user, auditar, avisar }, req) => {
+rotasEngenharia.put('/eng/tarefas/:id/andamento', mutacao(async ({ q, user, auditar, avisar, notificar }, req) => {
   const t = await tarefaOu404(q, id(req.params.id), true);
   const c = await projetoEng(q, t.centro_id);
   exigirVerCronograma(user, c);
@@ -263,12 +319,17 @@ rotasEngenharia.put('/eng/tarefas/:id/andamento', mutacao(async ({ q, user, audi
       : 'Só o responsável pela tarefa, o Gerente, o Diretor e a Engenharia atualizam esta tarefa.');
   }
   if (t.resumo) throw erro(400, 'O andamento da fase sai das tarefas que estão dentro dela.');
-  const campos = lerAndamento(req.body, t);
+  const andamento = lerAndamento(req.body, t);
+  // Feito pelo responsável: espera a conferência do Gerente (aba Tarefas).
+  const campos = { ...andamento, ...camposConferencia(t, andamento.situacao, { porResponsavel: t.responsavel_id === user.id, usuarioId: user.id }) };
   await atualizarComVersao(q, 'eng_tarefas', t.id, versao(req.body.versao), campos);
   await recalcular(q, c.id);
-  await auditar('eng_tarefa', t.id, 'ANDAMENTO', { situacao: t.situacao, progresso: t.progresso }, campos);
+  if (campos.conferencia === 'PENDENTE') {
+    await avisarConclusao(q, notificar, { ids: conferentesEng(c, t).filter((u) => u !== user.id), tipo: 'eng', id: t.id, nome: t.nome, pessoa: user.nome, contexto: `Projeto ${c.nome}` });
+  }
+  await auditar('eng_tarefa', t.id, 'ANDAMENTO', { situacao: t.situacao, progresso: t.progresso }, andamento);
   avisar('cronograma', c.id);
-  return { corpo: { id: t.id, ...campos } };
+  return { corpo: { id: t.id, ...andamento, conferencia: campos.conferencia ?? t.conferencia } };
 }));
 
 // Excluir: só tarefa sem horas lançadas e sem tarefas dentro (as horas são custo do projeto).
@@ -331,6 +392,9 @@ rotasEngenharia.post('/eng/tarefas/:id/comentarios', mutacao(async ({ q, user, a
   const textoC = textoLongo(req.body.texto, 'Comentário', { max: 4000, obrigatorio: true });
   const x = (await q.query('insert into eng_comentarios (tarefa_id, usuario_id, texto) values ($1, $2, $3) returning id', [t.id, user.id, textoC])).rows[0];
   await avisarResponsavel(notificar, c, t, user, `Comentário na tarefa ${t.nome}`);
+  if (t.responsavel_id === user.id) {
+    await notificar(conferentesEng(c, t).filter((u) => u !== user.id), { titulo: `${user.nome} na tarefa ${t.nome}`, texto: textoC.slice(0, 200), link: linkNaAba('eng', t.id), email: false });
+  }
   avisar('cronograma', c.id);
   return { status: 201, corpo: { id: x.id } };
 }));

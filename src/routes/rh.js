@@ -20,6 +20,22 @@ import {
 import { datasDeFeriado } from '../lib/feriados.js';
 import { calendarioDeTrabalho } from '../lib/cronograma.js';
 import { garantirTituloFolha } from '../lib/fin-real.js';
+import { projetosAtingidos, TIPO_AUSENCIA } from '../lib/ausencias.js';
+import { recalcular } from '../lib/engenharia.js';
+
+// Ausência aprovada que atinge tarefas abertas da pessoa: o Gerente de cada projeto (o Diretor, se o
+// ausente for o Gerente) é avisado para aprovar ou não a mudança das datas no cronograma.
+async function avisarAusenciaNosProjetos(q, notificar, pedidoId) {
+  for (const c of await projetosAtingidos(q, pedidoId)) {
+    if (!c.decide_id) continue;
+    const p = c.pedido;
+    await notificar([c.decide_id], {
+      titulo: `${TIPO_AUSENCIA[p.tipo]} de ${c.pessoa} atinge tarefas de ${c.nome}`,
+      texto: `${br(p.inicio)}${p.fim !== p.inicio ? ` a ${br(p.fim)}` : ''}. Veja as novas datas e decida se o cronograma muda.`,
+      link: `cronograma?id=${c.id}&ausencias=1`,
+    });
+  }
+}
 
 export const rotasRH = Router();
 
@@ -431,6 +447,7 @@ rotasRH.post('/rh/pedidos/:id/decidir', mutacao(async ({ q, user, auditar, avisa
   const historico = [...(p.historico || []), { quando: new Date().toISOString(), quem: user.nome, acao: aprovar ? 'Aprovou' : 'Recusou', motivo: motivoTxt }];
   await q.query('update rh_pedidos set estado = $2, historico = $3, atualizado_em = now(), versao = versao + 1 where id = $1', [p.id, estado, JSON.stringify(historico)]);
   const rotulo = `${TIPOS_PEDIDO[p.tipo]} de ${br(p.inicio)}${p.fim !== p.inicio ? ` a ${br(p.fim)}` : ''}`;
+  if (estado === 'APROVADO') await avisarAusenciaNosProjetos(q, notificar, p.id);
   if (estado === 'APROVADO' || estado === 'RECUSADO') {
     await notificar([p.usuario_id], { titulo: `${rotulo}: ${estado === 'APROVADO' ? 'aprovado' : 'recusado'}`, texto: motivoTxt ? `Motivo: ${motivoTxt}` : '', link: 'meu-rh?aba=pedidos' });
   } else {
@@ -459,6 +476,15 @@ rotasRH.post('/rh/pedidos/:id/cancelar', mutacao(async ({ q, user, auditar, avis
   }
   const historico = [...(p.historico || []), { quando: new Date().toISOString(), quem: user.nome, acao: 'Cancelou', motivo: motivoTxt }];
   await q.query(`update rh_pedidos set estado = 'CANCELADO', historico = $2, atualizado_em = now(), versao = versao + 1 where id = $1`, [p.id, JSON.stringify(historico)]);
+  // Ausência que já tinha mudado as datas de algum cronograma: as datas voltam e o Gerente é avisado.
+  for (const c of (await q.query(
+    `select c.id, c.nome, c.gerente_id, c.diretor_id from eng_ausencias a join centros_custo c on c.id = a.centro_id where a.pedido_id = $1 and a.estado = 'APLICADA'`, [p.id],
+  )).rows) {
+    await recalcular(q, c.id);
+    avisar('cronograma', c.id);
+    const quem = c.gerente_id && c.gerente_id !== p.usuario_id ? c.gerente_id : c.diretor_id;
+    if (quem) await notificar([quem], { titulo: `${TIPOS_PEDIDO[p.tipo]} de ${p.pessoa} cancelada: as datas de ${c.nome} voltaram`, texto: motivoTxt ? `Motivo: ${motivoTxt}` : '', link: `cronograma?id=${c.id}`, email: false });
+  }
   if (p.usuario_id !== user.id) {
     await notificar([p.usuario_id], { titulo: `${TIPOS_PEDIDO[p.tipo]} de ${br(p.inicio)} cancelado pelo RH`, texto: motivoTxt ? `Motivo: ${motivoTxt}` : '', link: 'meu-rh?aba=pedidos' });
   }

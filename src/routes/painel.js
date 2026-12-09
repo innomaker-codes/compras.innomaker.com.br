@@ -19,6 +19,7 @@ import { gravaNoFinanceiro } from '../lib/fin-base.js';
 import { assuntosQueCuida } from '../lib/faq.js';
 import { DECIDE_HORAS_SQL } from '../lib/engenharia-hh.js';
 import { DECIDE_PEDIDO_SQL, DECIDE_FOLHA_SQL } from './rh.js';
+import { ausenciasPendentes } from '../lib/ausencias.js';
 
 export const rotasPainel = Router();
 
@@ -59,8 +60,21 @@ rotasPainel.get('/painel', async (req, res) => {
   p.rh_aprovar = await n(`select count(*)::int as n from rh_pedidos p where p.estado like 'PENDENTE%' and ${DECIDE_PEDIDO_SQL}`, [u.id, pode(u, 'rh'), u.adm]);
   p.folha_aprovar = await n(`select count(*)::int as n from rh_folhas fo where ${DECIDE_FOLHA_SQL}`, [u.id, u.adm]);
   p.aprovacoes += p.horas_aprovar + p.rh_aprovar + p.folha_aprovar;
-  p.tarefas_atrasadas = await n(`select count(*)::int as n from eng_tarefas where responsavel_id = $1 and not resumo and situacao <> 'FEITO' and fim < $2`, [u.id, hojeISO()]);
-  p.minhas_tarefas = await n(`select count(*)::int as n from eng_tarefas where responsavel_id = $1 and not resumo and situacao <> 'FEITO'`, [u.id]);
+  // Tarefas (aba Tarefas): as que recebi em aberto, as atrasadas e as que esperam a minha conferência.
+  p.tarefas_atrasadas = await n(`select count(*)::int as n from eng_tarefas where responsavel_id = $1 and not resumo and situacao <> 'FEITO' and coalesce(prazo, fim) < $2`, [u.id, hojeISO()])
+    + await n(`select count(*)::int as n from tarefas where responsavel_id = $1 and situacao in ('A_FAZER', 'FAZENDO') and prazo < $2`, [u.id, hojeISO()]);
+  p.minhas_tarefas = await n(`select count(*)::int as n from eng_tarefas where responsavel_id = $1 and not resumo and situacao <> 'FEITO'`, [u.id])
+    + await n(`select count(*)::int as n from tarefas where responsavel_id = $1 and situacao in ('A_FAZER', 'FAZENDO')`, [u.id]);
+  p.tarefas_novas = await n(`select count(*)::int as n from eng_tarefas where responsavel_id = $1 and not resumo and situacao = 'A_FAZER' and coalesce(conferencia, '') <> 'DEVOLVIDA'`, [u.id])
+    + await n(`select count(*)::int as n from tarefas where responsavel_id = $1 and situacao = 'A_FAZER'`, [u.id]);
+  p.tarefas_devolvidas = await n(`select count(*)::int as n from eng_tarefas where responsavel_id = $1 and conferencia = 'DEVOLVIDA' and situacao <> 'FEITO'`, [u.id])
+    + await n(`select count(*)::int as n from tarefas where responsavel_id = $1 and conferencia = 'DEVOLVIDA' and situacao <> 'FEITO'`, [u.id]);
+  p.tarefas_conferir = await n(`select count(*)::int as n from eng_tarefas t join centros_custo c on c.id = t.centro_id
+      where t.conferencia = 'PENDENTE' and t.responsavel_id <> $1
+        and (pode_aprovar_por(case when c.gerente_id is not null and c.gerente_id <> t.responsavel_id then c.gerente_id else c.diretor_id end, $1) or t.criado_por = $1)`, [u.id])
+    + await n(`select count(*)::int as n from tarefas where conferencia = 'PENDENTE' and criado_por = $1`, [u.id]);
+  // Ausências da equipe que esperam a decisão do Gerente sobre as datas do cronograma.
+  p.ausencias_cronograma = (u.cuida || []).length ? await ausenciasPendentes(db, u) : 0;
   if (pode(u, 'suprimentos')) {
     p.para_cotar = await n(`select count(*)::int as n from pedido_itens where estado in ('NAO_ENVIADO', 'NOVA_COTACAO')`);
     p.comprar = await n(`select count(*)::int as n from pedido_itens i where i.estado = 'APROVADO'

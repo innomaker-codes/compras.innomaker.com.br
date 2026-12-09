@@ -169,27 +169,25 @@ test('compra: empresa paga com comprovante e NFe; funcionário gera reembolso um
   const [i1, i2] = ctx.pedido.itens;
   const comprar = ok(await chamar(P.sup, 'GET', '/api/comprar'));
   assert.equal(comprar.filter((x) => [i1.id, i2.id].includes(x.id)).length, 2);
-  // Antes de comprar, Suprimentos troca o fornecedor (mesmo valor): o item volta para a aprovação
-  // comercial, e o aprovador vê que a compra já estava aprovada e que só o fornecedor mudou.
+  // Antes de comprar, Suprimentos troca o fornecedor pelo mesmo valor: igual ou menor que o aprovado
+  // segue aprovado, direto para a compra (decisão de 09/12/2026). O Gerente só é avisado.
   const fornecedores = ok(await chamar(P.sup, 'GET', '/api/fornecedores'));
   const outro = fornecedores.find((f) => f.id !== ctx.forn.id && f.ativo);
   const ap1 = ok(await chamar(P.sup, 'GET', `/api/itens/${i1.id}`));
   const esc = ap1.cotacoes.find((c) => c.escolhida);
   assert.equal((await chamar(P.sup, 'POST', `/api/itens/${i1.id}/reaprovar`, { fornecedor_id: esc.fornecedor_id, unitario: esc.unitario, frete: esc.frete, motivo: 'nada', versao: ap1.versao })).status, 400);
-  ok(await chamar(P.sup, 'POST', `/api/itens/${i1.id}/reaprovar`, { fornecedor_id: outro.id, unitario: esc.unitario, frete: esc.frete, motivo: 'Fornecedor aprovado sem estoque', versao: ap1.versao }));
-  const naFila = ok(await chamar(P.gerente, 'GET', '/api/aprovacoes')).itens.find((x) => x.id === i1.id);
-  assert.equal(naFila.estado, 'AGUARDANDO_GESTOR');
-  assert.equal(naFila.reaprovacao.tipo, 'FORNECEDOR');
-  assert.equal(naFila.reaprovacao.antes.fornecedor, ctx.forn.nome);
-  assert.equal(naFila.reaprovacao.depois.fornecedor, outro.nome);
-  assert.equal(naFila.cotacao_fornecedor, outro.nome);
-  const decisao = ok(await chamar(P.sup, 'GET', `/api/itens/${i1.id}`)).decisoes.find((d) => d.etapa === 'REAPROVACAO');
-  assert.match(decisao.motivo, /já tinha sido aprovada.*Só o fornecedor foi alterado/);
-  for (const quem of [P.gerente, P.diretora]) {
-    const x = ok(await chamar(quem, 'GET', '/api/aprovacoes')).itens.find((y) => y.id === i1.id);
-    ok(await chamar(quem, 'POST', '/api/itens/decisoes', { decisoes: [{ item_id: x.id, versao: x.versao, resultado: 'APROVADO' }] }));
-  }
-  assert.equal(ok(await chamar(P.sup, 'GET', `/api/itens/${i1.id}`)).estado, 'APROVADO');
+  const troca = ok(await chamar(P.sup, 'POST', `/api/itens/${i1.id}/reaprovar`, { fornecedor_id: outro.id, unitario: esc.unitario, frete: esc.frete, motivo: 'Fornecedor aprovado sem estoque', versao: ap1.versao }));
+  assert.equal(troca.sem_aprovacao, true);
+  const depoisTroca = ok(await chamar(P.sup, 'GET', `/api/itens/${i1.id}`));
+  assert.equal(depoisTroca.estado, 'APROVADO');
+  assert.equal(depoisTroca.reaprovacao, null);
+  assert.equal(depoisTroca.cotacoes.find((c) => c.escolhida).fornecedor_id, outro.id);
+  assert.ok(!ok(await chamar(P.gerente, 'GET', '/api/aprovacoes')).itens.some((x) => x.id === i1.id));
+  const decisao = depoisTroca.decisoes.find((d) => d.etapa === 'REAPROVACAO');
+  assert.equal(decisao.resultado, 'SEM_APROVACAO');
+  assert.match(decisao.motivo, /Só o fornecedor foi alterado.*segue para a compra sem nova aprovação/);
+  assert.ok(ok(await chamar(P.sup, 'GET', '/api/comprar')).some((x) => x.id === i1.id && x.cotacao_fornecedor === outro.nome));
+  assert.ok(ok(await chamar(P.gerente, 'GET', '/api/notificacoes')).some((n) => /outro fornecedor, sem nova aprovação/.test(n.titulo)));
   // Reajuste (mesmo fornecedor, outro valor) no outro item: sai como pedido de reajuste.
   const ap2 = ok(await chamar(P.sup, 'GET', `/api/itens/${i2.id}`));
   const esc2 = ap2.cotacoes.find((c) => c.escolhida);

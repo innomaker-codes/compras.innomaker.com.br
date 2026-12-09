@@ -33,6 +33,7 @@ const SELECT_COMPRAS = `
          c.codigo as centro_codigo, c.nome as centro_nome, coalesce(f.nome, co.fornecedor_nome) as fornecedor,
          fu.nome as funcionario_nome,
          (select coalesce(sum(r.quantidade), 0) from recebimentos r where r.compra_id = co.id) as recebido,
+         (select coalesce(sum(r.a_mais), 0) from recebimentos r where r.compra_id = co.id) as a_mais,
          (select coalesce(sum(ins.reprovada), 0) from inspecoes ins join recebimentos r on r.id = ins.recebimento_id
            where r.compra_id = co.id and ins.estado = 'CONCLUIDA') as reprovado,
          (select coalesce(sum(valor), 0) from pagamentos pg where pg.compra_id = co.id and not pg.anulado) as pago,
@@ -602,8 +603,14 @@ rotasCompras.post('/compras/:id/recebimentos', exigir('suprimentos', 'estoque'),
                    where re.compra_id = co.id and ins.estado = 'CONCLUIDA')) as saldo
        from compras co where co.id = $1`, [co.id],
   )).rows[0];
-  // Recebimento não passa do saldo comprado.
-  if (quantidade > Number(r.saldo) + 0.0005) throw erro(400, `Recebimento acima do saldo da compra. Falta receber ${Number(r.saldo)} ${it.unidade}.`);
+  // Chegou mais do que falta receber (decisão de 09/12/2026): aceita, com o motivo nas observações
+  // (bonificação, envio a mais). O que veio a mais fica registrado e entra no estoque com o mesmo valor
+  // unitário da compra; quem pediu e Suprimentos são avisados.
+  const observacoes = textoLongo(req.body.observacoes, 'Observações', { max: 1000 });
+  const aMais = Math.max(0, Math.round((quantidade - Math.max(Number(r.saldo), 0)) * 1000) / 1000);
+  if (aMais > 0.0005 && observacoes.trim().length < 5) {
+    throw erro(400, `Chegou ${aMais} ${it.unidade} a mais do que falta receber (${Math.max(Number(r.saldo), 0)}). Explique nas observações: bonificação, envio a mais do fornecedor...`);
+  }
   // Precisa de inspeção? Quem registra a chegada decide; sem resposta, vale a regra das categorias
   // (Configurações › Categorias sem inspeção). Com inspeção, a pessoa escolhida é avisada.
   const dispensa = (await q.query(`select valor from configuracoes where chave = 'inspecao_dispensa_categorias'`)).rows[0]?.valor || [];
@@ -617,8 +624,8 @@ rotasCompras.post('/compras/:id/recebimentos', exigir('suprimentos', 'estoque'),
   const insp = (await q.query('select nome, ativo from usuarios where id = $1', [inspetorId])).rows[0];
   if (!insp?.ativo) throw erro(400, 'Inspetor não encontrado ou desativado.');
   const rec = (await q.query(
-    'insert into recebimentos (compra_id, quantidade, data, observacoes, registrado_por) values ($1, $2, $3, $4, $5) returning *',
-    [co.id, quantidade, dataISO(req.body.data || hojeISO(), 'Data da chegada'), textoLongo(req.body.observacoes, 'Observações', { max: 1000 }), user.id],
+    'insert into recebimentos (compra_id, quantidade, data, observacoes, registrado_por, a_mais) values ($1, $2, $3, $4, $5, $6) returning *',
+    [co.id, quantidade, dataISO(req.body.data || hojeISO(), 'Data da chegada'), observacoes, user.id, aMais > 0.0005 ? aMais : 0],
   )).rows[0];
   const ins = (await q.query(
     'insert into inspecoes (recebimento_id, inspetor_id, dispensada) values ($1, $2, $3) returning *', [rec.id, inspetorId, dispensada],
@@ -626,11 +633,16 @@ rotasCompras.post('/compras/:id/recebimentos', exigir('suprimentos', 'estoque'),
   const situacao = await atualizarSituacaoCompra(q, co.id);
   const pedido = await buscarOu404(q, 'pedidos', it.pedido_id);
   await auditar('compra', co.id, 'Chegada registrada', { situacao: co.situacao, rotulo: `${pedido.codigo} ${it.nome}` },
-    { situacao, quantidade, inspetor: insp.nome, dispensada });
+    { situacao, quantidade, inspetor: insp.nome, dispensada, ...(rec.a_mais > 0 ? { a_mais: Number(rec.a_mais) } : {}) }, rec.a_mais > 0 ? observacoes : '');
   if (inspetorId !== user.id) {
     await notificar([inspetorId], { titulo: `Inspeção atribuída: ${it.nome}`, texto: `${pedido.codigo}, ${quantidade} ${it.unidade}.`, link: 'inspecoes?escopo=minhas' });
   }
-  await notificar([pedido.solicitante_id], { titulo: `${pedido.codigo}: chegada registrada`, texto: `${it.nome}, ${quantidade} ${it.unidade}.`, link: `pedido?id=${pedido.id}`, email: false });
+  const textoAMais = Number(rec.a_mais) > 0 ? ` Veio ${Number(rec.a_mais)} ${it.unidade} a mais do que foi comprado: ${observacoes}` : '';
+  await notificar([pedido.solicitante_id], { titulo: `${pedido.codigo}: chegada registrada`, texto: `${it.nome}, ${quantidade} ${it.unidade}.${textoAMais}`, link: `pedido?id=${pedido.id}`, email: false });
+  if (textoAMais) {
+    const sup = (await idsComArea(q, 'suprimentos')).filter((x) => x !== user.id);
+    await notificar(sup, { titulo: `${pedido.codigo}: chegou ${Number(rec.a_mais)} ${it.unidade} a mais de ${it.nome}`, texto: textoAMais.trim(), link: 'acompanhamento' });
+  }
   avisar('compra', co.id);
   avisar('inspecao', ins.id);
   avisar('pedido', pedido.id);

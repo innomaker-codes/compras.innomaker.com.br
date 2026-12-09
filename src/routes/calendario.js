@@ -8,6 +8,7 @@ import { hojeISO } from '../lib/http.js';
 import { valorEmpresaSql } from '../lib/despesas.js';
 import { papelManutencao, ABERTAS_SQL } from '../lib/manutencao.js';
 import { eventosManutencao } from './manutencao.js';
+import { TIPO_AUSENCIA } from '../lib/ausencias.js';
 
 export const rotasCalendario = Router();
 const NOME_PEDIDO = { FERIAS: 'Férias', FOLGA: 'Folga', ATESTADO: 'Atestado', PROVA: 'Dia de prova' };
@@ -146,6 +147,29 @@ rotasCalendario.get('/calendario/geral', async (req, res) => {
         data: r.fim, tipo: r.marco ? 'MARCO' : 'TAREFA', titulo: `${r.marco ? 'Marco: ' : ''}${r.nome}`, link: `cronograma?id=${r.centro_id}&tarefa=${r.id}`,
         sub: `${r.projeto}${r.responsavel ? ` · ${r.responsavel}` : ''}${r.critica ? ' · caminho crítico' : ''}`,
         atrasado: r.situacao !== 'FEITO' && iso(r.fim) < hoje, finalizado: r.situacao === 'FEITO',
+      });
+    }
+  }
+
+  // ---- Engenharia: ausências aprovadas (férias, folga, atestado) de quem tem tarefa aberta nos projetos de
+  //      que a pessoa cuida (a área Engenharia vê todos). As datas do cronograma só mudam com o Gerente.
+  if (camadas.includes('ENGENHARIA') && (pode(u, 'engenharia') || (u.cuida || []).length)) {
+    const vistos = new Set();
+    for (const r of (await db.query(
+      `select p.id, p.tipo, greatest(p.inicio, $1::date)::text as dia, p.fim::text as fim, p.horas, pu.nome, c.id as centro_id, c.nome as projeto, a.estado
+         from rh_pedidos p join usuarios pu on pu.id = p.usuario_id
+         join eng_tarefas t on t.responsavel_id = p.usuario_id and not t.resumo and t.situacao <> 'FEITO' and t.inicio <= p.fim and t.fim >= p.inicio
+         join centros_custo c on c.id = t.centro_id
+         left join eng_ausencias a on a.pedido_id = p.id and a.centro_id = c.id
+        where p.estado = 'APROVADO' and p.tipo in ('FERIAS', 'FOLGA', 'ATESTADO')
+          and daterange(p.inicio, p.fim, '[]') && daterange($1::date, $2::date, '[]')
+          and ($3 or c.id = any($4::int[])) and p.usuario_id <> $5`, [ini, fim, pode(u, 'engenharia'), u.cuida || [], u.id])).rows) {
+      const chave = `${r.id}:${r.centro_id}`;
+      if (vistos.has(chave)) continue;
+      vistos.add(chave);
+      add('ENGENHARIA', {
+        data: r.dia, tipo: 'AUSENCIA', titulo: `${TIPO_AUSENCIA[r.tipo]}: ${r.nome}`, link: `cronograma?id=${r.centro_id}&ausencias=1`,
+        sub: `${r.projeto} · até ${r.fim.split('-').reverse().join('/')}${r.horas ? ` · ${String(r.horas).replace('.', ',')} h` : ''} · ${{ APLICADA: 'datas ajustadas', IGNORADA: 'datas mantidas' }[r.estado] || 'datas esperando o Gerente'}`,
       });
     }
   }

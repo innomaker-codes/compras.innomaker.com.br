@@ -163,9 +163,11 @@ async function lancarDespesa(c, aoConcluir) {
 const NOME_ETAPA = {
   ENVIO: 'Enviado', REENVIO: 'Reenviado', NECESSIDADE_GERENTE: 'Necessidade (Gerente)', NECESSIDADE_DIRETOR: 'Necessidade (Diretor)',
   COTACAO: 'Cotação enviada', COMERCIAL_GERENTE: 'Comercial (Gerente)', COMERCIAL_DIRETOR: 'Comercial (Diretor)', COMPRA: 'Compra',
-  REAPROVACAO: 'Fornecedor ou valor alterado (volta para aprovação)',
+  REAPROVACAO: 'Fornecedor ou valor alterado',
   CANCELAMENTO: 'Cancelamento', LEMBRETE: 'Pedido de aprovação reenviado', ADICAO: 'Item adicionado ao pedido', TROCA_CENTRO: 'Centro de custo trocado', INSPECAO: 'Inspeção',
 };
+// Resultado que depende da etapa (ex.: a reaprovação enviada volta para aprovação; a mais barata segue).
+const RESULTADO_ETAPA = { 'REAPROVACAO:ENVIADO': 'volta para aprovação', 'REAPROVACAO:SEM_APROVACAO': 'segue sem nova aprovação (igual ou mais barato)' };
 const RESULTADO = { DISPENSADA: 'dispensada (quem pediu é o Gerente)', APROVADO: 'aprovado', RECUSADO: 'recusado', ALTERACAO: 'alteração pedida', ENVIADO: '', CANCELADO: 'cancelado', COMPRADO: 'comprado', CANCELADA: 'compra cancelada', RECOTACAO: 'nova cotação', ADICIONADO: '' };
 const tipoSelo = (t) => h`<span class="selo ${t === 'PREVISTO' ? 'off' : 'alerta'}">${TIPOS_ITEM[t] || t}</span>`;
 const diasDesde = (d) => Math.max(0, Math.floor((Date.now() - new Date(d).getTime()) / 86400000));
@@ -194,8 +196,8 @@ export async function detalheItem(id) {
     // Suprimentos e Financeiro anexam NFe ou boleto mesmo com a compra já entregue.
     const podeAnexar = (c) => c.situacao !== 'CANCELADO' && (pode('suprimentos') || gravaFin());
     const passos = [
-      ...i.decisoes.map((d) => ({ data: d.data, titulo: `${NOME_ETAPA[d.etapa] || d.etapa}${RESULTADO[d.resultado] ? `: ${RESULTADO[d.resultado]}` : d.resultado && !RESULTADO[d.resultado] && d.resultado !== 'ENVIADO' ? `: ${d.resultado}` : ''}`, quem: d.usuario_nome, texto: d.motivo })),
-      ...i.recebimentos.map((r) => ({ data: r.criado_em, titulo: Number(r.quantidade) > 0 ? `Chegada de ${num(r.quantidade)} ${i.unidade}` : "Chegada registrada (quantidade não informada na planilha)", quem: '', texto: r.inspecao_estado === 'CONCLUIDA' ? `Inspeção: ${num(r.aprovada)} aprovada(s)${Number(r.reprovada) ? `, ${num(r.reprovada)} reprovada(s) (${r.tratativa?.toLowerCase()})` : ''}` : `Inspeção pendente com ${r.inspetor_nome || '—'}` })),
+      ...i.decisoes.map((d) => ({ data: d.data, titulo: `${NOME_ETAPA[d.etapa] || d.etapa}${RESULTADO_ETAPA[`${d.etapa}:${d.resultado}`] ? `: ${RESULTADO_ETAPA[`${d.etapa}:${d.resultado}`]}` : RESULTADO[d.resultado] ? `: ${RESULTADO[d.resultado]}` : d.resultado && !RESULTADO[d.resultado] && d.resultado !== 'ENVIADO' ? `: ${d.resultado}` : ''}`, quem: d.usuario_nome, texto: d.motivo })),
+      ...i.recebimentos.map((r) => ({ data: r.criado_em, titulo: Number(r.quantidade) > 0 ? `Chegada de ${num(r.quantidade)} ${i.unidade}${Number(r.a_mais) > 0 ? ` (${num(r.a_mais)} a mais do que o comprado)` : ''}` : "Chegada registrada (quantidade não informada na planilha)", quem: '', texto: r.inspecao_estado === 'CONCLUIDA' ? `Inspeção: ${num(r.aprovada)} aprovada(s)${Number(r.reprovada) ? `, ${num(r.reprovada)} reprovada(s) (${r.tratativa?.toLowerCase()})` : ''}` : `Inspeção pendente com ${r.inspetor_nome || '—'}` })),
     ].sort((a, b) => new Date(a.data) - new Date(b.data));
     dlg.querySelector('.dlg-corpo').innerHTML = h`
       <div class="detalhe-topo">${situacaoItem(i)} ${tipoSelo(i.tipo)} ${i.revisao ? h`<span class="selo off">R${String(i.revisao).padStart(2, '0')}</span>` : ''}</div>
@@ -1551,8 +1553,8 @@ export const comprar = {
           },
         });
       },
-      // Antes de comprar: outro fornecedor e/ou outro valor (reajuste). Volta para a aprovação comercial,
-      // e o aprovador vê o que já estava aprovado e o que mudou.
+      // Antes de comprar: outro fornecedor e/ou outro valor (reajuste). Total acima do aprovado volta para a
+      // aprovação comercial (o aprovador vê o que já estava aprovado e o que mudou); igual ou menor segue direto.
       reaprovar: async (id) => {
         const i = dados.find((x) => String(x.id) === id);
         const [det, fornecedores, lista] = await Promise.all([api(`/api/itens/${i.id}`), opcoesFornecedores(), api('/api/fornecedores')]);
@@ -1561,7 +1563,7 @@ export const comprar = {
         const canaisPor = Object.fromEntries(lista.map((f) => [f.id, (f.canais || []).filter((c) => c.ativo)]));
         return formulario({
           titulo: `Trocar fornecedor ou pedir reajuste: ${i.nome}`,
-          descricao: `Aprovado: ${atual.fornecedor} por ${moeda(atual.total)} (${num(i.quantidade)} ${i.unidade}). Mude o fornecedor, o valor ou os dois: o item volta para a aprovação do Gerente e do Diretor, que verão que a compra já estava aprovada e o que mudou.`,
+          descricao: `Aprovado: ${atual.fornecedor} por ${moeda(atual.total)} (${num(i.quantidade)} ${i.unidade}). Mude o fornecedor, o valor ou os dois. Total igual ou menor que o aprovado segue direto para a compra (o Gerente e o Diretor só são avisados). Total maior volta para a aprovação do Gerente e do Diretor, que verão o que mudou.`,
           largo: true,
           campos: [
             { nome: 'fornecedor_id', rotulo: 'Fornecedor', tipo: 'select', opcoes: fornecedores, obrigatorio: true, largo: true, ajuda: 'Fornecedor novo? Cadastre antes em Fornecedores.' },
@@ -1577,7 +1579,7 @@ export const comprar = {
           ],
           valores: { ...atual, validade: '' },
           pedirMotivo: 'Motivo da troca ou do reajuste',
-          botao: 'Enviar para aprovação',
+          botao: 'Salvar alteração',
           aoMontar: (_dlg, form) => {
             const qtd = Number(i.quantidade || 0);
             const num2 = (v) => { const n = Number(String(v || '0').replace(/\./g, '').replace(',', '.')); return Number.isFinite(n) ? n : 0; };
@@ -1587,10 +1589,13 @@ export const comprar = {
               const trocou = String(form.elements.fornecedor_id.value) !== String(atual.fornecedor_id ?? '');
               const mudou = Math.abs(total - Number(atual.total)) > 0.009;
               const nome = form.elements.fornecedor_id.selectedOptions[0]?.textContent || '';
+              const segue = total <= Number(atual.total) + 0.009;
+              const destino = segue ? ' Igual ou menor que o aprovado: segue direto para a compra, sem nova aprovação.' : ' Maior que o aprovado: volta para a aprovação do Gerente e do Diretor.';
               form.querySelector('[data-resumo]').textContent = !trocou && !mudou ? 'Nada mudou ainda: escolha outro fornecedor ou informe outro valor.'
                 : trocou && !mudou ? `Só o fornecedor muda: ${atual.fornecedor} → ${nome}, pelo mesmo valor (${moeda(total)}).`
                   : !trocou ? `Reajuste: ${moeda(atual.total)} → ${moeda(total)} (${total >= atual.total ? '+' : '−'}${moeda(Math.abs(total - atual.total))}), mesmo fornecedor.`
                     : `Fornecedor e valor mudam: ${atual.fornecedor} por ${moeda(atual.total)} → ${nome} por ${moeda(total)}.`;
+              if (trocou || mudou) form.querySelector('[data-resumo]').textContent += destino;
             };
             const canais = (manter) => {
               const sel = form.elements.canal_id;
@@ -1606,7 +1611,7 @@ export const comprar = {
             const dados2 = { ...d, anexos: d.anexo ? [d.anexo] : [], versao: det.versao };
             delete dados2.anexo; delete dados2.resumo;
             const r = await api(`/api/itens/${i.id}/reaprovar`, { metodo: 'POST', opId, dados: dados2 });
-            avisar('Enviado para aprovação. O Gerente vai ver que a compra já estava aprovada e o que mudou.');
+            avisar(r?.sem_aprovacao ? 'Alteração salva. O item segue para a compra sem nova aprovação; o Gerente foi avisado.' : 'Enviado para aprovação. O Gerente vai ver que a compra já estava aprovada e o que mudou.');
             await carregar(); return r;
           },
         });
@@ -1785,24 +1790,37 @@ export const acompanhamento = {
         const saldo = Number(c.quantidade) - Number(c.quantidade_cancelada) - (Number(c.recebido) - Number(c.reprovado));
         return formulario({
           titulo: `Registrar chegada: ${c.nome}`,
-          descricao: `Falta receber ${num(saldo)} ${c.unidade}. Decida se o material precisa de inspeção: com inspeção, a pessoa escolhida aprova ou reprova as unidades; sem inspeção, você mesmo dá a entrada no estoque.`,
+          descricao: `Falta receber ${num(Math.max(saldo, 0))} ${c.unidade}. Chegou mais do que isso? Informe a quantidade que chegou e explique nas observações. Decida se o material precisa de inspeção: com inspeção, a pessoa escolhida aprova ou reprova as unidades; sem inspeção, você mesmo dá a entrada no estoque.`,
           campos: [
             { nome: 'quantidade', rotulo: `Quantidade que chegou (${c.unidade})`, tipo: 'decimal', obrigatorio: true },
             { nome: 'data', rotulo: 'Data da chegada', tipo: 'data', obrigatorio: true },
             { nome: 'precisa_inspecao', rotulo: 'Precisa de inspeção?', tipo: 'select', vazio: false, largo: true,
               opcoes: [{ valor: 'true', rotulo: 'Sim: encaminhar para alguém inspecionar' }, { valor: 'false', rotulo: 'Não: dar entrada direto no estoque' }] },
             { nome: 'inspetor_id', rotulo: 'Quem inspeciona', tipo: 'select', opcoes: await opcoesPessoas(), largo: true, ajuda: 'A pessoa recebe o aviso e a inspeção aparece em Minhas › Inspeções.' },
+            { nome: 'a_mais', tipo: 'html', largo: true, html: h`<p class="nota alerta" data-a-mais hidden></p>` },
             { nome: 'observacoes', rotulo: 'Observações', tipo: 'textarea', max: 1000 },
           ],
-          valores: { quantidade: saldo, data: hojeISO(), precisa_inspecao: 'true' },
+          valores: { quantidade: Math.max(saldo, 0) || '', data: hojeISO(), precisa_inspecao: 'true' },
           botao: 'Registrar chegada',
           aoMontar: (_dlg, form) => {
             const campo = form.querySelector('label[for="c-inspetor_id"]');
             const ver = () => { campo.hidden = form.elements.precisa_inspecao.value !== 'true'; };
             form.elements.precisa_inspecao.addEventListener('change', ver);
             ver();
+            // Chegou mais do que falta receber: avisa e pede o motivo nas observações.
+            const aviso = form.querySelector('[data-a-mais]');
+            const conferirAMais = () => {
+              const qtd = valorBR(form.elements.quantidade.value);
+              const extra = Math.round((qtd - Math.max(saldo, 0)) * 1000) / 1000;
+              aviso.hidden = !(extra > 0);
+              if (extra > 0) aviso.textContent = `Chegou ${num(extra)} ${c.unidade} a mais do que falta receber. Explique nas observações (bonificação, envio a mais do fornecedor...). O que veio a mais entra no estoque com o mesmo valor unitário da compra, e quem pediu e Suprimentos são avisados.`;
+              form.elements.observacoes.required = extra > 0;
+            };
+            form.elements.quantidade.addEventListener('input', conferirAMais);
+            conferirAMais();
           },
           aoEnviar: async (d, opId) => {
+            delete d.a_mais;
             const precisa = d.precisa_inspecao === 'true';
             if (precisa && !d.inspetor_id) throw new Error('Escolha quem vai inspecionar.');
             const r = await api(`/api/compras/${c.id}/recebimentos`, { metodo: 'POST', opId, dados: { ...d, precisa_inspecao: precisa, inspetor_id: precisa ? d.inspetor_id : '' } });

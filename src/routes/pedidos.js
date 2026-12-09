@@ -1147,8 +1147,11 @@ rotasPedidos.post('/cotacoes/:id/situacao', exigir('suprimentos'), mutacao(async
 }));
 
 // ---------------- Reaprovação: fornecedor e/ou valor alterado depois de aprovado ----------------
-// Antes de comprar, Suprimentos pode trocar o fornecedor ou pedir reajuste do valor. O item volta para a
-// aprovação comercial (Gerente e depois Diretor), e o aprovador vê o que já estava aprovado e o que mudou.
+// Antes de comprar, Suprimentos pode trocar o fornecedor ou pedir reajuste do valor.
+//  - Total novo acima do aprovado: o item volta para a aprovação comercial (Gerente e depois Diretor), e o
+//    aprovador vê o que já estava aprovado e o que mudou.
+//  - Total novo igual ou menor (decisão de 09/12/2026): segue aprovado, direto para a compra. O Gerente e o
+//    Diretor do centro de custo só recebem o aviso do que mudou.
 export function textoReaprovacao(r) {
   if (!r) return '';
   const base = `A compra já tinha sido aprovada com ${r.antes.fornecedor} por ${fmt(r.antes.total)}.`;
@@ -1188,6 +1191,21 @@ rotasPedidos.post('/itens/:id/reaprovar', exigir('suprimentos'), mutacao(async (
   )).rows[0];
   await anexar(q, req.body.anexos, 'cotacao', nova.id, user.id);
   const reaprovacao = { tipo, antes, depois, motivo: m, por: user.nome, em: new Date().toISOString() };
+  if (depois.total <= antes.total + 0.009) {
+    const novo = await atualizarComVersao(q, 'pedido_itens', it.id, versao(req.body.versao), { reaprovacao: null });
+    const texto = `${textoReaprovacao(reaprovacao)} Valor igual ou menor que o aprovado: segue para a compra sem nova aprovação.`;
+    await registrarDecisao(q, { entidade: 'item', entidadeId: it.id, etapa: 'REAPROVACAO', resultado: 'SEM_APROVACAO', motivo: `${texto} Motivo: ${m}`, usuarioId: user.id });
+    await auditar('item', it.id, tipo === 'REAJUSTE' ? 'Valor menor (segue sem nova aprovação)' : 'Fornecedor alterado (segue sem nova aprovação)',
+      { rotulo: it.nome, fornecedor: antes.fornecedor, total: antes.total }, { fornecedor: depois.fornecedor, total: depois.total }, m);
+    const centro = await centroOu404(q, it.centro_id);
+    const pedido = (await q.query('select codigo from pedidos where id = $1', [it.pedido_id])).rows[0];
+    await ctx.notificar([centro.gerente_id, centro.diretor_id].filter((x) => x && x !== user.id), {
+      titulo: `${pedido?.codigo || 'Pedido'}: ${it.nome} com ${tipo === 'REAJUSTE' ? 'valor menor' : 'outro fornecedor'}, sem nova aprovação`,
+      texto: `${texto} Motivo: ${m}`, link: `pedido?id=${it.pedido_id}`, email: false,
+    });
+    avisar('pedido', it.pedido_id);
+    return { corpo: { ...novo, sem_aprovacao: true } };
+  }
   const novo = await atualizarComVersao(q, 'pedido_itens', it.id, versao(req.body.versao), {
     estado: 'AGUARDANDO_GESTOR', aguardando_desde: new Date(), lembretes: 0, reaprovacao: JSON.stringify(reaprovacao),
   });

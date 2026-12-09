@@ -77,8 +77,20 @@ export function agendar({ tarefas = [], dependencias = [], calendario, inicioPro
   const cal = typeof calendario?.somarDiasUteis === 'function' ? calendario : calendarioDeTrabalho(calendario);
   const inicioBase = paraIso(paraDia(inicioProjeto, 'início do projeto'));
   const somar = (iso, n) => cal.somarDiasUteis(iso, n);
-  const fimPeloInicio = (inicio, d) => (d >= 1 ? somar(inicio, d - 1) : inicio);
-  const inicioPeloFim = (fim, d) => (d >= 1 ? somar(fim, -(d - 1)) : fim);
+  // Ausências do responsável aprovadas pelo Gerente (t.ausencias: datas AAAA-MM-DD): só para aquela
+  // tarefa, esses dias não contam como dia de trabalho. As defasagens das ligações seguem o calendário
+  // do projeto. Só vale quando o calendário vem como configuração ({ diasSemana, feriados }).
+  const config = typeof calendario?.somarDiasUteis === 'function' ? null : calendario;
+  const calendarios = new Map();
+  const calendarioDa = (t) => {
+    const extra = Array.isArray(t.ausencias) ? t.ausencias.filter(Boolean) : [];
+    if (!extra.length || !config) return cal;
+    const chave = [...new Set(extra)].sort().join(',');
+    if (!calendarios.has(chave)) calendarios.set(chave, calendarioDeTrabalho({ ...config, feriados: [...(config.feriados || []), ...extra] }));
+    return calendarios.get(chave);
+  };
+  const fimPeloInicio = (no, inicio) => (no.d >= 1 ? no.cal.somarDiasUteis(inicio, no.d - 1) : inicio);
+  const inicioPeloFim = (no, fim) => (no.d >= 1 ? no.cal.somarDiasUteis(fim, -(no.d - 1)) : fim);
 
   // Ids comparados como texto: 7 e "7" são a mesma tarefa.
   const nos = new Map();
@@ -119,6 +131,7 @@ export function agendar({ tarefas = [], dependencias = [], calendario, inicioPro
       throw new Error(`A duração de ${nome(no)} deve ser um número inteiro de dias úteis (zero ou mais).`);
     }
     no.d = d;
+    no.cal = calendarioDa(t);
     no.fixo = t.inicio_fixo ? paraIso(paraDia(t.inicio_fixo, `início fixo de ${nome(no)}`)) : null;
     no.progresso = Math.min(100, Math.max(0, Number(t.progresso) || 0));
   }
@@ -169,15 +182,15 @@ export function agendar({ tarefas = [], dependencias = [], calendario, inicioPro
       } else if (tipo === 'SS') {
         limite = somar(pre.inicio, lag);
       } else if (tipo === 'FF') {
-        limite = inicioPeloFim(somar(pre.fim, lag), no.d);
+        limite = inicioPeloFim(no, somar(pre.fim, lag));
       } else {
         // SF: termina até a véspera (em dias úteis) do início da predecessora, mais a defasagem.
-        limite = inicioPeloFim(somar(pre.inicio, lag - 1), no.d);
+        limite = inicioPeloFim(no, somar(pre.inicio, lag - 1));
       }
       cedo = maior(cedo, limite);
     }
-    no.inicio = cal.proximoUtil(cedo);
-    no.fim = fimPeloInicio(no.inicio, no.d);
+    no.inicio = no.cal.proximoUtil(cedo);
+    no.fim = fimPeloInicio(no, no.inicio);
   }
   const fim = folhas.map((no) => no.fim).reduce(maior);
 
@@ -188,13 +201,13 @@ export function agendar({ tarefas = [], dependencias = [], calendario, inicioPro
     for (const { suc, tipo, lag } of no.succs) {
       let limite;
       if (tipo === 'FS') limite = no.d >= 1 ? somar(suc.inicioTarde, -(1 + lag)) : somar(suc.inicioTarde, -lag);
-      else if (tipo === 'SS') limite = fimPeloInicio(somar(suc.inicioTarde, -lag), no.d);
+      else if (tipo === 'SS') limite = fimPeloInicio(no, somar(suc.inicioTarde, -lag));
       else if (tipo === 'FF') limite = somar(suc.fimTarde, -lag);
-      else limite = fimPeloInicio(somar(suc.fimTarde, 1 - lag), no.d);
+      else limite = fimPeloInicio(no, somar(suc.fimTarde, 1 - lag));
       tarde = menor(tarde, limite);
     }
-    no.fimTarde = cal.anteriorUtil(tarde);
-    no.inicioTarde = inicioPeloFim(no.fimTarde, no.d);
+    no.fimTarde = no.cal.anteriorUtil(tarde);
+    no.inicioTarde = inicioPeloFim(no, no.fimTarde);
     // Folga total em dias úteis; sem folga, a tarefa está no caminho crítico.
     no.folga = cal.diasUteisEntre(no.inicio, no.inicioTarde);
     no.critica = no.folga <= 0;

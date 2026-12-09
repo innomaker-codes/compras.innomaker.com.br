@@ -49,6 +49,14 @@ export const config = {
     senha: env.SMTP_PASS || '',
     remetente: env.SMTP_FROM || env.SMTP_USER || '',
   },
+  // Ponto: as batidas vêm do PontoFácil (o totem com QR). Sem endereço, usuário e senha, a integração fica
+  // desligada (o RH vê o aviso). A senha fica só no .env do servidor, nunca no repositório.
+  ponto: {
+    url: (env.PONTO_URL || '').replace(/\/+$/, ''),
+    usuario: env.PONTO_USUARIO || '',
+    senha: env.PONTO_SENHA || '',
+    minutos: Math.max(5, Number(env.PONTO_MINUTOS || 10)),
+  },
   // Rotinas agendadas (fila de e-mails, lembretes). Desligadas nos testes automáticos.
   rotinas: env.ROTINAS !== 'off',
   banco: {

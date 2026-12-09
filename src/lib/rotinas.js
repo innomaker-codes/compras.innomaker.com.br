@@ -2,7 +2,8 @@
 //  - fila de e-mails: a cada minuto;
 //  - lembretes de aprovação parada: uma vez por dia, na hora configurada;
 //  - pendências da semana: segunda-feira, 9h;
-//  - limpeza de operações antigas (proteção contra envio duplicado): de madrugada.
+//  - limpeza de operações antigas (proteção contra envio duplicado): de madrugada;
+//  - batidas do PontoFácil: a cada 10 minutos (PONTO_MINUTOS), se a integração estiver configurada.
 // A tabela "rotinas" guarda a última execução, então reiniciar o servidor não repete nada.
 import { obterBanco } from '../db/index.js';
 import { avisosEngenharia } from './engenharia-avisos.js';
@@ -14,6 +15,18 @@ import { auditar } from './mutacao.js';
 import { idsComArea } from './auth.js';
 import { enviarAvisosEmprestimos } from './emprestimos.js';
 import { comSubstitutos, APROVADOR_ITEM_SQL, QUEM_APROVA_ITEM_SQL, ESTADOS_APROVACAO_SQL } from './regras.js';
+import { sincronizarPonto } from './ponto.js';
+import { clienteConfigurado } from './pontofacil.js';
+import { config as configuracao } from '../config.js';
+
+let ultimoPonto = 0;
+async function batidasDoPonto(db) {
+  if (!clienteConfigurado() || Date.now() - ultimoPonto < configuracao.ponto.minutos * 60 * 1000) return;
+  ultimoPonto = Date.now();
+  const r = await sincronizarPonto(db);
+  if (r.ok) emitir('mudou', { entidade: 'rh', id: null });
+  else if (r.erro) console.error('[rotinas] ponto:', r.erro);
+}
 
 const agoraBrasilia = () => new Date(Date.now() - 3 * 3600 * 1000);
 const diaBrasilia = () => agoraBrasilia().toISOString().slice(0, 10);
@@ -160,6 +173,7 @@ async function tique() {
     if (hora >= 3) await rodarUmaVezPorDia(db, 'limpeza', limpar);
     if (hora >= 6) await rodarUmaVezPorDia(db, 'preventivas', abrirPreventivas);
     if (hora >= 7) await rodarUmaVezPorDia(db, 'engenharia', () => avisosEngenharia(db));
+    await batidasDoPonto(db);
     await processarFilaEmails();
   } catch (e) {
     console.error('[rotinas]', e.message);
