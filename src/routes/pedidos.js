@@ -101,6 +101,15 @@ rotasPedidos.get('/pedidos/:id', async (req, res) => {
       order by d.entidade_id, d.id desc`, [pedido.itens.map((i) => i.id)],
   )).rows;
   for (const i of pedido.itens) i.encerramento = encerramentos.find((e) => e.entidade_id === i.id) || null;
+  // Item devolvido para correção: o último pedido de alteração (de quem aprova ou de Suprimentos na cotação).
+  const devolvidos = pedido.itens.filter((i) => i.estado === 'CORRECAO_SOLICITACAO').map((i) => i.id);
+  const perguntas = devolvidos.length ? (await db.query(
+    `select distinct on (d.entidade_id) d.entidade_id, d.etapa, d.motivo, d.data, u.nome as usuario_nome
+       from decisoes d left join usuarios u on u.id = d.usuario_id
+      where d.entidade = 'item' and d.entidade_id = any($1) and d.resultado = 'ALTERACAO'
+      order by d.entidade_id, d.id desc`, [devolvidos],
+  )).rows : [];
+  for (const i of pedido.itens) i.alteracao = perguntas.find((e) => e.entidade_id === i.id) || null;
   const centros = (await db.query('select * from centros_custo where id = any($1)', [[pedido.centro_id, ...pedido.itens.map((i) => i.centro_id)]])).rows;
   if (!podeVerPedido(req.user, pedido, centros)) throw erro(403, 'Você não tem acesso a este pedido.');
   res.json(pedido);
@@ -656,6 +665,12 @@ rotasPedidos.post('/itens/:id/reenviar', mutacao(async (ctx, req) => {
   const centro = await centroOu404(q, it.centro_id);
   if (!centro.ativo) throw erro(400, 'O centro de custo está desativado.');
   if ((await q.query("select 1 from compras where item_id = $1 and situacao <> 'CANCELADO'", [it.id])).rows[0]) throw erro(409, 'Este item já tem uma compra em andamento.');
+  // Devolvido por Suprimentos na cotação (pedido de alteração ou de detalhes): quem pediu corrige ou só
+  // responde, e o item volta direto para a cotação, sem repetir a aprovação da necessidade.
+  const pedidoDeSuprimentos = recusado ? null : (await q.query(
+    `select etapa, usuario_id from decisoes where entidade = 'item' and entidade_id = $1 and resultado = 'ALTERACAO' order by id desc limit 1`, [it.id],
+  )).rows[0];
+  if (pedidoDeSuprimentos?.etapa === 'DETALHES_SUPRIMENTOS') return { corpo: await responderSuprimentos(ctx, it, pedido, pedidoDeSuprimentos.usuario_id, req.body) };
   const justificativa = recusado ? motivo(req.body.motivo) : texto(req.body.motivo, 'Motivo', { max: 500 });
   let { tipo, motivo_acima: motivoAcima } = it;
   if (it.material_id) {
@@ -679,6 +694,50 @@ rotasPedidos.post('/itens/:id/reenviar', mutacao(async (ctx, req) => {
   avisar('pedido', pedido.id);
   return { corpo: novo };
 }));
+
+// Cotações › ⋯ › Pedir alteração ou detalhes: Suprimentos pergunta a quem pediu. O item sai de "Para cotar"
+// e vai para quem pediu, com a pergunta; as propostas já incluídas continuam lá.
+rotasPedidos.post('/itens/:id/pedir-detalhes', exigir('suprimentos'), mutacao(async (ctx, req) => {
+  const { q, user, auditar, avisar, notificar } = ctx;
+  const it = await buscarOu404(q, 'pedido_itens', id(req.params.id));
+  const pedido = await buscarOu404(q, 'pedidos', it.pedido_id);
+  if (pedido.cancelado) throw erro(400, 'Este pedido está cancelado.');
+  if (!COTAVEL.includes(it.estado)) throw erro(409, `"${it.nome}" não está mais em cotação. A tela foi atualizada.`);
+  const pergunta = motivo(req.body.motivo);
+  await q.query('update cotacoes set escolhida = false, atualizado_em = now() where item_id = $1 and escolhida', [it.id]);
+  const novo = await atualizarComVersao(q, 'pedido_itens', it.id, versao(req.body.versao), { estado: 'CORRECAO_SOLICITACAO', aguardando_desde: new Date(), lembretes: 0 });
+  await registrarDecisao(q, { entidade: 'item', entidadeId: it.id, etapa: 'DETALHES_SUPRIMENTOS', resultado: 'ALTERACAO', motivo: pergunta, destino: 'SOLICITANTE', usuarioId: user.id });
+  await auditar('item', it.id, 'Suprimentos pediu alteração ou detalhes', { estado: it.estado, rotulo: `${pedido.codigo} ${it.nome}` }, { estado: novo.estado }, pergunta);
+  await notificar([pedido.solicitante_id], {
+    titulo: `${pedido.codigo}: Suprimentos pediu alteração ou detalhes de ${it.nome}`,
+    texto: `${user.nome}: ${pergunta} Abra o pedido, corrija o item ou só responda: ele volta direto para a cotação.`,
+    link: `pedido?id=${pedido.id}`,
+  });
+  avisar('pedido', pedido.id);
+  return { corpo: novo };
+}));
+
+// Resposta de quem pediu ao pedido de Suprimentos: o item volta para "Para cotar" (nova revisão), sem passar
+// de novo pela aprovação da necessidade. Quem perguntou e Suprimentos são avisados com a resposta.
+async function responderSuprimentos(ctx, it, pedido, perguntouId, body) {
+  const { q, user, auditar, avisar, notificar } = ctx;
+  if (pedido.solicitante_id !== user.id) throw erro(403, 'Só quem pediu responde a Suprimentos.');
+  const resposta = texto(body.motivo, 'Resposta', { max: 500 });
+  if (resposta.length < 2) throw erro(400, 'Escreva a resposta para Suprimentos (o que mudou ou os detalhes pedidos).');
+  const novo = await atualizarComVersao(q, 'pedido_itens', it.id, versao(body.versao), {
+    estado: 'NAO_ENVIADO', revisao: it.revisao + 1, aguardando_desde: new Date(), lembretes: 0,
+  });
+  await registrarDecisao(q, { entidade: 'item', entidadeId: it.id, etapa: 'REENVIO', resultado: `R${pad(novo.revisao, 2)}`, motivo: `Resposta a Suprimentos: ${resposta}`, usuarioId: user.id });
+  await auditar('item', it.id, `Resposta a Suprimentos (R${pad(novo.revisao, 2)}): volta para a cotação`, { estado: it.estado, rotulo: `${pedido.codigo} ${it.nome}` }, { estado: novo.estado }, resposta);
+  const alvos = [...new Set([perguntouId, ...await idsComArea(q, 'suprimentos')])].filter((x) => x && x !== user.id);
+  await notificar(alvos, {
+    titulo: `${pedido.codigo}: ${user.nome} respondeu sobre ${it.nome}`,
+    texto: `${resposta} O item voltou para Cotações › Para cotar.`,
+    link: 'cotacoes',
+  });
+  avisar('pedido', pedido.id);
+  return novo;
+}
 
 rotasPedidos.post('/itens/:id/cancelar', mutacao(async (ctx, req) => {
   const { q, user, auditar, avisar } = ctx;
@@ -783,6 +842,7 @@ rotasPedidos.get('/aprovacoes', async (req, res) => {
                 from decisoes d join pedido_itens i on i.id = d.entidade_id join pedidos p on p.id = i.pedido_id
                 join usuarios s on s.id = p.solicitante_id join centros_custo c on c.id = i.centro_id
                where d.entidade = 'item' and d.usuario_id = $1 and d.resultado in ('APROVADO', 'RECUSADO', 'ALTERACAO')
+                 and d.etapa <> 'DETALHES_SUPRIMENTOS'
                order by d.id desc limit 1000`, [u]),
     // Reembolsos: aprova o Gerente do centro (ou o Diretor, ou o Financeiro sem ninguém livre de conflito).
     db.query(`${SELECT_REEMBOLSOS} where r.estado = 'AGUARDANDO_APROVACAO'
@@ -908,10 +968,14 @@ rotasPedidos.post('/itens/decisoes', mutacao(async (ctx, req) => {
 // Na aprovação de necessidade, o Gerente pode trocar o centro de custo antes da cotação.
 // O Gerente (ou Gestor) que vai aprovar troca o centro de custo, antes ou depois da cotação. O item passa
 // para o aprovador do novo centro (mesmo que seja outra pessoa), na mesma etapa; o solicitante é avisado.
+// Em Cotações (item ainda sendo cotado, antes da aprovação comercial), só o ADM troca o centro; a cotação
+// passa a ser aprovada pelo Gerente e pelo Diretor do novo centro.
 const TROCA_CENTRO_ESTADOS = ['AGUARDANDO_NECESSIDADE', 'AGUARDANDO_GESTOR'];
 async function trocarCentro(ctx, it, novoCentro, m, versaoLida) {
   const { q, user, auditar } = ctx;
-  if (!TROCA_CENTRO_ESTADOS.includes(it.estado)) throw erro(400, `"${it.nome}": o centro de custo só muda enquanto o item espera a aprovação do Gerente.`);
+  const naCotacao = COTAVEL.includes(it.estado);
+  if (naCotacao && !user.adm) throw erro(403, `"${it.nome}": em Cotações, só o ADM troca o centro de custo.`);
+  if (!naCotacao && !TROCA_CENTRO_ESTADOS.includes(it.estado)) throw erro(400, `"${it.nome}": o centro de custo só muda enquanto o item espera a aprovação do Gerente ou está em cotação (ADM).`);
   if (it.material_id) throw erro(400, `"${it.nome}" é da lista de materiais e fica no projeto da lista.`);
   const atual = await centroOu404(q, it.centro_id);
   // O Gerente/Gestor (ou o substituto dele hoje) que vai aprovar troca o centro.
@@ -939,7 +1003,8 @@ async function trocarCentroItens(ctx, itens, novoCentroId, motivoTxt) {
     const it = await buscarOu404(q, 'pedido_itens', id(itemId, 'Item'));
     mudados.push({ ...(await trocarCentro(ctx, it, novoCentro, m, versao(v))), it });
   }
-  await avisarItens(ctx, mudados.map((x) => x.novo));
+  // Item em cotação continua com Suprimentos: não precisa de novo aviso de "itens para cotar".
+  await avisarItens(ctx, mudados.map((x) => x.novo).filter((x) => !COTAVEL.includes(x.estado)));
   // Quem pediu fica sabendo que o centro de custo mudou.
   const porPedido = new Map();
   for (const x of mudados) porPedido.set(x.it.pedido_id, [...(porPedido.get(x.it.pedido_id) || []), x]);

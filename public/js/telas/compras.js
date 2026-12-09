@@ -163,11 +163,11 @@ async function lancarDespesa(c, aoConcluir) {
 const NOME_ETAPA = {
   ENVIO: 'Enviado', REENVIO: 'Reenviado', NECESSIDADE_GERENTE: 'Necessidade (Gerente)', NECESSIDADE_DIRETOR: 'Necessidade (Diretor)',
   COTACAO: 'Cotação enviada', COMERCIAL_GERENTE: 'Comercial (Gerente)', COMERCIAL_DIRETOR: 'Comercial (Diretor)', COMPRA: 'Compra',
-  REAPROVACAO: 'Fornecedor ou valor alterado',
+  REAPROVACAO: 'Fornecedor ou valor alterado', DETALHES_SUPRIMENTOS: 'Suprimentos',
   CANCELAMENTO: 'Cancelamento', LEMBRETE: 'Pedido de aprovação reenviado', ADICAO: 'Item adicionado ao pedido', TROCA_CENTRO: 'Centro de custo trocado', INSPECAO: 'Inspeção',
 };
 // Resultado que depende da etapa (ex.: a reaprovação enviada volta para aprovação; a mais barata segue).
-const RESULTADO_ETAPA = { 'REAPROVACAO:ENVIADO': 'volta para aprovação', 'REAPROVACAO:SEM_APROVACAO': 'segue sem nova aprovação (igual ou mais barato)' };
+const RESULTADO_ETAPA = { 'REAPROVACAO:ENVIADO': 'volta para aprovação', 'REAPROVACAO:SEM_APROVACAO': 'segue sem nova aprovação (igual ou mais barato)', 'DETALHES_SUPRIMENTOS:ALTERACAO': 'pediu alteração ou mais detalhes a quem pediu' };
 const RESULTADO = { DISPENSADA: 'dispensada (quem pediu é o Gerente)', APROVADO: 'aprovado', RECUSADO: 'recusado', ALTERACAO: 'alteração pedida', ENVIADO: '', CANCELADO: 'cancelado', COMPRADO: 'comprado', CANCELADA: 'compra cancelada', RECOTACAO: 'nova cotação', ADICIONADO: '' };
 const tipoSelo = (t) => h`<span class="selo ${t === 'PREVISTO' ? 'off' : 'alerta'}">${TIPOS_ITEM[t] || t}</span>`;
 const diasDesde = (d) => Math.max(0, Math.floor((Date.now() - new Date(d).getTime()) / 86400000));
@@ -637,12 +637,12 @@ const avisoReaprovacao = (i) => (i.reaprovacao && COMERCIAL.includes(i.estado)
 // Trocar o centro de custo na aprovação: o Gerente (ou Gestor) do centro atual, antes ou depois da cotação.
 // Item da lista de materiais fica no projeto da lista.
 const trocaCentro = (i) => ['AGUARDANDO_NECESSIDADE', 'AGUARDANDO_GESTOR'].includes(i.estado) && !i.material_id;
-async function trocarCentroDe(itens, outrosDoPedido, aoConcluir) {
+async function trocarCentroDe(itens, outrosDoPedido, aoConcluir, efeito = 'O item passa para o Gerente (ou Gestor) do novo centro, na mesma etapa, mesmo que seja outra pessoa; quem pediu é avisado.') {
   const atuais = new Set(itens.map((i) => i.centro_id));
   const opcoes = (await opcoesCentros()).filter((c) => !(atuais.size === 1 && atuais.has(c.valor)));
   return formulario({
     titulo: itens.length === 1 ? `Trocar centro de custo de ${itens[0].nome}` : `Trocar centro de custo de ${itens.length} itens`,
-    descricao: `De ${[...new Set(itens.map((i) => i.centro_nome))].join(', ')}. O item passa para o Gerente (ou Gestor) do novo centro, na mesma etapa, mesmo que seja outra pessoa; quem pediu é avisado.`,
+    descricao: `De ${[...new Set(itens.map((i) => i.centro_nome))].join(', ')}. ${efeito}`,
     campos: [
       { nome: 'centro_id', rotulo: 'Novo centro de custo', tipo: 'select', opcoes, obrigatorio: true, largo: true },
       ...(outrosDoPedido.length ? [{ nome: 'pedido_todo', tipo: 'checkbox', largo: true,
@@ -1081,7 +1081,27 @@ function escolherSolicitacao() {
 }
 
 // =====================================================================
-function reenviarItemParaAprovacao(i, recarregar) {
+// Pedido de alteração ou de detalhes feito por Suprimentos na cotação (Cotações › ⋯).
+const perguntaDeSuprimentos = (i) => (i.estado === 'CORRECAO_SOLICITACAO' && i.alteracao?.etapa === 'DETALHES_SUPRIMENTOS' ? i.alteracao : null);
+
+async function reenviarItemParaAprovacao(i, recarregar) {
+  // Devolvido por Suprimentos: quem pediu responde (e corrige antes, se precisar); o item volta direto para a cotação.
+  const pergunta = i.estado !== 'CORRECAO_SOLICITACAO' ? null : (i.alteracao !== undefined ? perguntaDeSuprimentos(i)
+    : (await api(`/api/itens/${i.id}`)).decisoes.filter((d) => d.resultado === 'ALTERACAO').at(-1));
+  if (pergunta?.etapa === 'DETALHES_SUPRIMENTOS') {
+    return formulario({
+      titulo: `Responder a Suprimentos: ${i.nome}`,
+      descricao: `${pergunta.usuario_nome || 'Suprimentos'} perguntou: ${pergunta.motivo} Se o item precisa mudar, use "Corrigir" antes de responder. Ao enviar, o item volta direto para a cotação, sem nova aprovação da necessidade.`,
+      campos: [{ nome: 'motivo', rotulo: 'Resposta para Suprimentos', tipo: 'textarea', obrigatorio: true, max: 500, largo: true }],
+      botao: 'Enviar resposta',
+      aoEnviar: async (d, opId) => {
+        const r = await api(`/api/itens/${i.id}/reenviar`, { metodo: 'POST', opId, dados: { versao: i.versao, motivo: d.motivo } });
+        avisar('Resposta enviada. O item voltou para a cotação de Suprimentos.');
+        await recarregar();
+        return r;
+      },
+    });
+  }
   return confirmar({
     titulo: `Reenviar ${i.nome}`,
     descricao: `O item volta ao início do fluxo como revisão R${String(i.revisao + 1).padStart(2, '0')}. A decisão anterior e as cotações ficam no histórico; a cotação anterior perde a seleção.`,
@@ -1131,13 +1151,13 @@ export const pedido = {
             { titulo: 'Item', valor: (i) => h`${nomeItem(i)}<span class="sub">${[i.material_codigo, i.categoria, i.revisao ? `R${String(i.revisao).padStart(2, '0')}` : ''].filter(Boolean).join(' · ')}</span>` },
             { titulo: 'Qtd.', classe: 'num', valor: (i) => `${num(i.quantidade)} ${i.unidade}` },
             { titulo: 'Tipo', valor: (i) => tipoSelo(i.tipo) },
-            { titulo: 'Situação', valor: (i) => h`${situacaoItem(i)}${i.previsao_entrega && i.compra_situacao !== 'ENTREGUE' ? h`<span class="sub">previsão ${dataBR(i.previsao_entrega)}</span>` : ''}${i.encerramento && ['RECUSADO', 'CANCELADO'].includes(i.estado) ? h`<span class="sub">${i.encerramento.resultado === 'CANCELADO' ? 'Cancelado' : 'Recusado'}${i.encerramento.usuario_nome ? ` por ${i.encerramento.usuario_nome}` : ''} em ${dataBR(i.encerramento.data)}</span>${i.encerramento.motivo ? h`<span class="sub">Motivo: ${i.encerramento.motivo}</span>` : ''}` : ''}` },
+            { titulo: 'Situação', valor: (i) => h`${situacaoItem(i)}${perguntaDeSuprimentos(i) ? h`<span class="sub texto-alerta">Suprimentos (${i.alteracao.usuario_nome || '—'}) pediu: ${i.alteracao.motivo}</span>` : ''}${i.previsao_entrega && i.compra_situacao !== 'ENTREGUE' ? h`<span class="sub">previsão ${dataBR(i.previsao_entrega)}</span>` : ''}${i.encerramento && ['RECUSADO', 'CANCELADO'].includes(i.estado) ? h`<span class="sub">${i.encerramento.resultado === 'CANCELADO' ? 'Cancelado' : 'Recusado'}${i.encerramento.usuario_nome ? ` por ${i.encerramento.usuario_nome}` : ''} em ${dataBR(i.encerramento.data)}</span>${i.encerramento.motivo ? h`<span class="sub">Motivo: ${i.encerramento.motivo}</span>` : ''}` : ''}` },
             { titulo: 'Valor', classe: 'num', valor: (i) => (i.compra_valor != null ? h`${moeda(i.compra_valor)}<span class="sub">${i.compra_fornecedor}</span>`
               : i.cotacao_total != null ? h`${moeda(i.cotacao_total)}<span class="sub">cotado · ${i.cotacao_fornecedor}</span>` : h`<span class="sub">${Number(i.preco_estimado) ? `${moeda(i.preco_estimado * i.quantidade)} estimado` : '—'}</span>`) },
             { titulo: '', valor: (i) => acoes(
               [confirmaServico(i) && { acao: 'servicoPrestado', id: i.id, rotulo: 'Confirmar serviço prestado', principal: true },
                 !p.cancelado && meu() && ['RASCUNHO', 'CORRECAO_SOLICITACAO', 'RECUSADO'].includes(i.estado) && { acao: 'corrigir', id: i.id, rotulo: 'Corrigir', principal: i.estado === 'CORRECAO_SOLICITACAO' },
-                !p.cancelado && ((meu() && i.estado === 'CORRECAO_SOLICITACAO') || (i.estado === 'RECUSADO' && pode('suprimentos'))) && { acao: 'reenviar', id: i.id, rotulo: 'Reenviar para aprovação' }],
+                !p.cancelado && ((meu() && i.estado === 'CORRECAO_SOLICITACAO') || (i.estado === 'RECUSADO' && pode('suprimentos'))) && { acao: 'reenviar', id: i.id, rotulo: perguntaDeSuprimentos(i) ? 'Responder a Suprimentos' : 'Reenviar para aprovação' }],
               [{ acao: 'detalhe', id: i.id, rotulo: 'Detalhes e rastreio' },
                 !['RECUSADO', 'CANCELADO'].includes(i.estado) && (estado.usuario.adm || (!i.compra_id && (pode('suprimentos') || (meu() && ['RASCUNHO', 'CORRECAO_SOLICITACAO', 'AGUARDANDO_NECESSIDADE', 'AGUARDANDO_DIRETOR_NECESSIDADE', 'NAO_ENVIADO'].includes(i.estado)))))
                   && { acao: 'cancelarItem', id: i.id, rotulo: 'Cancelar item', perigo: true }],
@@ -1192,7 +1212,7 @@ export const pedido = {
           campos,
           valores: i,
           botao: 'Salvar correção',
-          aoEnviar: async (d, opId) => { const r = await api(`/api/itens/${i.id}`, { metodo: 'PUT', opId, dados: { ...d, versao: i.versao } }); avisar('Correção salva. Agora reenvie o item.'); await carregar(); return r; },
+          aoEnviar: async (d, opId) => { const r = await api(`/api/itens/${i.id}`, { metodo: 'PUT', opId, dados: { ...d, versao: i.versao } }); avisar(perguntaDeSuprimentos(i) ? 'Correção salva. Agora clique em "Responder a Suprimentos".' : 'Correção salva. Agora reenvie o item.'); await carregar(); return r; },
         });
       },
       reenviar: (iid) => reenviarItemParaAprovacao(item(iid), carregar),
@@ -1339,9 +1359,16 @@ function cartaoPedidoCotacao(itens, aba) {
       <td>${c.pagamento || h`<span class="sub">A informar</span>`}</td>
       <td>${c.escolhida ? h`<span class="selo">Escolhida</span>` : ''}</td>
     </tr>`);
+    // ⋯ do item: Suprimentos pede alteração ou detalhes a quem pediu (só na cotação); o ADM troca o centro
+    // (antes da aprovação comercial) e cancela o item (em qualquer aba).
+    const doAdm = [
+      aba === 'para_cotar' && estado.usuario.adm && !i.material_id && { acao: 'centro', id: i.id, rotulo: 'Trocar centro de custo' },
+      estado.usuario.adm && { acao: 'cancelarItem', id: i.id, rotulo: 'Cancelar item', perigo: true },
+    ];
     const botoes = aba === 'para_cotar'
-      ? acoes([{ acao: 'cotar', id: i.id, rotulo: props.length ? 'Cotar e enviar' : 'Incluir propostas', principal: true }], [{ acao: 'detalhe', id: i.id, rotulo: 'Detalhes do item' }])
-      : acoes([i.estado === 'RECUSADO' && pode('suprimentos') && { acao: 'reabrir', id: i.id, rotulo: 'Reenviar para aprovação', principal: true }, { acao: 'detalhe', id: i.id, rotulo: 'Detalhes' }]);
+      ? acoes([{ acao: 'cotar', id: i.id, rotulo: props.length ? 'Cotar e enviar' : 'Incluir propostas', principal: true }], [{ acao: 'detalhe', id: i.id, rotulo: 'Detalhes do item' },
+        pode('suprimentos') && { acao: 'pedirDetalhes', id: i.id, rotulo: 'Pedir alteração ou detalhes' }, ...doAdm])
+      : acoes([i.estado === 'RECUSADO' && pode('suprimentos') && { acao: 'reabrir', id: i.id, rotulo: 'Reenviar para aprovação', principal: true }, { acao: 'detalhe', id: i.id, rotulo: 'Detalhes' }], doAdm);
     return h`<section class="cot-item${i.estado === 'NOVA_COTACAO' ? ' destaque' : ''}">
       <div class="cot-item-cab">
         <div>${nomeItem(i)}<span class="sub">${num(i.quantidade)} ${i.unidade}${i.categoria ? ` · ${i.categoria}` : ''}${itens.some((x) => x.centro_id !== i.centro_id) ? ` · ${i.centro_nome}` : ''}${i.descricao ? ` · ${i.descricao}` : ''}</span>
@@ -1478,6 +1505,39 @@ export const cotacoes = {
       cotar: (id) => abrirCotacao(id, carregar),
       cotarLista: (id) => cotarLista(id, carregar),
       detalhe: (id) => detalheItem(id),
+      // Suprimentos pergunta a quem pediu; o item volta para "Para cotar" quando a pessoa corrige ou responde.
+      pedirDetalhes: async (id) => {
+        const i = await api(`/api/itens/${id}`);
+        return formulario({
+          titulo: `Pedir alteração ou detalhes: ${i.nome}`,
+          descricao: `${i.pedido_codigo} · pedido por ${i.solicitante_nome}. O item sai de "Para cotar" e vai para quem pediu, com a sua pergunta. A pessoa corrige o item ou só responde, e ele volta direto para cá, sem nova aprovação da necessidade. As propostas já incluídas ficam guardadas.`,
+          campos: [{ nome: 'motivo', rotulo: 'O que precisa mudar ou que detalhe falta', tipo: 'textarea', obrigatorio: true, max: 500, largo: true }],
+          botao: 'Enviar para quem pediu',
+          aoEnviar: async (d, opId) => {
+            const r = await api(`/api/itens/${i.id}/pedir-detalhes`, { metodo: 'POST', opId, dados: { motivo: d.motivo, versao: i.versao } });
+            avisar(`Enviado para ${i.solicitante_nome}. O item volta para "Para cotar" quando a pessoa responder.`);
+            await carregar();
+            return r;
+          },
+        });
+      },
+      // Só o ADM: trocar o centro antes da aprovação comercial e cancelar o item.
+      centro: async (id) => trocarCentroDe([await api(`/api/itens/${id}`)], [], carregar,
+        'O item continua em cotação. A cotação passa a ser aprovada pelo Gerente e pelo Diretor do novo centro; quem pediu é avisado.'),
+      cancelarItem: async (id) => {
+        const i = await api(`/api/itens/${id}`);
+        return confirmar({
+          titulo: `Cancelar ${i.nome}`,
+          descricao: `${i.pedido_codigo} · ${i.centro_nome} · pedido por ${i.solicitante_nome}. O item é encerrado e fica no histórico; quem pediu é avisado com o motivo.`,
+          motivo: true, perigo: true, botao: 'Cancelar item',
+          aoEnviar: async (m, opId) => {
+            const r = await api(`/api/itens/${i.id}/cancelar`, { metodo: 'POST', opId, dados: { motivo: m, versao: i.versao } });
+            avisar('Item cancelado.');
+            await carregar();
+            return r;
+          },
+        });
+      },
       // Reenvia só para quem está na etapa atual de cada item do pedido.
       reabrir: async (id) => reenviarItemParaAprovacao(await api(`/api/itens/${id}`), carregar),
       reenviar: (pid) => {
