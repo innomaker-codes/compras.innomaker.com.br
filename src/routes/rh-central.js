@@ -42,6 +42,13 @@ function lerEstrutura(b) {
   };
 }
 
+// Nome repetido (como no site antigo): sem diferença de acento nem de maiúscula.
+const normalNome = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+async function exigirNomeLivre(q, tipo, nome, semId = 0) {
+  const iguais = (await q.query('select id, nome from rh_estrutura where tipo = $1 and id <> $2', [tipo, semId])).rows.filter((e) => normalNome(e.nome) === normalNome(nome));
+  if (iguais.length) throw erro(409, `Já existe ${ROTULO_ESTRUTURA[tipo].toLowerCase()} com esse nome: ${iguais[0].nome}.`);
+}
+
 // Inclui na lista um cargo, setor ou departamento usado na ficha que ainda não está nela.
 export async function garantirNaEstrutura(q, tipo, nome, usuarioId) {
   if (!nome) return;
@@ -54,6 +61,7 @@ export async function garantirNaEstrutura(q, tipo, nome, usuarioId) {
 rotasRHCentral.post('/rh/estrutura', exigir('adm'), mutacao(async ({ q, user, auditar, avisar }, req) => {
   const tipo = opcao(req.body.tipo, Object.keys(TIPOS_ESTRUTURA), 'Tipo');
   const d = lerEstrutura(req.body);
+  await exigirNomeLivre(q, tipo, d.nome);
   let novo;
   try {
     novo = (await q.query('insert into rh_estrutura (tipo, nome, descricao, criado_por) values ($1, $2, $3, $4) returning *', [tipo, d.nome, d.descricao, user.id])).rows[0];
@@ -70,6 +78,7 @@ rotasRHCentral.put('/rh/estrutura/:id', exigir('adm'), mutacao(async ({ q, audit
   const atual = (await q.query('select * from rh_estrutura where id = $1', [id(req.params.id)])).rows[0];
   if (!atual) throw erro(404, 'Não encontrado.');
   const d = lerEstrutura(req.body);
+  await exigirNomeLivre(q, atual.tipo, d.nome, atual.id);
   let novo;
   try {
     novo = (await q.query(

@@ -102,9 +102,19 @@ Com ela, o site importa e exporta projetos do MS Project.
 
 | Assunto | Decisão |
 |---|---|
-| Aba Tarefas | No alto do menu, junto de Calendário e Meu RH, no lugar de Minhas tarefas (o endereço antigo leva para ela). Reúne as tarefas do cronograma e as avulsas, em Comigo, Para conferir, Que passei e Concluídas. |
+| Aba Tarefas | No alto do menu, junto do Banco de Horas (era Meu RH), no lugar de Minhas tarefas (o endereço antigo leva para ela). Reúne as tarefas do cronograma e as avulsas, em Comigo, Para conferir, Que passei e Concluídas. |
 | Tarefa avulsa | Quem cuida de alguma área ou projeto (Gerente, Gestor, Diretor ou substituto) e o ADM passam para outra pessoa. Quem passou confere; o ADM também pode. |
 | Conferência | Concluir deixa a tarefa esperando conferência e avisa quem confere: no cronograma, o Gerente do projeto (se ele for o responsável, o Diretor); quem edita o cronograma também pode conferir. Devolver volta para Fazendo com o motivo. Ninguém confere a própria tarefa. O cronograma mostra o selo (esperando conferência, devolvida, conferida). |
 | Anotações e conversa | Só quem recebeu escreve anotações; quem confere lê. A conversa é entre quem recebeu e quem confere, com aviso a cada mensagem. No cronograma, a conversa é a mesma dos comentários da tarefa. |
 | Ausências | Férias, folga e atestado de dia inteiro, já aprovados no RH, de quem tem tarefa aberta no projeto: aviso no alto do cronograma, dias riscados no Gantt e a camada Engenharia do Calendário. Folga de poucas horas não mexe nas datas. |
 | Quem decide as datas | O Gerente do projeto (o Diretor, se o ausente for o Gerente; o ADM sempre; nunca a própria pessoa). "Mudar as datas" recalcula as tarefas da pessoa e as que dependem delas e avisa a pessoa; "Manter as datas" deixa só o aviso. Dá para desfazer. A equipe vê "Ausente", sem o motivo. |
+
+### Projetos, quadro de Tarefas e Disponibilidade (09/12/2026, tarde)
+
+| Assunto | Decisão |
+|---|---|
+| Projetos | Engenharia › Projetos lista os projetos; entra-se pelo nome e o projeto tem as abas Lista de compras e Cronograma. Cronogramas saiu do menu (o endereço antigo leva a Projetos). |
+| Quadro de Tarefas | Tarefas virou um quadro (kanban) com A fazer, Fazendo, Esperando conferência e Concluídas. Arrastar faz o mesmo que os botões: começar, concluir, conferir, devolver. Biblioteca SortableJS (MIT, em `public/js/vendor`), carregada só no navegador. A tabela continua em Ver como › Lista. |
+| Inspeções | As inspeções pendentes de quem vai conferir são cartões em A fazer (clique abre a inspeção; não se arrastam). Suprimentos e Estoque têm o filtro Inspeções de todos. Inspeções saiu do menu; a tela completa continua, aberta pelo quadro. |
+| Calendário | Virou a aba Calendário de Tarefas (saiu do menu; os endereços antigos levam para ela). |
+| Disponibilidade | Engenharia › Disponibilidade, para Gerentes e Diretores dos centros, RH e ADM: quantas pessoas estão na jornada (Planilha de Horas) em cada meia hora da semana. Ver `docs/rh.md`. |

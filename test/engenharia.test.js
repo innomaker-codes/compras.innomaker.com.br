@@ -226,7 +226,7 @@ test('RH: só o grupo RH cadastra; salário fica só com o RH; valor da hora = s
   assert.equal((await chamar(FUNC, 'GET', '/api/rh/funcionarios')).status, 403);
   assert.equal((await chamar(FUNC, 'POST', '/api/rh/funcionarios', { usuario_id: funcId })).status, 403);
   const r = await chamar(RH, 'POST', '/api/rh/funcionarios', {
-    usuario_id: funcId, matricula: '007', cargo: 'Técnica', vinculo: 'CLT', admissao: '2024-01-02',
+    usuario_id: funcId, matricula: '007', cargo: 'Técnica', vinculo: 'CLT', admissao: '2024-01-02', efetivacao: '2024-01-02',
     gestor_id: gerenteId, diretor_id: diretoraId, salario: 4400,
   });
   assert.equal(r.status, 201, JSON.stringify(r.corpo));
@@ -279,6 +279,20 @@ test('RH: batidas do PontoFácil (liga pelo e-mail), banco de horas com hora ext
   assert.equal(banco.papeis.altera, false);
   assert.equal(banco.papeis.pede_ajuste, true);
   assert.equal((await chamar(FUNC, 'GET', `/api/rh/banco?usuario_id=${await idDe(GERENTE)}`)).status, 403);
+  // A semana pode atravessar o mês: o saldo e as mesmas batidas devem continuar corretos.
+  const inicio = somar(diaPonto, -((semana(diaPonto) + 6) % 7));
+  const semanal = await chamar(FUNC, 'GET', `/api/rh/banco?de=${inicio}&ate=${somar(inicio, 6)}`);
+  assert.equal(semanal.status, 200);
+  assert.equal(semanal.corpo.dias.length, 7);
+  assert.equal(semanal.corpo.dias.find((d) => d.data === diaPonto).trabalhado, 600);
+  assert.equal(semanal.corpo.saldo, banco.saldo);
+  const todos = await chamar(FUNC, 'GET', '/api/rh/banco?todos=1');
+  assert.equal(todos.status, 200);
+  assert.equal(todos.corpo.dias[0].data, diaPonto);
+  assert.equal(todos.corpo.saldo, banco.saldo);
+  assert.equal((await chamar(FUNC, 'GET', '/api/rh/banco?de=2026-02-30&ate=2026-03-01')).status, 400);
+  assert.equal((await chamar(FUNC, 'GET', '/api/rh/banco?de=2026-03-02&ate=2026-03-01')).status, 400);
+  assert.equal((await chamar(FUNC, 'GET', `/api/rh/banco?todos=1&usuario_id=${await idDe(GERENTE)}`)).status, 403);
 });
 
 test('Ponto: a pessoa pede o ajuste no Meu RH, o RH aprova e o sistema grava no PontoFácil com o motivo', async () => {
@@ -362,18 +376,28 @@ test('RH: férias de 15 dias passam por RH, Gestor e Diretor; atestado pede comp
   assert.equal((await chamar(FUNC, 'POST', '/api/rh/pedidos', { tipo: 'ATESTADO', inicio: hojeISO() })).status, 400, 'sem comprovante');
 });
 
-test('Folha do mês: o RH gera, o Diretor escolhido aprova e o Financeiro recebe os salários em Contas a pagar', async () => {
+test('Folha do mês: o RH gera; aprovam o Gerente e depois o Diretor do centro marcado pelo ADM; o Financeiro recebe os salários', async () => {
   const mes = hojeISO().slice(0, 7);
-  const diretoraId = await idDe(DIRETORA);
-  assert.equal((await chamar(RH, 'PUT', '/api/rh/config', { aprovador_folha_id: diretoraId })).status, 200);
+  const db = await obterBanco();
+  // O ADM marca o centro que aprova a folha (ADM › Centros de custo): o LAVA (Gerente e Diretora de teste).
+  await db.query('update centros_custo set aprova_folha = false where aprova_folha');
+  await db.query('update centros_custo set aprova_folha = true where id = $1', [lava.id]);
+  const previa = (await chamar(RH, 'GET', `/api/rh/folhas/previa?mes=${mes}`)).corpo;
+  assert.deepEqual([previa.aprovadores.gerente_id, previa.aprovadores.diretor_id], [await idDe(GERENTE), await idDe(DIRETORA)], JSON.stringify(previa.aprovadores));
   const g = await chamar(RH, 'POST', '/api/rh/folhas', { mes });
   assert.equal(g.status, 201, JSON.stringify(g.corpo));
   assert.equal((await chamar(RH, 'POST', '/api/rh/folhas', { mes })).status, 409, 'uma folha por mês');
-  assert.equal((await chamar(RH, 'POST', `/api/rh/folhas/${g.corpo.id}/decidir`, { aprovar: true })).status, 403, 'quem gera não aprova');
+  const decidir = `/api/rh/folhas/${g.corpo.id}/decidir`;
+  assert.equal((await chamar(RH, 'POST', decidir, { aprovar: true })).status, 403, 'quem gera não aprova');
+  assert.equal((await chamar(DIRETORA, 'POST', decidir, { aprovar: true })).status, 403, 'a Diretora espera o Gerente');
+  assert.equal((await chamar(GERENTE, 'GET', '/api/painel')).corpo.pendencias.folha_aprovar, 1);
+  const g1 = await chamar(GERENTE, 'POST', decidir, { aprovar: true });
+  assert.equal(g1.status, 200, JSON.stringify(g1.corpo));
+  assert.equal((await db.query('select estado from rh_folhas where id = $1', [g.corpo.id])).rows[0].estado, 'AGUARDANDO_DIRETOR');
+  assert.equal((await chamar(GERENTE, 'POST', decidir, { aprovar: true })).status, 403, 'o Gerente não aprova as duas etapas');
   assert.equal((await chamar(DIRETORA, 'GET', '/api/painel')).corpo.pendencias.folha_aprovar, 1);
-  const ok = await chamar(DIRETORA, 'POST', `/api/rh/folhas/${g.corpo.id}/decidir`, { aprovar: true });
+  const ok = await chamar(DIRETORA, 'POST', decidir, { aprovar: true });
   assert.equal(ok.status, 200, JSON.stringify(ok.corpo));
-  const db = await obterBanco();
   const titulos = (await db.query(`select valor, descricao, vencimento::text as vencimento from fin_titulos where origem = 'FOLHA' and origem_id = $1 order by valor`, [g.corpo.id])).rows;
   assert.deepEqual(titulos.map((t) => Number(t.valor)), [3000, 4400]);
   assert.ok(titulos.every((t) => t.vencimento > `${mes}-31`.slice(0, 10) || t.vencimento.slice(0, 7) > mes));

@@ -1,0 +1,187 @@
+// O resto da Central de RH antiga (decisões de 09/12/2026), pelo servidor: funcionários vindos dos logins,
+// ficha completa (CPF), Estrutura organizacional, tipos de evento e eventos (Calendário e banco de horas),
+// Planilha de Horas (previsto do banco), Disponibilidade, centro que não recebe compras e voucher de área.
+// Rodam num banco em memória, sem tocar nos seus dados.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+
+process.env.AUTH_MODE = 'dev';
+process.env.PGLITE_DIR = 'memory://';
+process.env.DB_DRIVER = 'pglite';
+process.env.ADMIN_EMAILS = 'rebecacarvalho.innomaker@gmail.com';
+process.env.ROTINAS = 'off';
+delete process.env.PONTO_URL;
+
+const { criarServidor } = await import('../src/server.js');
+const { semear } = await import('../src/db/seed.js');
+const { obterBanco } = await import('../src/db/index.js');
+
+const ADM = 'rebecacarvalho.innomaker@gmail.com';
+const GERENTE = 'gerente.teste@innomaker.test';
+const FUNC = 'solicitante.teste@innomaker.test';
+const RH = 'estoque.teste@innomaker.test'; // recebe o grupo RH no before
+let base;
+let servidor;
+
+before(async () => {
+  await semear();
+  const db = await obterBanco();
+  await db.query(`update usuarios set grupos = array_append(grupos, 'RH') where email = $1`, [RH]);
+  ({ server: servidor } = await criarServidor());
+  await new Promise((r) => servidor.listen(0, '127.0.0.1', r));
+  base = `http://127.0.0.1:${servidor.address().port}`;
+});
+after(async () => { await new Promise((r) => servidor.close(r)); });
+
+async function chamar(email, metodo, url, dados) {
+  const headers = { Cookie: `dev_email=${email}`, Accept: 'application/json' };
+  if (metodo !== 'GET') {
+    headers['Content-Type'] = 'application/json';
+    headers['X-Request-Id'] = crypto.randomUUID();
+  }
+  const r = await fetch(base + url, { method: metodo, headers, body: metodo === 'GET' ? undefined : JSON.stringify(dados || {}) });
+  const tipo = r.headers.get('content-type') || '';
+  return { status: r.status, corpo: tipo.includes('json') ? await r.json() : await r.text() };
+}
+const ok = (r, status = 200) => { assert.equal(r.status, status, JSON.stringify(r.corpo)); return r.corpo; };
+const idDe = async (email) => ok(await chamar(email, 'GET', '/api/me')).usuario.id;
+const diaDe = (banco, data) => banco.dias.find((d) => d.data === data);
+
+test('Funcionários vêm dos logins: todo login ativo aparece no RH, com a jornada padrão', async () => {
+  const lista = ok(await chamar(RH, 'GET', '/api/rh/funcionarios'));
+  for (const email of [FUNC, GERENTE, ADM]) assert.ok(lista.some((f) => f.email === email), email);
+  assert.deepEqual(ok(await chamar(RH, 'GET', '/api/rh/sem-cadastro')), []);
+  assert.equal((await chamar(FUNC, 'GET', '/api/rh/funcionarios')).status, 403);
+});
+
+test('Ficha completa: CPF válido e único, foto pequena, campos fixos; só o RH vê as fichas', async () => {
+  const funcId = await idDe(FUNC);
+  const det = ok(await chamar(RH, 'GET', `/api/rh/funcionarios/${funcId}`));
+  const salvar = (extra) => chamar(RH, 'PUT', `/api/rh/funcionarios/${funcId}`, { ...det.funcionario, ficha: true, versao: det.funcionario.versao, ...extra });
+  assert.equal((await salvar({ cpf: '111.111.111-11' })).status, 400, 'CPF com dígitos iguais');
+  assert.equal((await salvar({ cpf: '529.982.247-26' })).status, 400, 'dígito verificador errado');
+  assert.equal((await salvar({ cpf: '52998224725', foto: 'data:text/html;base64,PGgxPg==' })).status, 400, 'foto que não é imagem');
+  assert.equal((await salvar({ cpf: '52998224725', tipo_sanguineo: 'Z+' })).status, 400, 'tipo sanguíneo fora da lista');
+  ok(await salvar({
+    cpf: '52998224725', nome_social: 'Sol', tipo_sanguineo: 'O+', carga_semanal: '30', cargo: 'Técnica de laboratório', departamento: 'Engenharia',
+    foto: 'data:image/png;base64,iVBORw0KGgo=', campo_inventado: 'não entra',
+  }));
+  const depois = ok(await chamar(RH, 'GET', `/api/rh/funcionarios/${funcId}`));
+  assert.equal(depois.ficha.cpf, '529.982.247-25');
+  assert.equal(depois.ficha.dados.tipo_sanguineo, 'O+');
+  assert.equal(Number(depois.ficha.dados.carga_semanal), 30);
+  assert.equal(depois.ficha.dados.campo_inventado, undefined);
+  assert.equal(depois.funcionario.departamento, 'Engenharia');
+  // O mesmo CPF em outra pessoa é recusado.
+  const gerenteId = await idDe(GERENTE);
+  const g = ok(await chamar(RH, 'GET', `/api/rh/funcionarios/${gerenteId}`));
+  const outro = await chamar(RH, 'PUT', `/api/rh/funcionarios/${gerenteId}`, { ...g.funcionario, ficha: true, versao: g.funcionario.versao, cpf: '529.982.247-25' });
+  assert.ok(outro.status >= 400 && outro.status < 500, JSON.stringify(outro.corpo));
+  // Fichas (CSV e crachás): só o RH.
+  assert.equal((await chamar(FUNC, 'GET', '/api/rh/fichas')).status, 403);
+  assert.equal(ok(await chamar(RH, 'GET', '/api/rh/fichas')).find((x) => x.usuario_id === funcId).cpf, '529.982.247-25');
+  // Cargo e departamento novos entram na Estrutura organizacional.
+  const estrutura = ok(await chamar(FUNC, 'GET', '/api/rh/estrutura'));
+  assert.equal(estrutura.find((e) => e.tipo === 'CARGO' && e.nome === 'Técnica de laboratório')?.funcionarios, 1);
+  assert.ok(estrutura.some((e) => e.tipo === 'DEPARTAMENTO' && e.nome === 'Engenharia'));
+});
+
+test('Estrutura organizacional e tipos de evento: só o ADM altera; renomear atualiza; o que está em uso não se exclui', async () => {
+  assert.equal((await chamar(RH, 'POST', '/api/rh/estrutura', { tipo: 'SETOR', nome: 'Laboratório' })).status, 403);
+  const setor = ok(await chamar(ADM, 'POST', '/api/rh/estrutura', { tipo: 'SETOR', nome: 'Laboratório', descricao: 'Bancada' }), 201);
+  assert.ok((await chamar(ADM, 'POST', '/api/rh/estrutura', { tipo: 'SETOR', nome: 'laboratorio' })).status >= 400, 'nome repetido (sem acento e caixa)');
+  ok(await chamar(ADM, 'DELETE', `/api/rh/estrutura/${setor.id}`));
+  const dep = ok(await chamar(ADM, 'GET', '/api/rh/estrutura')).find((e) => e.tipo === 'DEPARTAMENTO' && e.nome === 'Engenharia');
+  assert.ok((await chamar(ADM, 'DELETE', `/api/rh/estrutura/${dep.id}`)).status >= 400, 'departamento com funcionário');
+  ok(await chamar(ADM, 'PUT', `/api/rh/estrutura/${dep.id}`, { nome: 'Engenharia de Projetos', descricao: '', versao: dep.versao }));
+  const funcId = await idDe(FUNC);
+  assert.equal(ok(await chamar(RH, 'GET', `/api/rh/funcionarios/${funcId}`)).funcionario.departamento, 'Engenharia de Projetos');
+
+  const tipos = ok(await chamar(FUNC, 'GET', '/api/rh/tipos-evento'));
+  assert.equal(tipos.find((t) => t.nome === 'Recesso')?.abona, true);
+  assert.equal((await chamar(RH, 'POST', '/api/rh/tipos-evento', { nome: 'Feira', organizador: 'Comercial', modo: 'PERIODO' })).status, 403);
+  assert.equal((await chamar(ADM, 'POST', '/api/rh/tipos-evento', { nome: 'Feira', organizador: 'Comercial', modo: 'PERIODO', cor: 'vermelho' })).status, 400);
+  ok(await chamar(ADM, 'POST', '/api/rh/tipos-evento', { nome: 'Feira', organizador: 'Comercial', modo: 'PERIODO', dobra: true, ativo: true, cor: '#2563eb', icone: '🎪' }), 201);
+});
+
+test('Eventos: o ADM cadastra direto; aparecem no Calendário de quem é deles; abonam ou dobram no banco de horas', async () => {
+  const db = await obterBanco();
+  const funcId = await idDe(FUNC);
+  const gerenteId = await idDe(GERENTE);
+  await db.query(`update rh_funcionarios set banco_inicio = '2026-11-03' where usuario_id = $1`, [funcId]);
+  const tipos = ok(await chamar(ADM, 'GET', '/api/rh/tipos-evento'));
+  const recesso = tipos.find((t) => t.nome === 'Recesso');
+  const reuniao = tipos.find((t) => t.nome === 'Reunião');
+  assert.equal((await chamar(FUNC, 'POST', '/api/rh/eventos', { titulo: 'Festa', tipo_id: recesso.id, data: '2026-11-04' })).status, 403);
+  assert.equal((await chamar(ADM, 'POST', '/api/rh/eventos', { titulo: 'Sem fim', tipo_id: recesso.id, data: '2026-11-04', data_fim: '2026-11-01' })).status, 400);
+  const ev = ok(await chamar(ADM, 'POST', '/api/rh/eventos', { titulo: 'Recesso de teste', tipo_id: recesso.id, data: '2026-11-04', data_fim: '2026-11-04' }), 201);
+  ok(await chamar(ADM, 'POST', '/api/rh/eventos', { titulo: 'Reunião do Gerente', tipo_id: reuniao.id, usuario_id: gerenteId, data: '2026-11-05', hora_inicio: '09:00', hora_fim: '10:00' }), 201);
+  // Banco de horas: o recesso abona o dia inteiro previsto; o outro dia segue normal.
+  const banco = ok(await chamar(FUNC, 'GET', '/api/rh/banco?mes=2026-11'));
+  const d4 = diaDe(banco, '2026-11-04');
+  assert.ok(d4.previsto > 0);
+  assert.equal(d4.abono, d4.previsto);
+  assert.deepEqual(d4.eventos, ['Recesso de teste']);
+  assert.equal(diaDe(banco, '2026-11-05').abono, 0);
+  // Calendário: o recesso é de todos; a reunião, só do Gerente.
+  const cal = async (email) => ok(await chamar(email, 'GET', '/api/calendario/geral?mes=2026-11')).eventos.filter((e) => e.camada === 'EVENTOS').map((e) => e.titulo);
+  const doFunc = await cal(FUNC);
+  assert.ok(doFunc.some((t) => t.includes('Recesso de teste')) && !doFunc.some((t) => t.includes('Reunião do Gerente')), JSON.stringify(doFunc));
+  assert.ok((await cal(GERENTE)).some((t) => t.includes('Reunião do Gerente')));
+  // Excluir tira do calendário e do banco.
+  ok(await chamar(ADM, 'DELETE', `/api/rh/eventos/${ev.id}`));
+  assert.ok(!(await cal(FUNC)).some((t) => t.includes('Recesso de teste')));
+  assert.equal(diaDe(ok(await chamar(FUNC, 'GET', '/api/rh/banco?mes=2026-11')), '2026-11-04').abono, 0);
+  // Tipo com eventos não se exclui (desativa).
+  assert.ok((await chamar(ADM, 'DELETE', `/api/rh/tipos-evento/${reuniao.id}`)).status >= 400);
+});
+
+test('Planilha de Horas: o RH monta, a pessoa só vê; o previsto do banco segue a versão vigente; a Disponibilidade também', async () => {
+  const funcId = await idDe(FUNC);
+  const minha = ok(await chamar(FUNC, 'GET', `/api/rh/planilhas/${funcId}`));
+  assert.equal(minha.edita, false);
+  assert.equal(minha.versoes.length, 0);
+  assert.equal(minha.da_jornada['3-08:00'], 'T', 'sem planilha, a jornada antiga aparece na grade');
+  // Quarta-feira (3): 2 h de trabalho, 30 min de almoço e 1 h de aula.
+  const blocos = { '3-08:00': 'T', '3-08:30': 'T', '3-09:00': 'T', '3-09:30': 'T', '3-12:00': 'A', '3-14:00': 'E', '3-14:30': 'E' };
+  const dados = { periodo: '2026.2', vigencia: '2026-11-01', blocos, plano: ['Cálculo II · qua 14:00–15:00'] };
+  assert.equal((await chamar(FUNC, 'POST', `/api/rh/planilhas/${funcId}`, dados)).status, 403, 'ninguém monta a própria planilha');
+  assert.equal((await chamar(RH, 'POST', `/api/rh/planilhas/${funcId}`, { ...dados, periodo: '2026.3' })).status, 400);
+  assert.equal((await chamar(RH, 'POST', `/api/rh/planilhas/${funcId}`, { ...dados, blocos: { '7-08:00': 'T' } })).status, 400);
+  assert.equal((await chamar(RH, 'POST', `/api/rh/planilhas/${funcId}`, { ...dados, blocos: { '3-08:00': 'X' } })).status, 400);
+  ok(await chamar(RH, 'POST', `/api/rh/planilhas/${funcId}`, dados), 201);
+  // Corrigir a versão do mesmo período não cria outra.
+  ok(await chamar(RH, 'POST', `/api/rh/planilhas/${funcId}`, { ...dados, modo: 'MODIFICAR' }), 201);
+  const v = ok(await chamar(FUNC, 'GET', `/api/rh/planilhas/${funcId}`));
+  assert.equal(v.versoes.length, 1);
+  assert.deepEqual(v.versoes[0].plano, ['Cálculo II · qua 14:00–15:00']);
+  assert.equal(v.vigente_id, v.versoes[0].id);
+
+  const banco = ok(await chamar(FUNC, 'GET', '/api/rh/banco?mes=2026-11'));
+  assert.equal(diaDe(banco, '2026-11-11').previsto, 120, 'quarta: só os blocos de Trabalho');
+  assert.equal(diaDe(banco, '2026-11-12').previsto, 0, 'quinta sem blocos');
+
+  assert.equal((await chamar(FUNC, 'GET', '/api/rh/disponibilidade?semana=2026-11-09')).status, 403);
+  const disp = ok(await chamar(GERENTE, 'GET', '/api/rh/disponibilidade?semana=2026-11-11'));
+  assert.equal(disp.semana, '2026-11-09', 'a semana começa na segunda');
+  assert.ok(disp.blocos['2026-11-11']['08:00'].includes(funcId));
+  assert.ok(!(disp.blocos['2026-11-11']['14:00'] || []).includes(funcId), 'aula não é jornada');
+  assert.ok(!(disp.blocos['2026-11-12']['08:00'] || []).includes(funcId));
+});
+
+test('Centro de custo que não recebe compras some da solicitação e recusa pedidos; voucher vale para área', async () => {
+  const db = await obterBanco();
+  const area = (await db.query(`select id from centros_custo where tipo = 'AREA' and ativo order by id limit 1`)).rows[0];
+  await db.query('update centros_custo set aceita_compras = false where id = $1', [area.id]);
+  try {
+    assert.ok(!ok(await chamar(FUNC, 'GET', '/api/solicitacao/centros')).some((c) => c.id === area.id));
+    const r = await chamar(FUNC, 'POST', '/api/pedidos', { centro_id: area.id, itens: [{ nome: 'Cabo', categoria: 'Elétrica', quantidade: 1, unidade: 'un', preco_estimado: 10, frete: 0, link_referencia: 'https://loja.exemplo/cabo', descricao: 'Teste', data_desejada: '2030-02-01', prioridade: 'MEDIA' }] });
+    assert.equal(r.status, 400);
+    assert.match(JSON.stringify(r.corpo), /não recebe compras/);
+  } finally {
+    await db.query('update centros_custo set aceita_compras = true where id = $1', [area.id]);
+  }
+  ok(await chamar(ADM, 'PUT', `/api/vouchers/${area.id}`, { inicio: '2026-01-01', credito_mensal: '1000', saldo_inicial: '500', motivo: 'Voucher da área (teste)' }));
+  assert.equal(Number((await db.query('select saldo_inicial from vouchers where centro_id = $1', [area.id])).rows[0].saldo_inicial), 500);
+});

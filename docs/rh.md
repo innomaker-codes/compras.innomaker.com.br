@@ -20,11 +20,12 @@ projeto à parte: as decisões ficam aqui e o código só começa quando todas e
 
 - Valor da hora: salário mensal ÷ 220 (adotado). Aumento vale a partir da data dele e não muda o
   passado. O cálculo fica numa função do banco que não mostra o salário a quem não é do RH.
-- Central de RH (grupo RH): funcionários (vínculo, Gestor, Diretor, jornada, salário com data de
-  início, pessoa no PontoFácil), banco de horas de todos (ajustes no saldo com motivo), todos os
-  pedidos, os ajustes de ponto, folha do mês e configurações (quem aprova a folha).
-- Meu RH (todos): banco de horas do mês, pedidos (férias de 15 dias depois de um ano, folga que usa
-  o saldo, atestado e dia de prova com documento) e as horas nos projetos.
+- Central de RH (grupo RH): funcionários (vínculo, Gestor, Diretor, salário com data de início,
+  pessoa no PontoFácil, ficha completa), banco de horas de todos (ajustes no saldo com motivo), todos
+  os pedidos, os ajustes de ponto e a folha do mês.
+- Banco de Horas (todos; era "Meu RH"): banco de horas do mês e as horas nos projetos. Os pedidos
+  (férias de 15 dias depois de um ano, folga que usa o saldo, atestado e dia de prova com documento)
+  ficam em Minhas › Solicitações › Férias e folgas.
 - Pedidos: RH → Gestor → Diretor, sem aprovar o próprio pedido. Folga aprovada desconta do banco;
   cancelada, devolve.
 - Folha: o RH gera, o Diretor aprova (Aprovações › Folha do mês), e cada salário vira um título em
@@ -36,10 +37,30 @@ projeto à parte: as decisões ficam aqui e o código só começa quando todas e
 | Assunto | Decisão |
 |---|---|
 | De onde vem o ponto | Do PontoFácil (o totem com QR, em innomaker.chronosagency.cloud). O sistema lê as batidas a cada 10 minutos (`PONTO_MINUTOS`) e o RH tem "Atualizar agora". Ninguém lança ponto à mão no sistema. |
-| Quem é quem | O RH liga cada funcionário à pessoa do PontoFácil (cadastro do funcionário). Quem tem o mesmo e-mail já entra ligado. Sem vínculo, a pessoa aparece como "sem vínculo com o PontoFácil". |
-| Ajuste do ponto | A própria pessoa pede no Meu RH (⋯ do dia › Pedir ajuste do ponto): incluir uma batida que faltou, corrigir hora ou tipo, ou tirar uma batida a mais, com motivo (e comprovante, se tiver). Um pedido pendente por batida; sem data futura. |
+| Quem é quem | O RH liga cada funcionário à pessoa do PontoFácil (ficha do funcionário). Quem tem o mesmo e-mail já entra ligado. Sem vínculo, a pessoa aparece como "sem vínculo com o PontoFácil". |
+| Ajuste do ponto | A própria pessoa pede no Banco de Horas (⋯ do dia › Pedir ajuste do ponto): incluir uma batida que faltou, corrigir hora ou tipo, ou tirar uma batida a mais, com motivo (e comprovante, se tiver). Um pedido pendente por batida; sem data futura. |
 | Quem decide | O RH (o próprio pedido de alguém do RH, só o ADM). Aprovado, a correção vai para o PontoFácil com o motivo e quem aprovou, e a batida local é atualizada; se o PontoFácil não responder, o pedido continua pendente. Recusar pede motivo. A pessoa é avisada. |
 | Senha | O endereço, o usuário e a senha ficam só no .env do servidor (`PONTO_URL`, `PONTO_USUARIO`, `PONTO_SENHA`), nunca no repositório. Use um usuário administrador só para a integração. |
+
+## O resto da Central de RH antiga (09/12/2026, tarde)
+
+O HTML do site antigo (`HTML.RH`, fora do repositório) foi trazido inteiro, menos o ponto, que vem do PontoFácil.
+
+| Tela antiga | Onde ficou | Decisão |
+|---|---|---|
+| Funcionários | RH › Funcionários | Todo login ativo já é funcionário (a lista vem dos logins; o ADM pré-cadastra quem ainda não entrou). O RH completa a ficha: dados pessoais, contato, endereço, formação, PIX, observações, foto (reduzida para 250 px), CPF (dígitos conferidos, único). Ver ficha, Editar ficha, crachá (85 × 54 mm, 10 por A4, QR com o CPF), Exportar resumo e Fichas completas (CSV, sem fotos), Relatório mensal do banco (com assinaturas). Busca de CEP pela internet não entrou (mandaria dado pessoal para fora). |
+| Planilha de Horas | Tarefas › Planilha de Horas | Substitui a jornada: blocos de 30 min (06:00–24:00, domingo a sábado), Trabalho / Almoço / Aula. Versões com período (2026.1, 2026.2) e vigência; Atualizar corrige a última do período. Plano de estudo (linhas e um PDF). Montam o RH e o Gestor ou Diretor da pessoa; ninguém monta a própria (o ADM pode). A pessoa vê a dela. Sem planilha, vale a jornada antiga (segunda a sexta, 08:00–18:00 com almoço). |
+| Banco de Horas | Banco de Horas (era "Meu RH") | O previsto sai da planilha vigente em cada dia. Crédito inicial (saldo de abertura) na ficha. Eventos que abonam tiram o previsto; eventos de horas em dobro dobram o trabalhado (menos estagiário). |
+| Folga e Férias | Minhas › Solicitações › Férias e folgas | Mesmo pedido de antes (folga em horas). Documento de férias: aguardando o modelo da Rebeca. |
+| Calendário | Tarefas › Calendário | Camadas novas para todos: Eventos da empresa e Férias e folgas da equipe (aprovadas; atestados e provas só com o RH). |
+| Eventos | ADM › Configurações › Eventos | O ADM cadastra direto, sem aprovação. Um evento vale para todos ou para uma pessoa. Feriados continuam em ADM › Feriados. |
+| Estrutura organizacional | ADM › Configurações › Estrutura organizacional | Cargos, Setores, Departamentos (listas da ficha; nome repetido sem diferença de acento é recusado; renomear atualiza os funcionários; em uso não se exclui) e Tipos de eventos (modo de datas, abono, dobra, cor, ícone; com eventos, desativa). |
+| Aprovações | Aprovações (já existia) | Folgas e férias, ajustes de ponto e a folha do mês. |
+| Disponibilidade | Engenharia › Disponibilidade | Gerentes e Diretores dos centros, RH e ADM. Mapa de calor da semana (quem está na jornada em cada meia hora), filtros por departamento, projeto ou pessoas, painel com os melhores horários, CSV e impressão. Jornada prevista não é agenda livre. |
+
+Folha do mês (mesma tarde): quem aprova é o centro de custo que o ADM marca como "Aprova a folha do mês"
+(ADM › Centros de custo): primeiro o Gerente dele, depois o Diretor. Só entram as pessoas com salário
+cadastrado. A antiga configuração "quem aprova a folha" saiu.
 
 ## Ainda não trazido do Sistema Innomaker
 

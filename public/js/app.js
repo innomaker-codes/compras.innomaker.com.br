@@ -49,7 +49,7 @@ const MENU = [
   // único e a Planilha de Horas, em abas. Os endereços antigos (Calendário, Inspeções, Suprimentos › Calendário,
   // Calendário de manutenção, Minhas inspeções...) levam para cá.
   { rota: 'tarefas', rotulo: 'Tarefas', icone: 'lista', n: ['tarefas_novas', 'tarefas_devolvidas', 'tarefas_conferir', 'inspecoes_geral'] },
-  { rota: 'meu-rh', rotulo: 'Banco de Horas', icone: 'pessoas' },
+  { rota: 'banco-horas', rotulo: 'Banco de Horas', icone: 'pessoas', ver: () => !pode('rh') },
   // Serviços: todos os projetos, para qualquer pessoa (os números só para quem pode ver).
   // Inventário: todos consultam (sem valores e sem alterar); Estoque e Suprimentos gerenciam.
   { rota: 'estoque', rotulo: 'Inventário', icone: 'arquivo' },
@@ -63,7 +63,8 @@ const MENU = [
   // Gerentes e Diretores dos centros, o RH e o ADM.
   { rota: 'disponibilidade', rotulo: 'Disponibilidade', icone: 'grade', ver: () => estado.usuario.adm || pode('rh') || Boolean(estado.papeis?.aprova) },
   { grupo: 'RH', ver: () => pode('rh') },
-  { rota: 'rh', rotulo: 'Central de RH', icone: 'pessoas', ver: () => pode('rh'), n: ['rh_aprovar'] },
+  { rota: 'funcionarios', rotulo: 'Funcionários', icone: 'pessoas', ver: () => pode('rh') },
+  { rota: 'banco-horas', rotulo: 'Banco de Horas', icone: 'pessoas', ver: () => pode('rh') },
   { grupo: 'Manutenção', ver: equipeManutencao },
   { rota: 'manutencao-ativos', rotulo: 'Painel de ativos', icone: 'grade', ver: equipeManutencao },
   { rota: 'manutencao', rotulo: 'Ordens de manutenção', icone: 'lista', ver: equipeManutencao, n: ['om_triagem'], alerta: true },

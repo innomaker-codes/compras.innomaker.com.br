@@ -316,7 +316,7 @@ export async function verFicha(uid) {
     titulo: 'Ficha do funcionário',
     corpo: h`<div class="ficha-topo">${fotoOuIniciais(x, 'foto-ficha')}<div><h3>${x.nome_social || x.nome}</h3><p class="sub">${x.email || 'E-mail não informado'}</p>
         <p>${x.desligamento ? h`<span class="selo off">Inativo</span>` : h`<span class="selo">Ativo</span>`} ${x.cargo ? h`<span class="selo info">${x.cargo}</span>` : ''}</p></div></div>
-      ${SECOES_FICHA.map(([titulo, campos]) => h`<h3>${titulo}</h3><dl class="ficha">${campos.map(([k, rot]) => h`<dt>${rot}</dt><dd>${k === 'lattes' && x.lattes ? h`<a href="${x.lattes}" target="_blank" rel="noopener noreferrer">${x.lattes}</a>` : valorFicha(x, k) || h`<span class="sub">Não informado</span>`}</dd>`)}</dl>`)}`,
+      ${SECOES_FICHA.map(([titulo, campos]) => h`<h3>${titulo}</h3><dl class="ficha">${campos.map(([k, rot]) => h`<div class="def"><dt>${rot}</dt><dd>${k === 'lattes' && x.lattes ? h`<a href="${x.lattes}" target="_blank" rel="noopener noreferrer">${x.lattes}</a>` : valorFicha(x, k) || h`<span class="sub">Não informado</span>`}</dd></div>`)}</dl>`)}`,
   });
 }
 
@@ -361,7 +361,8 @@ export async function editarFicha(uid, opcoesPonto) {
     { nome: 'setor', rotulo: 'Setor', lista: 'lista-SETOR', max: 120 },
     { nome: 'vinculo', rotulo: 'Tipo de vínculo', tipo: 'select', vazio: false, opcoes: Object.entries(VINCULO).map(([valor, rotulo]) => ({ valor, rotulo })) },
     { nome: 'funcao', rotulo: 'Função', max: 120 },
-    { nome: 'admissao', rotulo: 'Data de admissão', tipo: 'data' },
+    { nome: 'admissao', rotulo: 'Data da matrícula (início do ponto)', tipo: 'data' },
+    { nome: 'efetivacao', rotulo: 'Data de efetivação (aquisição de férias)', tipo: 'data', ajuda: 'Cada ano completo concede 1 ponto: um pedido de 15 dias de férias.' },
     { nome: 'desligamento', rotulo: 'Desligamento (deixa a pessoa inativa)', tipo: 'data' },
     { nome: 'fim_contrato', rotulo: 'Fim do contrato', tipo: 'data' },
     { nome: 'carga_semanal', rotulo: 'Carga horária semanal (h)', tipo: 'decimal' },

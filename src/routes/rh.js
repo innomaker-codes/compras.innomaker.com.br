@@ -32,6 +32,7 @@ import { recalcular } from '../lib/engenharia.js';
 import { garantirFuncionarios } from '../lib/rh-funcionarios.js';
 import { jornadasDaPessoa, eventosNoPeriodo, eventosDaPessoa } from '../lib/rh-jornadas.js';
 import { garantirNaEstrutura } from './rh-central.js';
+import { pontosDeFerias } from '../lib/rh-ferias.js';
 
 // Ausência aprovada que atinge tarefas abertas da pessoa: o Gerente de cada projeto (o Diretor, se o
 // ausente for o Gerente) é avisado para aprovar ou não a mudança das datas no cronograma.
@@ -62,7 +63,7 @@ const horasTxt = (min) => `${min < 0 ? '−' : ''}${Math.floor(Math.abs(min) / 6
 
 async function funcionarioOu404(q, usuarioId) {
   const f = (await q.query(
-    `select f.*, f.admissao::text as admissao, f.desligamento::text as desligamento, f.banco_inicio::text as banco_inicio,
+    `select f.*, f.admissao::text as admissao, f.efetivacao::text as efetivacao, f.desligamento::text as desligamento, f.banco_inicio::text as banco_inicio,
             u.nome, u.email, u.ativo as usuario_ativo
        from rh_funcionarios f join usuarios u on u.id = f.usuario_id where f.usuario_id = $1`, [usuarioId],
   )).rows[0];
@@ -181,6 +182,7 @@ function lerFuncionario(b) {
     })(),
     vinculo: opcao(b.vinculo || 'CLT', VINCULOS, 'Vínculo'),
     admissao: dataISO(b.admissao, 'Admissão', { obrigatorio: false }),
+    efetivacao: b.efetivacao === undefined ? undefined : dataISO(b.efetivacao, 'Data de efetivação', { obrigatorio: false }),
     desligamento: dataISO(b.desligamento, 'Desligamento', { obrigatorio: false }),
     gestor_id: idOpcional(b.gestor_id, 'Gestor'),
     diretor_id: idOpcional(b.diretor_id, 'Diretor'),
@@ -277,9 +279,9 @@ rotasRH.post('/rh/funcionarios', exigirRH, mutacao(async ({ q, user, auditar, av
   const d = lerFuncionario(req.body);
   await conferirPontoId(q, d.ponto_id, usuarioId);
   await q.query(
-    `insert into rh_funcionarios (usuario_id, matricula, cargo, setor, vinculo, admissao, desligamento, gestor_id, diretor_id, banco_inicio, observacao, ponto_id, criado_por, departamento, credito_inicial_min)
-     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
-    [usuarioId, d.matricula, d.cargo, d.setor, d.vinculo, d.admissao, d.desligamento, d.gestor_id, d.diretor_id, d.banco_inicio, d.observacao, d.ponto_id, user.id, d.departamento, d.credito_inicial_min || 0],
+    `insert into rh_funcionarios (usuario_id, matricula, cargo, setor, vinculo, admissao, desligamento, gestor_id, diretor_id, banco_inicio, observacao, ponto_id, criado_por, departamento, credito_inicial_min, efetivacao)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
+    [usuarioId, d.matricula, d.cargo, d.setor, d.vinculo, d.admissao, d.desligamento, d.gestor_id, d.diretor_id, d.banco_inicio || d.admissao, d.observacao, d.ponto_id, user.id, d.departamento, d.credito_inicial_min || 0, d.efetivacao || null],
   );
   for (const [tipo, nome] of [['CARGO', d.cargo], ['SETOR', d.setor], ['DEPARTAMENTO', d.departamento]]) await garantirNaEstrutura(q, tipo, nome, user.id);
   // Jornada padrão (segunda a sexta, 08:00–18:00 com almoço das 12:00 às 13:00) desde a admissão.
@@ -308,9 +310,9 @@ rotasRH.put('/rh/funcionarios/:id', exigirRH, mutacao(async ({ q, user, auditar,
   const r = await q.query(
     `update rh_funcionarios set matricula = $3, cargo = $4, setor = $5, vinculo = $6, admissao = $7, desligamento = $8, gestor_id = $9,
             diretor_id = $10, banco_inicio = $11, observacao = $12, ponto_id = $13, departamento = $14, credito_inicial_min = $15,
-            atualizado_em = now(), versao = versao + 1
+            efetivacao = $16, atualizado_em = now(), versao = versao + 1
       where usuario_id = $1 and versao = $2 returning usuario_id`,
-    [f.usuario_id, versao(req.body.versao), d.matricula, d.cargo, d.setor, d.vinculo, d.admissao, d.desligamento, d.gestor_id, d.diretor_id, d.banco_inicio, d.observacao, d.ponto_id, d.departamento, credito],
+    [f.usuario_id, versao(req.body.versao), d.matricula, d.cargo, d.setor, d.vinculo, d.admissao, d.desligamento, d.gestor_id, d.diretor_id, d.banco_inicio || d.admissao, d.observacao, d.ponto_id, d.departamento, credito, d.efetivacao === undefined ? f.efetivacao : d.efetivacao],
   );
   if (!r.rows.length) throw erro(409, 'Outra pessoa alterou este cadastro enquanto você editava. A tela foi atualizada; confira e repita.');
   // A ficha (dados pessoais) vem no mesmo formulário quando o RH abre a ficha completa.
@@ -361,7 +363,7 @@ async function dadosDoBanco(db, f, de, ate) {
   // Batidas do PontoFácil, por dia (sem vínculo com o PontoFácil, o banco fica sem marcações).
   const ponto = await marcacoesDoPonto(db, f.ponto_id);
   const primeiro = [...ponto.keys()].sort()[0] || null;
-  const inicioBanco = f.banco_inicio || primeiro;
+  const inicioBanco = f.banco_inicio || f.admissao || primeiro;
   const pedidos = (await db.query(
     `select tipo, inicio::text as inicio, fim::text as fim, horas, estado from rh_pedidos where usuario_id = $1 and estado = 'APROVADO'`, [f.usuario_id],
   )).rows;
@@ -690,7 +692,12 @@ rotasRH.post('/rh/pedidos', mutacao(async ({ q, user, auditar, avisar, notificar
   const jornada = jornadaNaData(jornadas, inicio);
   if (tipo === 'FERIAS') {
     fim = somarDias(inicio, DIAS_FERIAS - 1);
-    if (f.admissao && inicio < somarDias(f.admissao, 365)) throw erro(400, `As primeiras férias só depois de 1 ano da admissão (${br(f.admissao)}).`);
+    // Serializa as reservas da pessoa para dois pedidos simultâneos não consumirem o mesmo ponto.
+    await q.query('select usuario_id from rh_funcionarios where usuario_id = $1 for update', [f.usuario_id]);
+    if (!f.efetivacao) throw erro(400, 'Peça ao RH para preencher a data de efetivação antes de solicitar férias.');
+    const pontos = pontosDeFerias(f.efetivacao, inicio);
+    const usados = Number((await q.query(`select count(*)::int as n from rh_pedidos where usuario_id = $1 and tipo = 'FERIAS' and estado not in ('RECUSADO', 'CANCELADO')`, [f.usuario_id])).rows[0].n);
+    if (pontos <= usados) throw erro(400, 'Sem pontos de férias disponíveis: cada ano completo desde a efetivação concede um pedido de 15 dias. Pedidos pendentes também reservam um ponto.');
     if (fim.slice(0, 4) !== inicio.slice(0, 4)) throw erro(400, 'As férias não podem passar de 31/12: escolha outro início.');
   } else if (tipo === 'ATESTADO') {
     fim = dataISO(req.body.fim, 'Último dia', { obrigatorio: false }) || inicio;
@@ -824,7 +831,7 @@ rotasRH.get('/rh/eu', async (req, res) => {
   )).rows;
   res.json({
     funcionario: {
-      nome: ff.nome, cargo: ff.cargo, setor: ff.setor, vinculo: ff.vinculo, admissao: ff.admissao, matricula: ff.matricula,
+      nome: ff.nome, cargo: ff.cargo, setor: ff.setor, vinculo: ff.vinculo, admissao: ff.admissao, efetivacao: ff.efetivacao, matricula: ff.matricula,
       gestor: ff.gestor_id ? (await db.query('select nome from usuarios where id = $1', [ff.gestor_id])).rows[0]?.nome : null,
       diretor: ff.diretor_id ? (await db.query('select nome from usuarios where id = $1', [ff.diretor_id])).rows[0]?.nome : null,
     },

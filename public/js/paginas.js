@@ -118,5 +118,8 @@ export const PAGINAS = {
   tarefas, 'minhas-tarefas': leva('tarefas'),
   'fin-hh': { ...eng.finHH, menu: 'fin-hh', ver: veFinanceiro },
   // RH: a Central de RH (grupo RH) e o Meu RH de cada pessoa; as horas nos projetos ficam no Meu RH.
-  rh: { ...rh.rh, ver: () => pode('rh') }, 'meu-rh': rh.meuRh, horas: leva('meu-rh', 'aba=horas'),
+  funcionarios: { ...rh.rh, menu: 'funcionarios', ver: () => pode('rh') },
+  'banco-horas': rh.bancoHoras,
+  rh: { ...rh.rh, menu: 'funcionarios', ver: () => pode('rh') },
+  'meu-rh': { ...rh.meuRh, menu: 'banco-horas' }, horas: leva('meu-rh', 'aba=horas'),
 };

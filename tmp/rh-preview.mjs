@@ -1,0 +1,12 @@
+process.env.AUTH_MODE = 'dev';
+process.env.PGLITE_DIR = 'memory://';
+process.env.DB_DRIVER = 'pglite';
+process.env.ADMIN_EMAILS = 'rebecacarvalho.innomaker@gmail.com';
+process.env.DEV_EMAIL = 'rebecacarvalho.innomaker@gmail.com';
+process.env.ROTINAS = 'off';
+process.env.PORT = '3109';
+const { semear } = await import('../src/db/seed.js');
+await semear();
+const { criarServidor } = await import('../src/server.js');
+const { server } = await criarServidor();
+server.listen(3109, '127.0.0.1', () => console.log('RH preview http://localhost:3109'));

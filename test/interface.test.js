@@ -269,10 +269,10 @@ test('Centros de custo do Financeiro: gasto, voucher e teto de cada projeto, com
   const d = new Saida();
   await PAGINAS.dashboard.montar(d, new URLSearchParams({ id: String(nitee.id), de: 'centros' }));
   assert.ok(d.texto().includes('#/centros-gastos'));
-  // A tela de cadastro tem as mesmas abas.
+  // O cadastro é do ADM (ADM › Centros de custo): mostra se o centro recebe compras (decisão de 09/12/2026).
   const cad = new Saida();
   await PAGINAS.centros.montar(cad, new URLSearchParams());
-  assert.ok(cad.texto().includes('Gastos, vouchers e tetos'));
+  assert.ok(cad.texto().includes('Recebe') && !cad.texto().includes('undefined'));
 });
 
 test('inventário preserva modelo, responsável e manual ao criar e editar', async () => {
@@ -347,7 +347,7 @@ test('telas juntadas: os endereços antigos levam à tela única e as únicas ab
     assert.equal(abre('acompanhamento?x=1'), false);
     const el = new Saida();
     await PAGINAS.manual.montar(el, new URLSearchParams());
-    assert.ok(!el.texto().includes('href="#/acompanhamento"') && el.texto().includes('href="#/calendario"'));
+    assert.ok(!el.texto().includes('href="#/acompanhamento"') && el.texto().includes('href="#/tarefas?aba=calendario"'));
   } finally { delete estado.podeAbrir; }
 });
 

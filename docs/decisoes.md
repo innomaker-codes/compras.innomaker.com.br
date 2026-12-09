@@ -55,7 +55,9 @@ Nenhuma parte do sistema novo depende de planilhas. Elas são lidas uma única v
 | Centros de custo | O Financeiro cria, altera e ativa/desativa, mas a mudança fica pendente até o ADM aprovar. O ADM altera direto. |
 | Ícone e marca | Ícone da aba verde e preto no tema claro e branco no tema escuro; logo branco no menu. Originais em `docs/marca`. |
 | Engenharia | Cronogramas (Gantt, quadro, lista, MS Project), Minhas tarefas, horas aprovadas Gerente → Diretor → ADM e HH fechado por mês pelo Financeiro. Detalhes em `docs/engenharia.md`. |
-| RH | Só o grupo RH altera; cada pessoa vê e pede o que é seu; o RH define o salário; o Diretor aprova a folha; o Financeiro paga. Valor da hora = salário ÷ 220. Detalhes em `docs/rh.md`. |
+| RH | Só o grupo RH altera; cada pessoa vê e pede o que é seu; o RH define o salário; a folha passa pelo Gerente e pelo Diretor do centro que o ADM marca ("Aprova a folha do mês"); o Financeiro paga. Valor da hora = salário ÷ 220. Detalhes em `docs/rh.md`. |
+| Central de RH antiga (09/12/2026) | Trazida inteira, menos o ponto (vem do PontoFácil): Funcionários (dos logins, ficha completa, crachá, CSV, relatório mensal) em RH; Planilha de Horas e Calendário em Tarefas; Banco de Horas (era Meu RH); Férias e folgas em Solicitações; Eventos e Estrutura organizacional em ADM › Configurações; Disponibilidade em Engenharia. Detalhes em `docs/rh.md`. |
+| Menu (09/12/2026) | Tarefas reúne o quadro (kanban com arrastar, SortableJS, MIT), as inspeções pendentes como cartões, o Calendário e a Planilha de Horas; Calendário e Inspeções saíram do menu (os endereços antigos levam a Tarefas). Engenharia tem Projetos (Lista de compras e Cronograma) e Disponibilidade. ADM tem Centros de custo (com "Recebe compras" e "Aprova a folha do mês"). |
 
 ## Regras gerais
 

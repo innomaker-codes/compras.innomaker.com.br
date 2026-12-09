@@ -339,7 +339,7 @@ export const rh = {
     let filho = null;
     const desenhar = async () => {
       el.innerHTML = h`${cabecalhoRh(aba === 'funcionarios' ? 'Gestão de funcionários' : aba === 'banco' ? 'Banco de Horas' : aba === 'pedidos' ? 'Folga e Férias' : 'Folha do mês', { funcionarios: 'Cadastros, fichas individuais, crachás e exportação da equipe.', banco: 'Saldo, jornada registrada, abonos e pedidos de ajuste.', pedidos: 'Solicitações de folga e férias e o acompanhamento de cada pedido.', folha: 'Salários, conferência e geração da folha do mês.' }[aba])}
-        ${abas([['funcionarios', 'Funcionários'], ['banco', 'Ponto e banco de horas'], ['pedidos', 'Pedidos'], ['folha', 'Folha do mês']], aba)}<div data-aba></div>`.toString();
+        ${abas([['funcionarios', 'Funcionários'], ['folha', 'Folha do mês']], aba)}<div data-aba></div>`.toString();
       const alvo = el.querySelector('[data-aba]');
       const telas = { funcionarios, banco: bancoDeTodos, pedidos: pedidosDeTodos, folha };
       filho = await telas[aba](alvo, { pessoa, abrirBanco: async (uid) => { pessoa = uid; aba = 'banco'; await desenhar(); } });
@@ -365,7 +365,6 @@ async function funcionarios(el, { abrirBanco }) {
       <button type="button" class="person-main" data-acao="ver" data-id="${x.usuario_id}" aria-label="${'Abrir ficha de ' + (x.nome_social || x.nome)}">${fotoOuIniciais(x)}<span><strong>${x.nome_social || x.nome}</strong><small>${x.cargo || 'Cargo não informado'}</small><small class="sub">${x.departamento || 'Sem departamento'}</small></span></button>
       <div class="person-meta"><span class="tag ${x.desligamento ? 'gray' : ''}">${x.desligamento ? 'Inativo' : 'Ativo'}</span><span class="tag gray">${VINCULO[x.vinculo]}</span>${x.matricula ? h`<span class="tag gray">${x.matricula}</span>` : ''}</div>
       <div class="person-actions"><button type="button" data-acao="ver" data-id="${x.usuario_id}">Ver ficha</button><button type="button" class="person-edit" data-acao="editar" data-id="${x.usuario_id}">Editar ficha</button><button type="button" data-acao="cracha" data-id="${x.usuario_id}">Crachá</button></div>
-      <div class="person-secondary"><button type="button" class="btn small ghost" data-acao="banco" data-id="${x.usuario_id}">Banco de horas</button><button type="button" class="btn small ghost" data-acao="salarios" data-id="${x.usuario_id}">Salário</button><button type="button" class="btn small ghost" data-acao="jornadas" data-id="${x.usuario_id}">Planilha de horas</button></div>
     </article>`) : h`<p class="empty employee-empty">Nenhum funcionário com esses filtros.</p>`}</div>`.toString();
     el.querySelector('[data-contagem]').textContent = `${linhas.length} de ${lista.length}`;
   };
@@ -415,7 +414,8 @@ async function funcionarios(el, { abrirBanco }) {
           { nome: 'matricula', rotulo: 'Matrícula (crachá)' },
           { nome: 'cargo', rotulo: 'Cargo' },
           { nome: 'vinculo', rotulo: 'Vínculo', tipo: 'select', vazio: false, opcoes: Object.entries(VINCULO).map(([valor, rotulo]) => ({ valor, rotulo })) },
-          { nome: 'admissao', rotulo: 'Admissão', tipo: 'data' },
+          { nome: 'admissao', rotulo: 'Data da matrícula (início do ponto)', tipo: 'data' },
+          { nome: 'efetivacao', rotulo: 'Data de efetivação (férias)', tipo: 'data' },
           { nome: 'salario', rotulo: 'Salário mensal (R$)', tipo: 'moeda' },
         ],
         valores: { vinculo: 'CLT' },
@@ -451,6 +451,18 @@ async function funcionarios(el, { abrirBanco }) {
   await carregar();
   return { recarregar: carregar };
 }
+
+export const bancoHoras = {
+  titulo: 'Banco de Horas',
+  menu: 'banco-horas',
+  entidades: ['rh', 'rh_pedido', 'eng_horas'],
+  async montar(el, params) {
+    if (!pode('rh')) return meuRh.montar(el, params);
+    visualRh(el);
+    el.innerHTML = h`${cabecalhoRh('Banco de Horas', 'Saldo, jornada registrada, abonos e pedidos de ajuste.')}<div data-banco-equipe></div>`.toString();
+    return bancoDeTodos(el.querySelector('[data-banco-equipe]'), { pessoa: params.get('pessoa') });
+  },
+};
 
 async function bancoDeTodos(el, { pessoa }) {
   const lista = (await api('/api/rh/funcionarios')).filter((f) => !f.desligamento);
