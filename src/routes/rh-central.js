@@ -298,8 +298,9 @@ rotasRHCentral.get('/rh/planilhas/:id', async (req, res) => {
   const p = await papelPlanilha(db, req.user, usuarioId);
   if (!p.ve) throw erro(403, 'A Planilha de Horas fica para a pessoa, o Gestor, o Diretor e o RH.');
   const versoes = (await db.query(
-    `select p.id, p.periodo, p.vigencia::text as vigencia, p.blocos, p.rotulo, p.criado_em, u.nome as criado_por_nome
-       from rh_planilhas p left join usuarios u on u.id = p.criado_por where p.usuario_id = $1 order by p.vigencia desc, p.id desc`, [usuarioId],
+    `select p.id, p.periodo, p.vigencia::text as vigencia, p.blocos, p.plano, p.documento_id, d.nome as documento_nome, p.rotulo, p.criado_em, u.nome as criado_por_nome
+       from rh_planilhas p left join usuarios u on u.id = p.criado_por left join documentos d on d.id = p.documento_id and d.ativo
+      where p.usuario_id = $1 order by p.vigencia desc, p.id desc`, [usuarioId],
   )).rows;
   const hoje = hojeISO();
   const vigente = versoes.filter((v) => v.vigencia <= hoje).sort((a, b) => (a.vigencia === b.vigencia ? b.id - a.id : a.vigencia < b.vigencia ? 1 : -1))[0] || null;
@@ -331,21 +332,32 @@ rotasRHCentral.post('/rh/planilhas/:id', mutacao(async ({ q, user, auditar, avis
     if (!['T', 'A', 'E'].includes(v)) throw erro(400, 'Cada bloco é Trabalho, Almoço ou Aula.');
     blocos[k] = v;
   }
+  // Plano de estudo: linhas de texto (até 30) e um PDF opcional (a grade da faculdade).
+  const plano = (Array.isArray(req.body.plano) ? req.body.plano : []).map((l) => texto(l, 'Linha do plano de estudo', { max: 300 })).filter(Boolean);
+  if (plano.length > 30) throw erro(400, 'O plano de estudo tem no máximo 30 linhas.');
+  const documentoId = idOpcional(req.body.documento_id, 'PDF do plano de estudo');
+  if (documentoId) {
+    const doc = (await q.query('select enviado_por, entidade, entidade_id from documentos where id = $1 and ativo', [documentoId])).rows[0];
+    const daPessoa = doc?.entidade === 'rh_planilha' && (await q.query('select 1 from rh_planilhas where id = $1 and usuario_id = $2', [doc.entidade_id, usuarioId])).rows[0];
+    if (!doc || (!daPessoa && (doc.enviado_por !== user.id || doc.entidade))) throw erro(400, 'Envie o PDF do plano de estudo de novo.');
+  }
   let r;
   const anterior = modo === 'MODIFICAR'
     ? (await q.query('select id from rh_planilhas where usuario_id = $1 and periodo = $2 order by id desc limit 1', [usuarioId, periodo])).rows[0] : null;
   if (anterior) {
-    r = (await q.query(`update rh_planilhas set vigencia = $2, blocos = $3, rotulo = 'Atualização', criado_por = $4, criado_em = now() where id = $1 returning id`,
-      [anterior.id, vigencia, JSON.stringify(blocos), user.id])).rows[0];
+    r = (await q.query(`update rh_planilhas set vigencia = $2, blocos = $3, rotulo = 'Atualização', criado_por = $4, criado_em = now(), plano = $5, documento_id = $6 where id = $1 returning id`,
+      [anterior.id, vigencia, JSON.stringify(blocos), user.id, JSON.stringify(plano), documentoId])).rows[0];
   } else {
     r = (await q.query(
-      `insert into rh_planilhas (usuario_id, periodo, vigencia, blocos, rotulo, criado_por) values ($1, $2, $3, $4, 'Nova versão', $5) returning id`,
-      [usuarioId, periodo, vigencia, JSON.stringify(blocos), user.id],
+      `insert into rh_planilhas (usuario_id, periodo, vigencia, blocos, rotulo, criado_por, plano, documento_id) values ($1, $2, $3, $4, 'Nova versão', $5, $6, $7) returning id`,
+      [usuarioId, periodo, vigencia, JSON.stringify(blocos), user.id, JSON.stringify(plano), documentoId],
     )).rows[0];
   }
+  // O PDF fica com a primeira versão que o recebeu (as seguintes reaproveitam o mesmo arquivo).
+  if (documentoId) await q.query(`update documentos set entidade = 'rh_planilha', entidade_id = $2 where id = $1 and entidade is null`, [documentoId, r.id]);
   const conta = (v) => Object.values(blocos).filter((x) => x === v).length * 30;
   await auditar('rh_planilha', r.id, anterior ? 'Planilha de horas atualizada' : 'Planilha de horas salva', null,
-    { pessoa: p.f.nome, periodo, vigencia, trabalho_min: conta('T'), aula_min: conta('E'), almoco_min: conta('A') });
+    { pessoa: p.f.nome, periodo, vigencia, trabalho_min: conta('T'), aula_min: conta('E'), almoco_min: conta('A'), plano_linhas: plano.length, plano_pdf: Boolean(documentoId) });
   if (usuarioId !== user.id) {
     await notificar([usuarioId], { titulo: 'Sua Planilha de Horas mudou', texto: `Período ${periodo}, vale a partir de ${vigencia.split('-').reverse().join('/')}. O previsto do banco de horas segue a planilha.`, link: 'tarefas?aba=planilha' });
   }

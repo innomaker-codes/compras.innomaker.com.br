@@ -488,7 +488,7 @@ export async function relatorioMensal() {
     ${r.pessoas.map((p) => h`<article><h2>${p.nome}</h2><p class="sub">${[p.departamento, p.cargo].filter(Boolean).join(' · ') || '—'} · Saldo atual: <strong>${hm(p.saldo)}</strong> · Crédito inicial: ${hm(p.credito_inicial_min)} · Desde ${p.inicio_banco ? dataBR(p.inicio_banco) : '—'}</p>
       <table><thead><tr><th>Data</th><th>Trabalhado</th><th>Previsto</th><th>Abono</th><th>Diferença*</th><th>Observações</th></tr></thead>
       <tbody>${p.dias.map((d) => h`<tr><td>${dataBR(d.data)}</td><td>${hm(d.creditado)}</td><td>${hm(d.previsto)}</td><td>${hm(d.abono)}</td><td>${hm(d.saldo)}</td><td>${obs(d)}</td></tr>`)}
-      <tr class="total"><td>Total</td><td>${hm(p.periodo.creditado)}</td><td>${hm(p.periodo.previsto)}</td><td>${hm(p.periodo.abono)}</td><td>${hm(p.periodo.saldo)}</td><td></td></tr></tbody></table></article>`)}
+      <tr class="soma"><td>Total</td><td>${hm(p.periodo.creditado)}</td><td>${hm(p.periodo.previsto)}</td><td>${hm(p.periodo.abono)}</td><td>${hm(p.periodo.saldo)}</td><td></td></tr></tbody></table></article>`)}
     <h2>Resumo consolidado</h2>
     <table><thead><tr><th>Funcionário</th><th>Trabalhado</th><th>Previsto</th><th>Abono</th><th>Diferença do mês</th><th>Saldo atual</th></tr></thead>
     <tbody>${r.pessoas.map((p) => h`<tr><td>${p.nome}</td><td>${hm(p.periodo.creditado)}</td><td>${hm(p.periodo.previsto)}</td><td>${hm(p.periodo.abono)}</td><td>${hm(p.periodo.saldo)}</td><td>${hm(p.saldo)}</td></tr>`)}</tbody></table>

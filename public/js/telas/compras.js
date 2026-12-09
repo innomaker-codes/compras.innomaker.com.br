@@ -2013,7 +2013,7 @@ export const inspecoes = {
   },
 };
 
-async function inspecionar(x, aoConcluir) {
+export async function inspecionar(x, aoConcluir) {
   const [locais, projetos, todosCentros, responsaveis] = await Promise.all([opcoesLocais(), opcoesCentros('PROJETO'), opcoesCentros(), opcoesResponsaveis()]);
   const fracionavel = (await opcoesLista('UNIDADE')).find((u) => u.valor === x.unidade)?.fracionavel;
   const total = Number(x.quantidade);

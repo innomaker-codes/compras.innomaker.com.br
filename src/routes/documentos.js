@@ -83,6 +83,14 @@ async function podeBaixar(db, user, d) {
     const r = (await db.query('select gestor_id, diretor_id from rh_pedidos where id = $1', [d.entidade_id])).rows[0];
     return Boolean(r && [r.gestor_id, r.diretor_id].includes(user.id));
   }
+  // PDF do plano de estudo (Planilha de Horas): a pessoa, o RH e o Gestor ou Diretor dela.
+  if (d.entidade === 'rh_planilha') {
+    if (pode(user, 'rh')) return true;
+    const r = (await db.query(
+      'select p.usuario_id, f.gestor_id, f.diretor_id from rh_planilhas p join rh_funcionarios f on f.usuario_id = p.usuario_id where p.id = $1', [d.entidade_id],
+    )).rows[0];
+    return Boolean(r && [r.usuario_id, r.gestor_id, r.diretor_id].includes(user.id));
+  }
   if (d.entidade === 'despesa' || d.entidade === 'pagamento') {
     if (pode(user, 'financeiro')) return true;
     const sql = d.entidade === 'despesa'
