@@ -11,6 +11,8 @@
   .rh-employee-filters { flex:1 1 400px;max-width:620px;justify-content:flex-end; }
   .rh-employee-filters>.field:last-child { min-width:170px; }
   .person-main small { display:block; }
+  .rh-totais-dias { display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:14px; }
+  .rh-totais-dias input { min-width:0; }
   .hero-actions .btn { text-decoration:none; }
   .btn { box-shadow:none; text-transform:none; letter-spacing:normal; }
   .btn-principal { background:var(--leaf);border-color:var(--leaf);color:var(--on-leaf); }

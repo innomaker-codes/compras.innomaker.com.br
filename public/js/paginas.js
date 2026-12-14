@@ -46,6 +46,7 @@ const cadastroFinanceiro = (tela) => ({
 import { faq } from './telas/faq.js';
 import * as eng from './telas/engenharia.js';
 import * as rh from './telas/rh.js';
+import { planilhaHoras } from './telas/planilha-horas.js';
 import { tarefas } from './telas/tarefas.js';
 import { disponibilidade } from './telas/disponibilidade.js';
 
@@ -119,6 +120,10 @@ export const PAGINAS = {
   'fin-hh': { ...eng.finHH, menu: 'fin-hh', ver: veFinanceiro },
   // RH: a Central de RH (grupo RH) e o Meu RH de cada pessoa; as horas nos projetos ficam no Meu RH.
   funcionarios: { ...rh.rh, menu: 'funcionarios', ver: () => pode('rh') },
+  'planilha-horarios': {
+    titulo: 'Planilha de horários', menu: 'planilha-horarios', ver: () => pode('rh'), entidades: ['rh'],
+    montar: (el, params) => planilhaHoras(el, params, { titulo: 'Planilha de horários' }),
+  },
   'banco-horas': rh.bancoHoras,
   rh: { ...rh.rh, menu: 'funcionarios', ver: () => pode('rh') },
   'meu-rh': { ...rh.meuRh, menu: 'banco-horas' }, horas: leva('meu-rh', 'aba=horas'),

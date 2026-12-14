@@ -62,7 +62,7 @@ export const diaFechado = (marcacoes = []) => marcacoes.length > 0 && marcacoes[
 export function jornadaNaData(jornadas = [], iso) {
   let atual = null;
   for (const j of jornadas) if (j.inicio <= iso && (!atual || j.inicio >= atual.inicio)) atual = j;
-  return atual;
+  return atual?.fim && atual.fim < iso ? null : atual;
 }
 
 // Intervalos de trabalho previstos no dia, em minutos desde 00:00: da planilha (blocos de 30 min de
@@ -84,15 +84,17 @@ export function intervalosPrevistos(j, iso) {
   return [[e, s]];
 }
 
-export const minutosPrevistos = (j, iso) => intervalosPrevistos(j, iso).reduce((t, [a, b]) => t + b - a, 0);
+export const minutosPrevistos = (j, iso) => j?.minutos_dia
+  ? Number(j.minutos_dia[diaDaSemana(iso)] || 0)
+  : intervalosPrevistos(j, iso).reduce((t, [a, b]) => t + b - a, 0);
 
 // Minutos de um horário (início–fim) que caem dentro dos intervalos previstos.
 export const sobreposicao = (intervalos, ini, fim) => intervalos.reduce((t, [a, b]) => t + Math.max(0, Math.min(b, fim) - Math.max(a, ini)), 0);
 
 // Eventos que valem num dia (já filtrados pela pessoa): abono e dobra do tipo do evento.
-export function efeitoEventos(eventos = [], iso, intervalos = []) {
+export function efeitoEventos(eventos = [], iso, intervalos = [], previstoInformado = null) {
   const doDia = eventos.filter((e) => e.data <= iso && iso <= (e.data_fim || e.data));
-  const previsto = intervalos.reduce((t, [a, b]) => t + b - a, 0);
+  const previsto = previstoInformado ?? intervalos.reduce((t, [a, b]) => t + b - a, 0);
   let abono = 0;
   for (const e of doDia.filter((x) => x.abona)) {
     const ini = minutosDe(e.hora_inicio);
@@ -115,10 +117,10 @@ export function limiteProva(vinculo, jornada) {
 
 export function calcularDia({ data, jornada, marcacoes = [], feriado = false, abonoPedidos = 0, estagiario = false, eventos = [] }) {
   const intervalos = intervalosPrevistos(jornada, data);
-  const previsto = intervalos.reduce((t, [a, b]) => t + b - a, 0);
+  const previsto = minutosPrevistos(jornada, data);
   const trabalhado = minutosTrabalhados(marcacoes);
   const fds = [0, 6].includes(diaDaSemana(data));
-  const ev = efeitoEventos(eventos, data, intervalos);
+  const ev = efeitoEventos(eventos, data, intervalos, previsto);
   const dobra = !estagiario && (fds || feriado || ev.dobra);
   const creditado = dobra ? trabalhado * 2 : trabalhado;
   const abono = Math.min(previsto, (feriado ? previsto : 0) + abonoPedidos + ev.abono);

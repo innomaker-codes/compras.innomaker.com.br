@@ -64,6 +64,7 @@ const MENU = [
   { rota: 'disponibilidade', rotulo: 'Disponibilidade', icone: 'grade', ver: () => estado.usuario.adm || pode('rh') || Boolean(estado.papeis?.aprova) },
   { grupo: 'RH', ver: () => pode('rh') },
   { rota: 'funcionarios', rotulo: 'Funcionários', icone: 'pessoas', ver: () => pode('rh') },
+  { rota: 'planilha-horarios', rotulo: 'Planilha de horários', icone: 'grade', ver: () => pode('rh') },
   { grupo: 'Manutenção', ver: equipeManutencao },
   { rota: 'manutencao-ativos', rotulo: 'Painel de ativos', icone: 'grade', ver: equipeManutencao },
   { rota: 'manutencao', rotulo: 'Ordens de manutenção', icone: 'lista', ver: equipeManutencao, n: ['om_triagem'], alerta: true },

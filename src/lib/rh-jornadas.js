@@ -6,7 +6,7 @@
 const JORNADAS_SQL = `select usuario_id, inicio::text as inicio, dias_semana, to_char(entrada, 'HH24:MI') as entrada,
     to_char(intervalo_inicio, 'HH24:MI') as intervalo_inicio, to_char(intervalo_fim, 'HH24:MI') as intervalo_fim, to_char(saida, 'HH24:MI') as saida
   from rh_jornadas where usuario_id = any($1::int[]) order by inicio`;
-const PLANILHAS_SQL = `select id, usuario_id, vigencia::text as inicio, periodo, blocos
+const PLANILHAS_SQL = `select id, usuario_id, vigencia::text as inicio, vigencia_fim::text as fim, periodo, blocos, minutos_dia
   from rh_planilhas where usuario_id = any($1::int[]) order by vigencia, id`;
 
 export async function jornadasDe(q, ids) {
