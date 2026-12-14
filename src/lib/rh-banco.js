@@ -132,15 +132,21 @@ export function abonosDosPedidos(pedidos = []) {
   const mapa = new Map();
   for (const p of pedidos) {
     if (p.estado !== 'APROVADO') continue;
-    for (let d = p.inicio; d <= p.fim; d = somarDias(d, 1)) {
+    for (const d of datasDoPedido(p)) {
       const atual = mapa.get(d) || { minutos: 0, inteiro: false, motivos: [] };
-      if (p.horas == null || ['FERIAS'].includes(p.tipo)) atual.inteiro = true;
+      if(p.periodos?.length)atual.minutos+=p.periodos.find(p=>p.data===d).blocos.length*30;
+      else if (p.horas == null || ['FERIAS'].includes(p.tipo)) atual.inteiro = true;
       else atual.minutos += Math.round(Number(p.horas) * 60);
       atual.motivos.push(p.tipo);
       mapa.set(d, atual);
     }
   }
   return mapa;
+}
+
+export function datasDoPedido(p,de=p.inicio,ate=p.fim) {
+  if(p.periodos?.length)return p.periodos.map(d=>d.data).filter(d=>d>=de&&d<=ate);
+  const datas=[];for(let d=p.inicio<de ? de : p.inicio;d<=p.fim&&d<=ate;d=somarDias(d,1))datas.push(d);return datas;
 }
 
 // Banco de horas de uma pessoa. Devolve os dias do período (de..ate) e o saldo do banco até "ate"

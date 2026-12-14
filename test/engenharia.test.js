@@ -221,16 +221,19 @@ test('Horas: cada um lança as suas; o Gerente aprova; ninguém aprova as própr
 let funcId;
 test('RH: só o grupo RH cadastra; salário fica só com o RH; valor da hora = salário ÷ 220', async () => {
   funcId = await idDe(FUNC);
-  const gerenteId = await idDe(GERENTE);
-  const diretoraId = await idDe(DIRETORA);
   assert.equal((await chamar(FUNC, 'GET', '/api/rh/funcionarios')).status, 403);
   assert.equal((await chamar(FUNC, 'POST', '/api/rh/funcionarios', { usuario_id: funcId })).status, 403);
+  // Cargo vem da Estrutura organizacional (o ADM cadastra); o departamento é um centro de custo marcado pelo ADM.
+  // O Gestor e o Diretor da pessoa são o Gerente e a Diretora do LAVA.
+  assert.equal((await chamar(ADM, 'POST', '/api/rh/estrutura', { tipo: 'CARGO', nome: 'Técnica' })).status, 201);
+  await (await obterBanco()).query('update centros_custo set departamento = true where id = $1', [lava.id]);
   const r = await chamar(RH, 'POST', '/api/rh/funcionarios', {
     usuario_id: funcId, matricula: '007', cargo: 'Técnica', vinculo: 'CLT', admissao: '2024-01-02', efetivacao: '2024-01-02',
-    gestor_id: gerenteId, diretor_id: diretoraId, salario: 4400,
+    centro_id: lava.id, salario: 4400,
   });
   assert.equal(r.status, 201, JSON.stringify(r.corpo));
   const det = (await chamar(RH, 'GET', `/api/rh/funcionarios/${funcId}`)).corpo;
+  assert.deepEqual([det.funcionario.gestor_id, det.funcionario.diretor_id], [await idDe(GERENTE), await idDe(DIRETORA)]);
   assert.equal(Number(det.salarios[0].valor_hora), 20);
   assert.equal(det.jornadas.length, 1);
   // O Gerente vê o custo de HH do projeto (4 h × R$ 20), sem ver o salário.
@@ -252,7 +255,7 @@ test('RH: batidas do PontoFácil (liga pelo e-mail), banco de horas com hora ext
   diaPonto = somar(hojeISO(), -1);
   while ([0, 6].includes(semana(diaPonto)) || feriados.has(diaPonto)) diaPonto = somar(diaPonto, -1);
   const det = (await chamar(RH, 'GET', `/api/rh/funcionarios/${funcId}`)).corpo.funcionario;
-  assert.equal((await chamar(RH, 'PUT', `/api/rh/funcionarios/${funcId}`, { ...det, gestor_id: det.gestor_id, banco_inicio: diaPonto, versao: det.versao })).status, 200);
+  assert.equal((await chamar(RH, 'PUT', `/api/rh/funcionarios/${funcId}`, { ...det, banco_inicio: diaPonto, versao: det.versao })).status, 200);
   // No totem: 08:00–12:00 e 13:00–19:00 (horário de Brasília; o PontoFácil guarda em UTC).
   const utc = (hora) => new Date(`${diaPonto}T${hora}:00-03:00`).toISOString();
   [['08:00', 'Entrada'], ['12:00', 'Saída'], ['13:00', 'Entrada'], ['19:00', 'Saída']].forEach(([hora, type], k) => {

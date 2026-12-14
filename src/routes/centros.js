@@ -82,6 +82,8 @@ function lerDados(body) {
     // Sem o campo (pedido antigo do Financeiro), fica como está: undefined não muda nada.
     aceita_compras: body.aceita_compras === undefined ? undefined : bool(body.aceita_compras),
     aprova_folha: body.aprova_folha === undefined ? undefined : bool(body.aprova_folha),
+    // Também é departamento (RH): aparece na ficha do funcionário; Gerente e Diretor aprovam folgas e férias.
+    departamento: body.departamento === undefined ? undefined : bool(body.departamento),
   };
 }
 
@@ -139,9 +141,9 @@ async function aplicarCriacao({ q, auditar, avisar }, body) {
   const aprovaFolha = dados.aprova_folha === true;
   if (aprovaFolha) await marcarFolha(q, auditar, 0);
   const novo = (await q.query(
-    `insert into centros_custo (tipo, numero, codigo, nome, gerente_id, diretor_id, etiqueta_obrigatoria, grupo_acesso, aceita_compras, aprova_folha)
-     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) returning *`,
-    [tipo, numero, codigo, dados.nome, dados.gerente_id, dados.diretor_id, dados.etiqueta_obrigatoria, dados.grupo_acesso, dados.aceita_compras !== false, aprovaFolha],
+    `insert into centros_custo (tipo, numero, codigo, nome, gerente_id, diretor_id, etiqueta_obrigatoria, grupo_acesso, aceita_compras, aprova_folha, departamento)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) returning *`,
+    [tipo, numero, codigo, dados.nome, dados.gerente_id, dados.diretor_id, dados.etiqueta_obrigatoria, dados.grupo_acesso, dados.aceita_compras !== false, aprovaFolha, dados.departamento === true],
   )).rows[0];
   await auditar('centro_custo', novo.id, 'Centro de custo criado', null, await legivel(q, novo));
   avisar('centro_custo', novo.id);
@@ -164,6 +166,7 @@ async function aplicarAlteracao({ q, auditar, avisar }, centroId, body, versaoLi
   await conferirPessoas(q, dados, atual.ativo, atual.tipo);
   if (dados.aceita_compras === undefined) dados.aceita_compras = atual.aceita_compras;
   if (dados.aprova_folha === undefined) dados.aprova_folha = atual.aprova_folha;
+  if (dados.departamento === undefined) dados.departamento = atual.departamento;
   if (dados.aprova_folha && !atual.ativo) throw erro(400, 'Reative o centro de custo antes de marcar que ele aprova a folha do mês.');
   if (dados.aprova_folha && !atual.aprova_folha) await marcarFolha(q, auditar, centroId);
   const novo = await atualizarComVersao(q, 'centros_custo', centroId, versaoLida, { ...dados, numero, codigo });
@@ -194,7 +197,7 @@ async function simular(q, fn) {
 
 // Dados guardados no pedido: só os campos que o formulário envia.
 function dadosDoPedido(body) {
-  const campos = ['tipo', 'numero', 'nome', 'gerente_id', 'diretor_id', 'etiqueta_obrigatoria', 'grupo_acesso', 'aceita_compras', 'aprova_folha', 'ativo'];
+  const campos = ['tipo', 'numero', 'nome', 'gerente_id', 'diretor_id', 'etiqueta_obrigatoria', 'grupo_acesso', 'aceita_compras', 'aprova_folha', 'departamento', 'ativo'];
   return Object.fromEntries(campos.filter((k) => body[k] !== undefined).map((k) => [k, body[k]]));
 }
 

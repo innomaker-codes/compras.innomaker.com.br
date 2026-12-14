@@ -7,6 +7,7 @@
 //  - Concluir: a tarefa fica Feita, esperando conferência, e quem confere é avisado. Conferir aprova;
 //    devolver volta para Fazendo com o motivo, e quem recebeu é avisado.
 import { editaCronograma } from './engenharia.js';
+import { idsComArea } from './auth.js';
 
 export const criaTarefa = (user) => Boolean(user.adm || (user.cuida || []).length);
 
@@ -44,7 +45,8 @@ export const linkTarefa = (tipo, id) => `tarefas?ver=${tipo}-${id}`;
 // Avisa quem confere que a tarefa foi concluída. Sem ninguém para conferir, avisa o ADM.
 export async function avisarConclusao(q, notificar, { ids, tipo, id, nome, pessoa, contexto }) {
   let alvo = ids.filter(Boolean);
-  if (!alvo.length) alvo = (await q.query('select id from usuarios where ativo and adm')).rows.map((x) => x.id);
+  if (!alvo.length) alvo = await idsComArea(q, 'adm'); // não existe coluna adm: ADM vem das permissões
+
   await notificar(alvo, {
     titulo: `${pessoa} concluiu a tarefa ${nome}: confira`,
     texto: contexto ? `${contexto}.` : '',

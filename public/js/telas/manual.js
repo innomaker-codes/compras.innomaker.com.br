@@ -56,8 +56,10 @@ const SECOES = [
     'Fluxo de compra mostra o caminho completo de uma compra, com quem age em cada etapa.',
   ]],
   ['ferias-folgas', 'Minhas', 'Férias e folgas', 'minhas?tipo=ferias', 'Todos', [
-    'Em Minhas › Solicitações, use Solicitar férias ou folga (ou a aba Férias e folgas): férias (15 dias, depois de um ano de empresa), folga (usa o seu saldo do banco de horas), atestado e dia de prova (estes dois com o documento).',
-    'O pedido passa pelo RH, depois pelo seu Gestor e pelo Diretor. Você é avisado a cada passo; aprovado, ele entra no banco de horas e no Calendário.',
+    'Em Minhas › Solicitações › Férias e folgas, clique em Nova solicitação. Na mesma janela, escolha Solicitar folga ou Solicitar férias e preencha o motivo e, se precisar, a observação. Todos solicitam somente para si, inclusive RH e Admin.',
+    'Para folga, selecione Folga banco de horas, Atestado ou Dia de prova / exame. Adicione cada data e marque os blocos de 30 minutos da ausência. O total é calculado automaticamente. Atestado e prova exigem comprovante: PDF, JPG, PNG ou DOCX de até 10 MB, ou um link.',
+    'Para férias, informe início e término: cada pedido corresponde a 15 dias corridos e reserva 1 ponto, acumulado a cada ano completo desde a efetivação.',
+    'Férias passam por RH, Gestor e Diretor; folga do banco, por RH e Gestor; atestado, pelo RH; prova, pelo Gestor. Você é avisado a cada passo. As horas da folga só são descontadas após a aprovação final; canceladas pelo RH, são devolvidas nas mesmas datas.',
   ]],
   ['aprovacoes', 'Minhas', 'Aprovações', 'aprovacoes', 'Gerentes, Gestores e Diretores', [
     'Em Minhas › Aprovações, a aba Compras mostra os itens e as listas previstas que esperam você; a aba Reembolsos, os reembolsos; Horas, as horas lançadas nos seus projetos; Folgas e férias, os pedidos de RH de quem você é Gestor ou Diretor; e Folha do mês, a folha que o RH mandou para você aprovar.',
@@ -179,14 +181,15 @@ const SECOES = [
     'Horas nos projetos: lance aqui as horas trabalhadas nas tarefas dos projetos.',
   ]],
   ['central-rh', 'RH', 'Central de RH', 'rh', 'Grupo RH', [
-    'Só o grupo RH vê e altera esta tela. Funcionários: todo login do sistema já aparece como funcionário (quem ainda não entrou, o ADM pré-cadastra em ADM › Acessos). O RH completa a ficha: dados pessoais (CPF, RG, CNH, CTPS, nascimento, tipo sanguíneo), contato e endereço, formação, cargo, setor, departamento, vínculo, Gestor, Diretor, PIX, observações e a foto.',
-    'Ver ficha mostra tudo em seções; Editar ficha altera. Cargo, setor e departamento novos entram sozinhos na Estrutura organizacional. O salário tem histórico próprio (ação Salário). Jornada abre a Planilha de Horas da pessoa (Tarefas).',
+    'Só o grupo RH vê e altera esta tela. Funcionários: todo login do sistema já aparece como funcionário (quem ainda não entrou, o ADM pré-cadastra em ADM › Acessos). O RH completa a ficha: dados pessoais (CPF, RG, CNH, CTPS, nascimento, tipo sanguíneo), contato e endereço, formação, cargo, setor, departamento, vínculo, remuneração, PIX, observações e a foto.',
+    'Ver ficha mostra tudo em seções; Editar ficha altera. Cargo e setor vêm da Estrutura organizacional (o ADM cadastra novos). Departamento é um dos centros de custo que o ADM marcou como departamento: o Gerente e o Diretor desse centro aprovam as folgas e as férias da pessoa.',
+    'Remuneração: uma linha por fonte (nome e valor mensal), com Adicionar fonte; a soma é o salário bruto. A mudança vale a partir da data informada e as anteriores ficam no Histórico.',
     'Crachá: imprima o de uma pessoa ou os de todos (10 por folha A4, 85 × 54 mm, com foto, nome, cargo, matrícula e QR com o CPF). Exportar resumo (CSV) e Fichas completas (CSV) abrem no Excel (sem as fotos).',
     'Crédito inicial (na ficha): o saldo de abertura do banco de horas da pessoa, no primeiro dia da apuração. Ninguém do RH muda o próprio.',
     'Ponto pelo PontoFácil: na ficha, escolha a "Pessoa no PontoFácil" (o sistema já liga sozinho quem tem o mesmo e-mail). Em Ponto e banco de horas, a linha do alto mostra quando o ponto foi lido pela última vez; Atualizar agora lê na hora.',
     'Relatório mensal: todos os funcionários do mês, com o dia a dia, o total, o saldo e as linhas de assinatura (Elaboração / RH, Conferência / Gestor, Aprovação / Direção). Abre a impressão; dá para salvar em PDF.',
     'Ajustes de ponto: os pedidos chegam em Pedidos (e em Aprovações). Aprovar manda a correção para o PontoFácil, com o motivo e quem aprovou; se o PontoFácil não responder, o pedido continua pendente para tentar de novo. Recusar pede motivo. O seu próprio pedido só o ADM decide.',
-    'Folha do mês: gere a folha com o salário de cada pessoa (quem não tem salário fica fora). Ela vai para o Gerente e depois para o Diretor do centro de custo que o ADM marcou como "Aprova a folha do mês" (ADM › Centros de custo); aprovada, vira um título por pessoa em Contas a pagar do Financeiro, com vencimento no 5º dia útil.',
+    'Folha do mês: gere a folha com o salário de cada pessoa (quem não tem salário fica fora). Ela vai para o Gerente e depois para o Diretor do centro de custo que o ADM marcou como "Aprova a folha do mês" (ADM › Centros de custo); aprovada, vira uma conta por fonte de remuneração em Contas a pagar do Financeiro, com vencimento no 5º dia útil.',
   ]],
   ['emprestimos', 'Empréstimos LAVA', 'Empréstimos de equipamentos LAVA', 'emprestimos-lava', 'Todos', [
     'Em Minhas › Empréstimos LAVA, abra Equipamentos, marque os itens (ou escolha um kit pronto) e use Solicitar empréstimo. Escolha o prazo: 2 ou 6 horas, 1 ou 3 dias, ou 1 semana. A confirmação já registra a retirada.',
@@ -216,6 +219,7 @@ const SECOES = [
   ]],
   ['acompanhamento', 'Suprimentos', 'Acompanhamento e recebimento', 'acompanhamento', 'Suprimentos', [
     'Acompanhamento lista as compras feitas: previsão, transporte, rastreio, pagamento e documentos. Atrasadas aparecem em destaque.',
+    'Anexada a nota fiscal, a ação principal muda para Registrar chegada nos materiais ou Ver confirmação do serviço nos serviços. Boleto pendente continua em ⋯ › Anexar boleto e não bloqueia a chegada. Se o recebimento já aguarda inspeção, use Ver inspeção.',
     'Quando chegar, registre o recebimento (pode ser parcial) e escolha o inspetor. A inspeção libera a entrada no estoque.',
     'Chegou mais do que foi comprado (bonificação, envio a mais do fornecedor)? Registre a quantidade que chegou e explique nas observações: o sistema aceita, guarda quanto veio a mais e avisa quem pediu e Suprimentos. O que veio a mais entra no estoque pelo mesmo valor unitário da compra.',
     'Quando o Financeiro pede a nota fiscal ou o boleto de uma compra, o pedido aparece aqui para Suprimentos anexar.',
@@ -258,7 +262,7 @@ const SECOES = [
   // ---------------- ADM ----------------
   ['centros', 'ADM', 'Centros de custo', 'centros', 'ADM', [
     'Projetos e áreas com Gerente (Gestor), Diretor, grupo de acesso e etiqueta obrigatória. Quem define os aprovadores é o ADM; o Financeiro pode propor a mudança.',
-    'Recebe compras: desmarcado, o centro some da escolha em Pedir uma compra (e nos itens). Aprova a folha do mês: um centro só; o Gerente dele aprova a folha primeiro e o Diretor depois.',
+    'Recebe compras: desmarcado, o centro some da escolha em Pedir uma compra (e nos itens). Aprova a folha do mês: um centro só; o Gerente dele aprova a folha primeiro e o Diretor depois. Também é departamento: o centro aparece no Departamento da ficha do funcionário, e o Gerente e o Diretor dele aprovam folgas e férias de quem está nele.',
     'O centro de custo Manutenção (área) precisa existir e ter Gerente e Diretor: o Gerente é o gestor de manutenção.',
     'Centros com histórico são desativados com motivo, nunca apagados.',
   ]],
@@ -271,7 +275,7 @@ const SECOES = [
   ['configuracoes', 'ADM', 'Configurações, eventos e estrutura', 'configuracoes', 'ADM', [
     'Regras gerais: lembretes de aprovação, alçadas, documentos obrigatórios, exceção de atraso no LAVA… Toda mudança pede motivo.',
     'Eventos: o ADM cadastra direto (sem aprovação) reuniões, recesso, férias coletivas, feiras… com o tipo, a data (ou o período, ou o dia e as horas) e, se quiser, uma pessoa só. Aparecem no Calendário de todos; o tipo decide se abonam horas ou se as horas trabalhadas contam em dobro no banco. Feriados continuam em ADM › Feriados.',
-    'Estrutura organizacional: Cargos, Setores e Departamentos (as listas da ficha do funcionário; renomear atualiza os funcionários; só exclui o que ninguém usa) e Tipos de eventos (quem organiza, como as datas são preenchidas, abono, horas em dobro, cor e ícone; tipo com eventos não se exclui, desativa).',
+    'Estrutura organizacional: Cargos e Setores (os menus da ficha do funcionário; renomear atualiza os funcionários; só exclui o que ninguém usa; os departamentos são os centros de custo marcados como departamento) e Tipos de eventos (quem organiza, como as datas são preenchidas, abono, horas em dobro, cor e ícone; tipo com eventos não se exclui, desativa).',
     'Categorias e unidades, locais de estoque e a fila de e-mails (com reenvio dos que falharam). Auditoria: tudo o que foi alterado, por quem, quando e por quê.',
   ]],
   ['importacoes', 'ADM', 'Importações e indicadores', 'importacoes', 'ADM', [

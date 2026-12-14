@@ -51,7 +51,7 @@ export async function planilhaHoras(el, params, { titulo = 'Planilha de Horas' }
   const desenharGrade = () => {
     const t = minutosDia ? { total: { T: Object.values(minutosDia).reduce((s,m)=>s+m,0), A:0, E:0 }, dia:minutosDia } : totaisPlanilha(blocos);
     const grade = el.querySelector('[data-grade]');
-    grade.innerHTML = minutosDia ? h`<section class="panel"><div class="panel-head"><div><h2>Horas previstas por dia</h2><p>Informe a duração no formato HH:MM. Os horários de entrada e saída não estão informados nesta versão.</p></div></div><div class="panel-body"><div class="rh-totais-dias">${ORDEM_DIAS.map(dd=>h`<label class="field">${NOME_DIA[dd]}<input data-dia-horas="${dd}" inputmode="numeric" value="${String(Math.floor(minutosDia[dd]/60)).padStart(2,'0')}:${String(minutosDia[dd]%60).padStart(2,'0')}" placeholder="00:00" ${d.edita ? '' : 'disabled'}></label>`)}</div></div></section>`.toString() : h`<table class="planilha-horas${d.edita ? ' editavel' : ''}" aria-label="Planilha de horas">
+    grade.innerHTML = minutosDia ? h`<section class="panel"><div class="panel-head"><div><h2>Horas previstas por dia</h2></div></div><div class="panel-body"><div class="rh-totais-dias">${ORDEM_DIAS.map(dd=>h`<label class="field">${NOME_DIA[dd]}<input data-dia-horas="${dd}" inputmode="numeric" value="${String(Math.floor(minutosDia[dd]/60)).padStart(2,'0')}:${String(minutosDia[dd]%60).padStart(2,'0')}" placeholder="00:00" ${d.edita ? '' : 'disabled'}></label>`)}</div></div></section>`.toString() : h`<table class="planilha-horas${d.edita ? ' editavel' : ''}" aria-label="Planilha de horas">
       <thead><tr><th scope="col">Hora</th>${ORDEM_DIAS.map((dd) => h`<th scope="col">${NOME_DIA[dd].slice(0, 3)}</th>`)}</tr></thead>
       <tbody>${HORAS.map((hh) => h`<tr><th scope="row">${hh.endsWith(':00') ? hh : ''}</th>${ORDEM_DIAS.map((dd) => {
         const v = blocos[`${dd}-${hh}`] || '';
@@ -67,11 +67,8 @@ export async function planilhaHoras(el, params, { titulo = 'Planilha de Horas' }
       ${plano.length ? h`<ul class="lista-simples">${plano.map((l) => h`<li>${l}</li>`)}</ul>` : ''}
       ${documento ? h`<p><a href="/api/documentos/${documento.id}" target="_blank" rel="noopener">📄 ${documento.nome || 'PDF do plano de estudo'}</a></p>` : ''}</section>` : '';
     const situacao = el.querySelector('[data-situacao]');
-    situacao.innerHTML = h`${carregada ? h`Mostrando a versão de ${dataBR(carregada.vigencia)} (período ${carregada.periodo})${carregada.id === d.vigente_id ? h` <span class="selo">vigente</span>` : ''}`
-      : d.versoes.length ? 'Nova versão (ainda não salva)' : 'Sem planilha salva: a grade mostra a jornada atual (segunda a sexta), como ponto de partida.'}
-      ${carregada?.vigencia_fim ? ` · até ${dataBR(carregada.vigencia_fim)}` : ''}
-      ${/^https:\/\/docs.google.com\/spreadsheets\/d\/[\w-]+/.test(carregada?.fonte_url || '') ? h` <a href="${carregada.fonte_url}" target="_blank" rel="noopener noreferrer">Planilha original</a>` : ''}
-      ${alterado ? h` <span class="selo ambar">alterações não salvas</span>` : ''}`.toString();
+    // Só avisa o que ainda não foi salvo (as notas sobre a versão mostrada saíram em 14/12/2026).
+    situacao.innerHTML = alterado ? h`<span class="selo ambar">alterações não salvas</span>`.toString() : '';
   };
 
   const carregarVersao = (v) => {
@@ -89,10 +86,9 @@ export async function planilhaHoras(el, params, { titulo = 'Planilha de Horas' }
       <div class="filtros">
         ${pessoas.length > 1 ? h`<label>Pessoa<select data-pessoa>${pessoas.map((x) => h`<option value="${x.usuario_id}" ${String(x.usuario_id) === String(pessoa) ? 'selected' : ''}>${x.nome}${x.departamento ? ` · ${x.departamento}` : ''}</option>`)}</select></label>` : h`<strong>${p.nome}</strong>`}
         <span class="espaco"></span>
-        ${d.edita ? h`<button class="btn" data-acao="nova">Nova grade por horário</button><button class="btn" data-acao="totais">Novos totais por dia</button><button class="btn" data-acao="plano">Adicionar plano de estudo</button><button class="btn btn-principal" data-acao="salvar">Salvar horário</button>` : ''}
+        ${d.edita ? h`<button class="btn" data-acao="nova">Nova grade por horário</button><button class="btn" data-acao="plano">Adicionar plano de estudo</button><button class="btn btn-principal" data-acao="salvar">Salvar horário</button>` : ''}
         <button class="btn" data-acao="csv">Exportar horário (CSV)</button>
       </div>
-      <p class="nota">${minutosDia ? 'Esta versão registra a duração prevista de cada dia. Para distribuir a jornada por horas do relógio, crie uma nova grade por horário. O histórico anterior será preservado.' : d.edita ? 'Escolha o pincel e clique (ou arraste) nos blocos de meia hora. Trabalho entra no previsto do banco de horas; Almoço e Aula não.' : 'Esta é a sua jornada. Quem monta é o RH ou o seu Gestor: peça a eles se algo mudou.'}</p>
       ${d.edita && !minutosDia ? h`<div class="segmentos pinceis"><div role="group" aria-label="Pincel">${PINCEIS.map(([v, r]) => h`<button type="button" class="segmento pincel-${v || 'apagar'}" data-acao="pincel" data-id="${v}" aria-pressed="${String(pincel === v)}"><i></i>${r}</button>`)}</div></div>` : ''}
       <p class="sub" data-situacao></p>
       <div data-totais></div>
@@ -190,10 +186,6 @@ export async function planilhaHoras(el, params, { titulo = 'Planilha de Horas' }
       documento = null;
       alterado = true;
       desenhar();
-    },
-    totais: async () => {
-      await pedir(confirmar, { titulo:'Novos totais por dia', descricao:'Preencha a duração de cada dia e salve uma nova versão com a data de vigência. O histórico anterior permanece guardado.', botao:'Começar', aoEnviar:async()=>true });
-      carregada=null; blocos={}; minutosDia=Object.fromEntries(ORDEM_DIAS.map(d=>[d,0])); plano=[]; documento=null; alterado=true; desenhar();
     },
     plano: async () => {
       const r=await pedir(adicionarPlanoEstudo,{usuarioId:pessoa,blocos,plano,documento,minutosDia});

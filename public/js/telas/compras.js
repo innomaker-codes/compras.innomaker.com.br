@@ -243,9 +243,11 @@ export async function detalheItem(id) {
 }
 
 // Anexa NFe, boleto ou outro documento a uma compra, em qualquer situação (inclusive já entregue).
+const documentosFaltantesCompra = c => (c.docs_pedidos?.tipos || []).filter(t => !(c.documentos || []).includes(t));
 function anexarDocumentoCompra(c, depois) {
   return formulario({
     titulo: `Anexar documento: ${c.nome}`,
+    valores: { tipo: (c.documentos || []).includes('NFE') && documentosFaltantesCompra(c).includes('BOLETO') ? 'BOLETO' : 'NFE' },
     campos: [
       { nome: 'tipo', rotulo: 'Tipo', tipo: 'select', vazio: false, opcoes: [{ valor: 'NFE', rotulo: 'Nota fiscal (NFe)' }, { valor: 'BOLETO', rotulo: 'Boleto' }, { valor: 'OUTRO', rotulo: 'Outro' }] },
       { nome: 'arquivo', rotulo: 'Arquivo (PDF, imagem ou XML)', tipo: 'html', html: h`<input type="file" name="arquivo" accept=".pdf,.png,.jpg,.jpeg,.webp,.xml" required>` },
@@ -1814,6 +1816,8 @@ export const acompanhamento = {
       docs: (c) => (c.docs_pedidos ? 'PEDIDOS' : ''),
     };
     const NOME_DOC = { NFE: 'nota fiscal', BOLETO: 'boleto' };
+    const docsFaltantes = documentosFaltantesCompra;
+    const rotuloDocumento = c => docsFaltantes(c).length === 1 && docsFaltantes(c)[0] === 'BOLETO' ? 'Anexar boleto' : !(c.documentos || []).includes('NFE') ? 'Anexar a nota fiscal' : 'Anexar NFe ou boleto';
     el.innerHTML = h`${cabecalho('Acompanhamento', 'Compras feitas: previsão, rastreio, chegada, pagamento e tratativas.')}
       <div data-abas></div><div data-filtros></div><div data-corpo></div>`.toString();
     const atrasada = (c) => c.previsao_entrega && c.previsao_entrega < hojeISO() && ['COMPRADO', 'EM_TRANSPORTE', 'PARCIAL'].includes(c.situacao);
@@ -1838,7 +1842,7 @@ export const acompanhamento = {
         colunas: [
           { titulo: 'Item', ordem: (c) => c.nome, valor: (c) => h`<a href="#" data-item="${c.item_id}" class="forte">${c.nome}</a><span class="sub">${c.centro_nome}</span>${codigoPequeno(c.pedido_codigo, `#/pedido?id=${c.pedido_id}`)}` },
           { titulo: 'Fornecedor', ordem: (c) => c.fornecedor, valor: (c) => h`${c.fornecedor}<span class="sub">${c.numero_pedido_fornecedor || ''}</span>
-            ${c.docs_pedidos ? h`<span class="selo perigo">Financeiro pediu ${c.docs_pedidos.tipos.map((t) => NOME_DOC[t]).join(' e ')}</span><span class="sub">em ${dataBR(c.docs_pedidos.em)}${c.docs_pedidos.observacao ? ` · ${c.docs_pedidos.observacao}` : ''}</span>` : ''}` },
+            ${docsFaltantes(c).length ? h`<span class="selo perigo">Financeiro pediu ${docsFaltantes(c).map((t) => NOME_DOC[t]).join(' e ')}</span><span class="sub">em ${dataBR(c.docs_pedidos.em)}${c.docs_pedidos.observacao ? ` · ${c.docs_pedidos.observacao}` : ''}</span>` : ''}` },
           { titulo: 'Valor', classe: 'num', ordem: (c) => Number(c.valor_total), valor: (c) => h`${moeda(c.valor_total)}<span class="sub">${c.quem_paga === 'FUNCIONARIO' ? `pago por ${c.funcionario_nome || 'funcionário não informado'}` : (c.pago_em ? `pago em ${dataBR(c.pago_em)}` : c.pago_legado ? 'pago no histórico · data não informada' : 'aguardando pagamento')}</span>${(c.despesas || []).length ? h`<details class="sub"><summary>+ ${c.despesas.length} ${c.despesas.length > 1 ? 'despesas à parte' : 'despesa à parte'}</summary>${linhasPagamento(c)}</details>` : ''}` },
           { titulo: 'Situação', ordem: (c) => c.situacao, valor: (c) => h`${selo(COMPRA, c.situacao)}${!ehServico(c) && !['ENTREGUE', 'CANCELADO'].includes(c.situacao) && !(c.documentos || []).includes('NFE')
             ? h`<span class="sub"><span class="selo alerta" title="Anexe a nota fiscal para poder registrar a chegada">Sem nota fiscal</span></span>` : ''}${semQuantidade(c)
@@ -1850,19 +1854,21 @@ export const acompanhamento = {
             if (!edita || c.situacao === 'CANCELADO') return acoes([], [{ acao: 'historico', id: c.id, rotulo: 'Histórico' }]);
             // Serviço não tem chegada: quem pediu (ou o técnico da OM) confirma que foi prestado.
             const servico = ehServico(c);
-            // Primeiro a nota fiscal, depois a chegada: sem NF anexada, anexar vira a ação principal e
-            // Registrar chegada só aparece depois. Entregue não tem mais chegada a registrar.
-            const semNota = !servico && !(c.documentos || []).includes('NFE');
-            const docPrincipal = c.docs_pedidos || semNota || (!semQuantidade(c) && c.situacao === 'ENTREGUE');
-            // Com a NF já anexada e o Financeiro pedindo outro documento (boleto), a chegada continua no ⋯.
-            const chegadaNoMenu = docPrincipal && !semNota && !servico && !semQuantidade(c) && c.situacao !== 'ENTREGUE';
+            // A nota libera a etapa física. Um boleto pendente não bloqueia chegada nem
+            // mantém "anexar nota" como ação principal; serviços seguem para confirmação.
+            const semNota = !(c.documentos || []).includes('NFE');
+            const docPrincipal = semNota || c.situacao === 'ENTREGUE';
+            const emInspecao = c.situacao === 'AGUARDANDO_INSPECAO';
+            const chegadaNoMenu = emInspecao && !semNota && !servico && !semQuantidade(c);
             return acoes(
-            [docPrincipal || (servico && !semQuantidade(c)) ? { acao: 'documento', id: c.id, rotulo: semNota ? 'Anexar a nota fiscal' : 'Anexar NFe ou boleto', principal: true }
+            [docPrincipal ? { acao: 'documento', id: c.id, rotulo: rotuloDocumento(c), principal: true }
               : semQuantidade(c) ? { acao: 'quantidade', id: c.id, rotulo: 'Informar quantidade', principal: true }
+              : emInspecao ? { acao: 'verInspecao', id: c.id, rotulo: 'Ver inspeção', principal: true }
+              : servico ? { acao: 'verServico', id: c.id, rotulo: 'Ver confirmação do serviço', principal: true }
               : { acao: 'chegada', id: c.id, rotulo: 'Registrar chegada', principal: true }],
             [c.situacao !== 'ENTREGUE' && { acao: 'atualizar', id: c.id, rotulo: 'Atualizar previsão e rastreio' },
               chegadaNoMenu && { acao: 'chegada', id: c.id, rotulo: 'Registrar chegada' },
-              !docPrincipal && { acao: 'documento', id: c.id, rotulo: 'Anexar NFe ou boleto' },
+              !docPrincipal && { acao: 'documento', id: c.id, rotulo: rotuloDocumento(c) },
               podeMudarQtd(c) && { acao: 'mudarQtd', id: c.id, rotulo: 'Mudar quantidade comprada' },
               { acao: 'despesa', id: c.id, rotulo: 'Lançar frete ou outra despesa' },
               partesCorrigiveis(c).length && { acao: 'quemPagou', id: c.id, rotulo: 'Corrigir quem pagou' },
@@ -1954,6 +1960,8 @@ export const acompanhamento = {
         });
       },
       documento: (id) => anexarDocumentoCompra(compra(id), carregar),
+      verServico: (id) => { const c=compra(id);location.hash=c.manutencao_id ? `#/om?id=${c.manutencao_id}` : `#/pedido?id=${c.pedido_id}`; },
+      verInspecao: () => { location.hash='#/inspecoes'; },
       // Nova quantidade: o valor do produto vem calculado pelo preço unitário da compra e Suprimentos confere.
       // Até o aprovado, vale na hora; acima, espera o Gerente e o Diretor (e o Financeiro só paga depois).
       mudarQtd: (id) => {

@@ -8,6 +8,10 @@
 //    Os pedidos continuam com seu fluxo de aprovação.
 //  - Pedidos: Férias RH → Gestor → Diretor; Folga RH → Gestor (desconta do banco na aprovação final);
 //    Atestado só o RH; Prova só o Gestor. Sem Gestor, o passo dele é pulado; sem Diretor, decide o ADM.
+//    Gestor e Diretor são o Gerente e o Diretor do departamento (centro de custo marcado como departamento
+//    pelo ADM, decisão de 14/12/2026); a mesma pessoa nos dois aprova uma vez só.
+//  - Remuneração: uma ou mais fontes (nome + valor); a soma é o salário bruto. Na folha, cada fonte vira
+//    uma conta a pagar no Financeiro.
 //  - Folha: o RH gera no fim do mês; aprova o centro de custo marcado em ADM › Centros de custo: o Gerente
 //    primeiro e o Diretor depois (sem centro marcado, o ADM). Aprovada, o Financeiro recebe um título por
 //    pessoa em Contas a pagar. Só entra quem tem salário cadastrado.
@@ -19,7 +23,7 @@ import {
 } from '../lib/http.js';
 import { pode, exigir, idsComArea } from '../lib/auth.js';
 import {
-  bancoDeHoras, minutosDe, somarDias, jornadaNaData, minutosPrevistos, limiteProva,
+  bancoDeHoras, minutosDe, somarDias, jornadaNaData, minutosPrevistos, limiteProva,intervalosPrevistos,horaDe,
 } from '../lib/rh-banco.js';
 import { marcacoesDoPonto, sincronizarPonto, statusPonto } from '../lib/ponto.js';
 import { aplicarAjustePonto } from '../lib/rh-ajuste-ponto.js';
@@ -31,8 +35,9 @@ import { projetosAtingidos, TIPO_AUSENCIA } from '../lib/ausencias.js';
 import { recalcular } from '../lib/engenharia.js';
 import { garantirFuncionarios } from '../lib/rh-funcionarios.js';
 import { jornadasDaPessoa, eventosNoPeriodo, eventosDaPessoa } from '../lib/rh-jornadas.js';
-import { garantirNaEstrutura } from './rh-central.js';
 import { pontosDeFerias } from '../lib/rh-ferias.js';
+import {podeSolicitarPor} from '../lib/rh-solicitante.js';
+import {normalizarPeriodosFolga,totalMinutosFolga,linkComprovante} from '../../public/js/telas/solicitacao-rh-modelo.js';
 
 // Ausência aprovada que atinge tarefas abertas da pessoa: o Gerente de cada projeto (o Diretor, se o
 // ausente for o Gerente) é avisado para aprovar ou não a mudança das datas no cronograma.
@@ -64,7 +69,7 @@ const horasTxt = (min) => `${min < 0 ? '−' : ''}${Math.floor(Math.abs(min) / 6
 async function funcionarioOu404(q, usuarioId) {
   const f = (await q.query(
     `select f.*, f.admissao::text as admissao, f.efetivacao::text as efetivacao, f.desligamento::text as desligamento, f.banco_inicio::text as banco_inicio,
-            u.nome, u.email, u.ativo as usuario_ativo
+            u.nome, u.email, (u.ativo and not u.excluido) as usuario_ativo
        from rh_funcionarios f join usuarios u on u.id = f.usuario_id where f.usuario_id = $1`, [usuarioId],
   )).rows[0];
   if (!f) throw erro(404, 'Esta pessoa não tem cadastro de funcionário no RH.');
@@ -179,7 +184,7 @@ function lerFuncionario(b) {
     matricula: texto(b.matricula, 'Matrícula', { max: 30 }),
     cargo: texto(b.cargo, 'Cargo', { max: 120 }),
     setor: texto(b.setor, 'Setor', { max: 120 }),
-    departamento: texto(b.departamento, 'Departamento', { max: 120 }),
+    centro_id: b.centro_id === undefined ? undefined : idOpcional(b.centro_id, 'Departamento'),
     credito_inicial_min: (() => {
       const h = decimal(b.credito_inicial_horas, 'Crédito inicial (horas)', { obrigatorio: false, min: -100000, max: 100000 });
       return h == null ? undefined : Math.round(h * 60);
@@ -188,12 +193,66 @@ function lerFuncionario(b) {
     admissao: dataISO(b.admissao, 'Admissão', { obrigatorio: false }),
     efetivacao: b.efetivacao === undefined ? undefined : dataISO(b.efetivacao, 'Data de efetivação', { obrigatorio: false }),
     desligamento: dataISO(b.desligamento, 'Desligamento', { obrigatorio: false }),
-    gestor_id: idOpcional(b.gestor_id, 'Gestor'),
-    diretor_id: idOpcional(b.diretor_id, 'Diretor'),
     banco_inicio: dataISO(b.banco_inicio, 'Início do banco de horas', { obrigatorio: false }),
     observacao: texto(b.observacao, 'Observação', { max: 500 }),
     ponto_id: idOpcional(b.ponto_id, 'Pessoa no PontoFácil'),
   };
+}
+
+// Departamento = centro de custo marcado como departamento pelo ADM. O Gestor e o Diretor do funcionário são
+// o Gerente e o Diretor do centro (o gatilho da migração 068 os mantém iguais quando o ADM muda o centro).
+// Sem o campo, ou vazio numa ficha que ainda não tem centro, fica tudo como está (ficha antiga não muda).
+async function departamentoDaFicha(q, centroId, atual = null) {
+  const manter = { centro_id: atual?.centro_id ?? null, departamento: atual?.departamento || '', gestor_id: atual?.gestor_id ?? null, diretor_id: atual?.diretor_id ?? null };
+  if (centroId === undefined || (!centroId && !atual?.centro_id)) return manter;
+  if (!centroId) return { centro_id: null, departamento: '', gestor_id: null, diretor_id: null };
+  const c = (await q.query('select id, nome, gerente_id, diretor_id, departamento, ativo from centros_custo where id = $1', [centroId])).rows[0];
+  if (!c || (c.id !== atual?.centro_id && !(c.departamento && c.ativo))) {
+    throw erro(400, 'Escolha o departamento da lista: são os centros de custo marcados como departamento em ADM › Centros de custo.');
+  }
+  return { centro_id: c.id, departamento: c.nome, gestor_id: c.gerente_id, diretor_id: c.diretor_id };
+}
+
+// Cargo e setor: só da lista da Estrutura organizacional (o ADM cadastra). O valor que a ficha já tinha continua.
+async function conferirEstrutura(q, d, atual = null) {
+  for (const [tipo, campo] of [['CARGO', 'cargo'], ['SETOR', 'setor']]) {
+    const nome = d[campo];
+    if (!nome || (atual && String(atual[campo] || '').toLowerCase() === nome.toLowerCase())) continue;
+    const achado = (await q.query('select nome from rh_estrutura where tipo = $1 and lower(nome) = lower($2)', [tipo, nome])).rows[0];
+    if (!achado) throw erro(400, `Escolha o ${campo} da lista. Um ${campo} novo é cadastrado pelo ADM em Estrutura organizacional.`);
+    d[campo] = achado.nome;
+  }
+}
+
+// Remuneração: uma ou mais partes (nome da fonte + valor mensal); a soma é o salário bruto.
+// Salário antigo, sem partes, conta como uma parte só, sem nome.
+export const partesDoSalario = (s) => (s?.partes?.length ? s.partes.map((x) => ({ fonte: x.fonte, valor: Number(x.valor) }))
+  : s?.salario != null ? [{ fonte: '', valor: Number(s.salario) }] : []);
+const somaPartes = (partes) => Math.round(partes.reduce((t, x) => t + Math.round(x.valor * 100), 0)) / 100;
+const mesmasPartes = (a, b) => a.length === b.length && a.every((x, i) => x.fonte === b[i].fonte && Math.round(x.valor * 100) === Math.round(b[i].valor * 100));
+
+function lerPartes(lista) {
+  if (!Array.isArray(lista)) throw erro(400, 'Informe as fontes da remuneração.');
+  return lista.filter((x) => x && (String(x.fonte ?? '').trim() || String(x.valor ?? '').trim()))
+    .map((x, i) => ({ fonte: String(x.fonte ?? '').trim(), valor: decimal(x.valor, `Valor da fonte ${i + 1}`, { min: 0.01, max: 9999999 }) }));
+}
+
+// Grava a remuneração da ficha com a data em que passa a valer. Igual à última gravada: não muda nada.
+async function gravarRemuneracao(q, f, r, user) {
+  const partes = lerPartes(r?.partes);
+  const ultima = (await q.query('select salario, partes from rh_salarios where usuario_id = $1 order by inicio desc limit 1', [f.usuario_id])).rows[0];
+  if (mesmasPartes(partes, partesDoSalario(ultima))) return null;
+  if (!partes.length) throw erro(400, 'Informe ao menos uma fonte da remuneração.');
+  if (partes.length > 10) throw erro(400, 'A remuneração pode ter até 10 fontes.');
+  partes.forEach((x, i) => { x.fonte = texto(x.fonte, `Fonte ${i + 1}`, { max: 80, obrigatorio: true }); });
+  if (f.usuario_id === user.id && !user.adm) throw erro(403, 'Você não altera a sua própria remuneração: outra pessoa do RH faz isso.');
+  const inicio = dataISO(r.inicio, 'Remuneração vale a partir de');
+  const s = (await q.query(
+    `insert into rh_salarios (usuario_id, salario, inicio, criado_por, partes) values ($1, $2, $3, $4, $5)
+     on conflict (usuario_id, inicio) do update set salario = $2, criado_por = $4, partes = $5 returning id`,
+    [f.usuario_id, somaPartes(partes), inicio, user.id, JSON.stringify(partes)],
+  )).rows[0];
+  return { id: s.id, inicio, fontes: partes.length };
 }
 
 function lerJornada(b) {
@@ -249,7 +308,7 @@ rotasRH.get('/rh/funcionarios/:id', exigirRH, async (req, res) => {
   const db = await obterBanco();
   const f = await funcionarioOu404(db, id(req.params.id));
   const salarios = (await db.query(
-    `select s.id, s.salario, s.inicio::text as inicio, s.observacao, round(s.salario / 220, 2) as valor_hora, u.nome as criado_por_nome
+    `select s.id, s.salario, s.partes, s.inicio::text as inicio, s.observacao, round(s.salario / 220, 2) as valor_hora, u.nome as criado_por_nome
        from rh_salarios s left join usuarios u on u.id = s.criado_por where s.usuario_id = $1 order by s.inicio desc`, [f.usuario_id],
   )).rows;
   const jornadas = (await db.query(
@@ -270,8 +329,9 @@ rotasRH.get('/rh/fichas', exigirRH, async (req, res) => {
     `select f.usuario_id, u.nome, u.email, f.matricula, f.cargo, f.setor, f.departamento, f.vinculo,
             f.admissao::text as admissao, f.efetivacao::text as efetivacao, f.desligamento::text as desligamento, f.banco_inicio::text as banco_inicio, f.credito_inicial_min,
             coalesce(x.cpf, '') as cpf, coalesce(x.foto, '') as foto, coalesce(x.dados, '{}') as dados,
-            (select s.salario from rh_salarios s where s.usuario_id = f.usuario_id and s.inicio <= current_date order by s.inicio desc limit 1) as salario
+            s.salario, s.partes as partes_salario
        from rh_funcionarios f join usuarios u on u.id = f.usuario_id left join rh_fichas x on x.usuario_id = f.usuario_id
+       left join lateral (select s.salario, s.partes from rh_salarios s where s.usuario_id = f.usuario_id and s.inicio <= current_date order by s.inicio desc limit 1) s on true
       order by (f.desligamento is not null), u.nome`,
   )).rows);
 });
@@ -282,12 +342,13 @@ rotasRH.post('/rh/funcionarios', exigirRH, mutacao(async ({ q, user, auditar, av
   if (!u) throw erro(400, 'Escolha uma pessoa ativa do sistema.');
   const d = lerFuncionario(req.body);
   await conferirPontoId(q, d.ponto_id, usuarioId);
+  await conferirEstrutura(q, d);
+  const dep = await departamentoDaFicha(q, d.centro_id);
   await q.query(
-    `insert into rh_funcionarios (usuario_id, matricula, cargo, setor, vinculo, admissao, desligamento, gestor_id, diretor_id, banco_inicio, observacao, ponto_id, criado_por, departamento, credito_inicial_min, efetivacao)
-     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
-    [usuarioId, d.matricula, d.cargo, d.setor, d.vinculo, d.admissao, d.desligamento, d.gestor_id, d.diretor_id, d.banco_inicio || d.admissao, d.observacao, d.ponto_id, user.id, d.departamento, d.credito_inicial_min || 0, d.efetivacao || null],
+    `insert into rh_funcionarios (usuario_id, matricula, cargo, setor, vinculo, admissao, desligamento, gestor_id, diretor_id, banco_inicio, observacao, ponto_id, criado_por, departamento, credito_inicial_min, efetivacao, centro_id)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`,
+    [usuarioId, d.matricula, d.cargo, d.setor, d.vinculo, d.admissao, d.desligamento, dep.gestor_id, dep.diretor_id, d.banco_inicio || d.admissao, d.observacao, d.ponto_id, user.id, dep.departamento, d.credito_inicial_min || 0, d.efetivacao || null, dep.centro_id],
   );
-  for (const [tipo, nome] of [['CARGO', d.cargo], ['SETOR', d.setor], ['DEPARTAMENTO', d.departamento]]) await garantirNaEstrutura(q, tipo, nome, user.id);
   // Jornada padrão (segunda a sexta, 08:00–18:00 com almoço das 12:00 às 13:00) desde a admissão.
   const inicio = d.admissao || hojeISO();
   await q.query(
@@ -299,7 +360,7 @@ rotasRH.post('/rh/funcionarios', exigirRH, mutacao(async ({ q, user, auditar, av
     await q.query('insert into rh_salarios (usuario_id, salario, inicio, criado_por) values ($1, $2, $3, $4)',
       [usuarioId, salario, dataISO(req.body.salario_inicio, 'Salário vale a partir de', { obrigatorio: false }) || inicio, user.id]);
   }
-  await auditar('rh_funcionario', usuarioId, 'CRIAR', null, { nome: u.nome, ...d });
+  await auditar('rh_funcionario', usuarioId, 'CRIAR', null, { nome: u.nome, ...d, departamento: dep.departamento });
   avisar('rh', usuarioId);
   return { status: 201, corpo: { usuario_id: usuarioId } };
 }));
@@ -308,22 +369,26 @@ rotasRH.put('/rh/funcionarios/:id', exigirRH, mutacao(async ({ q, user, auditar,
   const f = await funcionarioOu404(q, id(req.params.id));
   const d = lerFuncionario(req.body);
   await conferirPontoId(q, d.ponto_id, f.usuario_id);
+  await conferirEstrutura(q, d, f);
+  const dep = await departamentoDaFicha(q, d.centro_id, f);
   // Crédito inicial (saldo de abertura): RH e ADM podem editar o de qualquer pessoa.
   const credito = d.credito_inicial_min === undefined ? f.credito_inicial_min : d.credito_inicial_min;
   const r = await q.query(
     `update rh_funcionarios set matricula = $3, cargo = $4, setor = $5, vinculo = $6, admissao = $7, desligamento = $8, gestor_id = $9,
             diretor_id = $10, banco_inicio = $11, observacao = $12, ponto_id = $13, departamento = $14, credito_inicial_min = $15,
-            efetivacao = $16, atualizado_em = now(), versao = versao + 1
+            efetivacao = $16, centro_id = $17, atualizado_em = now(), versao = versao + 1
       where usuario_id = $1 and versao = $2 returning usuario_id`,
-    [f.usuario_id, versao(req.body.versao), d.matricula, d.cargo, d.setor, d.vinculo, d.admissao, d.desligamento, d.gestor_id, d.diretor_id, d.banco_inicio || d.admissao, d.observacao, d.ponto_id, d.departamento, credito, d.efetivacao === undefined ? f.efetivacao : d.efetivacao],
+    [f.usuario_id, versao(req.body.versao), d.matricula, d.cargo, d.setor, d.vinculo, d.admissao, d.desligamento, dep.gestor_id, dep.diretor_id, d.banco_inicio || d.admissao, d.observacao, d.ponto_id, dep.departamento, credito, d.efetivacao === undefined ? f.efetivacao : d.efetivacao, dep.centro_id],
   );
   if (!r.rows.length) throw erro(409, 'Outra pessoa alterou este cadastro enquanto você editava. A tela foi atualizada; confira e repita.');
   // A ficha (dados pessoais) vem no mesmo formulário quando o RH abre a ficha completa.
   let ficha = null;
   if (req.body.ficha === true) ficha = await gravarFicha(q, f.usuario_id, req.body, user.id);
-  for (const [tipo, nome] of [['CARGO', d.cargo], ['SETOR', d.setor], ['DEPARTAMENTO', d.departamento]]) await garantirNaEstrutura(q, tipo, nome, user.id);
+  // Remuneração (fontes e data em que vale) vem no mesmo formulário da ficha.
+  const rem = req.body.remuneracao === undefined ? null : await gravarRemuneracao(q, f, req.body.remuneracao, user);
+  if (rem) await auditar('rh_salario', rem.id, 'SALARIO', null, { pessoa: f.nome, inicio: rem.inicio, fontes: rem.fontes });
   // Na auditoria da ficha vão só os nomes dos campos mudados (sem os dados pessoais).
-  await auditar('rh_funcionario', f.usuario_id, 'ALTERAR', f, { ...d, credito_inicial_min: credito, ...(ficha ? { ficha: 'dados pessoais atualizados' } : {}) });
+  await auditar('rh_funcionario', f.usuario_id, 'ALTERAR', f, { ...d, ...dep, credito_inicial_min: credito, ...(ficha ? { ficha: 'dados pessoais atualizados' } : {}) });
   avisar('rh', f.usuario_id);
 }));
 
@@ -331,12 +396,18 @@ rotasRH.put('/rh/funcionarios/:id', exigirRH, mutacao(async ({ q, user, auditar,
 rotasRH.post('/rh/funcionarios/:id/salarios', exigirRH, mutacao(async ({ q, user, auditar, avisar }, req) => {
   const f = await funcionarioOu404(q, id(req.params.id));
   if (f.usuario_id === user.id && !user.adm) throw erro(403, 'Você não altera o seu próprio salário: outra pessoa do RH faz isso.');
-  const salario = decimal(req.body.salario, 'Salário mensal', { min: 0.01, max: 9999999 });
+  let partes = [];
+  if (req.body.partes !== undefined) {
+    partes = lerPartes(req.body.partes);
+    if (!partes.length || partes.length > 10) throw erro(400, 'Informe de 1 a 10 fontes da remuneração.');
+    partes.forEach((x, i) => { x.fonte = texto(x.fonte, `Fonte ${i + 1}`, { max: 80, obrigatorio: true }); });
+  }
+  const salario = partes.length ? somaPartes(partes) : decimal(req.body.salario, 'Salário mensal', { min: 0.01, max: 9999999 });
   const inicio = dataISO(req.body.inicio, 'Vale a partir de');
   const s = (await q.query(
-    `insert into rh_salarios (usuario_id, salario, inicio, observacao, criado_por) values ($1, $2, $3, $4, $5)
-     on conflict (usuario_id, inicio) do update set salario = $2, observacao = $4, criado_por = $5 returning id`,
-    [f.usuario_id, salario, inicio, texto(req.body.observacao, 'Observação', { max: 300 }), user.id],
+    `insert into rh_salarios (usuario_id, salario, inicio, observacao, criado_por, partes) values ($1, $2, $3, $4, $5, $6)
+     on conflict (usuario_id, inicio) do update set salario = $2, observacao = $4, criado_por = $5, partes = $6 returning id`,
+    [f.usuario_id, salario, inicio, texto(req.body.observacao, 'Observação', { max: 300 }), user.id, JSON.stringify(partes)],
   )).rows[0];
   await auditar('rh_salario', s.id, 'SALARIO', null, { pessoa: f.nome, inicio });
   avisar('rh', f.usuario_id);
@@ -368,7 +439,7 @@ async function dadosDoBanco(db, f, de, ate) {
   const primeiro = [...ponto.keys()].sort()[0] || null;
   const inicioBanco = f.banco_inicio || f.admissao || primeiro;
   const pedidos = (await db.query(
-    `select tipo, inicio::text as inicio, fim::text as fim, horas, estado from rh_pedidos where usuario_id = $1 and estado = 'APROVADO'`, [f.usuario_id],
+    `select tipo, inicio::text as inicio, fim::text as fim, horas, estado,periodos from rh_pedidos where usuario_id = $1 and estado = 'APROVADO'`, [f.usuario_id],
   )).rows;
   const creditos = (await db.query(
     `select c.id, c.data::text as data, c.horas, c.tipo, c.motivo, u.nome as criado_por_nome
@@ -629,7 +700,7 @@ rotasRH.post('/rh/creditos', mutacao(async ({ q, user, auditar, avisar }, req) =
 // ---------------- Pedidos ----------------
 
 const PEDIDO_SQL = `select p.id, p.usuario_id, u.nome as pessoa, p.tipo, p.inicio::text as inicio, p.fim::text as fim, p.horas, p.motivo,
-    p.tipo_legado, p.comprovante_url, p.horas_debito,
+    p.tipo_legado, p.comprovante_url, p.horas_debito,p.observacao,p.periodos,
     p.documento_id, p.estado, p.gestor_id, g.nome as gestor_nome, p.diretor_id, d.nome as diretor_nome, p.historico, p.criado_em, p.versao
   from rh_pedidos p join usuarios u on u.id = p.usuario_id left join usuarios g on g.id = p.gestor_id left join usuarios d on d.id = p.diretor_id`;
 
@@ -640,10 +711,12 @@ export const DECIDE_PEDIDO_SQL = `(p.usuario_id <> $1 and (
     or (p.estado = 'PENDENTE_DIRETOR' and (pode_aprovar_por(p.diretor_id, $1) or (p.diretor_id is null and $3)))))`;
 
 // Próximo passo depois de "atual" (null = começo). Sem Gestor, o passo dele é pulado; a prova sem Gestor vai ao Diretor.
-export function proximoEstado(tipo, atual, { gestor_id: gestor }) {
+// Gestor e Diretor iguais (mesma pessoa no departamento): quem aprovou como Gestor não aprova de novo como Diretor.
+export function proximoEstado(tipo, atual, { gestor_id: gestor, diretor_id: diretor = null }) {
   const passos = FLUXO[tipo].length === 1 && FLUXO[tipo][0] === 'GESTOR' && !gestor ? ['DIRETOR'] : FLUXO[tipo];
   const restantes = atual ? passos.slice(passos.indexOf(PASSO_DO_ESTADO[atual]) + 1) : passos;
-  const proximo = restantes.find((p) => p !== 'GESTOR' || gestor);
+  const repete = (p) => p === 'DIRETOR' && gestor && diretor === gestor && passos.includes('GESTOR');
+  const proximo = restantes.find((p) => (p !== 'GESTOR' || gestor) && !repete(p));
   return proximo ? ESTADO_DO_PASSO[proximo] : 'APROVADO';
 }
 
@@ -661,7 +734,7 @@ async function saldoMinutos(q, f) {
 async function idsDoPasso(q, p) {
   if (p.estado === 'PENDENTE_RH') return (await idsComArea(q, 'rh')).filter((x) => x !== p.usuario_id);
   if (p.estado === 'PENDENTE_GESTOR') return [p.gestor_id];
-  if (p.estado === 'PENDENTE_DIRETOR') return p.diretor_id ? [p.diretor_id] : (await q.query('select id from usuarios where ativo and adm')).rows.map((x) => x.id);
+  if (p.estado === 'PENDENTE_DIRETOR') return p.diretor_id ? [p.diretor_id] : (await idsComArea(q, 'adm')).filter((x) => x !== p.usuario_id);
   return [];
 }
 
@@ -675,18 +748,47 @@ rotasRH.get('/rh/pedidos', async (req, res) => {
   res.json(r.map((p) => ({ ...p, pode_cancelar: p.estado.startsWith('PENDENTE') ? p.usuario_id === req.user.id || ehRH(req.user) : p.estado === 'APROVADO' && ehRH(req.user) })));
 });
 
+rotasRH.get('/rh/pedidos/pessoas',async(req,res)=>{
+  const db=await obterBanco();await garantirFuncionarios(db,req.user.id);
+  res.json((await db.query(`select f.usuario_id,u.nome from rh_funcionarios f join usuarios u on u.id=f.usuario_id
+    where u.ativo and not u.excluido and (f.desligamento is null or f.desligamento>=current_date) and f.usuario_id=$1 order by u.nome`,[req.user.id])).rows);
+});
+rotasRH.get('/rh/pedidos/horarios',async(req,res)=>{
+  const db=await obterBanco(),uid=req.query.usuario_id ? id(req.query.usuario_id) : req.user.id;
+  if(!podeSolicitarPor(req.user,uid))throw erro(403,'Você só pode consultar horários para a sua solicitação.');
+  const data=dataISO(req.query.data,'Data'),f=await funcionarioOu404(db,uid);
+  const j=jornadaNaData(await jornadasDaPessoa(db,uid),data),intervalos=intervalosPrevistos(j,data),blocos=[];
+  for(const [a,b] of intervalos)for(let m=Math.ceil(a/30)*30;m+30<=b;m+=30)blocos.push(horaDe(m));
+  res.json({data,previsto_minutos:minutosPrevistos(j,data),blocos:[...new Set(blocos)].sort(),horario_definido:Boolean(j&&!j.minutos_dia),limite_prova:limiteProva(f.vinculo,j)});
+});
+
 rotasRH.post('/rh/pedidos', mutacao(async ({ q, user, auditar, avisar, notificar }, req) => {
   await garantirFuncionarios(q, user.id);
-  const f = await funcionarioOu404(q, user.id);
+  const usuarioId=req.body.usuario_id ? id(req.body.usuario_id,'Funcionário') : user.id;
+  if(!podeSolicitarPor(user,usuarioId))throw erro(403,'Você só pode enviar solicitações para si mesmo.');
+  const f = await funcionarioOu404(q, usuarioId);
+  if (!f.usuario_ativo) throw erro(400, 'Selecione um funcionário ativo.');
   if (f.desligamento && f.desligamento < hojeISO()) throw erro(400, 'Seu cadastro no RH está desligado.');
+  // Impede reservas e blocos sobrepostos em solicitações concorrentes.
+  await q.query('select usuario_id from rh_funcionarios where usuario_id=$1 for update',[f.usuario_id]);
   const tipo = opcao(req.body.tipo, Object.keys(TIPOS_PEDIDO), 'Tipo do pedido');
-  const inicio = dataISO(req.body.inicio, tipo === 'FERIAS' ? 'Primeiro dia das férias' : 'Data');
+  let periodos=[];
+  try{if(req.body.periodos!=null)periodos=normalizarPeriodosFolga(req.body.periodos);}catch(e){throw erro(400,e.message);}
+  if(tipo==='FERIAS'&&periodos.length)throw erro(400,'Férias usam início e término, sem blocos de horários.');
+  const detalhado=req.body.formato==='DETALHADO'||periodos.length>0;
+  if(detalhado&&tipo!=='FERIAS'&&!periodos.length)throw erro(400,'Adicione as datas e selecione os horários da ausência.');
+  const motivoPedido=detalhado ? texto(req.body.motivo,'Motivo',{max:300,obrigatorio:true}) : textoLongo(req.body.motivo,'Observação',{max:1000});
+  const observacao=textoLongo(req.body.observacao,'Observação',{max:1000});
+  let comprovanteUrl;try{comprovanteUrl=linkComprovante(req.body.comprovante_url);}catch(e){throw erro(400,e.message);}
+  const inicio = periodos[0]?.data || dataISO(req.body.inicio, tipo === 'FERIAS' ? 'Primeiro dia das férias' : 'Data');
   let fim = inicio;
   let horas = null;
   const jornadas = await jornadasDaPessoa(q, f.usuario_id);
   const jornada = jornadaNaData(jornadas, inicio);
   if (tipo === 'FERIAS') {
+    if(detalhado&&!req.body.fim)throw erro(400,'Informe o término das férias.');
     fim = somarDias(inicio, DIAS_FERIAS - 1);
+    if(req.body.fim && dataISO(req.body.fim,'Término das férias')!==fim)throw erro(400,'Cada pedido de férias corresponde a 15 dias corridos. Confira o término.');
     // Serializa as reservas da pessoa para dois pedidos simultâneos não consumirem o mesmo ponto.
     await q.query('select usuario_id from rh_funcionarios where usuario_id = $1 for update', [f.usuario_id]);
     if (!f.efetivacao) throw erro(400, 'Peça ao RH para preencher a data de efetivação antes de solicitar férias.');
@@ -694,6 +796,22 @@ rotasRH.post('/rh/pedidos', mutacao(async ({ q, user, auditar, avisar, notificar
     const usados = Number((await q.query(`select count(*)::int as n from rh_pedidos where usuario_id = $1 and tipo = 'FERIAS' and estado not in ('RECUSADO', 'CANCELADO')`, [f.usuario_id])).rows[0].n);
     if (pontos <= usados) throw erro(400, 'Sem pontos de férias disponíveis: cada ano completo desde a efetivação concede um pedido de 15 dias. Pedidos pendentes também reservam um ponto.');
     if (fim.slice(0, 4) !== inicio.slice(0, 4)) throw erro(400, 'As férias não podem passar de 31/12: escolha outro início.');
+  } else if(periodos.length) {
+    fim=periodos.at(-1).data;horas=totalMinutosFolga(periodos)/60;
+    for(const periodo of periodos){
+      const j=jornadaNaData(jornadas,periodo.data),previsto=minutosPrevistos(j,periodo.data);
+      if(tipo!=='ATESTADO'){
+        if(!previsto||periodo.blocos.length*30>previsto)throw erro(400,`${br(periodo.data)}: as horas solicitadas excedem a jornada prevista.`);
+        const intervalos=intervalosPrevistos(j,periodo.data);
+        if(!j?.minutos_dia && periodo.blocos.some(h=>!intervalos.some(([a,b])=>minutosDe(h)>=a&&minutosDe(h)+30<=b)))throw erro(400,`${br(periodo.data)}: selecione somente horários da jornada de trabalho.`);
+        if(tipo==='PROVA'&&periodo.blocos.length/2>limiteProva(f.vinculo,j))throw erro(400,`${br(periodo.data)}: o dia de prova ultrapassa o limite de horas permitido.`);
+      }
+    }
+    if(tipo==='FOLGA'){
+      await q.query('select usuario_id from rh_funcionarios where usuario_id=$1 for update',[f.usuario_id]);
+      const s=await saldoMinutos(q,f);
+      if(s.saldo-s.pendente<horas*60)throw erro(400,`Saldo do banco insuficiente: você tem ${horasTxt(s.saldo-s.pendente)} livres.`);
+    }
   } else if (tipo === 'ATESTADO') {
     fim = dataISO(req.body.fim, 'Último dia', { obrigatorio: false }) || inicio;
     if (fim < inicio) throw erro(400, 'O último dia precisa ser igual ou depois do primeiro.');
@@ -714,24 +832,29 @@ rotasRH.post('/rh/pedidos', mutacao(async ({ q, user, auditar, avisar, notificar
     }
   }
   const documentoId = idOpcional(req.body.documento_id, 'Comprovante');
-  if (['ATESTADO', 'PROVA'].includes(tipo) && !documentoId) throw erro(400, 'Anexe o comprovante.');
+  if (['ATESTADO', 'PROVA'].includes(tipo) && !documentoId&&!comprovanteUrl) throw erro(400, 'Anexe o comprovante ou informe o link.');
   if (documentoId) {
     const doc = (await q.query('select enviado_por, entidade from documentos where id = $1 and ativo', [documentoId])).rows[0];
     if (!doc || doc.enviado_por !== user.id || doc.entidade) throw erro(400, 'Envie o comprovante de novo.');
   }
-  const conflito = (await q.query(
-    `select tipo, inicio::text as inicio from rh_pedidos where usuario_id = $1 and estado not in ('RECUSADO', 'CANCELADO')
-       and tipo = 'FERIAS' and daterange(inicio, fim, '[]') && daterange($2::date, $3::date, '[]') limit 1`, [f.usuario_id, inicio, fim],
-  )).rows[0];
+  const conflitos = (await q.query(
+    `select tipo, inicio::text as inicio,fim::text as fim from rh_pedidos where usuario_id = $1 and estado not in ('RECUSADO', 'CANCELADO')
+       and tipo = 'FERIAS' and daterange(inicio, fim, '[]') && daterange($2::date, $3::date, '[]')`, [f.usuario_id, inicio, fim],
+  )).rows;
+  const conflito=conflitos.find(c=>!periodos.length||periodos.some(p=>p.data>=c.inicio&&p.data<=c.fim));
   if (conflito) throw erro(400, `Já existe pedido de férias que começa em ${br(conflito.inicio)} nesse período.`);
+  if(periodos.length){
+    const existentes=(await q.query("select periodos from rh_pedidos where usuario_id=$1 and estado not in ('RECUSADO','CANCELADO') and inicio<=$3 and fim>=$2",[f.usuario_id,inicio,fim])).rows;
+    if(existentes.some(p=>p.periodos?.some(a=>periodos.some(b=>a.data===b.data&&a.blocos.some(h=>b.blocos.includes(h))))))throw erro(400,'Já existe uma solicitação para um dos horários selecionados.');
+  }
   const gestor = f.gestor_id && f.gestor_id !== f.usuario_id ? f.gestor_id : null;
   const diretor = f.diretor_id && f.diretor_id !== f.usuario_id ? f.diretor_id : null;
-  const estado = proximoEstado(tipo, null, { gestor_id: gestor });
+  const estado = proximoEstado(tipo, null, { gestor_id: gestor, diretor_id: diretor });
   const p = (await q.query(
-    `insert into rh_pedidos (usuario_id, tipo, inicio, fim, horas, motivo, documento_id, estado, gestor_id, diretor_id, historico, criado_por)
-     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $1) returning *`,
-    [f.usuario_id, tipo, inicio, fim, horas, textoLongo(req.body.motivo, 'Observação', { max: 1000 }), documentoId, estado, gestor, diretor,
-      JSON.stringify([{ quando: new Date().toISOString(), quem: user.nome, acao: 'Pediu' }])],
+    `insert into rh_pedidos (usuario_id, tipo, inicio, fim, horas, motivo, documento_id, estado, gestor_id, diretor_id, historico,observacao,periodos,comprovante_url,criado_por)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11,$12,$13,$14,$15) returning *`,
+    [f.usuario_id, tipo, inicio, fim, horas, motivoPedido, documentoId, estado, gestor, diretor,
+      JSON.stringify([{ quando: new Date().toISOString(), quem: user.nome, acao: 'Pediu' }]),observacao,JSON.stringify(periodos),comprovanteUrl,user.id],
   )).rows[0];
   if (documentoId) await q.query(`update documentos set entidade = 'rh_pedido', entidade_id = $2 where id = $1`, [documentoId, p.id]);
   await notificar(await idsDoPasso(q, p), {
@@ -757,9 +880,10 @@ rotasRH.post('/rh/pedidos/:id/decidir', mutacao(async ({ q, user, auditar, avisa
     const s = await saldoMinutos(q, f);
     // O saldo livre já desconta esta folga (ela está pendente): confere só que não ficou negativo.
     if (s.saldo - s.pendente < 0) throw erro(400, `${f.nome} não tem mais saldo para esta folga (${horasTxt(s.saldo - s.pendente + Math.round(Number(p.horas) * 60))} livres). Recuse o pedido.`);
-    await q.query(
+    const debitos=p.periodos?.length ? p.periodos.map(d=>({data:d.data,horas:d.blocos.length/2})) : [{data:p.inicio,horas:Number(p.horas_debito??p.horas)}];
+    for(const debito of debitos)await q.query(
       `insert into rh_creditos (usuario_id, data, horas, tipo, motivo, pedido_id, criado_por) values ($1, $2, $3, 'FOLGA', $4, $5, $6)`,
-      [p.usuario_id, p.inicio, -Number(p.horas_debito ?? p.horas), `Folga de ${br(p.inicio)}`, p.id, user.id],
+      [p.usuario_id, debito.data, -debito.horas, `Folga de ${br(debito.data)}`, p.id, user.id],
     );
   }
   const historico = [...(p.historico || []), { quando: new Date().toISOString(), quem: user.nome, acao: aprovar ? 'Aprovou' : 'Recusou', motivo: motivoTxt }];
@@ -787,9 +911,10 @@ rotasRH.post('/rh/pedidos/:id/cancelar', mutacao(async ({ q, user, auditar, avis
   if (p.estado === 'APROVADO' && p.usuario_id === user.id && !user.adm) throw erro(403, 'Outra pessoa do RH cancela o seu pedido já aprovado.');
   const motivoTxt = texto(req.body.motivo, 'Motivo', { max: 500, obrigatorio: p.estado === 'APROVADO' });
   if (p.estado === 'APROVADO' && p.tipo === 'FOLGA') {
-    await q.query(
+    const estornos=p.periodos?.length ? p.periodos.map(d=>({data:d.data,horas:d.blocos.length/2})) : [{data:p.inicio,horas:Number(p.horas_debito??p.horas)}];
+    for(const estorno of estornos)await q.query(
       `insert into rh_creditos (usuario_id, data, horas, tipo, motivo, pedido_id, criado_por) values ($1, $2, $3, 'ESTORNO_FOLGA', $4, $5, $6)`,
-      [p.usuario_id, p.inicio, Number(p.horas), `Folga de ${br(p.inicio)} cancelada: ${motivoTxt}`, p.id, user.id],
+      [p.usuario_id, estorno.data, estorno.horas, `Folga de ${br(estorno.data)} cancelada: ${motivoTxt}`, p.id, user.id],
     );
   }
   const historico = [...(p.historico || []), { quando: new Date().toISOString(), quem: user.nome, acao: 'Cancelou', motivo: motivoTxt }];
@@ -881,13 +1006,13 @@ async function itensDaFolha(q, mes) {
   const de = `${mes}-01`;
   const ate = new Date(Date.UTC(a, m, 0)).toISOString().slice(0, 10);
   const r = (await q.query(
-    `select f.usuario_id, u.nome, f.vinculo,
-            (select s.salario from rh_salarios s where s.usuario_id = f.usuario_id and s.inicio <= $2 order by s.inicio desc limit 1) as salario
+    `select f.usuario_id, u.nome, f.vinculo, s.salario, s.partes
        from rh_funcionarios f join usuarios u on u.id = f.usuario_id
+       left join lateral (select s.salario, s.partes from rh_salarios s where s.usuario_id = f.usuario_id and s.inicio <= $2 order by s.inicio desc limit 1) s on true
       where (f.admissao is null or f.admissao <= $2) and (f.desligamento is null or f.desligamento >= $1)
       order by u.nome`, [de, ate],
   )).rows;
-  return r.map((x) => ({ ...x, salario: x.salario == null ? null : Number(x.salario) }));
+  return r.map((x) => ({ ...x, salario: x.salario == null ? null : Number(x.salario), partes: (x.partes || []).map((p) => ({ fonte: p.fonte, valor: Number(p.valor) })) }));
 }
 
 rotasRH.get('/rh/folhas', async (req, res) => {
@@ -928,7 +1053,7 @@ rotasRH.post('/rh/folhas', exigirRH, mutacao(async ({ q, user, auditar, avisar, 
     throw e;
   }
   const destino = ap.gerente_id ? [ap.gerente_id] : ap.diretor_id ? [ap.diretor_id]
-    : (await q.query('select id from usuarios where ativo and adm and id <> $1', [user.id])).rows.map((x) => x.id);
+    : (await idsComArea(q, 'adm')).filter((x) => x !== user.id);
   await notificar(destino, { titulo: `Folha de ${mes.split('-').reverse().join('/')} para aprovar`, texto: `${itens.length} pessoas · total ${total.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}`, link: 'aprovacoes?tipo=folha' });
   await auditar('rh_folha', fo.id, 'GERAR', null, { mes, pessoas: itens.length, total });
   avisar('rh_folha', fo.id);
@@ -956,7 +1081,7 @@ rotasRH.post('/rh/folhas/:id/decidir', mutacao(async (ctx, req) => {
     await q.query(`update rh_folhas set estado = 'AGUARDANDO_DIRETOR', gerente_aprovou_por = $2, gerente_aprovou_em = now(), versao = versao + 1 where id = $1`,
       [fo.id, user.id]);
     const destino = fo.aprovador_id ? [fo.aprovador_id]
-      : (await q.query('select id from usuarios where ativo and adm and id <> all($1::int[])', [[user.id, fo.criado_por]])).rows.map((x) => x.id);
+      : (await idsComArea(q, 'adm')).filter((x) => x !== user.id && x !== fo.criado_por);
     await notificar(destino, { titulo: `Folha de ${mesBR} para aprovar`, texto: `Aprovada pelo Gerente (${user.nome}). ${fo.itens.length} pessoas · total ${Number(fo.total).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}`, link: 'aprovacoes?tipo=folha' });
     await notificar([fo.criado_por], { titulo: `Folha de ${mesBR}: aprovada pelo Gerente`, texto: 'Agora segue para o Diretor.', link: 'rh?aba=folha' });
     await auditar('rh_folha', fo.id, 'APROVAR_GERENTE', { estado: fo.estado }, { estado: 'AGUARDANDO_DIRETOR' }, motivoTxt);
@@ -968,11 +1093,18 @@ rotasRH.post('/rh/folhas/:id/decidir', mutacao(async (ctx, req) => {
     [fo.id, estado, user.id, motivoTxt]);
   if (aprovar) {
     const vencimento = await quintoDiaUtil(q, fo.mes);
+    // Uma conta por fonte da remuneração (salário de uma fonte só: uma conta, com a chave de sempre).
+    let contas = 0;
     for (const it of fo.itens) {
-      await garantirTituloFolha(ctx, { folhaId: fo.id, mes: fo.mes, usuarioId: it.usuario_id, nome: it.nome, vinculo: it.vinculo, salario: it.salario, vencimento });
+      const partes = it.partes?.length ? it.partes : [{ fonte: '', valor: it.salario }];
+      for (const [i, parte] of partes.entries()) {
+        await garantirTituloFolha(ctx, { folhaId: fo.id, mes: fo.mes, usuarioId: it.usuario_id, nome: it.nome, vinculo: it.vinculo, salario: parte.valor, vencimento,
+          fonte: parte.fonte, parte: partes.length > 1 ? i + 1 : null });
+        contas += 1;
+      }
     }
     const fin = await idsComArea(q, 'financeiro');
-    await notificar(fin, { titulo: `Folha de ${fo.mes.split('-').reverse().join('/')} aprovada: ${fo.itens.length} salários em Contas a pagar`, link: 'pagamentos' });
+    await notificar(fin, { titulo: `Folha de ${fo.mes.split('-').reverse().join('/')} aprovada: ${contas} ${contas === 1 ? 'conta' : 'contas'} de salário em Contas a pagar`, link: 'pagamentos' });
   }
   await notificar([fo.criado_por], { titulo: `Folha de ${fo.mes.split('-').reverse().join('/')} ${aprovar ? 'aprovada' : 'recusada'}`, texto: motivoTxt ? `Motivo: ${motivoTxt}` : '', link: 'rh?aba=folha' });
   await auditar('rh_folha', fo.id, aprovar ? 'APROVAR' : 'RECUSAR', { estado: fo.estado }, { estado }, motivoTxt);

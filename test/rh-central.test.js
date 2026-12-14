@@ -104,14 +104,20 @@ test('Funcionários vêm dos logins: todo login ativo aparece no RH, com a jorna
 
 test('Ficha completa: CPF válido e único, foto pequena, campos fixos; só o RH vê as fichas', async () => {
   const funcId = await idDe(FUNC);
+  const db = await obterBanco();
+  // Departamento = centro de custo marcado pelo ADM; cargo e setor só da Estrutura organizacional.
+  const centro = (await db.query("select id, nome from centros_custo where tipo = 'AREA' and ativo order by id limit 1")).rows[0];
+  await db.query('update centros_custo set departamento = true where id = $1', [centro.id]);
   const det = ok(await chamar(RH, 'GET', `/api/rh/funcionarios/${funcId}`));
   const salvar = (extra) => chamar(RH, 'PUT', `/api/rh/funcionarios/${funcId}`, { ...det.funcionario, ficha: true, versao: det.funcionario.versao, ...extra });
   assert.equal((await salvar({ cpf: '111.111.111-11' })).status, 400, 'CPF com dígitos iguais');
   assert.equal((await salvar({ cpf: '529.982.247-26' })).status, 400, 'dígito verificador errado');
   assert.equal((await salvar({ cpf: '52998224725', foto: 'data:text/html;base64,PGgxPg==' })).status, 400, 'foto que não é imagem');
   assert.equal((await salvar({ cpf: '52998224725', tipo_sanguineo: 'Z+' })).status, 400, 'tipo sanguíneo fora da lista');
+  assert.equal((await salvar({ cpf: '52998224725', cargo: 'Técnica de laboratório' })).status, 400, 'cargo fora da lista');
+  ok(await chamar(ADM, 'POST', '/api/rh/estrutura', { tipo: 'CARGO', nome: 'Técnica de laboratório' }), 201);
   ok(await salvar({
-    cpf: '52998224725', nome_social: 'Sol', tipo_sanguineo: 'O+', carga_semanal: '30', cargo: 'Técnica de laboratório', departamento: 'Engenharia',
+    cpf: '52998224725', nome_social: 'Sol', tipo_sanguineo: 'O+', carga_semanal: '30', cargo: 'técnica de laboratório', centro_id: centro.id,
     foto: 'data:image/png;base64,iVBORw0KGgo=', campo_inventado: 'não entra',
   }));
   const depois = ok(await chamar(RH, 'GET', `/api/rh/funcionarios/${funcId}`));
@@ -119,7 +125,9 @@ test('Ficha completa: CPF válido e único, foto pequena, campos fixos; só o RH
   assert.equal(depois.ficha.dados.tipo_sanguineo, 'O+');
   assert.equal(Number(depois.ficha.dados.carga_semanal), 30);
   assert.equal(depois.ficha.dados.campo_inventado, undefined);
-  assert.equal(depois.funcionario.departamento, 'Engenharia');
+  assert.equal(depois.funcionario.departamento, centro.nome);
+  assert.equal(depois.funcionario.centro_id, centro.id);
+  assert.equal(depois.funcionario.cargo, 'Técnica de laboratório', 'grava o nome como está na lista');
   // O mesmo CPF em outra pessoa é recusado.
   const gerenteId = await idDe(GERENTE);
   const g = ok(await chamar(RH, 'GET', `/api/rh/funcionarios/${gerenteId}`));
@@ -128,10 +136,10 @@ test('Ficha completa: CPF válido e único, foto pequena, campos fixos; só o RH
   // Fichas (CSV e crachás): só o RH.
   assert.equal((await chamar(FUNC, 'GET', '/api/rh/fichas')).status, 403);
   assert.equal(ok(await chamar(RH, 'GET', '/api/rh/fichas')).find((x) => x.usuario_id === funcId).cpf, '529.982.247-25');
-  // Cargo e departamento novos entram na Estrutura organizacional.
+  // O cargo da lista conta o funcionário; departamento não entra mais na Estrutura organizacional.
   const estrutura = ok(await chamar(FUNC, 'GET', '/api/rh/estrutura'));
   assert.equal(estrutura.find((e) => e.tipo === 'CARGO' && e.nome === 'Técnica de laboratório')?.funcionarios, 1);
-  assert.ok(estrutura.some((e) => e.tipo === 'DEPARTAMENTO' && e.nome === 'Engenharia'));
+  assert.ok(!estrutura.some((e) => e.tipo === 'DEPARTAMENTO'));
 });
 
 test('Estrutura organizacional e tipos de evento: só o ADM altera; renomear atualiza; o que está em uso não se exclui', async () => {
@@ -139,11 +147,12 @@ test('Estrutura organizacional e tipos de evento: só o ADM altera; renomear atu
   const setor = ok(await chamar(ADM, 'POST', '/api/rh/estrutura', { tipo: 'SETOR', nome: 'Laboratório', descricao: 'Bancada' }), 201);
   assert.ok((await chamar(ADM, 'POST', '/api/rh/estrutura', { tipo: 'SETOR', nome: 'laboratorio' })).status >= 400, 'nome repetido (sem acento e caixa)');
   ok(await chamar(ADM, 'DELETE', `/api/rh/estrutura/${setor.id}`));
-  const dep = ok(await chamar(ADM, 'GET', '/api/rh/estrutura')).find((e) => e.tipo === 'DEPARTAMENTO' && e.nome === 'Engenharia');
-  assert.ok((await chamar(ADM, 'DELETE', `/api/rh/estrutura/${dep.id}`)).status >= 400, 'departamento com funcionário');
-  ok(await chamar(ADM, 'PUT', `/api/rh/estrutura/${dep.id}`, { nome: 'Engenharia de Projetos', descricao: '', versao: dep.versao }));
+  assert.equal((await chamar(ADM, 'POST', '/api/rh/estrutura', { tipo: 'DEPARTAMENTO', nome: 'Engenharia' })).status, 400, 'departamento é centro de custo');
+  const cargo = ok(await chamar(ADM, 'GET', '/api/rh/estrutura')).find((e) => e.tipo === 'CARGO' && e.nome === 'Técnica de laboratório');
+  assert.ok((await chamar(ADM, 'DELETE', `/api/rh/estrutura/${cargo.id}`)).status >= 400, 'cargo com funcionário');
+  ok(await chamar(ADM, 'PUT', `/api/rh/estrutura/${cargo.id}`, { nome: 'Técnica de projetos', descricao: '', versao: cargo.versao }));
   const funcId = await idDe(FUNC);
-  assert.equal(ok(await chamar(RH, 'GET', `/api/rh/funcionarios/${funcId}`)).funcionario.departamento, 'Engenharia de Projetos');
+  assert.equal(ok(await chamar(RH, 'GET', `/api/rh/funcionarios/${funcId}`)).funcionario.cargo, 'Técnica de projetos');
 
   const tipos = ok(await chamar(FUNC, 'GET', '/api/rh/tipos-evento'));
   assert.equal(tipos.find((t) => t.nome === 'Recesso')?.abona, true);

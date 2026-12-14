@@ -11,8 +11,10 @@ import {
 import { pedir, clicar, telaHoras } from './engenharia.js';
 import { visualRh, cabecalhoRh } from '../rh-visual.js';
 import {duracaoBanco,observacaoBanco,tabelaDiasBanco,resumoDiasBanco} from './rh-banco-tabela.js';
+import {novaSolicitacaoRh} from './solicitacao-rh-dialogo.js';
+import {faixasFolga} from './solicitacao-rh-modelo.js';
 import {
-  verFicha, editarFicha, imprimirCrachas, exportarResumo, exportarFichas, relatorioMensal, fotoOuIniciais, baixarCsv,
+  verFicha, editarFicha, imprimirCrachas, exportarResumo, exportarFichas, relatorioMensal, fotoOuIniciais, baixarCsv, opcoesEstrutura,
 } from './rh-central.js';
 
 const VINCULO = { CLT: 'CLT', ESTAGIO: 'Estágio', PJ: 'PJ', BOLSISTA: 'Bolsista' };
@@ -27,7 +29,9 @@ const hm = (min) => {
   return `${min < 0 ? '−' : min > 0 ? '+' : ''}${Math.floor(a / 60)}h${String(a % 60).padStart(2, '0')}`;
 };
 const seloEstado = (e) => h`<span class="selo ${ESTADO[e][1]}">${ESTADO[e][0]}</span>`;
-const periodo = (p) => `${dataBR(p.inicio)}${p.fim !== p.inicio ? ` a ${dataBR(p.fim)}` : ''}${p.horas ? ` · ${num(p.horas)} h` : ''}`;
+// Salário bruto e, com mais de uma fonte, o valor de cada uma.
+const salarioComFontes = (x) => h`${moeda(x.salario)}${x.partes?.length > 1 ? h`<span class="sub">${x.partes.map((p) => `${p.fonte}: ${moeda(p.valor)}`).join(' · ')}</span>` : ''}`;
+const periodo = (p) => p.periodos?.length ? p.periodos.map(d=>`${dataBR(d.data)} · ${faixasFolga(d.blocos)} (${num(d.blocos.length/2)} h)`).join('; ') : `${dataBR(p.inicio)}${p.fim !== p.inicio ? ` a ${dataBR(p.fim)}` : ''}${p.horas ? ` · ${num(p.horas)} h` : ''}`;
 const mesBR = (m) => m.split('-').reverse().join('/');
 
 // ---------------- Banco de horas (o da pessoa ou, para o RH, o de qualquer funcionário) ----------------
@@ -225,7 +229,7 @@ function tabelaPedidos(lista, { mostraPessoa = false, decide = false } = {}) {
       mostraPessoa && { titulo: 'Pessoa', ordem: (p) => p.pessoa, valor: (p) => h`<strong>${p.pessoa}</strong>` },
       { titulo: 'Pedido', valor: (p) => h`${p.tipo_legado || TIPO[p.tipo]}<span class="sub">${periodo(p)}</span>` },
       { titulo: 'Situação', valor: (p) => h`${seloEstado(p.estado)}${p.estado === 'PENDENTE_GESTOR' && p.gestor_nome ? h`<span class="sub">${p.gestor_nome}</span>` : ''}${p.estado === 'PENDENTE_DIRETOR' ? h`<span class="sub">${p.diretor_nome || 'ADM'}</span>` : ''}` },
-      { titulo: 'Observação', valor: (p) => h`${p.motivo || '—'}${p.documento_id ? h`<span class="sub"><a href="/api/documentos/${p.documento_id}" target="_blank" rel="noopener">Comprovante</a></span>` : /^https?:\/\/\S+$/i.test(p.comprovante_url || '') ? h`<span class="sub"><a href="${p.comprovante_url}" target="_blank" rel="noopener noreferrer">Comprovante original</a></span>` : ''}` },
+      { titulo: 'Motivo e observação', valor: (p) => h`${p.motivo || '—'}${p.observacao ? h`<span class="sub">${p.observacao}</span>` : ''}${p.documento_id ? h`<span class="sub"><a href="/api/documentos/${p.documento_id}" target="_blank" rel="noopener">Comprovante</a></span>` : ''}${/^https?:\/\/\S+$/i.test(p.comprovante_url || '') ? h`<span class="sub"><a href="${p.comprovante_url}" target="_blank" rel="noopener noreferrer">Link do comprovante</a></span>` : ''}` },
       { titulo: 'Histórico', valor: (p) => h`<span class="sub">${(p.historico || []).map((x) => `${x.acao} (${x.quem}, ${dataHora(x.quando)})${x.motivo ? `: ${x.motivo}` : ''}`).join(' · ')}</span>` },
       { titulo: '', valor: (p) => acoes([
         decide && { acao: 'aprovarPedido', id: `${p.id}:${p.versao}`, rotulo: 'Aprovar', principal: true },
@@ -292,29 +296,9 @@ export const meuRh = {
   },
 };
 
-// Formulários dos pedidos ao RH (férias, folga, atestado, prova).
-const FORMULARIOS_PEDIDO = {
-  FERIAS: { titulo: 'Pedir férias', descricao: 'São 15 dias seguidos a partir do primeiro dia.', campos: [{ nome: 'inicio', rotulo: 'Primeiro dia', tipo: 'data', obrigatorio: true }, { nome: 'motivo', rotulo: 'Observação', tipo: 'textarea', max: 1000 }] },
-  FOLGA: { titulo: 'Pedir folga do banco de horas', descricao: 'As horas saem do seu saldo quando o Gestor aprovar.', campos: [{ nome: 'inicio', rotulo: 'Dia', tipo: 'data', obrigatorio: true }, { nome: 'horas', rotulo: 'Horas (de meia em meia: 1, 1,5, 8)', tipo: 'decimal', obrigatorio: true }, { nome: 'motivo', rotulo: 'Observação', tipo: 'textarea', max: 1000 }] },
-  ATESTADO: { titulo: 'Enviar atestado', descricao: 'Um dia só pode ser em horas; vários dias contam inteiros.', campos: [{ nome: 'inicio', rotulo: 'Primeiro dia', tipo: 'data', obrigatorio: true }, { nome: 'fim', rotulo: 'Último dia', tipo: 'data' }, { nome: 'horas', rotulo: 'Horas (vazio = dia inteiro)', tipo: 'decimal' }, { nome: 'documento_id', rotulo: 'Comprovante (PDF ou foto)', tipo: 'arquivo', docTipo: 'COMPROVANTE', obrigatorio: true }, { nome: 'motivo', rotulo: 'Observação', tipo: 'textarea', max: 1000 }] },
-  PROVA: { titulo: 'Dia de prova ou exame', descricao: 'O Gestor aprova.', campos: [{ nome: 'inicio', rotulo: 'Dia', tipo: 'data', obrigatorio: true }, { nome: 'horas', rotulo: 'Horas', tipo: 'decimal', obrigatorio: true }, { nome: 'documento_id', rotulo: 'Comprovante', tipo: 'arquivo', docTipo: 'COMPROVANTE', obrigatorio: true }, { nome: 'motivo', rotulo: 'Observação', tipo: 'textarea', max: 1000 }] },
-};
-
-// Botão "Solicitar férias ou folga" (Solicitações): escolhe o tipo e abre o formulário dele.
-// Devolve true quando o pedido foi enviado.
+// A mesma janela permite solicitar folga, atestado, prova ou férias.
 export async function solicitarFeriasFolga(tipo = '') {
-  let t = tipo;
-  if (!t) {
-    const r = await formulario({
-      titulo: 'Solicitar férias ou folga', descricao: 'Férias: RH, Gestor e Diretor aprovam. Folga do banco: RH e Gestor. Atestado: o RH confere. Dia de prova: o Gestor aprova.',
-      campos: [{ nome: 'tipo', rotulo: 'O que você quer pedir?', tipo: 'select', obrigatorio: true, largo: true, vazio: false,
-        opcoes: [['FERIAS', 'Férias'], ['FOLGA', 'Folga do banco de horas'], ['ATESTADO', 'Atestado'], ['PROVA', 'Dia de prova ou exame']].map(([valor, rotulo]) => ({ valor, rotulo })) }],
-      botao: 'Continuar', aoEnviar: (d) => d,
-    });
-    if (!r) return false;
-    t = r.tipo;
-  }
-  const ok = await formulario({ ...FORMULARIOS_PEDIDO[t], botao: 'Enviar pedido', aoEnviar: (dados, opId) => api('/api/rh/pedidos', { metodo: 'POST', dados: { ...dados, tipo: t }, opId }) });
+  const ok = await novaSolicitacaoRh(tipo);
   if (!ok) return false;
   avisar('Pedido enviado. Você recebe um aviso a cada decisão.');
   return true;
@@ -323,25 +307,23 @@ export async function solicitarFeriasFolga(tipo = '') {
 // Solicitações › Férias e folgas: os pedidos da pessoa ao RH, com o saldo do banco.
 export async function feriasEFolgas(el) {
   visualRh(el);
-  const filtro = { data: '', tipo: '' };
+  const filtro = { data: '', tipo: '', pessoa: '' };
   const carregar = async () => {
-    const lista = await api('/api/rh/pedidos?escopo=meus');
+    const [lista,propriaPessoa] = await Promise.all([api(`/api/rh/pedidos?escopo=${pode('rh')?'todos':'meus'}`),api('/api/rh/pedidos/pessoas')]);
+    const pessoas=[...new Map([...propriaPessoa,...lista.map(p=>({usuario_id:p.usuario_id,nome:p.pessoa}))].map(p=>[p.usuario_id,p])).values()].sort((a,b)=>a.nome.localeCompare(b.nome,'pt-BR'));
     const eu = await api('/api/rh/eu');
     const livre = eu.saldo;
-    const linhas = lista.filter(p => (!filtro.tipo || p.tipo === filtro.tipo) && (!filtro.data || (p.inicio <= filtro.data && p.fim >= filtro.data)));
+    const linhas = lista.filter(p => (!filtro.pessoa || String(p.usuario_id) === filtro.pessoa) && (!filtro.tipo || p.tipo === filtro.tipo) && (!filtro.data || (p.periodos?.length ? p.periodos.some(d=>d.data===filtro.data) : p.inicio <= filtro.data && p.fim >= filtro.data)));
     el.innerHTML = h`${cabecalhoRh('Folga e Férias', 'Solicitações de folga e férias e o acompanhamento de cada pedido.', h`
-        <button class="btn" data-acao="novo" data-id="PROVA">Dia de prova</button>
-        <button class="btn" data-acao="novo" data-id="ATESTADO">Enviar atestado</button>
-        <button class="btn" data-acao="novo" data-id="FOLGA">Pedir folga</button>
-        <button class="btn primary" data-acao="novo" data-id="FERIAS">Pedir férias</button>`)}
+        <button class="btn primary" data-acao="novo">Nova solicitação</button>`)}
       ${numeros([['Solicitações registradas', String(lista.length), 'Folgas e férias'], ['Aguardando análise', String(lista.filter(p => p.estado.startsWith('PENDENTE')).length), 'Pedidos pendentes'], ['Aprovadas', String(lista.filter(p => p.estado === 'APROVADO').length), 'Pedidos concluídos']])}
-      <div class="panel"><div class="panel-head"><div class="controls"><label class="field">Data<input type="date" data-filtro-pedido="data" value="${filtro.data}"></label><label class="field">Tipo<select data-filtro-pedido="tipo"><option value="">Todos os tipos</option>${Object.entries(TIPO).map(([v,r]) => h`<option value="${v}" ${filtro.tipo === v ? 'selected' : ''}>${r}</option>`)}</select></label><button class="btn" data-acao="limparPedidos">Limpar filtros</button></div><span class="sub">${linhas.length} registro(s) · Saldo do banco: <strong>${hm(livre)}</strong></span></div>${tabelaPedidos(linhas)}</div>
+      <div class="panel"><div class="panel-head"><div class="controls"><label class="field">Funcionário<select data-filtro-pedido="pessoa"><option value="">Todos</option>${pessoas.map(p=>h`<option value="${p.usuario_id}" ${filtro.pessoa===String(p.usuario_id)?'selected':''}>${p.nome}</option>`)}</select></label><label class="field">Data<input type="date" data-filtro-pedido="data" value="${filtro.data}"></label><label class="field">Tipo<select data-filtro-pedido="tipo"><option value="">Todos os tipos</option>${Object.entries(TIPO).map(([v,r]) => h`<option value="${v}" ${filtro.tipo === v ? 'selected' : ''}>${r}</option>`)}</select></label><button class="btn" data-acao="limparPedidos">Limpar filtros</button></div><span class="sub">${linhas.length} registro(s) · Seu saldo do banco: <strong>${hm(livre)}</strong></span></div>${tabelaPedidos(linhas,{mostraPessoa:pode('rh')})}</div>
       <p class="nota">Férias: cada ano completo desde a efetivação gera 1 ponto, equivalente a um pedido de 15 dias. Pedidos pendentes reservam o ponto; recusados ou cancelados o liberam. ${eu.pontos_ferias?.efetivacao ? `Disponíveis hoje: ${eu.pontos_ferias.disponiveis} ponto(s); reservados: ${eu.pontos_ferias.reservados}.` : 'O RH precisa preencher sua data de efetivação.'} RH, Gestor e Diretor aprovam. Folga: RH e Gestor, com desconto do banco na aprovação. Atestado: o RH confere. Dia de prova: o Gestor aprova (até ${num(eu.limite_prova)} h).</p>
       `.toString();
   };
   el.addEventListener('change', async ev => { const campo = ev.target.dataset.filtroPedido; if (campo && Object.hasOwn(filtro, campo)) { filtro[campo] = ev.target.value; await carregar(); } });
   clicar(el, {
-    limparPedidos: async () => { filtro.data = ''; filtro.tipo = ''; await carregar(); },
+    limparPedidos: async () => { filtro.data = ''; filtro.tipo = ''; filtro.pessoa = ''; await carregar(); },
     novo: async (tipo) => {
       if (await solicitarFeriasFolga(tipo)) await carregar();
     },
@@ -424,7 +406,7 @@ async function funcionarios(el, { abrirBanco }) {
     fichas: () => exportarFichas(),
     relatorio: () => relatorioMensal(),
     novo: async () => {
-      const sem = await api('/api/rh/sem-cadastro');
+      const [sem, estrutura] = await Promise.all([api('/api/rh/sem-cadastro'), api('/api/rh/estrutura')]);
       if (!sem.length) {
         avisar('Todos que já entraram no sistema estão na lista. Para alguém que ainda não entrou, use ADM › Acessos › Pré-cadastrar pessoa: a pessoa aparece aqui na hora.');
         return;
@@ -434,11 +416,10 @@ async function funcionarios(el, { abrirBanco }) {
         campos: [
           { nome: 'usuario_id', rotulo: 'Pessoa (quem já entrou no sistema)', tipo: 'select', obrigatorio: true, largo: true, opcoes: sem.map((p) => ({ valor: p.id, rotulo: `${p.nome} (${p.email})` })) },
           { nome: 'matricula', rotulo: 'Matrícula (crachá)' },
-          { nome: 'cargo', rotulo: 'Cargo' },
+          { nome: 'cargo', rotulo: 'Cargo', tipo: 'select', opcoes: opcoesEstrutura(estrutura, 'CARGO'), vazio: 'Sem cargo' },
           { nome: 'vinculo', rotulo: 'Vínculo', tipo: 'select', vazio: false, opcoes: Object.entries(VINCULO).map(([valor, rotulo]) => ({ valor, rotulo })) },
           { nome: 'admissao', rotulo: 'Data da matrícula (início do ponto)', tipo: 'data' },
           { nome: 'efetivacao', rotulo: 'Data de efetivação (férias)', tipo: 'data' },
-          { nome: 'salario', rotulo: 'Salário mensal (R$)', tipo: 'moeda' },
         ],
         valores: { vinculo: 'CLT' },
         aoEnviar: (dados, opId) => api('/api/rh/funcionarios', { metodo: 'POST', dados, opId }),
@@ -449,22 +430,6 @@ async function funcionarios(el, { abrirBanco }) {
     editar: async (uid) => {
       if (!(await editarFicha(uid, opcoesPonto))) return;
       avisar('Ficha salva.');
-      await carregar();
-    },
-    salarios: async (uid) => {
-      const x = await api(`/api/rh/funcionarios/${uid}`);
-      await pedir(formulario, {
-        titulo: `Salário de ${x.funcionario.nome}`, descricao: 'Cada valor vale a partir da data dele; um aumento não muda o passado. O valor da hora (custo de HH nos projetos) é o salário ÷ 220.',
-        campos: [
-          { nome: 'historico', tipo: 'html', html: x.salarios.length ? h`<ul class="lista-simples">${x.salarios.map((s) => h`<li>${moeda(s.salario)} desde ${dataBR(s.inicio)} <span class="sub">hora ${moeda(s.valor_hora)}${s.observacao ? ` · ${s.observacao}` : ''}</span></li>`)}</ul>` : h`<p class="sub">Nenhum salário cadastrado.</p>` },
-          { nome: 'salario', rotulo: 'Novo salário mensal (R$)', tipo: 'moeda', obrigatorio: true },
-          { nome: 'inicio', rotulo: 'Vale a partir de', tipo: 'data', obrigatorio: true },
-          { nome: 'observacao', rotulo: 'Observação', largo: true, max: 300 },
-        ],
-        valores: { inicio: hojeISO() },
-        aoEnviar: (dados, opId) => api(`/api/rh/funcionarios/${uid}/salarios`, { metodo: 'POST', dados, opId }),
-      });
-      avisar('Salário salvo.');
       await carregar();
     },
     // A jornada agora é a Planilha de Horas (blocos de meia hora), em Tarefas.
@@ -514,13 +479,13 @@ async function folha(el) {
     const doMes = lista.find((f) => f.mes === mes && f.estado !== 'RECUSADA');
     el.innerHTML = h`<div class="filtros"><label>Mês<input type="month" data-mes value="${mes}"></label><span class="espaco"></span>
         ${doMes ? h`<span class="sub">A folha de ${mesBR(mes)} já foi gerada.</span>` : h`<button class="btn btn-principal" data-acao="gerar">Gerar a folha de ${mesBR(mes)}</button>`}</div>
-      <p class="nota">No fim do mês o RH gera a folha com o salário vigente de cada funcionário ativo (quem não tem salário cadastrado fica fora). ${quemAprova(previa.aprovadores)} Aprovada, o Financeiro recebe um título por pessoa em Contas a pagar, com vencimento no 5º dia útil do mês seguinte.</p>
+      <p class="nota">No fim do mês o RH gera a folha com o salário vigente de cada funcionário ativo (quem não tem salário cadastrado fica fora). ${quemAprova(previa.aprovadores)} Aprovada, o Financeiro recebe uma conta por fonte de remuneração em Contas a pagar, com vencimento no 5º dia útil do mês seguinte.</p>
       ${doMes ? '' : h`<section class="bloco"><h2>Prévia de ${mesBR(mes)}</h2>${tabela({
         linhas: previa.itens.map((x) => ({ ...x, id: x.usuario_id })),
         vazio: 'Nenhum funcionário ativo neste mês.',
         colunas: [
           { titulo: 'Pessoa', valor: (x) => h`${x.nome}<span class="sub">${VINCULO[x.vinculo]}</span>` },
-          { titulo: 'Salário', classe: 'num', valor: (x) => (x.salario == null ? h`<span class="selo off" title="Cadastre o salário em Funcionários para entrar na folha">sem salário · fica fora</span>` : moeda(x.salario)) },
+          { titulo: 'Salário', classe: 'num', valor: (x) => (x.salario == null ? h`<span class="selo off" title="Cadastre a remuneração na ficha do funcionário para entrar na folha">sem salário · fica fora</span>` : salarioComFontes(x)) },
         ],
       })}<p class="total">Total: <strong>${moeda(previa.total)}</strong></p></section>`}
       <section class="bloco"><h2>Folhas geradas</h2>${tabela({
@@ -550,7 +515,7 @@ async function folha(el) {
       lista = await carregar();
       const f = lista.find((x) => String(x.id) === String(fid));
       painel({ titulo: `Folha de ${mesBR(f.mes)}`, descricao: `Total ${moeda(f.total)}`, corpo: tabela({ linhas: f.itens.map((x) => ({ ...x, id: x.usuario_id })), colunas: [
-        { titulo: 'Pessoa', valor: (x) => x.nome }, { titulo: 'Vínculo', valor: (x) => VINCULO[x.vinculo] }, { titulo: 'Salário', classe: 'num', valor: (x) => moeda(x.salario) },
+        { titulo: 'Pessoa', valor: (x) => x.nome }, { titulo: 'Vínculo', valor: (x) => VINCULO[x.vinculo] }, { titulo: 'Salário', classe: 'num', valor: (x) => salarioComFontes(x) },
       ] }) });
     },
   });
@@ -585,9 +550,9 @@ export async function aprovarFolha(el) {
   const carregar = async () => {
     const lista = (await api('/api/rh/folhas')).filter((f) => f.decide);
     el.innerHTML = lista.length ? lista.map((f) => h`<section class="bloco"><h2>Folha de ${mesBR(f.mes)} · ${moeda(f.total)}</h2>
-        <p class="sub">Gerada por ${f.criado_por_nome} em ${dataHora(f.criado_em)}. ${f.estado === 'AGUARDANDO_GERENTE' ? `Você aprova como Gerente do centro ${f.centro_nome}; depois segue para ${f.aprovador_nome || 'o ADM'}.` : `${f.gerente_aprovou_nome ? `Já aprovada pelo Gerente (${f.gerente_aprovou_nome}). ` : ''}Aprovada, vira um título por pessoa em Contas a pagar (Financeiro).`}</p>
+        <p class="sub">Gerada por ${f.criado_por_nome} em ${dataHora(f.criado_em)}. ${f.estado === 'AGUARDANDO_GERENTE' ? `Você aprova como Gerente do centro ${f.centro_nome}; depois segue para ${f.aprovador_nome || 'o ADM'}.` : `${f.gerente_aprovou_nome ? `Já aprovada pelo Gerente (${f.gerente_aprovou_nome}). ` : ''}Aprovada, vira uma conta por fonte de remuneração em Contas a pagar (Financeiro).`}</p>
         ${tabela({ linhas: f.itens.map((x) => ({ ...x, id: x.usuario_id })), colunas: [
-          { titulo: 'Pessoa', valor: (x) => x.nome }, { titulo: 'Vínculo', valor: (x) => VINCULO[x.vinculo] }, { titulo: 'Salário', classe: 'num', valor: (x) => moeda(x.salario) },
+          { titulo: 'Pessoa', valor: (x) => x.nome }, { titulo: 'Vínculo', valor: (x) => VINCULO[x.vinculo] }, { titulo: 'Salário', classe: 'num', valor: (x) => salarioComFontes(x) },
         ] })}
         <div class="acoes"><button class="btn" data-acao="recusar" data-id="${f.id}">Recusar</button><button class="btn btn-principal" data-acao="aprovar" data-id="${f.id}">Aprovar a folha</button></div></section>`).join('')
       : h`<div class="bloco vazio-grande"><strong>Nenhuma folha esperando por você.</strong><p>Quando o RH gerar a folha do mês, ela aparece aqui para aprovar.</p></div>`.toString();

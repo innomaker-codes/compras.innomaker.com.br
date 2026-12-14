@@ -430,6 +430,13 @@ select[size] option:checked { background: var(--verde-claro); color: var(--tinta
 .ficha-topo .btn { margin: 6px 6px 0 0; }
 .ficha-topo small { display: block; color: var(--tinta-2); margin-top: 4px; }
 .secao-form { margin: 10px 0 0; padding-top: 10px; border-top: 1px solid var(--linha); font-size: 15px; }
+/* Ficha do funcionário: remuneração com uma ou mais fontes (a soma é o salário bruto). */
+.remuneracao { display: flex; flex-direction: column; gap: 10px; }
+.remuneracao [data-partes] { display: flex; flex-direction: column; gap: 8px; }
+.parte-remuneracao { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) auto; gap: 10px; align-items: end; }
+.remuneracao > .btn, .remuneracao > .campo { align-self: flex-start; }
+.remuneracao .total { margin: 0; }
+@media (max-width: 520px) { .parte-remuneracao { grid-template-columns: 1fr; } }
 
 /* Crachás: 85 × 54 mm, 10 por folha A4 (2 × 5), como na Central de RH antiga. */
 @page crachas { size: A4 portrait; margin: 0; }

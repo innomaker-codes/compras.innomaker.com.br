@@ -7,7 +7,7 @@
 //    decisão, ou com "manter as datas" (IGNORADA), a ausência fica só como aviso.
 //  - Quem decide: o Gerente ou o Diretor do projeto (e substitutos) e o ADM; nunca a pessoa ausente.
 //  - Atestado aparece como "Ausência", sem dizer o motivo.
-import { jornadaNaData, minutosPrevistos, somarDias } from './rh-banco.js';
+import { jornadaNaData, minutosPrevistos, somarDias,datasDoPedido } from './rh-banco.js';
 import { jornadasDe } from './rh-jornadas.js';
 
 export const TIPO_AUSENCIA = { FERIAS: 'Férias', FOLGA: 'Folga', ATESTADO: 'Ausência' };
@@ -15,17 +15,18 @@ export const TIPO_AUSENCIA = { FERIAS: 'Férias', FOLGA: 'Folga', ATESTADO: 'Aus
 // Dias inteiros fora do trabalho num pedido aprovado (pedido: tipo, inicio, fim, horas).
 export function diasInteiros(p, jornadas = []) {
   const dias = [];
-  for (let d = p.inicio; d <= p.fim; d = somarDias(d, 1)) {
+  for (const d of datasDoPedido(p)) {
     if (p.tipo === 'FERIAS' || (p.tipo === 'ATESTADO' && p.horas == null)) dias.push(d);
     else if (['FOLGA', 'ATESTADO'].includes(p.tipo)) {
       const previsto = minutosPrevistos(jornadaNaData(jornadas, d), d);
-      if (previsto > 0 && Math.round(Number(p.horas) * 60) >= previsto) dias.push(d);
+      const minutos=p.periodos?.length ? p.periodos.find(p=>p.data===d).blocos.length*30 : Math.round(Number(p.horas)*60);
+      if (previsto > 0 && minutos >= previsto) dias.push(d);
     }
   }
   return dias;
 }
 
-const PEDIDOS_SQL = `select p.id as pedido_id, p.usuario_id, u.nome, p.tipo, p.inicio::text as inicio, p.fim::text as fim, p.horas
+const PEDIDOS_SQL = `select p.id as pedido_id, p.usuario_id, u.nome, p.tipo, p.inicio::text as inicio, p.fim::text as fim, p.horas,p.periodos
   from rh_pedidos p join usuarios u on u.id = p.usuario_id
  where p.estado = 'APROVADO' and p.tipo in ('FERIAS', 'FOLGA', 'ATESTADO')`;
 

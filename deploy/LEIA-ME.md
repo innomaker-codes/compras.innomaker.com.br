@@ -19,6 +19,8 @@ com o código atual e os dados preparados, faz backup do código e do banco, rec
 os dados e confere as durações diárias e vigências dos horários. Preserva o `.env.producao` e os volumes;
 alterações conflitantes no código do servidor interrompem a operação. A aplicação fica brevemente
 parada durante a importação. Exemplo: `powershell -NoProfile -File .\deploy\importar-rh.ps1 -AtualizarApp`.
+O build usa um contexto isolado dentro do pacote privado; os arquivos do checkout Git no servidor
+não são sobrescritos, permitindo continuar atualizando normalmente por `git pull`.
 
 Se os vínculos dos funcionários ainda estiverem em conferência, publique as telas separadamente:
 `powershell -NoProfile -File .\deploy\importar-rh.ps1 -SomenteCodigo`.
@@ -256,13 +258,27 @@ Depois, no servidor:
 
 ```bash
 cd ~/apps/compras
-git pull
-docker compose up -d --build
+git pull --ff-only && docker compose up -d --build
 ```
 
 O `compose.yaml` da raiz aponta para `deploy/docker-compose.yml` e lê as senhas de `deploy/.env.producao`.
 Conferir: `docker compose ps` (app "healthy") e `docker compose logs --tail=20 app`.
 Planilhas e exportações com dados de pessoas nunca vão para o Git (`deploy/*.txt`, `*.xlsx`, `*.csv` e `data/` são ignorados).
+
+Se o Git informar que alterações locais ou arquivos não rastreados seriam sobrescritos (por exemplo,
+após uma publicação antiga por pacote), guarde somente os diretórios de código e atualize:
+
+```bash
+cd ~/apps/compras &&
+git stash push --include-untracked -m "codigo antes da atualizacao" -- package.json package-lock.json src public scripts deploy/Dockerfile &&
+git pull --ff-only &&
+docker compose up -d --build &&
+docker compose ps
+```
+
+Os arquivos anteriores ficam preservados no stash (`git stash list`). Esse comando não inclui
+`deploy/.env.producao`, o `compose.yaml` da raiz nem os volumes do banco e dos anexos. O encadeamento
+com `&&` impede reconstruir o app quando a atualização do Git falha.
 
 As migrações do banco rodam sozinhas quando o app inicia. Ou, direto do PowerShell:
 

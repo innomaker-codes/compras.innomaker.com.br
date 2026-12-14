@@ -603,7 +603,9 @@ export async function limparLancamentosDeTeste(q) {
 
 // Folha do mês aprovada pelo Diretor (src/routes/rh.js): um título a pagar por pessoa, na conta de salários
 // (estagiário: bolsa de estágio). Grava no Financeiro mesmo quando quem aprova não é do Financeiro.
-export async function garantirTituloFolha(ctx, { folhaId, mes, usuarioId, nome, vinculo, salario, vencimento }) {
+// Remuneração com várias fontes (14/12/2026): uma conta por fonte; parte = 1, 2, ... muda a chave.
+// Fonte única continua com a chave de sempre (folha:F:U), então folhas antigas não duplicam.
+export async function garantirTituloFolha(ctx, { folhaId, mes, usuarioId, nome, vinculo, salario, vencimento, fonte = '', parte = null }) {
   const { q } = ctx;
   return comAreaFinanceiro(q, async () => {
     const conta = await contaPorCodigo(q, vinculo === 'ESTAGIO' ? '4.21.02' : '4.21.01');
@@ -611,9 +613,9 @@ export async function garantirTituloFolha(ctx, { folhaId, mes, usuarioId, nome, 
     const competencia = new Date(Date.UTC(a, m, 0)).toISOString().slice(0, 10);
     const rotulo = `${String(m).padStart(2, '0')}/${a}`;
     return garantirTitulo(ctx, {
-      chave: `folha:${folhaId}:${usuarioId}`, origem: 'FOLHA', origemId: folhaId,
+      chave: `folha:${folhaId}:${usuarioId}${parte ? `:${parte}` : ''}`, origem: 'FOLHA', origemId: folhaId,
       colaborador_id: await colaboradorLigado(q, usuarioId),
-      descricao: `${vinculo === 'ESTAGIO' ? 'Bolsa de estágio' : 'Salário'} ${rotulo} · ${nome}`, documento: `FOLHA ${rotulo}`,
+      descricao: `${vinculo === 'ESTAGIO' ? 'Bolsa de estágio' : 'Salário'} ${rotulo} · ${nome}${fonte ? ` · ${fonte}` : ''}`, documento: `FOLHA ${rotulo}`,
       competencia, vencimento, valor: cent(salario), conta, area_id: null, projeto_id: null, motivo: 'Folha recusada',
     });
   });

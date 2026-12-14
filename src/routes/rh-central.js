@@ -58,8 +58,9 @@ export async function garantirNaEstrutura(q, tipo, nome, usuarioId) {
   );
 }
 
+// Departamentos não se cadastram mais aqui: são os centros de custo marcados como departamento (14/12/2026).
 rotasRHCentral.post('/rh/estrutura', exigir('adm'), mutacao(async ({ q, user, auditar, avisar }, req) => {
-  const tipo = opcao(req.body.tipo, Object.keys(TIPOS_ESTRUTURA), 'Tipo');
+  const tipo = opcao(req.body.tipo, ['CARGO', 'SETOR'], 'Tipo');
   const d = lerEstrutura(req.body);
   await exigirNomeLivre(q, tipo, d.nome);
   let novo;
@@ -93,7 +94,7 @@ rotasRHCentral.put('/rh/estrutura/:id', exigir('adm'), mutacao(async ({ q, audit
   // Renomear atualiza também os funcionários vinculados.
   if (atual.nome !== d.nome) {
     const col = TIPOS_ESTRUTURA[atual.tipo];
-    await q.query(`update rh_funcionarios set ${col} = $2, atualizado_em = now() where lower(${col}) = lower($1)`, [atual.nome, d.nome]);
+    await q.query(`update rh_funcionarios set ${col} = $2, atualizado_em = now() where lower(${col}) = lower($1)${atual.tipo === 'DEPARTAMENTO' ? ' and centro_id is null' : ''}`, [atual.nome, d.nome]);
   }
   await auditar('rh_estrutura', atual.id, `${ROTULO_ESTRUTURA[atual.tipo]} alterado`, { nome: atual.nome, descricao: atual.descricao }, d);
   avisar('rh_estrutura', atual.id);
@@ -415,9 +416,9 @@ rotasRHCentral.get('/rh/disponibilidade', async (req, res) => {
   const jornadas = await jornadasDe(db, ids);
   const feriados = new Set(await datasDeFeriado(db, seg, fim));
   const eventos = await eventosNoPeriodo(db, seg, fim);
-  // Ausências aprovadas de dia inteiro (férias, atestado sem horas). Folga de algumas horas não diz o horário: não entra.
+  // Ausências aprovadas: dias inteiros antigos e os blocos exatos dos novos pedidos.
   const ausencias = (await db.query(
-    `select usuario_id, tipo, inicio::text as inicio, fim::text as fim, horas from rh_pedidos
+    `select usuario_id, tipo, inicio::text as inicio, fim::text as fim, horas,periodos from rh_pedidos
       where estado = 'APROVADO' and usuario_id = any($1::int[]) and inicio <= $3 and fim >= $2`, [ids, seg, fim],
   )).rows;
   // Projetos de cada pessoa: tarefas abertas no cronograma.
@@ -440,6 +441,7 @@ rotasRHCentral.get('/rh/disponibilidade', async (req, res) => {
       for (const [a, b] of intervalos) {
         for (let m = a; m + 30 <= b; m += 30) {
           if (m < 6 * 60 || m >= 24 * 60) continue;
+          if(ausencias.some(x=>x.usuario_id===p.id&&x.periodos?.some(periodo=>periodo.data===d&&periodo.blocos.includes(horaDe(m)))))continue;
           if (doDia.some((e) => sobreposicao([[m, m + 30]], minutosDe(e.hora_inicio), minutosDe(e.hora_fim)) > 0)) continue;
           const k = horaDe(m);
           (blocos[d][k] ||= []).push(p.id);

@@ -4,8 +4,15 @@ Os módulos do RH foram integrados a este sistema a partir do `HTML.RH`. Funcion
 Banco de Horas fica em Minhas. As decisões iniciais e as alterações posteriores ficam registradas aqui.
 
 Regra atual do banco: cada pessoa consulta o próprio; gestores consultam todos; RH e ADM consultam e
-editam todos, inclusive o próprio banco. Gestores são os responsáveis cadastrados em funcionários ou
-os gerentes/diretores dos centros ativos, considerando as substituições autorizadas no sistema.
+editam todos, inclusive o próprio banco. Gestores são os gerentes/diretores dos centros ativos (o Gestor e
+o Diretor de cada funcionário vêm do departamento dele, um centro de custo), considerando as substituições
+autorizadas no sistema.
+
+14/12/2026: Departamento = centro de custo marcado pelo ADM ("Também é departamento"); Gestor e Diretor
+do funcionário são o Gerente e o Diretor desse centro (os campos Gestor e Diretor saíram da ficha).
+Cargo e setor só da lista da Estrutura organizacional. Remuneração com uma ou mais fontes (nome livre +
+valor); a soma é o salário bruto e, na folha, cada fonte vira uma conta a pagar. Planilha de horários sem
+o botão "Novos totais por dia" e sem as notas sobre a versão.
 
 ## Decisões
 
@@ -54,7 +61,7 @@ O HTML do site antigo (`HTML.RH`, fora do repositório) foi trazido inteiro, men
 | Funcionários | RH › Funcionários | Todo login ativo já é funcionário (a lista vem dos logins; o ADM pré-cadastra quem ainda não entrou). O RH completa a ficha: dados pessoais, contato, endereço, formação, PIX, observações, foto (reduzida para 250 px), CPF (dígitos conferidos, único). Ver ficha, Editar ficha, crachá (85 × 54 mm, 10 por A4, QR com o CPF), Exportar resumo e Fichas completas (CSV, sem fotos), Relatório mensal do banco (com assinaturas). Busca de CEP pela internet não entrou (mandaria dado pessoal para fora). |
 | Planilha de Horas | RH › Planilha de horários; consulta também em Tarefas | Substitui a jornada: totais por dia ou blocos de 30 min (06:00–24:00, domingo a sábado), Trabalho / Almoço / Aula. Versões com período (2026.1, 2026.2) e vigência; Atualizar corrige a última do período, exceto o histórico importado. Plano de estudo (linhas e um PDF). Montam o RH e o Gestor ou Diretor da pessoa; ninguém monta a própria (o ADM pode). A pessoa vê a dela. Sem planilha, vale a jornada antiga. |
 | Banco de Horas | Banco de Horas (era "Meu RH") | O previsto sai da planilha vigente em cada dia. Crédito inicial (saldo de abertura) na ficha. Eventos que abonam tiram o previsto; eventos de horas em dobro dobram o trabalhado (menos estagiário). |
-| Folga e Férias | Minhas › Solicitações › Férias e folgas | Mesmo pedido de antes (folga em horas). Documento de férias: aguardando o modelo da Rebeca. |
+| Folga e Férias | Minhas › Solicitações › Férias e folgas | Nova solicitação reúne folga e férias em abas. Todos solicitam somente para si, inclusive RH e Admin; o servidor também bloqueia solicitar e enviar comprovante por outra pessoa. Folga tem datas individuais e blocos de 30 minutos; férias têm início e término de 15 dias. Motivo e observação são separados. Comprovante por arquivo (PDF/JPG/PNG/DOCX, até 10 MB) ou link; atestado e prova exigem um deles. Documento de férias: aguardando o modelo da Rebeca. |
 | Calendário | Tarefas › Calendário | Camadas novas para todos: Eventos da empresa e Férias e folgas da equipe (aprovadas; atestados e provas só com o RH). |
 | Eventos | ADM › Configurações › Eventos | O ADM cadastra direto, sem aprovação. Um evento vale para todos ou para uma pessoa. Feriados continuam em ADM › Feriados. |
 | Estrutura organizacional | ADM › Configurações › Estrutura organizacional | Cargos, Setores, Departamentos (listas da ficha; nome repetido sem diferença de acento é recusado; renomear atualiza os funcionários; em uso não se exclui) e Tipos de eventos (modo de datas, abono, dobra, cor, ícone; com eventos, desativa). |

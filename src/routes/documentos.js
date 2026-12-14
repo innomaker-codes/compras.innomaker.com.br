@@ -11,6 +11,8 @@ import { config } from '../config.js';
 import { mutacao } from '../lib/mutacao.js';
 import { obterBanco } from '../db/index.js';
 import { texto, id, opcao, erro } from '../lib/http.js';
+import {ehDocx} from '../lib/documento-docx.js';
+import {podeSolicitarPor} from '../lib/rh-solicitante.js';
 
 export const rotasDocumentos = Router();
 
@@ -27,8 +29,11 @@ function tipoReal(buf) {
   return null;
 }
 
-rotasDocumentos.post(['/documentos','/documentos/plano-estudo'], mutacao(async ({ q, user }, req) => {
+rotasDocumentos.post(['/documentos','/documentos/plano-estudo','/documentos/solicitacao-rh'], mutacao(async ({ q, user }, req) => {
   const planoEstudo=req.path==='/documentos/plano-estudo';
+  const solicitacaoRh=req.path==='/documentos/solicitacao-rh';
+  if(solicitacaoRh&&!podeSolicitarPor(user,id(req.body.usuario_id,'Funcionário')))throw erro(403,'Você só pode enviar comprovante para a sua solicitação.');
+  if(solicitacaoRh&&!(await q.query('select 1 from usuarios where id=$1 and ativo and not excluido',[id(req.body.usuario_id)])).rows.length)throw erro(400,'Selecione um funcionário ativo.');
   if(planoEstudo){
     const usuarioId=id(req.body.usuario_id,'Funcionário');
     const f=(await q.query('select gestor_id,diretor_id from rh_funcionarios where usuario_id=$1',[usuarioId])).rows[0];
@@ -42,7 +47,8 @@ rotasDocumentos.post(['/documentos','/documentos/plano-estudo'], mutacao(async (
   const buf = Buffer.from(b64, 'base64');
   if (!buf.length) throw erro(400, 'Arquivo vazio.');
   if (buf.length > (planoEstudo ? 12*1024*1024 : MAX)) throw erro(413, `Arquivo maior que ${planoEstudo ? 12 : 10} MB.`);
-  const real = tipoReal(buf);
+  const real = solicitacaoRh&&ehDocx(buf) ? {mime:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',ext:'docx'} : tipoReal(buf);
+  if(solicitacaoRh&&!['application/pdf','image/jpeg','image/png','application/vnd.openxmlformats-officedocument.wordprocessingml.document'].includes(real?.mime))throw erro(400,'Envie PDF, JPG, PNG ou DOCX como comprovante.');
   if(planoEstudo && real?.mime!=='application/pdf')throw erro(400,'O plano de estudo precisa ser um PDF.');
   if (!real) throw erro(400, 'Tipo de arquivo não aceito. Envie PDF, imagem (JPG, PNG, WEBP) ou XML da nota fiscal.');
   const sha = crypto.createHash('sha256').update(buf).digest('hex');
@@ -88,8 +94,8 @@ async function podeBaixar(db, user, d) {
   // Comprovante de pedido do RH (atestado, prova): o RH e o Gestor ou Diretor do pedido.
   if (d.entidade === 'rh_pedido') {
     if (pode(user, 'rh')) return true;
-    const r = (await db.query('select gestor_id, diretor_id from rh_pedidos where id = $1', [d.entidade_id])).rows[0];
-    return Boolean(r && [r.gestor_id, r.diretor_id].includes(user.id));
+    const r = (await db.query('select usuario_id,gestor_id, diretor_id from rh_pedidos where id = $1', [d.entidade_id])).rows[0];
+    return Boolean(r && [r.usuario_id,r.gestor_id, r.diretor_id].includes(user.id));
   }
   // PDF do plano de estudo (Planilha de Horas): a pessoa, o RH e o Gestor ou Diretor dela.
   if (d.entidade === 'rh_planilha') {

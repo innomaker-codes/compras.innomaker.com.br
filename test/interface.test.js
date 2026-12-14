@@ -9,6 +9,7 @@ process.env.PGLITE_DIR = 'memory://';
 process.env.DB_DRIVER = 'pglite';
 process.env.ADMIN_EMAILS = 'rebecacarvalho.innomaker@gmail.com';
 process.env.ROTINAS = 'off';
+process.env.ANEXOS_DIR = './data/anexos-teste';
 
 // Superfície mínima de saída: registra HTML e eventos sem simular layout.
 class Saida {
@@ -513,4 +514,38 @@ test('Plano de estudo exibe os campos e seleções iniciais do modelo',async()=>
   assert.match(html,/Até 12 MB/);assert.match(html,/value="20"/);assert.match(html,/value="08:00" selected/);
   assert.equal((html.match(/name="dias" value="\d" checked/g)||[]).length,5);
   assert.match(html,/name="limpar" checked/);assert.match(html,/prioridade sobre o PDF/);
+});
+
+test('Anexar NF libera a próxima ação no Acompanhamento, inclusive com boleto pendente e serviço',async()=>{
+  email='rebecacarvalho.innomaker@gmail.com';limparCache();
+  estado.usuario=(await (await fetch('/api/me')).json()).usuario;
+  const db=await (await import('../src/db/index.js')).obterBanco();
+  const centro=(await db.query("select id from centros_custo where tipo='AREA' limit 1")).rows[0].id;
+  const ped=(await db.query("insert into pedidos(codigo,centro_id,origem,solicitante_id) values('PED-NF-INTERFACE',$1,'AREA',$2) returning id",[centro,estado.usuario.id])).rows[0].id;
+  const compras=[];
+  for(const [idx,tipo] of ['material','boleto','servico','semNota'].entries()){
+    const item=(await db.query("insert into pedido_itens(pedido_id,seq,centro_id,tipo,categoria,nome,unidade,quantidade,estado) values($1,$2,$3,'AREA',$4,$5,$6,1,'APROVADO') returning id",[ped,idx+1,centro,tipo==='servico'?'Serviços':'Consumíveis',`Teste NF ${tipo}`,tipo==='servico'?'Serviço':'un'])).rows[0].id;
+    const co=(await db.query("insert into compras(item_id,quem_paga,quantidade,valor_total,forma_pagamento,data_compra,criado_por) values($1,'EMPRESA',1,10,'PIX',current_date,$2) returning id",[item,estado.usuario.id])).rows[0].id;
+    compras.push([tipo,co]);
+  }
+  const gravar=async(url,dados)=>{const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json','X-Request-Id':crypto.randomUUID()},body:JSON.stringify(dados)});assert.ok(r.ok,await r.clone().text());return r.json();};
+  const el=new Saida();const tela=await PAGINAS.acompanhamento.montar(el,new URLSearchParams());
+  const principal=tipo=>el.querySelector('[data-corpo]').innerHTML.split('<tr').find(r=>r.includes(`Teste NF ${tipo}`)).split('<details class="mais">')[0];
+  for(const [tipo,co] of compras){
+    assert.match(principal(tipo),/data-acao="documento"/);
+    if(tipo==='semNota')continue;
+    if(tipo==='boleto')await gravar('/api/compras/solicitar-documentos',{compra_ids:[co],tipos:['NFE','BOLETO']});
+    const doc=await gravar('/api/documentos',{tipo:'NFE',nome:`nf-${tipo}.pdf`,conteudo:Buffer.from('%PDF-1.7\nnota de teste').toString('base64')});
+    await gravar(`/api/compras/${co}/documentos`,{anexos:[doc.id]});await tela.recarregar();
+    assert.doesNotMatch(principal(tipo),/data-acao="documento"/,'a NF anexada não é solicitada novamente');
+    assert.match(principal(tipo),new RegExp(`data-acao="${tipo==='servico'?'verServico':'chegada'}"`));
+  }
+  const lista=await (await fetch('/api/compras')).json();
+  assert.ok(lista.find(c=>c.id===compras.find(([t])=>t==='boleto')[1]).docs_pedidos.tipos.includes('BOLETO'));
+  const linhaBoleto=el.querySelector('[data-corpo]').innerHTML.split('<tr').find(r=>r.includes('Teste NF boleto'));
+  assert.match(linhaBoleto,/Financeiro pediu boleto/);assert.doesNotMatch(linhaBoleto,/Financeiro pediu nota fiscal/);assert.match(linhaBoleto,/>Anexar boleto</);
+  assert.ok(lista.filter(c=>compras.some(([,id])=>id===c.id)).every(c=>c.situacao==='COMPRADO'),'anexar a nota não declara uma entrega ainda não registrada');
+  const materialId=compras.find(([t])=>t==='material')[1],inspetor=(await db.query("select id from usuarios where email='estoque.teste@innomaker.test'")).rows[0].id;
+  await gravar(`/api/compras/${materialId}/recebimentos`,{quantidade:1,data:'2026-12-14',precisa_inspecao:true,inspetor_id:inspetor});await tela.recarregar();
+  assert.match(principal('material'),/data-acao="verInspecao"/);
 });

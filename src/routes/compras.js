@@ -32,7 +32,7 @@ const FORMAS = ['PIX', 'BOLETO', 'CARTAO', 'TRANSFERENCIA', 'DINHEIRO'];
 
 const SELECT_COMPRAS = `
   select co.*, i.nome, i.categoria, i.unidade, i.pedido_id, i.quantidade as item_quantidade, i.centro_id, i.tipo, i.estado as item_estado,
-         p.codigo as pedido_codigo, p.data_desejada, p.solicitante_id, s.nome as solicitante_nome,
+         p.codigo as pedido_codigo, p.data_desejada, p.solicitante_id, p.manutencao_id, s.nome as solicitante_nome,
          c.codigo as centro_codigo, c.nome as centro_nome, coalesce(f.nome, co.fornecedor_nome) as fornecedor,
          fu.nome as funcionario_nome,
          (select coalesce(sum(r.quantidade), 0) from recebimentos r where r.compra_id = co.id) as recebido,

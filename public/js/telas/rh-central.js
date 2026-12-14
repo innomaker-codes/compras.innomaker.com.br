@@ -1,8 +1,10 @@
 // O resto da Central de RH antiga (HTML.RH), decisões de 09/12/2026 (tarde). Servidor: src/routes/rh-central.js
 // e src/routes/rh.js.
-//  - ADM › Configurações › Estrutura organizacional: cargos, setores, departamentos e tipos de evento.
+//  - ADM › Configurações › Estrutura organizacional: cargos, setores e tipos de evento. Os departamentos são os
+//    centros de custo marcados como departamento em ADM › Centros de custo (14/12/2026).
 //  - ADM › Configurações › Eventos: o ADM cadastra direto, sem aprovação; aparecem no Calendário de todos.
 //  - RH › Funcionários: ficha completa (como a antiga, sem o ponto), crachá, CSV e relatório mensal do banco.
+//    Cargo, setor e departamento são menus; a remuneração tem uma ou mais fontes (a soma é o salário bruto).
 import {
   api, h, seguro, avisar, formulario, confirmar, painel, tabela, acoes, numeros, dataBR, dataHora, moeda, num, hojeISO,
   normal, opcoesPessoas,
@@ -51,7 +53,7 @@ function imprimir(html, classe) {
 
 // =====================================================================
 // ADM › Configurações › Estrutura organizacional
-const SUBS = [['CARGO', 'Cargos', 'cargo'], ['SETOR', 'Setores', 'setor'], ['DEPARTAMENTO', 'Departamentos', 'departamento'], ['TIPOS', 'Tipos de eventos', 'tipo de evento']];
+const SUBS = [['CARGO', 'Cargos', 'cargo'], ['SETOR', 'Setores', 'setor'], ['TIPOS', 'Tipos de eventos', 'tipo de evento']];
 
 export async function estruturaAdm(el) {
   visualRh(el);
@@ -60,7 +62,7 @@ export async function estruturaAdm(el) {
   let tipos = [];
   const desenhar = () => {
     const [, rotulo, singular] = SUBS.find(([v]) => v === sub);
-    el.innerHTML = h`${cabecalhoRh('Estrutura Organizacional', 'Cargos, setores, departamentos e tipos de eventos da empresa.')}
+    el.innerHTML = h`${cabecalhoRh('Estrutura Organizacional', 'Cargos, setores e tipos de eventos da empresa. Departamentos: ADM › Centros de custo, marcando "Também é departamento".')}
       <div class="filtros"><div class="segmentos"><div role="group" aria-label="Estrutura">${SUBS.map(([v, r]) => h`<button type="button" class="segmento" data-acao="sub" data-id="${v}" aria-pressed="${String(sub === v)}">${r}</button>`)}</div></div>
         <span class="espaco"></span><button class="btn btn-principal" data-acao="novo">${sub === 'TIPOS' ? 'Novo tipo de evento' : `Cadastrar ${singular}`}</button></div>
       ${sub === 'TIPOS' ? tabela({
@@ -81,7 +83,7 @@ export async function estruturaAdm(el) {
         ],
       }) : tabela({
         linhas: lista.filter((x) => x.tipo === sub),
-        vazio: `Nenhum ${singular} cadastrado. A ficha do funcionário também inclui aqui o que for digitado nela.`,
+        vazio: `Nenhum ${singular} cadastrado.`,
         colunas: [
           { titulo: 'Nome', ordem: (x) => x.nome, valor: (x) => h`<strong>${x.nome}</strong>` },
           { titulo: 'Descrição', valor: (x) => x.descricao || '—' },
@@ -286,7 +288,7 @@ const SECOES_FICHA = [
     ['rg_orgao', 'Órgão expedidor / UF'], ['cnh', 'CNH'], ['cnh_orgao', 'Órgão expedidor da CNH'], ['ctps', 'CTPS'], ['tipo_sanguineo', 'Tipo sanguíneo'], ['alergias', 'Alergias e observações de saúde']]],
   ['Formação acadêmica', [['escolaridade', 'Grau de instrução'], ['area_formacao', 'Área de formação'], ['instituicao', 'Instituição'], ['matricula_academica', 'Matrícula acadêmica'],
     ['coeficiente', 'Coeficiente de rendimento'], ['lattes', 'Currículo Lattes']]],
-  ['Dados financeiros', [['salario', 'Salário bruto / bolsa'], ['pix_chave', 'Chave PIX'], ['pix_banco', 'Banco do PIX'], ['obs_salario', 'Observações sobre salário ou bolsa']]],
+  ['Dados financeiros', [['salario', 'Salário bruto'], ['fontes_salario', 'Fontes da remuneração'], ['pix_chave', 'Chave PIX'], ['pix_banco', 'Banco do PIX'], ['obs_salario', 'Observações sobre salário ou bolsa']]],
   ['Banco de horas', [['banco_inicio', 'Início da apuração'], ['credito_inicial', 'Crédito inicial']]],
   ['Outras informações', [['obs_funcionario', 'Observações do funcionário'], ['observacao', 'Observação do RH']]],
 ];
@@ -300,6 +302,7 @@ function valorFicha(x, k) {
   const v = x[k];
   if (k === 'vinculo') return VINCULO[v] || v;
   if (k === 'salario') return v ? moeda(v) : '';
+  if (k === 'fontes_salario') return (x.partes_salario || []).map((p) => `${p.fonte}: ${moeda(p.valor)}`).join(' · ');
   if (k === 'credito_inicial') return hm(Number(x.credito_inicial_min || 0));
   if (k === 'carga_semanal' && v != null && v !== '') return `${num(v)} h`;
   if (DATAS.includes(k)) return v ? dataBR(v) : '';
@@ -310,7 +313,8 @@ export const fotoOuIniciais = (x, classe = 'avatar') => (x.foto ? h`<img class="
 
 export async function verFicha(uid) {
   const r = await api(`/api/rh/funcionarios/${uid}`);
-  const x = juntar({ ...r.funcionario, salario: r.salarios[0]?.salario }, r.ficha);
+  const vigente = r.salarios.find((s) => s.inicio <= hojeISO()) || r.salarios[0];
+  const x = juntar({ ...r.funcionario, salario: vigente?.salario, partes_salario: vigente?.partes }, r.ficha);
   painel({
     titulo: 'Ficha do funcionário',
     corpo: h`<div class="ficha-topo">${fotoOuIniciais(x, 'foto-ficha')}<div><h3>${x.nome_social || x.nome}</h3><p class="sub">${x.email || 'E-mail não informado'}</p>
@@ -341,23 +345,48 @@ function reduzirFoto(arquivo) {
 }
 
 // Formulário da ficha completa (RH). opcoesPonto: pessoas do PontoFácil livres (vem de rh.js).
+// Cargo e setor: da Estrutura organizacional. O valor que a ficha já tinha continua no menu para não se perder.
+export function opcoesEstrutura(estrutura, tipo, atual) {
+  const nomes = estrutura.filter((e) => e.tipo === tipo).map((e) => e.nome);
+  if (atual && !nomes.includes(atual)) nomes.unshift(atual);
+  return nomes.map((n) => ({ valor: n, rotulo: n }));
+}
+// Departamento: centros de custo marcados como departamento (e o que a ficha já tem, mesmo desmarcado).
+export const opcoesDepartamento = (centros, atualId = null) => centros
+  .filter((c) => (c.departamento && c.ativo) || (atualId && c.id === atualId)).map((c) => ({ valor: c.id, rotulo: c.nome }));
+
+// Valor digitado no formato brasileiro (1.234,56) para número.
+export function lerValor(s) {
+  let t = String(s ?? '').trim().replace(/\s|R\$/g, '');
+  if (t.includes(',')) t = t.replace(/\./g, '').replace(',', '.');
+  const n = Number(t);
+  return Number.isFinite(n) ? n : 0;
+}
+const linhaParte = (p = {}) => h`<div class="parte-remuneracao" data-parte>
+  <label class="campo"><span>Fonte</span><input data-fonte maxlength="80" value="${p.fonte || ''}" placeholder="Ex.: Innomaker CLT"></label>
+  <label class="campo"><span>Valor mensal (R$)</span><input data-valor inputmode="decimal" maxlength="20" value="${p.valor != null && p.valor !== '' ? String(p.valor).replace('.', ',') : ''}"></label>
+  <button type="button" class="btn btn-pequeno" data-remover-parte>Remover</button></div>`;
+
 export async function editarFicha(uid, opcoesPonto) {
-  const [r, estrutura, pessoas] = await Promise.all([api(`/api/rh/funcionarios/${uid}`), api('/api/rh/estrutura'), opcoesPessoas()]);
+  const [r, estrutura, centros] = await Promise.all([api(`/api/rh/funcionarios/${uid}`), api('/api/rh/estrutura'), api('/api/centros')]);
   const f = r.funcionario;
   const valores = { ...f, ...r.ficha.dados, cpf: r.ficha.cpf };
-  const lista = (tipo) => h`<datalist id="lista-${tipo}">${estrutura.filter((e) => e.tipo === tipo).map((e) => h`<option value="${e.nome}"></option>`)}</datalist>`;
   const sec = (t) => ({ tipo: 'html', html: h`<h3 class="secao-form">${t}</h3>` });
+  // Remuneração: parte da última gravada (salário antigo, sem fontes, vira uma linha sem nome).
+  const ultima = r.salarios[0];
+  const partes = ultima ? (ultima.partes?.length ? ultima.partes : [{ fonte: '', valor: ultima.salario }]) : [{}];
   let fotoNova;
+  let caixaRem;
   const campos = [
     { tipo: 'html', html: h`<div class="ficha-topo"><span data-foto>${fotoOuIniciais({ ...f, foto: r.ficha.foto }, 'foto-ficha')}</span><div><strong>${f.nome}</strong><p class="sub">${f.email}</p>
       <label class="btn btn-pequeno">Trocar foto<input type="file" accept="image/jpeg,image/png,image/webp" data-arquivo-foto hidden></label>
-      <button type="button" class="btn btn-pequeno" data-remover-foto>Remover foto</button><small>JPG, PNG ou WebP até 2 MB.</small></div></div>
-      ${lista('CARGO')}${lista('SETOR')}${lista('DEPARTAMENTO')}` },
+      <button type="button" class="btn btn-pequeno" data-remover-foto>Remover foto</button><small>JPG, PNG ou WebP até 2 MB.</small></div></div>` },
     sec('Vínculo e trabalho'),
     { nome: 'matricula', rotulo: 'Matrícula (crachá)', max: 30 },
-    { nome: 'departamento', rotulo: 'Departamento', lista: 'lista-DEPARTAMENTO', max: 120 },
-    { nome: 'cargo', rotulo: 'Cargo', lista: 'lista-CARGO', max: 120 },
-    { nome: 'setor', rotulo: 'Setor', lista: 'lista-SETOR', max: 120 },
+    { nome: 'centro_id', rotulo: 'Departamento', tipo: 'select', opcoes: opcoesDepartamento(centros, f.centro_id),
+      vazio: !f.centro_id && f.departamento ? `${f.departamento} (sem centro de custo)` : 'Sem departamento' },
+    { nome: 'cargo', rotulo: 'Cargo', tipo: 'select', opcoes: opcoesEstrutura(estrutura, 'CARGO', f.cargo), vazio: 'Sem cargo' },
+    { nome: 'setor', rotulo: 'Setor', tipo: 'select', opcoes: opcoesEstrutura(estrutura, 'SETOR', f.setor), vazio: 'Sem setor' },
     { nome: 'vinculo', rotulo: 'Tipo de vínculo', tipo: 'select', vazio: false, opcoes: Object.entries(VINCULO).map(([valor, rotulo]) => ({ valor, rotulo })) },
     { nome: 'funcao', rotulo: 'Função', max: 120 },
     { nome: 'admissao', rotulo: 'Data da matrícula (início do ponto)', tipo: 'data' },
@@ -366,8 +395,6 @@ export async function editarFicha(uid, opcoesPonto) {
     { nome: 'fim_contrato', rotulo: 'Fim do contrato', tipo: 'data' },
     { nome: 'carga_semanal', rotulo: 'Carga horária semanal (h)', tipo: 'decimal' },
     { nome: 'espaco_nuvem', rotulo: 'Espaço na nuvem (GB)', tipo: 'decimal' },
-    { nome: 'gestor_id', rotulo: 'Gestor (aprova folgas e férias)', tipo: 'select', opcoes: pessoas, vazio: 'Sem gestor' },
-    { nome: 'diretor_id', rotulo: 'Diretor (aprova férias)', tipo: 'select', opcoes: pessoas, vazio: 'Sem diretor (o ADM aprova)' },
     { nome: 'principais_funcoes', rotulo: 'Principais funções', tipo: 'textarea', max: 2000 },
     { nome: 'resumo', rotulo: 'Resumo profissional', tipo: 'textarea', max: 2000 },
     sec('Ponto e banco de horas'),
@@ -405,7 +432,13 @@ export async function editarFicha(uid, opcoesPonto) {
     { nome: 'coeficiente', rotulo: 'Coeficiente de rendimento', max: 20 },
     { nome: 'lattes', rotulo: 'Currículo Lattes (link)', tipo: 'url', max: 300 },
     sec('Remuneração e pagamento'),
-    { tipo: 'html', html: h`<p class="sub">O salário mensal tem histórico próprio: use a ação Salário na lista de funcionários.</p>` },
+    { tipo: 'html', html: h`<div class="remuneracao" data-remuneracao>
+      <div data-partes>${partes.map(linhaParte)}</div>
+      <button type="button" class="btn btn-pequeno" data-adicionar-parte>Adicionar fonte</button>
+      <p class="total">Salário bruto: <strong data-total-bruto></strong></p>
+      <label class="campo"><span>Vale a partir de</span><input type="date" data-rem-inicio value="${hojeISO()}"></label>
+      ${r.salarios.length ? h`<details><summary>Histórico</summary><ul class="lista-simples">${r.salarios.map((x) => h`<li>${moeda(x.salario)} desde ${dataBR(x.inicio)}${x.partes?.length ? h`<span class="sub">${x.partes.map((p) => `${p.fonte}: ${moeda(p.valor)}`).join(' · ')}</span>` : ''}</li>`)}</ul></details>` : ''}
+    </div>` },
     { nome: 'pix_chave', rotulo: 'Chave PIX', max: 140 },
     { nome: 'pix_banco', rotulo: 'Banco do PIX', max: 80 },
     { nome: 'obs_salario', rotulo: 'Observações sobre salário ou bolsa', tipo: 'textarea', max: 1000 },
@@ -414,12 +447,28 @@ export async function editarFicha(uid, opcoesPonto) {
   ];
   return formulario({
     titulo: `Ficha de ${f.nome}`,
-    descricao: 'Só o RH vê a ficha. Cargo, setor e departamento novos entram nas listas da Estrutura organizacional.',
+    descricao: 'Só o RH vê a ficha.',
     campos,
     valores,
     largo: true,
     botao: 'Salvar ficha',
     aoMontar: (dlg) => {
+      caixaRem = dlg.querySelector('[data-remuneracao]');
+      const somar = () => {
+        const total = [...caixaRem.querySelectorAll('[data-valor]')].reduce((t, i) => t + Math.round(lerValor(i.value) * 100), 0) / 100;
+        caixaRem.querySelector('[data-total-bruto]').textContent = moeda(total);
+      };
+      caixaRem.addEventListener('input', somar);
+      caixaRem.addEventListener('click', (ev) => {
+        if (ev.target.closest('[data-adicionar-parte]')) {
+          caixaRem.querySelector('[data-partes]').insertAdjacentHTML('beforeend', linhaParte().toString());
+          caixaRem.querySelector('[data-parte]:last-child [data-fonte]').focus();
+        } else if (ev.target.closest('[data-remover-parte]')) {
+          ev.target.closest('[data-parte]').remove();
+          somar();
+        }
+      });
+      somar();
       const caixa = dlg.querySelector('[data-foto]');
       dlg.querySelector('[data-arquivo-foto]').addEventListener('change', async (ev) => {
         const arq = ev.target.files[0];
@@ -434,7 +483,11 @@ export async function editarFicha(uid, opcoesPonto) {
         caixa.innerHTML = fotoOuIniciais({ ...f, foto: '' }, 'foto-ficha').toString();
       });
     },
-    aoEnviar: (d, opId) => api(`/api/rh/funcionarios/${uid}`, { metodo: 'PUT', opId, dados: { ...d, ficha: true, ...(fotoNova !== undefined ? { foto: fotoNova } : {}), versao: f.versao } }),
+    aoEnviar: (d, opId) => api(`/api/rh/funcionarios/${uid}`, { metodo: 'PUT', opId, dados: { ...d, ficha: true, ...(fotoNova !== undefined ? { foto: fotoNova } : {}), versao: f.versao,
+      remuneracao: {
+        partes: [...caixaRem.querySelectorAll('[data-parte]')].map((l) => ({ fonte: l.querySelector('[data-fonte]').value, valor: l.querySelector('[data-valor]').value })),
+        inicio: caixaRem.querySelector('[data-rem-inicio]').value,
+      } } }),
   });
 }
 

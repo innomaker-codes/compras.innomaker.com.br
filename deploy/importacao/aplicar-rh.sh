@@ -5,7 +5,7 @@ umask 077
 bundle=$(CDPATH= cd -- "${1:?Informe a pasta privada do pacote}" && pwd)
 modo=${2:-completo}
 case "$modo" in completo|somente-codigo) ;; *) echo 'Modo de atualizacao invalido.' >&2; exit 1 ;; esac
-repo="$HOME/apps/compras"
+repo="${RH_REPO:-$HOME/apps/compras}"
 test -d "$repo/.git"
 test -s "$repo/deploy/.env.producao"
 if [ "$modo" = completo ]; then
@@ -22,9 +22,11 @@ while IFS= read -r file; do
   fi
 done < "$bundle/alteracoes-servidor.txt"
 cd "$repo/deploy"
-dc() { docker compose --env-file .env.producao "$@"; }
+# O contexto do build e isolado: uma publicacao por pacote nao modifica o checkout do Git.
+printf 'services:\n  app:\n    build:\n      context: "%s"\n      dockerfile: deploy/Dockerfile\n' "$bundle/codigo" > "$bundle/compose-pacote.yml"
+dc() { docker compose --env-file .env.producao -f "$repo/deploy/docker-compose.yml" -f "$bundle/compose-pacote.yml" "$@"; }
 dc ps --status running --services | grep -qx app || { echo 'O app precisa estar em execucao.' >&2; exit 1; }
-backup="$HOME/backups/compras/rh-$(TZ=America/Sao_Paulo date +%Y%m%d-%H%M%S)-$$"
+backup="${RH_BACKUPS:-$HOME/backups/compras}/rh-$(TZ=America/Sao_Paulo date +%Y%m%d-%H%M%S)-$$"
 mkdir -p "$backup"
 tar -czf "$backup/codigo-antes.tgz" -C "$repo" src public scripts package.json package-lock.json deploy/Dockerfile
 app_stopped=0
@@ -36,8 +38,7 @@ on_exit() {
   exit "$code"
 }
 trap on_exit EXIT
-# Copia somente o codigo previsto no pacote; preserva .env.producao e os volumes do servidor.
-tar -cf - -C "$bundle/codigo" . | tar -xf - -C "$repo"
+# A imagem usa os arquivos do pacote sem copiar sobre src/public/scripts do servidor.
 dc build app
 dc stop app
 app_stopped=1
