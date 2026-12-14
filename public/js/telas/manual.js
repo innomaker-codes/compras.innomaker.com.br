@@ -57,7 +57,7 @@ const SECOES = [
   ]],
   ['ferias-folgas', 'Minhas', 'Férias e folgas', 'minhas?tipo=ferias', 'Todos', [
     'Em Minhas › Solicitações › Férias e folgas, clique em Nova solicitação. Na mesma janela, escolha Solicitar folga ou Solicitar férias e preencha o motivo e, se precisar, a observação. Todos solicitam somente para si, inclusive RH e Admin.',
-    'Para folga, selecione Folga banco de horas, Atestado ou Dia de prova / exame. Adicione cada data e marque os blocos de 30 minutos da ausência. O total é calculado automaticamente. Atestado e prova exigem comprovante: PDF, JPG, PNG ou DOCX de até 10 MB, ou um link.',
+    'Para folga, selecione Folga banco de horas, Atestado ou Dia de prova / exame. Adicione cada data e marque os horários de trabalho: cada botão, como 09:00, corresponde a 30 minutos; almoço e aulas ficam fora da seleção. Dia todo marca só o trabalho previsto. Se existir apenas o total do dia, o RH precisa cadastrar a grade em Planilha de horários. O total solicitado é automático. Atestado e prova exigem comprovante: PDF, JPG, PNG ou DOCX de até 10 MB, ou um link.',
     'Para férias, informe início e término: cada pedido corresponde a 15 dias corridos e reserva 1 ponto, acumulado a cada ano completo desde a efetivação.',
     'Antes de enviar, a janela informa se você pode pedir férias e se pode pedir todas as horas de folga selecionadas. Mostra pontos usados e reservados, próximo ponto, saldo livre e quanto sobra ou falta. Ao mudar datas ou horários, a conferência é atualizada. A disponibilidade para enviar continua sujeita às aprovações.',
     'Férias passam por RH, Gestor e Diretor; folga do banco, por RH e Gestor; atestado, pelo RH; prova, pelo Gestor. Você é avisado a cada passo. Férias aprovadas: a carta do RH chega por e-mail em PDF, com o convite que marca o período na sua agenda (o Gestor, o Diretor e a conta geral do RH recebem o convite). As horas da folga só são descontadas após a aprovação final; canceladas pelo RH, são devolvidas nas mesmas datas.',
@@ -220,6 +220,7 @@ const SECOES = [
   ]],
   ['acompanhamento', 'Suprimentos', 'Acompanhamento e recebimento', 'acompanhamento', 'Suprimentos', [
     'Acompanhamento lista as compras feitas: previsão, transporte, rastreio, pagamento e documentos. Atrasadas aparecem em destaque.',
+    'Só a categoria Serviço (Serviços no cadastro existente) define um serviço; a unidade comercial não define. O Admin corrige em ⋯ › Corrigir categoria (ADM), ou no detalhe do item, com motivo registrado no histórico. Trocar entre material e serviço exige regularizar os recebimentos que já existirem.',
     'Anexada a nota fiscal, a ação principal muda para Registrar chegada nos materiais ou Ver confirmação do serviço nos serviços. Boleto pendente continua em ⋯ › Anexar boleto e não bloqueia a chegada. Se o recebimento já aguarda inspeção, use Ver inspeção.',
     'Quando chegar, registre o recebimento (pode ser parcial) e escolha o inspetor. A inspeção libera a entrada no estoque.',
     'Chegou mais do que foi comprado (bonificação, envio a mais do fornecedor)? Registre a quantidade que chegou e explique nas observações: o sistema aceita, guarda quanto veio a mais e avisa quem pediu e Suprimentos. O que veio a mais entra no estoque pelo mesmo valor unitário da compra.',

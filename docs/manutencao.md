@@ -88,7 +88,7 @@ QR). Começa do zero, sem importar a planilha antiga.
 - **Manual:** as seções de Manutenção do Manual do sistema (pé do menu lateral, para todos).
 
 ## Serviço comprado (qualquer área)
-- Item da categoria **Serviços** (ou unidade **Serviço**) é comprado no fluxo normal, mas **não tem
+- Item da categoria **Serviços** (ou **Serviço**, no singular) é comprado no fluxo normal, mas **não tem
   chegada nem inspeção e não entra no estoque**. Em Acompanhamento, Suprimentos não registra
   chegada de serviço.
 - Quem confirma que o serviço foi prestado: o técnico da OM (ou o gestor de manutenção), quando o

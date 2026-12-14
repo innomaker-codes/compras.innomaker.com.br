@@ -530,6 +530,7 @@ test('Anexar NF libera a próxima ação no Acompanhamento, inclusive com boleto
   }
   const gravar=async(url,dados)=>{const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json','X-Request-Id':crypto.randomUUID()},body:JSON.stringify(dados)});assert.ok(r.ok,await r.clone().text());return r.json();};
   const el=new Saida();const tela=await PAGINAS.acompanhamento.montar(el,new URLSearchParams());
+  assert.match(el.querySelector('[data-corpo]').innerHTML,/data-acao="categoriaItem"[^>]*>Corrigir categoria \(ADM\)/);
   const principal=tipo=>el.querySelector('[data-corpo]').innerHTML.split('<tr').find(r=>r.includes(`Teste NF ${tipo}`)).split('<details class="mais">')[0];
   for(const [tipo,co] of compras){
     assert.match(principal(tipo),/data-acao="documento"/);
@@ -548,4 +549,17 @@ test('Anexar NF libera a próxima ação no Acompanhamento, inclusive com boleto
   const materialId=compras.find(([t])=>t==='material')[1],inspetor=(await db.query("select id from usuarios where email='estoque.teste@innomaker.test'")).rows[0].id;
   await gravar(`/api/compras/${materialId}/recebimentos`,{quantidade:1,data:'2026-12-14',precisa_inspecao:true,inspetor_id:inspetor});await tela.recarregar();
   assert.match(principal('material'),/data-acao="verInspecao"/);
+});
+
+test('Folga mostra somente trabalho, sem almoço/aula, com rótulos de início como 09:00',async()=>{
+  const {ofertaAusenciaNaData}=await import('../src/lib/rh-banco.js');
+  const {diaSolicitacaoRh}=await import('../public/js/telas/solicitacao-rh-dialogo.js');
+  const data='2026-12-14',oferta=ofertaAusenciaNaData({dias_semana:[1],entrada:'08:00',intervalo_inicio:'12:00',intervalo_fim:'13:00',saida:'17:00'},data);
+  assert.equal(oferta.previsto_minutos,480);assert.equal(oferta.blocos.length,16);
+  const html=diaSolicitacaoRh(data,{oferta,blocos:new Set(['09:00'])}).toString();
+  assert.match(html,/segunda-feira/);assert.match(html,/>09:00<\/button>/);assert.match(html,/>13:00<\/button>/);
+  assert.doesNotMatch(html,/>12:00<\/button>|>12:30<\/button>|09:00[–-]09:30|Carga prevista neste dia|Selecione os horários da ausência/);
+  const grade=ofertaAusenciaNaData({blocos:{'1-09:00':'T','1-09:30':'A','1-10:00':'E','1-10:30':'T'}},data);assert.deepEqual(grade.blocos,['09:00','10:30']);
+  const semFaixas=diaSolicitacaoRh(data,{oferta:ofertaAusenciaNaData({minutos_dia:{1:480}},data),blocos:new Set()}).toString();
+  assert.match(semFaixas,/RH precisa cadastrar os horários/);assert.doesNotMatch(semFaixas,/data-pedido-acao="bloco"/);
 });
