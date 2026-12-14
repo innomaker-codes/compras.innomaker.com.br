@@ -233,7 +233,7 @@ export async function detalheItem(id) {
       <ol class="linha-tempo">${passos.map((s) => h`<li><span class="quando">${dataHora(s.data)}${s.quem ? ` · ${s.quem}` : ''}</span><strong>${s.titulo}</strong>${s.texto ? h`<span class="motivo">${s.texto}</span>` : ''}</li>`)}</ol>
       <p><button class="btn btn-pequeno" data-hist>Ver histórico completo</button> ${estado.usuario.adm ? h`<button class="btn btn-pequeno" data-categoria-item>Corrigir categoria (ADM)</button>` : ''}</p>`.toString();
     dlg.querySelector('[data-hist]').addEventListener('click', () => verHistorico('item', i.id, i.nome));
-    dlg.querySelector('[data-categoria-item]')?.addEventListener('click',()=>corrigirCategoriaItem(i.id,()=>{dlg.close();return detalheItem(i.id);}));
+    dlg.querySelector('[data-categoria-item]')?.addEventListener('click',()=>corrigirCategoriaItem(i.id,()=>{dlg.close();return detalheItem(i.id);}).catch(e=>avisar(e.message,'erro')));
     dlg.querySelectorAll('[data-anexar-compra]').forEach((b) => b.addEventListener('click', () => {
       const c = i.compras.find((x) => String(x.id) === b.dataset.anexarCompra);
       anexarDocumentoCompra({ ...c, nome: i.nome }, () => { dlg.close?.(); return detalheItem(id); });
