@@ -262,7 +262,14 @@ const SELECT_TITULOS = `select t.*, ${STATUS_SQL('t')} as status, ${LIQUIDADO_SQ
 rotasFin.get('/fin/titulos', async (req, res) => {
   const db = await obterBanco();
   const tipo = opcao(req.query.tipo || 'PAGAR', ['PAGAR', 'RECEBER'], 'Tipo');
-  res.json((await db.query(`select * from (${SELECT_TITULOS} where t.tipo = $1) x order by x.vencimento, x.id limit 2000`, [tipo])).rows);
+  // Contas em aberto vêm todas; das quitadas e canceladas, só as 2.000 de vencimento mais recente (14/12/2026).
+  // Antes o corte era pelas 2.000 de vencimento mais antigo: com o histórico, as compras novas sumiam da lista.
+  res.json((await db.query(
+    `select * from (select x.*, row_number() over (order by x.vencimento desc, x.id desc) as recente
+                      from (${SELECT_TITULOS} where t.tipo = $1) x) y
+      where y.status not in ('LIQUIDADO', 'CANCELADO') or y.recente <= 2000
+      order by y.vencimento, y.id`, [tipo],
+  )).rows.map(({ recente, ...t }) => t));
 });
 
 rotasFin.get('/fin/titulos/:id', async (req, res) => {

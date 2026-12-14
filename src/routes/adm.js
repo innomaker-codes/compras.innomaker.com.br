@@ -8,7 +8,7 @@ import { texto, id, idOpcional, inteiro, bool, email, motivo, versao, opcao, err
 import { acessaProjeto, cuidaDoCentro, AREAS_VEEM_PEDIDOS } from '../lib/regras.js';
 import { PERFIS, NOME_PERFIL, perfilDe, gravarPerfil, perfilPadrao } from '../lib/fin-base.js';
 import { AREAS_GEREM_ESTOQUE } from '../lib/estoque.js';
-import { garantirFuncionarios } from '../lib/rh-funcionarios.js';
+import { garantirFuncionarios, INICIO_PADRAO } from '../lib/rh-funcionarios.js';
 import { CONFIGS_RH_LEGADO, validarReferenciaRh } from '../lib/rh-config-legado.js';
 
 // ---------------- Acessos ----------------
@@ -169,6 +169,13 @@ rotasUsuarios.delete('/:id', exigir('adm'), mutacao(async ({ q, user, auditar, a
   let apagado = true;
   await q.query('savepoint excluir_usuario');
   try {
+    // A ficha em branco que o sistema cria sozinho (todo login é funcionário) não é histórico: sai junto.
+    // Ficha que o RH já mexeu (ou com dados pessoais, salário, pedidos...) segura a exclusão como antes.
+    await q.query('delete from rh_jornadas where usuario_id = $1 and criado_por is null and inicio = $2', [usuarioId, INICIO_PADRAO]);
+    await q.query(
+      `delete from rh_funcionarios f where f.usuario_id = $1 and f.criado_por is null and f.versao = 1
+          and not exists (select 1 from rh_fichas x where x.usuario_id = f.usuario_id)`, [usuarioId],
+    );
     await q.query('delete from usuarios where id = $1', [usuarioId]);
     await q.query('release savepoint excluir_usuario');
   } catch (e) {
@@ -214,6 +221,7 @@ export const CONFIGS = {
   lembrete_hora: { rotulo: 'Hora do envio dos lembretes', ajuda: 'Hora do dia, de 0 a 23, horário de Brasília.', tipo: 'inteiro', min: 0, max: 23 },
   inspecao_dispensa_categorias: { rotulo: 'Categorias sem inspeção', ajuda: 'Itens destas categorias vão direto para a entrada no estoque, sem aprovar ou reprovar unidades.', tipo: 'categorias' },
   alcada_diretor_valor: { rotulo: 'Alçada do Diretor na cotação (R$)', ajuda: 'Cotações até este valor são aprovadas só pelo Gerente (ou Gestor); acima, também pelo Diretor. 0 = o Diretor aprova todas.', tipo: 'inteiro', min: 0, max: 10000000 },
+  rh_email_geral: { rotulo: 'E-mail da conta geral do RH', ajuda: 'Organiza os convites de férias aprovadas e recebe o convite de cada uma.', tipo: 'email' },
   pendencias_semanais: { rotulo: 'Enviar pendências da semana', ajuda: 'Toda segunda-feira, às 9h, cada pessoa recebe o resumo do que depende dela.', tipo: 'bool' },
 };
 

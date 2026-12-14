@@ -58,6 +58,7 @@ async function documentoLivre(q, docId, userId, tipos, rotulo) {
 }
 
 // ---------------- Pagamentos de compras ----------------
+// A pagar: o limite alto garante que nenhuma compra em aberto fique de fora da lista (as pagas são histórico).
 rotasFinanceiro.get('/financeiro/compras', exigir('financeiro'), async (req, res) => {
   const db = await obterBanco();
   const pagas = req.query.aba === 'pagas';
@@ -84,7 +85,7 @@ rotasFinanceiro.get('/financeiro/compras', exigir('financeiro'), async (req, res
       from compras co join pedido_itens i on i.id = co.item_id join pedidos p on p.id = i.pedido_id
       join centros_custo c on c.id = i.centro_id left join fornecedores f on f.id = co.fornecedor_id
      where ${valorEmpresaSql('co')} > 0 and co.situacao <> 'CANCELADO' and ${pagas ? '(co.pago_em is not null or co.pago_legado)' : '(co.pago_em is null and not co.pago_legado)'}
-     order by ${pagas ? 'co.pago_em desc nulls last, co.data_compra desc nulls last, co.id desc' : 'co.vencimento nulls last, co.data_compra nulls first, co.id'} limit 500`);
+     order by ${pagas ? 'co.pago_em desc nulls last, co.data_compra desc nulls last, co.id desc' : 'co.vencimento nulls last, co.data_compra nulls first, co.id'} limit ${pagas ? 500 : 5000}`);
   res.json(r.rows);
 });
 

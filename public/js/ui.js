@@ -232,9 +232,7 @@ export const COMPRA = {
 };
 export const TIPOS_ITEM = { PREVISTO: 'Previsto', PREVISTO_ACIMA: 'Previsto acima', NAO_PREVISTO: 'Não previsto', AREA: 'Área' };
 // Item de serviço (mesma regra do servidor, src/lib/regras.js): não tem chegada nem entra no estoque.
-export const CATEGORIA_SERVICO = 'Serviços';
-export const UNIDADE_SERVICO = 'Serviço';
-export const ehServico = (i) => i?.categoria === CATEGORIA_SERVICO || i?.unidade === UNIDADE_SERVICO;
+export {CATEGORIA_SERVICO,UNIDADE_SERVICO,ehServico} from './classificacao-item.js';
 export const selo = (mapa, chave) => {
   const [rotulo, cor] = mapa[chave] || [chave, 'off'];
   return h`<span class="selo ${cor}">${rotulo}</span>`;

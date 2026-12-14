@@ -2,9 +2,12 @@
 // Tudo acontece dentro da mesma transação da gravação: se a gravação falhar, nenhum aviso sai.
 import { config } from '../config.js';
 
-export async function enfileirarEmail(q, para, assunto, texto) {
+// anexos: [{ nome, tipo, conteudo: Buffer }]; convite: texto .ics, enviado como convite de calendário.
+export async function enfileirarEmail(q, para, assunto, texto, { anexos = [], convite = '' } = {}) {
   if (!para) return;
-  await q.query('insert into fila_emails (para, assunto, texto) values ($1, $2, $3)', [para, assunto.slice(0, 250), texto]);
+  const guardados = anexos.map((a) => ({ nome: a.nome, tipo: a.tipo, conteudo: Buffer.from(a.conteudo).toString('base64') }));
+  await q.query('insert into fila_emails (para, assunto, texto, anexos, convite) values ($1, $2, $3, $4, $5)',
+    [para, assunto.slice(0, 250), texto, JSON.stringify(guardados), convite]);
 }
 
 // O código (PED-023-0001, REE-0012…) nunca é o destaque: "PED-023-0001: itens para cotar" vira

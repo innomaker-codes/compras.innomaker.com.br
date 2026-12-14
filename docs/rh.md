@@ -72,6 +72,20 @@ Folha do mês (mesma tarde): quem aprova é o centro de custo que o ADM marca co
 (ADM › Centros de custo): primeiro o Gerente dele, depois o Diretor. Só entram as pessoas com salário
 cadastrado. A antiga configuração "quem aprova a folha" saiu.
 
+## Conferência antes de solicitar (14/12/2026)
+
+- Férias: cada ano completo desde a **efetivação** concede 1 ponto, equivalente a um pedido de 15 dias corridos. Pedidos aprovados consomem pontos; pendentes reservam; recusados e cancelados liberam. Sem efetivação, o sistema orienta procurar o RH.
+- O formulário separa a disponibilidade de hoje dos pontos disponíveis na **data de início escolhida** e informa quando o próximo ponto estará disponível. Mantém a restrição de não atravessar 31/12 e impede conflito com férias já solicitadas.
+- Folga do banco: considera o mesmo saldo usado no envio, inclusive os créditos e débitos futuros já registrados. Deduz as reservas em folgas pendentes, soma todas as datas selecionadas e mostra o saldo restante ou quantas horas faltam. Os pedidos usam blocos de 30 minutos.
+- Cada dia precisa respeitar a carga e, quando cadastradas, as faixas da jornada vigente. Blocos já ocupados por solicitações pendentes ou aprovadas são recusados. Dia de prova também respeita o limite do vínculo; atestado e prova não exigem saldo do banco, mas exigem comprovante no envio.
+- A consulta prévia não cria pedidos nem reservas. Respostas antigas são descartadas quando a seleção muda. Falha na consulta impede o envio até conferir novamente. O servidor recalcula os limites ao registrar o pedido, preservando as etapas de aprovação.
+
+## Carta de férias (14/12/2026)
+
+- Na aprovação final (Diretor), as férias geram a carta do RH em PDF, no visual do modelo ADM-TEMP-2026-010-V2, sem assinatura. Data = dia da aprovação final; setor = o da ficha.
+- A pessoa recebe a carta por e-mail com o convite de calendário do período. O Gestor e o Diretor da ficha e a conta geral do RH (ADM › Configurações › Regras gerais) recebem só o convite, organizado pela conta geral do RH.
+- O pedido mostra "Carta enviada por e-mail" e o histórico registra o envio. Recusa não gera carta. Código em `src/lib/rh-carta-ferias.js`; anexos e convite vão na fila de e-mails (migração 070).
+
 ## Ainda não trazido do Sistema Innomaker
 
 - Desligamento com termos, documentos do funcionário e avaliações.

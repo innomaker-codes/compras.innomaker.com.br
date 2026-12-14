@@ -177,6 +177,16 @@ dialog.rh-solicitacao[open] { display:flex;flex-direction:column; }
   .dlg-topo, .dlg-rodape { flex:none; }
   .dlg-corpo { min-height:0;overflow:auto; }
   .pedido-tipos { margin-bottom:16px; }
+  .pedido-direitos { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-bottom:18px; }
+  .pedido-capacidade { border:1px solid var(--line);border-radius:8px;padding:12px;background:var(--surface-2);min-width:0; }
+  .pedido-capacidade strong, .pedido-parecer strong { font-size:13px; }
+  .pedido-capacidade p, .pedido-parecer p { margin:7px 0;font-size:12.5px; }
+  .pedido-capacidade small { display:block;margin-top:6px;font-size:11.5px;color:var(--muted);line-height:1.45; }
+  .apto>strong { color:var(--leaf); }
+  .inapto>strong { color:var(--red); }
+  .pedido-parecer { margin:16px 0 0; }
+  .pedido-parecer.inapto { border-color:var(--red); }
+  .pedido-parecer ul { padding-left:18px;margin:8px 0 0; }
   .pedido-campos { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px; }
   [data-pedido-campos-modo] { display:contents; }
   .field { min-width:0; }
@@ -189,10 +199,11 @@ dialog.rh-solicitacao[open] { display:flex;flex-direction:column; }
   .pedido-dia-topo { justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap; }
   .pedido-dia-topo>.row { gap:6px;flex-wrap:wrap; }
   .pedido-horario-nota { margin:10px 0; }
+  .slots { grid-template-columns:repeat(auto-fill,minmax(64px,1fr)); }
   .pedido-total { margin-bottom:0; }
   .slots button:focus-visible { outline:2px solid var(--leaf);outline-offset:2px; }
   @media(max-width:560px) {
-    .pedido-campos { grid-template-columns:1fr; }
+    .pedido-campos, .pedido-direitos { grid-template-columns:1fr; }
     .pedido-tipos { display:flex; }
     .pedido-tipos button { flex:1; }
   }

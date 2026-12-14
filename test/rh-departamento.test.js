@@ -155,3 +155,46 @@ test('Remuneração com várias fontes: a soma é o salário bruto; na folha cad
   assert.match(contas[0].descricao, /Innomaker CLT$/);
   assert.match(contas[1].descricao, /Bolsa Projeto X$/);
 });
+
+// Carta de férias (decisão de 14/12/2026): na aprovação final, a pessoa recebe a carta em PDF com o convite
+// de calendário; o Gestor, o Diretor e a conta geral do RH recebem só o convite. Recusa não gera carta.
+test('Carta de férias: PDF e convite por e-mail na aprovação final; convite para Gestor, Diretor e a conta do RH', async () => {
+  const db = await obterBanco();
+  const [funcId, gerenteId, diretoraId] = [await idDe(FUNC), await idDe(GERENTE), await idDe(DIRETORA)];
+  ok(await chamar(ADM, 'PUT', '/api/configuracoes/rh_email_geral', { valor: 'RH.Geral@innomaker.test', motivo: 'Conta geral do RH' }));
+  const dep = ok(await chamar(ADM, 'POST', '/api/centros', { tipo: 'AREA', nome: 'Departamento da Carta', gerente_id: gerenteId, diretor_id: diretoraId, departamento: true }), 201);
+  ok(await salvar(funcId, { centro_id: dep.id, efetivacao: '2020-01-02' }));
+  const emails = async (pid) => (await db.query(
+    `select para, assunto, anexos, convite from fila_emails where convite like $1 order by id`, [`%UID:ferias-${pid}@innomaker%`])).rows;
+
+  const ferias = await pedirFerias(FUNC, `${proximoAno}-05-04`);
+  for (const quem of [RH, GERENTE]) ok(await ferias.decidir(quem));
+  assert.equal((await emails(ferias.p.id)).length, 0, 'antes da aprovação final, nada');
+  assert.equal(ok(await ferias.decidir(DIRETORA)).estado, 'APROVADO');
+  const lista = await emails(ferias.p.id);
+  const para = (email) => lista.filter((m) => m.para.toLowerCase() === email.toLowerCase());
+  const [carta] = para(FUNC);
+  assert.equal(carta.anexos.length, 1);
+  assert.equal(carta.anexos[0].tipo, 'application/pdf');
+  assert.ok(Buffer.from(carta.anexos[0].conteudo, 'base64').subarray(0, 5).toString() === '%PDF-', 'o anexo é um PDF');
+  assert.match(carta.convite, new RegExp(`DTSTART;VALUE=DATE:${proximoAno}0504`));
+  assert.match(carta.convite, new RegExp(`DTEND;VALUE=DATE:${proximoAno}0519`), '15 dias, o fim do convite é o dia seguinte');
+  assert.match(carta.convite, /ORGANIZER;CN=RH Innomaker:mailto:rh\.geral@innomaker\.test/);
+  for (const email of [GERENTE, DIRETORA, 'rh.geral@innomaker.test']) {
+    const [m] = para(email);
+    assert.ok(m, `convite para ${email}`);
+    assert.equal(m.anexos.length, 0, 'só o convite, sem a carta');
+    assert.ok(m.convite);
+  }
+  assert.equal(para(RH).length, 0, 'as pessoas do grupo RH não recebem; a conta geral sim');
+  assert.equal(lista.length, 4);
+  const p = await ferias.ler();
+  assert.ok(p.carta_em);
+  assert.ok(p.historico.some((x) => x.acao === 'Carta enviada por e-mail'));
+
+  // Recusada: sem carta e sem convite.
+  const recusada = await pedirFerias(FUNC, `${proximoAno}-07-06`);
+  ok(await chamar(RH, 'POST', `/api/rh/pedidos/${recusada.p.id}/decidir`, { aprovar: false, motivo: 'Período de entrega', versao: (await recusada.ler()).versao }));
+  assert.equal((await emails(recusada.p.id)).length, 0);
+  assert.equal((await recusada.ler()).carta_em, null);
+});

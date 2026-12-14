@@ -93,13 +93,20 @@ test('Servidor recusa horários fora da jornada, ausência sem blocos, comprovan
   assert.equal((await db.query('select comprovante_url from rh_pedidos where id=$1',[atestado.id])).rows[0].comprovante_url,'https://example.com/atestado');
 });
 
-test('Jornada legada com total diário permite selecionar horários, respeitando a carga sem inventar entrada e saída',async()=>{
+test('Jornada com apenas total diário exige grade; a seleção libera somente quando o RH cadastra as faixas',async()=>{
   await db.query("insert into rh_planilhas(usuario_id,periodo,vigencia,vigencia_fim,minutos_dia) values($1,'2031.1','2031-01-01','2031-06-30',$2)",[uid,JSON.stringify({'1':120,'2':120,'3':120,'4':120,'5':120})]);
   const oferta=ok(await chamar(F,'GET',`/api/rh/pedidos/horarios?usuario_id=${uid}&data=2031-01-06`));
   assert.equal(oferta.previsto_minutos,120);assert.equal(oferta.horario_definido,false);assert.deepEqual(oferta.blocos,[]);
   const dia={data:'2031-01-06',blocos:['14:00','14:30']};
-  ok(await chamar(F,'POST','/api/rh/pedidos',corpo({periodos:[dia]})),201);
+  for(const tipo of ['FOLGA','ATESTADO','PROVA']){
+    const r=await chamar(F,'POST','/api/rh/pedidos',corpo({tipo,periodos:[dia],comprovante_url:'https://example.com/comprovante'}));
+    assert.equal(r.status,400);assert.match(r.corpo.erro,/grade com os horários/);
+  }
   assert.equal((await chamar(F,'POST','/api/rh/pedidos',corpo({periodos:[{data:'2031-01-07',blocos:['14:00','14:30','15:00','15:30','16:00']}]}))).status,400);
+  await db.query("insert into rh_planilhas(usuario_id,periodo,vigencia,blocos) values($1,'2031.1','2031-01-06',$2)",[uid,JSON.stringify({'1-14:00':'T','1-14:30':'T','1-15:00':'A','1-15:30':'E'})]);
+  const comGrade=ok(await chamar(F,'GET',`/api/rh/pedidos/horarios?usuario_id=${uid}&data=2031-01-06`));
+  assert.equal(comGrade.horario_definido,true);assert.deepEqual(comGrade.blocos,['14:00','14:30']);
+  ok(await chamar(F,'POST','/api/rh/pedidos',corpo({periodos:[dia]})),201);
 });
 
 // ZIP mínimo com diretório central: diferencia um Word de um arquivo ZIP genérico.

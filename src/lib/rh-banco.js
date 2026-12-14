@@ -88,6 +88,14 @@ export const minutosPrevistos = (j, iso) => j?.minutos_dia
   ? Number(j.minutos_dia[diaDaSemana(iso)] || 0)
   : intervalosPrevistos(j, iso).reduce((t, [a, b]) => t + b - a, 0);
 
+// Duração diária sem uma grade não define horários de relógio. Só oferece blocos
+// inteiros de trabalho; almoço, aula e outros intervalos ficam fora da seleção.
+export function ofertaAusenciaNaData(j,data) {
+  const definido=Boolean(j&&!j.minutos_dia),blocos=[];
+  if(definido)for(const [a,b] of intervalosPrevistos(j,data))for(let m=Math.ceil(a/30)*30;m+30<=b;m+=30)blocos.push(horaDe(m));
+  return {previsto_minutos:minutosPrevistos(j,data),horario_definido:definido,blocos:[...new Set(blocos)].sort()};
+}
+
 // Minutos de um horário (início–fim) que caem dentro dos intervalos previstos.
 export const sobreposicao = (intervalos, ini, fim) => intervalos.reduce((t, [a, b]) => t + Math.max(0, Math.min(b, fim) - Math.max(a, ini)), 0);
 

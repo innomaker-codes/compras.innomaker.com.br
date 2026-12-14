@@ -290,16 +290,70 @@ async function aplicarQuantidade(q, co, { quantidade, valorProduto, novoAprovado
   return { ...novo, situacao };
 }
 
+// Compra paga por funcionário (decisão de 14/12/2026): a nova quantidade vale na hora e o valor do produto
+// no reembolso muda junto (a diferença vai na linha do produto, a primeira). Se o valor sobe, o reembolso
+// já aprovado volta para aprovação; o Financeiro só paga o valor novo.
+async function mudarComReembolso({ q, user, auditar, avisar, notificar }, { co, it, ree, pedido, centro, quantidade, valorProduto, despesas, m, mudancaTxt }) {
+  const produtoAntes = centavos(Number(co.valor_total) - despesas);
+  const linha = (await q.query('select id, valor from reembolso_despesas where reembolso_id = $1 order by id limit 1 for update', [ree.id])).rows[0];
+  if (!linha) throw erro(400, `O ${ree.codigo} não tem despesa lançada: a quantidade não muda por aqui.`);
+  const valorLinha = centavos(Number(linha.valor) + valorProduto - produtoAntes);
+  if (!(valorLinha > 0)) throw erro(400, `Com esse valor, o ${ree.codigo} ficaria sem valor a reembolsar. Confira o novo valor do produto.`);
+  const totalAntes = Number((await q.query('select coalesce(sum(valor), 0) as t from reembolso_despesas where reembolso_id = $1', [ree.id])).rows[0].t);
+  const totalRee = centavos(totalAntes - Number(linha.valor) + valorLinha);
+  const novo = await aplicarQuantidade(q, co, { quantidade, valorProduto, novoAprovado: false });
+  await q.query('update reembolso_despesas set valor = $2 where id = $1', [linha.id, valorLinha]);
+  const sobe = valorProduto > produtoAntes + 0.009;
+  const estado = sobe && ree.estado === 'APROVADO' ? 'AGUARDANDO_APROVACAO' : ree.estado;
+  await q.query('update reembolsos set estado = $2, atualizado_em = now(), versao = versao + 1 where id = $1', [ree.id, estado]);
+  const reeTxt = `${ree.codigo}: ${fmt(totalAntes)} → ${fmt(totalRee)}${estado !== ree.estado ? ', volta para aprovação' : ''}`;
+  await registrarDecisao(q, { entidade: 'compra', entidadeId: co.id, etapa: 'QUANTIDADE', resultado: 'REEMBOLSO_ATUALIZADO',
+    motivo: `${mudancaTxt}. Paga por funcionário: ${reeTxt}. Motivo: ${m}`, usuarioId: user.id });
+  await registrarDecisao(q, { entidade: 'reembolso', entidadeId: ree.id, etapa: 'QUANTIDADE', resultado: 'VALOR_ATUALIZADO',
+    motivo: `Suprimentos mudou a quantidade comprada de ${it.nome}: ${mudancaTxt}. ${m}`, usuarioId: user.id });
+  await auditar('compra', co.id, 'Quantidade da compra mudada (reembolso atualizado)',
+    { rotulo: `${pedido.codigo} ${it.nome}`, quantidade: Number(co.quantidade), valor_total: Number(co.valor_total) },
+    { quantidade, valor_total: novo.valor_total, situacao: novo.situacao }, m);
+  await auditar('reembolso', ree.id, 'Valor do reembolso atualizado pela quantidade da compra',
+    { rotulo: ree.codigo, total: totalAntes, estado: ree.estado }, { total: totalRee, estado }, m);
+  const aviso = { titulo: `${ree.codigo}: valor do reembolso mudou`, texto: `Suprimentos mudou a quantidade comprada de ${it.nome} (${pedido.codigo}): ${mudancaTxt}. Reembolso ${fmt(totalAntes)} → ${fmt(totalRee)}. Motivo: ${m}` };
+  await notificar([ree.favorecido_id].filter((x) => x !== user.id), { ...aviso, link: `meus-reembolsos?id=${ree.id}` });
+  if (estado === 'AGUARDANDO_APROVACAO') {
+    await notificar((await quemAprovaReembolso(q, ree)).filter((x) => x !== user.id), {
+      titulo: `${ree.codigo}: reembolso aguardando aprovação`,
+      texto: `${aviso.texto}${estado !== ree.estado ? '\nO valor subiu: o reembolso voltou para aprovação.' : ''}`, link: 'aprovacoes?tipo=reembolsos',
+    });
+  }
+  await notificar([pedido.solicitante_id, centro.gerente_id].filter((x) => x && x !== user.id && x !== ree.favorecido_id), {
+    titulo: `${pedido.codigo}: quantidade comprada de ${it.nome} mudou`, texto: `${mudancaTxt}. ${reeTxt}. Motivo: ${m}`, link: `pedido?id=${pedido.id}`, email: false,
+  });
+  avisar('reembolso', ree.id);
+  avisar('compra', co.id);
+  avisar('pedido', it.pedido_id);
+  return { corpo: { ...novo, aprovacao: false, reembolso: { codigo: ree.codigo, total: totalRee, estado } } };
+}
+
 rotasCompras.post('/compras/:id/alterar-quantidade', exigir('suprimentos'), mutacao(async ({ q, user, auditar, avisar, notificar }, req) => {
   const co = await buscarOu404(q, 'compras', id(req.params.id));
   if (co.versao !== versao(req.body.versao)) throw erro(409, 'Outra pessoa alterou esta compra. A tela foi atualizada.');
   if (co.situacao === 'CANCELADO') throw erro(400, 'Compra cancelada.');
   if (!(Number(co.quantidade) > 0)) throw erro(400, 'Esta compra veio da planilha antiga sem quantidade: use "Informar quantidade".');
   if (co.alteracao_quantidade) throw erro(409, 'Esta compra já tem uma mudança de quantidade esperando aprovação.');
-  if (co.quem_paga !== 'EMPRESA') throw erro(400, 'Compra paga por funcionário: o valor está no reembolso dele, e a quantidade não muda por aqui.');
-  const pago = Number((await q.query('select coalesce(sum(valor), 0) as v from pagamentos where compra_id = $1 and not anulado', [co.id])).rows[0].v);
-  if (co.pago_em || co.pago_legado || pago > 0) {
-    throw erro(400, 'O Financeiro já registrou pagamento desta compra: a quantidade não muda mais. Se o fornecedor devolveu valor, use "Registrar devolução de valor".');
+  // Paga por funcionário: o valor do produto está no reembolso dele, que muda junto enquanto não foi pago.
+  let ree = null;
+  if (co.quem_paga !== 'EMPRESA') {
+    ree = (await q.query('select * from reembolsos where compra_id = $1 and not despesa_extra for update', [co.id])).rows[0];
+    if (!ree) throw erro(400, 'Compra paga por funcionário sem reembolso no sistema (veio do histórico): a quantidade não muda por aqui.');
+    const pagos = Number((await q.query('select count(*)::int as n from pagamentos where reembolso_id = $1 and not anulado', [ree.id])).rows[0].n);
+    if (pagos > 0 || ree.estado === 'PAGO') throw erro(400, `O Financeiro já pagou o ${ree.codigo} a quem comprou: a quantidade não muda mais.`);
+    if (['CANCELADO', 'RECUSADO'].includes(ree.estado)) {
+      throw erro(400, `O ${ree.codigo} está ${ree.estado === 'CANCELADO' ? 'cancelado' : 'recusado'}: a quantidade não muda por aqui.`);
+    }
+  } else {
+    const pago = Number((await q.query('select coalesce(sum(valor), 0) as v from pagamentos where compra_id = $1 and not anulado', [co.id])).rows[0].v);
+    if (co.pago_em || co.pago_legado || pago > 0) {
+      throw erro(400, 'O Financeiro já registrou pagamento desta compra: a quantidade não muda mais. Se o fornecedor devolveu valor, use "Registrar devolução de valor".');
+    }
   }
   const it = await buscarOu404(q, 'pedido_itens', co.item_id);
   if (ehServico(it)) throw erro(400, 'É um serviço: a quantidade não muda depois da compra.');
@@ -316,6 +370,8 @@ rotasCompras.post('/compras/:id/alterar-quantidade', exigir('suprimentos'), muta
   const pedido = (await q.query('select id, codigo, solicitante_id from pedidos where id = $1', [it.pedido_id])).rows[0];
   const centro = await centroOu404(q, it.centro_id);
   const mudancaTxt = `${qtdTxt(co.quantidade)} → ${qtdTxt(quantidade)} ${it.unidade}; total ${fmt(co.valor_total)} → ${fmt(total)}`;
+
+  if (ree) return mudarComReembolso({ q, user, auditar, avisar, notificar }, { co, it, ree, pedido, centro, quantidade, valorProduto, despesas, m, mudancaTxt });
 
   if (total <= referencia + 0.009) {
     const novo = await aplicarQuantidade(q, co, { quantidade, valorProduto, novoAprovado: false });
@@ -776,7 +832,8 @@ export async function atualizarSituacaoCompra(q, compraId) {
 }
 
 rotasCompras.post('/compras/:id/recebimentos', exigir('suprimentos', 'estoque'), mutacao(async ({ q, user, auditar, avisar, notificar }, req) => {
-  const co = await buscarOu404(q, 'compras', id(req.params.id));
+  const co=(await q.query('select * from compras where id=$1 for update',[id(req.params.id)])).rows[0];
+  if(!co)throw erro(404,'Compra não encontrada.');
   if (co.situacao === 'CANCELADO') throw erro(400, 'Compra cancelada.');
   const it = await buscarOu404(q, 'pedido_itens', co.item_id);
   if (ehServico(it)) throw erro(400, 'É um serviço: não tem chegada nem entra no estoque. Quem pediu (ou o técnico da OM) confirma que o serviço foi prestado.');
@@ -839,7 +896,7 @@ rotasCompras.post('/compras/:id/recebimentos', exigir('suprimentos', 'estoque'),
 }));
 
 // ---------------- Serviço prestado ----------------
-// Serviço (categoria Serviços ou unidade Serviço) não tem chegada nem inspeção e não entra no estoque.
+// Serviço (somente pela categoria) não tem chegada nem inspeção e não entra no estoque.
 // Quem confirma que foi prestado: o técnico da OM (ou o gestor de manutenção), quando o pedido é de
 // uma OM; senão, quem fez o pedido. O ADM sempre pode. A compra fica Entregue.
 rotasCompras.post('/compras/:id/servico-prestado', mutacao(async (ctx, req) => {

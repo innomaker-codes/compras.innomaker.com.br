@@ -23,7 +23,7 @@ import {
 } from '../lib/http.js';
 import { pode, exigir, idsComArea } from '../lib/auth.js';
 import {
-  bancoDeHoras, minutosDe, somarDias, jornadaNaData, minutosPrevistos, limiteProva,intervalosPrevistos,horaDe,
+  bancoDeHoras, minutosDe, somarDias, jornadaNaData, minutosPrevistos, limiteProva,ofertaAusenciaNaData,
 } from '../lib/rh-banco.js';
 import { marcacoesDoPonto, sincronizarPonto, statusPonto } from '../lib/ponto.js';
 import { aplicarAjustePonto } from '../lib/rh-ajuste-ponto.js';
@@ -37,6 +37,9 @@ import { garantirFuncionarios } from '../lib/rh-funcionarios.js';
 import { jornadasDaPessoa, eventosNoPeriodo, eventosDaPessoa } from '../lib/rh-jornadas.js';
 import { pontosDeFerias } from '../lib/rh-ferias.js';
 import {podeSolicitarPor} from '../lib/rh-solicitante.js';
+import {avaliarSolicitacaoRh} from '../lib/rh-pedido-elegibilidade.js';
+import { enviarCartaFerias } from '../lib/rh-carta-ferias.js';
+import { config } from '../config.js';
 import {normalizarPeriodosFolga,totalMinutosFolga,linkComprovante} from '../../public/js/telas/solicitacao-rh-modelo.js';
 
 // Ausência aprovada que atinge tarefas abertas da pessoa: o Gerente de cada projeto (o Diretor, se o
@@ -701,7 +704,7 @@ rotasRH.post('/rh/creditos', mutacao(async ({ q, user, auditar, avisar }, req) =
 
 const PEDIDO_SQL = `select p.id, p.usuario_id, u.nome as pessoa, p.tipo, p.inicio::text as inicio, p.fim::text as fim, p.horas, p.motivo,
     p.tipo_legado, p.comprovante_url, p.horas_debito,p.observacao,p.periodos,
-    p.documento_id, p.estado, p.gestor_id, g.nome as gestor_nome, p.diretor_id, d.nome as diretor_nome, p.historico, p.criado_em, p.versao
+    p.documento_id, p.estado, p.gestor_id, g.nome as gestor_nome, p.diretor_id, d.nome as diretor_nome, p.historico, p.criado_em, p.versao, p.carta_em
   from rh_pedidos p join usuarios u on u.id = p.usuario_id left join usuarios g on g.id = p.gestor_id left join usuarios d on d.id = p.diretor_id`;
 
 // O pedido espera esta pessoa ($1 id, $2 é do RH, $3 é ADM)?
@@ -728,6 +731,13 @@ async function saldoMinutos(q, f) {
     `select coalesce(sum(coalesce(horas_debito, horas)), 0) as h from rh_pedidos where usuario_id = $1 and tipo = 'FOLGA' and estado like 'PENDENTE%'`, [f.usuario_id],
   )).rows[0].h);
   return { saldo: b.saldo + b.futuros, pendente: Math.round(pend * 60) };
+}
+
+async function conferirSolicitacao(q,f,entrada,jornadas=null) {
+  const saldo=await saldoMinutos(q,f);
+  const pedidos=(await q.query(`select tipo,estado,inicio::text as inicio,fim::text as fim,periodos
+    from rh_pedidos where usuario_id=$1 and estado not in ('RECUSADO','CANCELADO')`,[f.usuario_id])).rows;
+  return avaliarSolicitacaoRh({funcionario:f,hoje:hojeISO(),...saldo,pedidos,jornadas:jornadas||await jornadasDaPessoa(q,f.usuario_id),...entrada});
 }
 
 // Quem é avisado quando o pedido chega num passo.
@@ -757,9 +767,22 @@ rotasRH.get('/rh/pedidos/horarios',async(req,res)=>{
   const db=await obterBanco(),uid=req.query.usuario_id ? id(req.query.usuario_id) : req.user.id;
   if(!podeSolicitarPor(req.user,uid))throw erro(403,'Você só pode consultar horários para a sua solicitação.');
   const data=dataISO(req.query.data,'Data'),f=await funcionarioOu404(db,uid);
-  const j=jornadaNaData(await jornadasDaPessoa(db,uid),data),intervalos=intervalosPrevistos(j,data),blocos=[];
-  for(const [a,b] of intervalos)for(let m=Math.ceil(a/30)*30;m+30<=b;m+=30)blocos.push(horaDe(m));
-  res.json({data,previsto_minutos:minutosPrevistos(j,data),blocos:[...new Set(blocos)].sort(),horario_definido:Boolean(j&&!j.minutos_dia),limite_prova:limiteProva(f.vinculo,j)});
+  const j=jornadaNaData(await jornadasDaPessoa(db,uid),data);
+  res.json({data,...ofertaAusenciaNaData(j,data),limite_prova:limiteProva(f.vinculo,j)});
+});
+
+// Consulta pessoal, sem gravar pedidos, reservas, anexos ou operações.
+rotasRH.post('/rh/pedidos/conferir',async(req,res)=>{
+  const uid=req.body.usuario_id ? id(req.body.usuario_id,'Funcionário') : req.user.id;
+  if(!podeSolicitarPor(req.user,uid))throw erro(403,'Você só pode conferir solicitações para si mesmo.');
+  const db=await obterBanco(),f=await funcionarioOu404(db,uid);
+  const tipo=req.body.tipo ? opcao(req.body.tipo,Object.keys(TIPOS_PEDIDO),'Tipo do pedido') : null;
+  const inicio=dataISO(req.body.inicio,'Início',{obrigatorio:false})||'';
+  const fim=dataISO(req.body.fim,'Término',{obrigatorio:false})||'';
+  let periodos=[];
+  try{if(req.body.periodos?.length)periodos=normalizarPeriodosFolga(req.body.periodos);else if(req.body.periodos!=null&&!Array.isArray(req.body.periodos))throw Error('Informe as datas e horários da ausência.');}catch(e){throw erro(400,e.message);}
+  if(tipo==='FERIAS'&&periodos.length)throw erro(400,'Férias usam início e término, sem blocos de horários.');
+  res.json(await conferirSolicitacao(db,f,{tipo,inicio,fim,periodos}));
 });
 
 rotasRH.post('/rh/pedidos', mutacao(async ({ q, user, auditar, avisar, notificar }, req) => {
@@ -785,8 +808,12 @@ rotasRH.post('/rh/pedidos', mutacao(async ({ q, user, auditar, avisar, notificar
   let horas = null;
   const jornadas = await jornadasDaPessoa(q, f.usuario_id);
   const jornada = jornadaNaData(jornadas, inicio);
-  if (tipo === 'FERIAS') {
-    if(detalhado&&!req.body.fim)throw erro(400,'Informe o término das férias.');
+  if(detalhado){
+    fim=tipo==='FERIAS' ? dataISO(req.body.fim,'Término das férias',{obrigatorio:false})||'' : periodos.at(-1).data;
+    const conferencia=await conferirSolicitacao(q,f,{tipo,inicio,fim,periodos},jornadas);
+    if(!conferencia.pode_solicitar)throw erro(400,conferencia.motivos.join(' '));
+    horas=tipo==='FERIAS'?null:totalMinutosFolga(periodos)/60;
+  } else if (tipo === 'FERIAS') {
     fim = somarDias(inicio, DIAS_FERIAS - 1);
     if(req.body.fim && dataISO(req.body.fim,'Término das férias')!==fim)throw erro(400,'Cada pedido de férias corresponde a 15 dias corridos. Confira o término.');
     // Serializa as reservas da pessoa para dois pedidos simultâneos não consumirem o mesmo ponto.
@@ -796,22 +823,6 @@ rotasRH.post('/rh/pedidos', mutacao(async ({ q, user, auditar, avisar, notificar
     const usados = Number((await q.query(`select count(*)::int as n from rh_pedidos where usuario_id = $1 and tipo = 'FERIAS' and estado not in ('RECUSADO', 'CANCELADO')`, [f.usuario_id])).rows[0].n);
     if (pontos <= usados) throw erro(400, 'Sem pontos de férias disponíveis: cada ano completo desde a efetivação concede um pedido de 15 dias. Pedidos pendentes também reservam um ponto.');
     if (fim.slice(0, 4) !== inicio.slice(0, 4)) throw erro(400, 'As férias não podem passar de 31/12: escolha outro início.');
-  } else if(periodos.length) {
-    fim=periodos.at(-1).data;horas=totalMinutosFolga(periodos)/60;
-    for(const periodo of periodos){
-      const j=jornadaNaData(jornadas,periodo.data),previsto=minutosPrevistos(j,periodo.data);
-      if(tipo!=='ATESTADO'){
-        if(!previsto||periodo.blocos.length*30>previsto)throw erro(400,`${br(periodo.data)}: as horas solicitadas excedem a jornada prevista.`);
-        const intervalos=intervalosPrevistos(j,periodo.data);
-        if(!j?.minutos_dia && periodo.blocos.some(h=>!intervalos.some(([a,b])=>minutosDe(h)>=a&&minutosDe(h)+30<=b)))throw erro(400,`${br(periodo.data)}: selecione somente horários da jornada de trabalho.`);
-        if(tipo==='PROVA'&&periodo.blocos.length/2>limiteProva(f.vinculo,j))throw erro(400,`${br(periodo.data)}: o dia de prova ultrapassa o limite de horas permitido.`);
-      }
-    }
-    if(tipo==='FOLGA'){
-      await q.query('select usuario_id from rh_funcionarios where usuario_id=$1 for update',[f.usuario_id]);
-      const s=await saldoMinutos(q,f);
-      if(s.saldo-s.pendente<horas*60)throw erro(400,`Saldo do banco insuficiente: você tem ${horasTxt(s.saldo-s.pendente)} livres.`);
-    }
   } else if (tipo === 'ATESTADO') {
     fim = dataISO(req.body.fim, 'Último dia', { obrigatorio: false }) || inicio;
     if (fim < inicio) throw erro(400, 'O último dia precisa ser igual ou depois do primeiro.');
@@ -890,6 +901,8 @@ rotasRH.post('/rh/pedidos/:id/decidir', mutacao(async ({ q, user, auditar, avisa
   await q.query('update rh_pedidos set estado = $2, historico = $3, atualizado_em = now(), versao = versao + 1 where id = $1', [p.id, estado, JSON.stringify(historico)]);
   const rotulo = `${TIPOS_PEDIDO[p.tipo]} de ${br(p.inicio)}${p.fim !== p.inicio ? ` a ${br(p.fim)}` : ''}`;
   if (estado === 'APROVADO') await avisarAusenciaNosProjetos(q, notificar, p.id);
+  // Férias aprovadas: a carta em PDF e o convite de calendário entram na fila de e-mail (decisão de 14/12/2026).
+  if (estado === 'APROVADO' && p.tipo === 'FERIAS') await enviarCartaFerias(q, p, { remetente: config.smtp.remetente });
   if (estado === 'APROVADO' || estado === 'RECUSADO') {
     await notificar([p.usuario_id], { titulo: `${rotulo}: ${estado === 'APROVADO' ? 'aprovado' : 'recusado'}`, texto: motivoTxt ? `Motivo: ${motivoTxt}` : '', link: 'meu-rh?aba=pedidos' });
   } else {

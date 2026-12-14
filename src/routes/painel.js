@@ -374,7 +374,8 @@ rotasPainel.get('/emails/:id', exigir('adm'), async (req, res) => {
   const db = await obterBanco();
   const m = (await db.query('select * from fila_emails where id = $1', [id(req.params.id)])).rows[0];
   if (!m) throw erro(404, 'E-mail não encontrado.');
-  res.json(m);
+  // O conteúdo dos anexos fica no servidor: a tela mostra só os nomes.
+  res.json({ ...m, anexos: (m.anexos || []).map((a) => a.nome), convite: Boolean(m.convite) });
 });
 
 rotasPainel.post('/emails/:id/reenviar', exigir('adm'), mutacao(async ({ q, auditar, avisar }, req) => {

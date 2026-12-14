@@ -59,7 +59,8 @@ const SECOES = [
     'Em Minhas › Solicitações › Férias e folgas, clique em Nova solicitação. Na mesma janela, escolha Solicitar folga ou Solicitar férias e preencha o motivo e, se precisar, a observação. Todos solicitam somente para si, inclusive RH e Admin.',
     'Para folga, selecione Folga banco de horas, Atestado ou Dia de prova / exame. Adicione cada data e marque os blocos de 30 minutos da ausência. O total é calculado automaticamente. Atestado e prova exigem comprovante: PDF, JPG, PNG ou DOCX de até 10 MB, ou um link.',
     'Para férias, informe início e término: cada pedido corresponde a 15 dias corridos e reserva 1 ponto, acumulado a cada ano completo desde a efetivação.',
-    'Férias passam por RH, Gestor e Diretor; folga do banco, por RH e Gestor; atestado, pelo RH; prova, pelo Gestor. Você é avisado a cada passo. As horas da folga só são descontadas após a aprovação final; canceladas pelo RH, são devolvidas nas mesmas datas.',
+    'Antes de enviar, a janela informa se você pode pedir férias e se pode pedir todas as horas de folga selecionadas. Mostra pontos usados e reservados, próximo ponto, saldo livre e quanto sobra ou falta. Ao mudar datas ou horários, a conferência é atualizada. A disponibilidade para enviar continua sujeita às aprovações.',
+    'Férias passam por RH, Gestor e Diretor; folga do banco, por RH e Gestor; atestado, pelo RH; prova, pelo Gestor. Você é avisado a cada passo. Férias aprovadas: a carta do RH chega por e-mail em PDF, com o convite que marca o período na sua agenda (o Gestor, o Diretor e a conta geral do RH recebem o convite). As horas da folga só são descontadas após a aprovação final; canceladas pelo RH, são devolvidas nas mesmas datas.',
   ]],
   ['aprovacoes', 'Minhas', 'Aprovações', 'aprovacoes', 'Gerentes, Gestores e Diretores', [
     'Em Minhas › Aprovações, a aba Compras mostra os itens e as listas previstas que esperam você; a aba Reembolsos, os reembolsos; Horas, as horas lançadas nos seus projetos; Folgas e férias, os pedidos de RH de quem você é Gestor ou Diretor; e Folha do mês, a folha que o RH mandou para você aprovar.',
@@ -223,7 +224,7 @@ const SECOES = [
     'Quando chegar, registre o recebimento (pode ser parcial) e escolha o inspetor. A inspeção libera a entrada no estoque.',
     'Chegou mais do que foi comprado (bonificação, envio a mais do fornecedor)? Registre a quantidade que chegou e explique nas observações: o sistema aceita, guarda quanto veio a mais e avisa quem pediu e Suprimentos. O que veio a mais entra no estoque pelo mesmo valor unitário da compra.',
     'Quando o Financeiro pede a nota fiscal ou o boleto de uma compra, o pedido aparece aqui para Suprimentos anexar.',
-    'Comprou outra quantidade? Em ⋯ › Mudar quantidade comprada, informe a nova quantidade e confira o novo valor (já vem calculado pelo preço unitário). Vale enquanto o Financeiro não registrou o pagamento. Até o valor aprovado, muda na hora; acima, espera o Gerente e o Diretor, e o Financeiro só paga depois da decisão.',
+    'Comprou outra quantidade? Em ⋯ › Mudar quantidade comprada, informe a nova quantidade e confira o novo valor (já vem calculado pelo preço unitário). Vale enquanto o Financeiro não registrou o pagamento. Até o valor aprovado, muda na hora; acima, espera o Gerente e o Diretor, e o Financeiro só paga depois da decisão. Se foi paga por funcionário, o reembolso dele muda junto (enquanto não foi pago); se o valor sobe, o reembolso volta para aprovação.',
     'As previsões de entrega e as datas desejadas ficam no Calendário (camada Compras).',
   ]],
   ['etiquetas', 'Suprimentos', 'Etiquetas de projeto', 'etiquetas', 'Estoque e Suprimentos', [
@@ -273,7 +274,7 @@ const SECOES = [
     'Perfil no Financeiro: Administrador, Financeiro (operador), Aprovador ou Só leitura. Só Administrador e Financeiro pagam, anulam e estornam.',
   ]],
   ['configuracoes', 'ADM', 'Configurações, eventos e estrutura', 'configuracoes', 'ADM', [
-    'Regras gerais: lembretes de aprovação, alçadas, documentos obrigatórios, exceção de atraso no LAVA… Toda mudança pede motivo.',
+    'Regras gerais: lembretes de aprovação, alçadas, documentos obrigatórios, exceção de atraso no LAVA, e-mail da conta geral do RH (organiza os convites de férias)… Toda mudança pede motivo.',
     'Eventos: o ADM cadastra direto (sem aprovação) reuniões, recesso, férias coletivas, feiras… com o tipo, a data (ou o período, ou o dia e as horas) e, se quiser, uma pessoa só. Aparecem no Calendário de todos; o tipo decide se abonam horas ou se as horas trabalhadas contam em dobro no banco. Feriados continuam em ADM › Feriados.',
     'Estrutura organizacional: Cargos e Setores (os menus da ficha do funcionário; renomear atualiza os funcionários; só exclui o que ninguém usa; os departamentos são os centros de custo marcados como departamento) e Tipos de eventos (quem organiza, como as datas são preenchidas, abono, horas em dobro, cor e ícone; tipo com eventos não se exclui, desativa).',
     'Categorias e unidades, locais de estoque e a fila de e-mails (com reenvio dos que falharam). Auditoria: tudo o que foi alterado, por quem, quando e por quê.',

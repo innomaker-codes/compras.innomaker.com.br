@@ -37,7 +37,10 @@ export async function processarFilaEmails() {
         continue;
       }
       try {
-        await t.sendMail({ from: config.smtp.remetente, to: m.para, subject: m.assunto, text: m.texto });
+        const extra = {};
+        if (m.anexos?.length) extra.attachments = m.anexos.map((a) => ({ filename: a.nome, contentType: a.tipo, content: Buffer.from(a.conteudo, 'base64') }));
+        if (m.convite) extra.icalEvent = { method: 'REQUEST', filename: 'convite.ics', content: m.convite };
+        await t.sendMail({ from: config.smtp.remetente, to: m.para, subject: m.assunto, text: m.texto, ...extra });
         await db.query(`update fila_emails set estado = 'ENVIADO', enviado_em = now(), tentativas = tentativas + 1, erro = '' where id = $1`, [m.id]);
       } catch (e) {
         const tentativas = m.tentativas + 1;

@@ -1,5 +1,6 @@
 // Regras de negócio usadas por mais de um módulo.
 import { erro } from './http.js';
+import {CATEGORIAS_SERVICO} from '../../public/js/classificacao-item.js';
 
 export const ESTADOS_ITEM = {
   RASCUNHO: 'Rascunho',
@@ -26,12 +27,10 @@ export const ETAPAS_ITEM = {
 export const ESTADOS_APROVACAO = Object.keys(ETAPAS_ITEM);
 export const ESTADOS_FINAIS = ['RECUSADO', 'CANCELADO'];
 
-// Item de serviço (categoria "Serviços" ou unidade "Serviço"): é comprado como qualquer item, mas não
+// Item de serviço (somente pela categoria): é comprado como qualquer item, mas não
 // entra no estoque. Em vez de chegada e inspeção, quem pediu confirma que o serviço foi prestado.
-export const CATEGORIA_SERVICO = 'Serviços';
-export const UNIDADE_SERVICO = 'Serviço';
-export const ehServico = (it) => it?.categoria === CATEGORIA_SERVICO || it?.unidade === UNIDADE_SERVICO;
-export const SERVICO_SQL = (i = 'i') => `(${i}.categoria = '${CATEGORIA_SERVICO}' or ${i}.unidade = '${UNIDADE_SERVICO}')`;
+export {CATEGORIA_SERVICO,UNIDADE_SERVICO,ehServico} from '../../public/js/classificacao-item.js';
+export const SERVICO_SQL = (i = 'i') => `(${i}.categoria in (${CATEGORIAS_SERVICO.map(c=>`'${c}'`).join(',')}))`;
 
 export async function centroOu404(q, centroId) {
   const c = (await q.query('select * from centros_custo where id = $1', [centroId])).rows[0];

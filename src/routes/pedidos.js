@@ -13,7 +13,7 @@ import {
   ETAPAS_ITEM, ESTADOS_ITEM, ESTADOS_FINAIS, centroOu404, editaLista, registrarDecisao, podeAprovarPor, comSubstitutos, comoSubstituto,
   conferirQuantidade, conferirCategoria, podePedirNoCentro, podeUsarListaPrevista, APROVADOR_REEMBOLSO_SQL,
   aprovadorItem, ITEM_AGUARDA_SQL, QUEM_APROVA_ITEM_SQL, APROVADOR_ITEM_SQL, ESTADOS_APROVACAO_SQL,
-  AREAS_VEEM_PEDIDOS, PEDIDO_VISIVEL_SQL, cuidaDoCentro,
+  AREAS_VEEM_PEDIDOS, PEDIDO_VISIVEL_SQL, cuidaDoCentro,ehServico,
 } from '../lib/regras.js';
 import { SELECT_REEMBOLSOS } from './financeiro.js';
 import { cancelarCompra, conferirCancelavel, efeitosCancelarCompra } from '../lib/cascata.js';
@@ -637,6 +637,26 @@ rotasPedidos.post('/pedidos/:id/cancelar', mutacao(async (ctx, req) => {
   if (pedido.manutencao_id && itens.length) await compraDaOmEncerrada(ctx, pedido.id, { nomes: itensAntes.map((x) => x.nome), motivo: m });
   avisar('pedido', pedido.id);
   return { corpo: { cancelados: itens.length, compras: cancelaveis.length, mantidas: mantidas.map((c) => ({ nome: c.nome, porque: c.porque })) } };
+}));
+
+// Categoria corrigida pelo ADM, inclusive depois da compra. Mantém aprovações e valores.
+rotasPedidos.put('/itens/:id/categoria',exigir('adm'),mutacao(async({q,auditar,avisar},req)=>{
+  const itemId=id(req.params.id);
+  // Mesma ordem de bloqueio do recebimento: compra antes do item.
+  const compras=(await q.query('select id from compras where item_id=$1 order by id for update',[itemId])).rows;
+  const it=(await q.query('select * from pedido_itens where id=$1 for update',[itemId])).rows[0];
+  if(!it)throw erro(404,'Item não encontrado.');
+  const categoria=texto(req.body.categoria,'Categoria',{obrigatorio:true,max:60}),m=motivo(req.body.motivo);
+  await conferirCategoria(q,categoria);
+  if(ehServico(it)!==ehServico({categoria})&&(await q.query('select 1 from recebimentos r join compras co on co.id=r.compra_id where co.item_id=$1 limit 1',[itemId])).rows.length){
+    throw erro(409,'Já há recebimento ou confirmação de serviço neste item. Regularize esse recebimento antes de trocar entre material e serviço.');
+  }
+  const novo=await atualizarComVersao(q,'pedido_itens',itemId,versao(req.body.versao),{categoria});
+  const pedido=await buscarOu404(q,'pedidos',it.pedido_id);
+  await auditar('item',itemId,'Categoria corrigida pelo ADM',{rotulo:`${pedido.codigo} ${it.nome}`,categoria:it.categoria,servico:ehServico(it)},{categoria,servico:ehServico(novo)},m);
+  avisar('pedido',it.pedido_id);avisar('item',itemId);
+  for(const co of compras)avisar('compra',co.id);
+  return {corpo:{...novo,servico:ehServico(novo)}};
 }));
 
 // ---------------- Correção pelo solicitante ----------------

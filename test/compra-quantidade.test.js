@@ -155,3 +155,65 @@ test('Mudar quantidade: compra cancelada leva junto a mudança que esperava apro
   assert.equal(c.alteracao_quantidade, null);
   assert.equal((await mudancasDe(P.gerente)).find((x) => x.id === c.id), undefined);
 });
+
+// Paga por funcionário (decisão de 14/12/2026): o reembolso muda junto enquanto não foi pago; se o valor
+// sobe, o reembolso já aprovado volta para aprovação.
+test('Mudar quantidade: compra paga por funcionário atualiza o reembolso', async () => {
+  const db = await obterBanco();
+  const funcId = (await db.query('select id from usuarios where email = $1', [P.func])).rows[0].id;
+  const centro = ok(await chamar(P.adm, 'GET', '/api/centros')).find((c) => c.nome === 'Manutenção').id;
+  const ped = ok(await chamar(P.func, 'POST', '/api/pedidos', { centro_id: centro,
+    itens: [{ nome: 'Fita isolante', categoria: 'Consumíveis', unidade: 'un', quantidade: 4, descricao: 'teste', prioridade: 'MEDIA', data_desejada: '2030-02-01' }] }), 201);
+  const itemId = ped.itens[0].id;
+  const item = async () => ok(await chamar(P.adm, 'GET', `/api/itens/${itemId}`));
+  ok(await chamar(P.gerente, 'POST', '/api/itens/decisoes', { decisoes: [{ item_id: itemId, versao: (await item()).versao, resultado: 'APROVADO' }] }));
+  const forn = ok(await chamar(P.sup, 'GET', '/api/fornecedores'))[0];
+  const cot = ok(await chamar(P.sup, 'POST', `/api/itens/${itemId}/cotacoes`, { fornecedor_id: forn.id, unitario: 5, frete: 0 }), 201);
+  ok(await chamar(P.sup, 'POST', `/api/itens/${itemId}/enviar-aprovacao`, { cotacao_id: cot.id, justificativa: 'Menor preço', versao: (await item()).versao }));
+  for (let volta = 0; volta < 4 && (await item()).estado !== 'APROVADO'; volta++) {
+    for (const quem of [P.gerente, P.diretora]) {
+      const x = ok(await chamar(quem, 'GET', '/api/aprovacoes')).itens.find((y) => y.id === itemId);
+      if (x) ok(await chamar(quem, 'POST', '/api/itens/decisoes', { decisoes: [{ item_id: x.id, versao: x.versao, resultado: 'APROVADO' }] }));
+    }
+  }
+  const compra = ok(await chamar(P.sup, 'POST', '/api/compras', { item_id: itemId, quem_paga: 'FUNCIONARIO', funcionario_id: funcId, valor_total: 20, forma_pagamento: 'CARTAO' }), 201);
+  const ree = async () => (await db.query(
+    `select r.*, (select sum(valor) from reembolso_despesas d where d.reembolso_id = r.id)::float as total from reembolsos r where r.compra_id = $1`, [compra.id])).rows[0];
+  let c = await compraDe(compra.id);
+  assert.equal(c.reembolso.estado, 'AGUARDANDO_APROVACAO');
+
+  // Menos unidades: compra e reembolso mudam na hora, e o reembolso segue esperando a aprovação.
+  const menor = ok(await chamar(P.sup, 'POST', `/api/compras/${c.id}/alterar-quantidade`, { quantidade: 3, valor: 15, motivo: 'Só vieram 3', versao: c.versao }));
+  assert.equal(menor.aprovacao, false);
+  assert.equal(menor.reembolso.total, 15);
+  c = await compraDe(compra.id);
+  assert.equal(Number(c.quantidade), 3);
+  assert.equal(Number(c.valor_total), 15);
+  let r = await ree();
+  assert.equal(r.total, 15);
+  assert.equal(r.estado, 'AGUARDANDO_APROVACAO');
+  assert.ok((await avisos(P.func)).some((a) => /valor do reembolso mudou/i.test(a.titulo)));
+
+  // O Gerente aprova o reembolso; menos ainda continua aprovado.
+  ok(await chamar(P.gerente, 'POST', `/api/reembolsos/${r.id}/decisao`, { resultado: 'APROVADO', versao: r.versao }));
+  ok(await chamar(P.sup, 'POST', `/api/compras/${c.id}/alterar-quantidade`, { quantidade: 2, valor: 10, motivo: 'Uma com defeito', versao: (await compraDe(compra.id)).versao }));
+  r = await ree();
+  assert.equal(r.total, 10);
+  assert.equal(r.estado, 'APROVADO');
+
+  // Mais unidades: sobe o valor e o reembolso aprovado volta para aprovação (sem passar pela aprovação da compra).
+  const maior = ok(await chamar(P.sup, 'POST', `/api/compras/${c.id}/alterar-quantidade`, { quantidade: 6, valor: 30, motivo: 'Comprou a caixa', versao: (await compraDe(compra.id)).versao }));
+  assert.equal(maior.aprovacao, false);
+  c = await compraDe(compra.id);
+  assert.equal(Number(c.quantidade), 6);
+  assert.equal(c.alteracao_quantidade, null);
+  r = await ree();
+  assert.equal(r.total, 30);
+  assert.equal(r.estado, 'AGUARDANDO_APROVACAO');
+  assert.ok((await avisos(P.gerente)).some((a) => /reembolso aguardando aprovação/i.test(a.titulo) && /voltou para aprovação/i.test(a.texto)));
+
+  // Depois de pago, não muda mais.
+  await db.query(`update reembolsos set estado = 'PAGO' where id = $1`, [r.id]);
+  c = await compraDe(compra.id);
+  falha(await chamar(P.sup, 'POST', `/api/compras/${c.id}/alterar-quantidade`, { quantidade: 5, valor: 25, motivo: 'x', versao: c.versao }), 400, /já pagou/);
+});

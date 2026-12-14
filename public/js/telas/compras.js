@@ -231,8 +231,9 @@ export async function detalheItem(id) {
       ${i.estoque.length ? h`<h3>No estoque</h3><div class="chips">${i.estoque.map((e) => h`<a class="selo" href="#/estoque-item?id=${e.id}">${e.codigo}${e.serie ? ` · ${e.serie}` : ''}</a>`)}</div>` : ''}
       <h3>Linha do tempo</h3>
       <ol class="linha-tempo">${passos.map((s) => h`<li><span class="quando">${dataHora(s.data)}${s.quem ? ` · ${s.quem}` : ''}</span><strong>${s.titulo}</strong>${s.texto ? h`<span class="motivo">${s.texto}</span>` : ''}</li>`)}</ol>
-      <p><button class="btn btn-pequeno" data-hist>Ver histórico completo</button></p>`.toString();
+      <p><button class="btn btn-pequeno" data-hist>Ver histórico completo</button> ${estado.usuario.adm ? h`<button class="btn btn-pequeno" data-categoria-item>Corrigir categoria (ADM)</button>` : ''}</p>`.toString();
     dlg.querySelector('[data-hist]').addEventListener('click', () => verHistorico('item', i.id, i.nome));
+    dlg.querySelector('[data-categoria-item]')?.addEventListener('click',()=>corrigirCategoriaItem(i.id,()=>{dlg.close();return detalheItem(i.id);}));
     dlg.querySelectorAll('[data-anexar-compra]').forEach((b) => b.addEventListener('click', () => {
       const c = i.compras.find((x) => String(x.id) === b.dataset.anexarCompra);
       anexarDocumentoCompra({ ...c, nome: i.nome }, () => { dlg.close?.(); return detalheItem(id); });
@@ -240,6 +241,16 @@ export async function detalheItem(id) {
   } catch (e) {
     dlg.querySelector('.dlg-corpo').textContent = e.message;
   }
+}
+
+async function corrigirCategoriaItem(itemId,depois) {
+  const item=await api(`/api/itens/${itemId}`);
+  const salvo=await formulario({titulo:`Corrigir categoria: ${item.nome}`,descricao:'A categoria define se o item é material ou serviço. A unidade comercial não define esse fluxo.',
+    campos:[{nome:'categoria',rotulo:'Categoria',tipo:'select',obrigatorio:true,opcoes:await opcoesLista('CATEGORIA')}],
+    valores:{categoria:item.categoria},pedirMotivo:true,botao:'Salvar categoria',
+    aoEnviar:(dados,opId)=>api(`/api/itens/${item.id}/categoria`,{metodo:'PUT',dados:{...dados,versao:item.versao},opId})});
+  if(!salvo)return false;
+  avisar('Categoria corrigida.');await depois?.();return true;
 }
 
 // Anexa NFe, boleto ou outro documento a uma compra, em qualquer situação (inclusive já entregue).
@@ -1823,10 +1834,12 @@ export const acompanhamento = {
     const atrasada = (c) => c.previsao_entrega && c.previsao_entrega < hojeISO() && ['COMPRADO', 'EM_TRANSPORTE', 'PARCIAL'].includes(c.situacao);
     // Compras vindas da planilha antiga podem estar sem quantidade: nunca mostrar "0 de 0".
     const semQuantidade = (c) => !(Number(c.quantidade) > 0);
-    // Mudar a quantidade comprada (decisão de 14/12/2026): compra paga pela Empresa, ainda sem pagamento,
-    // sem outra mudança esperando aprovação. Serviço e compra antiga sem quantidade ficam de fora.
-    const podeMudarQtd = (c) => !semQuantidade(c) && !ehServico(c) && c.quem_paga === 'EMPRESA' && !c.alteracao_quantidade
-      && !(Number(c.pago) > 0) && !c.pago_em && !c.pago_legado;
+    // Mudar a quantidade comprada (decisão de 14/12/2026): ainda sem pagamento (paga por funcionário: o
+    // reembolso dele ainda não pago, que muda junto), sem outra mudança esperando aprovação.
+    // Serviço e compra antiga sem quantidade ficam de fora.
+    const reembolsoAberto = (c) => c.reembolso && !c.reembolso.pago && !['PAGO', 'CANCELADO', 'RECUSADO'].includes(c.reembolso.estado);
+    const podeMudarQtd = (c) => !semQuantidade(c) && !ehServico(c) && !c.alteracao_quantidade
+      && (c.quem_paga === 'EMPRESA' ? !(Number(c.pago) > 0) && !c.pago_em && !c.pago_legado : reembolsoAberto(c));
     const mudancaPendente = (c) => {
       const m = c.alteracao_quantidade;
       return m ? h`<span class="sub"><span class="selo alerta" title="Acima do valor aprovado: espera o Gerente e o Diretor. O Financeiro só paga depois da decisão.">Nova quantidade em aprovação</span></span>
@@ -1870,6 +1883,7 @@ export const acompanhamento = {
               chegadaNoMenu && { acao: 'chegada', id: c.id, rotulo: 'Registrar chegada' },
               !docPrincipal && { acao: 'documento', id: c.id, rotulo: rotuloDocumento(c) },
               podeMudarQtd(c) && { acao: 'mudarQtd', id: c.id, rotulo: 'Mudar quantidade comprada' },
+              estado.usuario.adm && { acao:'categoriaItem',id:c.id,rotulo:'Corrigir categoria (ADM)' },
               { acao: 'despesa', id: c.id, rotulo: 'Lançar frete ou outra despesa' },
               partesCorrigiveis(c).length && { acao: 'quemPagou', id: c.id, rotulo: 'Corrigir quem pagou' },
               { acao: 'devolucao', id: c.id, rotulo: 'Registrar devolução de valor' },
@@ -1960,6 +1974,7 @@ export const acompanhamento = {
         });
       },
       documento: (id) => anexarDocumentoCompra(compra(id), carregar),
+      categoriaItem:(id)=>corrigirCategoriaItem(compra(id).item_id,carregar),
       verServico: (id) => { const c=compra(id);location.hash=c.manutencao_id ? `#/om?id=${c.manutencao_id}` : `#/pedido?id=${c.pedido_id}`; },
       verInspecao: () => { location.hash='#/inspecoes'; },
       // Nova quantidade: o valor do produto vem calculado pelo preço unitário da compra e Suprimentos confere.
@@ -1971,9 +1986,12 @@ export const acompanhamento = {
         const unitario = produto / Number(c.quantidade);
         const aceitos = Number(c.recebido) - Number(c.reprovado);
         const referencia = Number(c.valor_aprovado) > 0 ? Number(c.valor_aprovado) : Number(c.valor_total);
+        const ree = c.quem_paga === 'EMPRESA' ? null : c.reembolso;
         return formulario({
           titulo: `Mudar quantidade comprada: ${c.nome}`,
-          descricao: `Comprado: ${num(c.quantidade)} ${c.unidade} por ${moeda(produto)} (${moeda(unitario)} por ${c.unidade})${despesas ? `, mais ${moeda(despesas)} de frete e despesas à parte` : ''}. ${aceitos > 0 ? `Já foram aceitos ${num(aceitos)} ${c.unidade}: a quantidade não fica abaixo disso. ` : ''}Até o valor aprovado (${moeda(referencia)}), a mudança vale na hora. Acima, ela espera o Gerente e o Diretor do centro, e o Financeiro só paga depois da decisão.`,
+          descricao: `Comprado: ${num(c.quantidade)} ${c.unidade} por ${moeda(produto)} (${moeda(unitario)} por ${c.unidade})${despesas ? `, mais ${moeda(despesas)} de frete e despesas à parte` : ''}. ${aceitos > 0 ? `Já foram aceitos ${num(aceitos)} ${c.unidade}: a quantidade não fica abaixo disso. ` : ''}${ree
+            ? `Paga por ${c.funcionario_nome || 'funcionário'}: o reembolso ${ree.codigo} muda junto. Se o valor subir, ele volta para aprovação.`
+            : `Até o valor aprovado (${moeda(referencia)}), a mudança vale na hora. Acima, ela espera o Gerente e o Diretor do centro, e o Financeiro só paga depois da decisão.`}`,
           campos: [
             { nome: 'quantidade', rotulo: `Nova quantidade (${c.unidade})`, tipo: 'decimal', obrigatorio: true },
             { nome: 'valor', rotulo: 'Novo valor do produto (R$)', tipo: 'moeda', obrigatorio: true,
@@ -1990,6 +2008,12 @@ export const acompanhamento = {
               aviso.hidden = !(v > 0);
               if (!(v > 0)) return;
               const total = Math.round((v + despesas) * 100) / 100;
+              if (ree) {
+                const sobe = v > produto + 0.009;
+                aviso.className = sobe && ree.estado === 'APROVADO' ? 'nota alerta' : 'nota';
+                aviso.textContent = `Produto ${moeda(produto)} → ${moeda(v)}.${sobe && ree.estado === 'APROVADO' ? ` O ${ree.codigo} volta para aprovação.` : ''}`;
+                return;
+              }
               const acima = total > referencia + 0.009;
               aviso.className = acima ? 'nota alerta' : 'nota';
               aviso.textContent = acima
@@ -2005,7 +2029,8 @@ export const acompanhamento = {
           },
           aoEnviar: async (d, opId) => {
             const r = await api(`/api/compras/${c.id}/alterar-quantidade`, { metodo: 'POST', opId, dados: { ...d, versao: c.versao } });
-            avisar(r.aprovacao ? `Mudança enviada para a aprovação do ${r.etapa}. Até a decisão, a compra segue como estava.` : 'Quantidade mudada.');
+            avisar(r.aprovacao ? `Mudança enviada para a aprovação do ${r.etapa}. Até a decisão, a compra segue como estava.`
+              : r.reembolso ? `Quantidade mudada. ${r.reembolso.codigo}: ${moeda(r.reembolso.total)}${r.reembolso.estado === 'AGUARDANDO_APROVACAO' && ree?.estado === 'APROVADO' ? ', de volta para aprovação' : ''}.` : 'Quantidade mudada.');
             await carregar(); return r;
           },
         });
