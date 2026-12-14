@@ -15,7 +15,7 @@ export const observacaoBanco = (dia, hoje) => [
 
 // O previsto de hoje existe mesmo antes de fechar a jornada; não altera o saldo apurado.
 export function resumoDiasBanco(dias,hoje,inicioBanco) {
-  return dias.filter(d=>d.data<=hoje && (!inicioBanco || d.data>=inicioBanco))
+  return dias.filter(d=>inicioBanco && d.data<=hoje && d.data>=inicioBanco)
     .reduce((s,d)=>({previsto:s.previsto+d.previsto,trabalhado:s.trabalhado+d.trabalhado,abono:s.abono+d.abono}),{previsto:0,trabalhado:0,abono:0});
 }
 

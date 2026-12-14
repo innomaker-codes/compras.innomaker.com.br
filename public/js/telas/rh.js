@@ -75,7 +75,7 @@ async function telaBanco(el, { usuarioId = null, pessoas = null, cabecalhoPropri
       </div><div class="bank-overview">
       <div class="bank-summary"><div class="big"><small>Saldo atual — ${d.funcionario.nome}</small><strong class="${d.saldo < 0 ? 'neg' : 'pos'}">${duracaoBanco(d.saldo)}</strong></div>
         ${[['Variação no período', duracaoBanco(d.periodo.saldo)], ['Previsto', duracaoBanco(resumo.previsto)], ['Trabalhado', duracaoBanco(resumo.trabalhado)], ['Abono automático', duracaoBanco(resumo.abono)]].map(([r, v]) => h`<div><small>${r}</small><strong>${v}</strong></div>`)}</div>
-      <p class="bank-meta">Crédito inicial: ${duracaoBanco(d.credito_inicial_min || 0)} · ${d.inicio_banco ? `Apuração desde ${dataBR(d.inicio_banco)}` : 'Início da apuração ainda não definido'} · Saldo calculado automaticamente</p>
+      <p class="bank-meta">Crédito inicial: ${duracaoBanco(d.credito_inicial_min || 0)} · ${d.inicio_banco ? `Apuração desde ${dataBR(d.inicio_banco)}` : 'Aguardando a primeira batida para iniciar a apuração'} · Saldo calculado automaticamente</p>
       ${avisoPonto(d)}
       ${d.creditos_lista.length ? h`<p class="sub">Créditos e débitos no período: ${d.creditos_lista.map((c) => `${dataBR(c.data)} ${Number(c.horas) > 0 ? '+' : ''}${num(c.horas)} h (${c.motivo || c.tipo})`).join(' · ')}</p>` : ''}
       </div><div class="bank-period-nav">

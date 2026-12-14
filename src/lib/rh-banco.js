@@ -25,6 +25,13 @@ export const horaDe = (min) => `${String(Math.floor(min / 60)).padStart(2, '0')}
 export const diaDaSemana = (iso) => new Date(`${iso}T00:00:00Z`).getUTCDay();
 export const somarDias = (iso, n) => new Date(Date.parse(`${iso}T00:00:00Z`) + n * DIA_MS).toISOString().slice(0, 10);
 
+// A apuração começa na primeira batida efetivamente registrada, nunca na admissão.
+// Na readmissão, as batidas do vínculo anterior não iniciam o novo banco.
+export function primeiraBatidaDoBanco(ponto, readmitidoEm = null) {
+  return [...ponto.entries()].filter(([data, marcacoes]) => marcacoes.length > 0 && (!readmitidoEm || data >= readmitidoEm))
+    .map(([data]) => data).sort()[0] || null;
+}
+
 // Marcações do dia em ordem de hora, com o tipo conferido.
 export function normalizarMarcacoes(lista) {
   if (!Array.isArray(lista)) throw new Error('As marcações vieram em formato inválido.');

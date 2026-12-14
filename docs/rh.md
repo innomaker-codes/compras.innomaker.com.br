@@ -113,7 +113,12 @@ cadastrado. A antiga configuração "quem aprova a folha" saiu.
   a variação e o saldo continuam usando somente dias apurados. Sem antecipar débitos de hoje ou de dias futuros.
   O seletor da equipe não entrega salários nem fichas pessoais aos gestores. Os cartões de funcionários mostram
   ficha, edição e crachá; os atalhos de banco, salário e planilha foram retirados dos cartões.
-- A Data da matrícula é guardada como `admissao` e define o início do ponto (`banco_inicio` na importação).
+- O saldo diário do Banco de Horas começa na primeira batida registrada no PontoFácil, mesmo quando
+  `banco_inicio` ou a admissão são anteriores. Sem batidas, não há débitos de jornada; créditos e ajustes
+  explícitos continuam válidos. Dias sem batida depois do início seguem a apuração normal. Na readmissão,
+  a primeira batida deve pertencer ao novo vínculo. A regra vale também nos relatórios e pedidos de folga.
+- A Data da matrícula é guardada como `admissao`; a importação preserva essa referência em `banco_inicio`,
+  sem usá-la para antecipar a apuração das jornadas.
   A Data de Efetivação é guardada separadamente em `efetivacao` e define a aquisição das férias.
 - Cada ano completo desde a efetivação gera um ponto acumulável, equivalente a um pedido de 15 dias.
   A solicitação verifica os pontos adquiridos até seu início. Pedidos pendentes reservam pontos;

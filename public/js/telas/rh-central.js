@@ -402,7 +402,7 @@ export async function editarFicha(uid, opcoesPonto) {
     { nome: 'resumo', rotulo: 'Resumo profissional', tipo: 'textarea', max: 2000 },
     sec('Ponto e banco de horas'),
     { nome: 'ponto_id', rotulo: 'Pessoa no PontoFácil (de onde vêm as batidas)', tipo: 'select', largo: true, opcoes: await opcoesPonto(uid), vazio: 'Sem vínculo (com o mesmo e-mail, liga sozinho)' },
-    { nome: 'banco_inicio', rotulo: 'Início da apuração do banco', tipo: 'data', ajuda: 'Vazio: conta a partir da primeira batida no PontoFácil.' },
+    { nome: 'banco_inicio', rotulo: 'Data de referência do banco', tipo: 'data', ajuda: 'A apuração começa na primeira batida no PontoFácil. Esta data não gera débitos anteriores às batidas.' },
     { nome: 'credito_inicial_horas', rotulo: 'Crédito inicial (horas)', tipo: 'decimal', ajuda: 'Saldo de abertura do banco (ex.: 12,5 ou -3). Entra no primeiro dia da apuração.' },
     sec('Contato'),
     { nome: 'telefone', rotulo: 'Telefone', max: 20 },

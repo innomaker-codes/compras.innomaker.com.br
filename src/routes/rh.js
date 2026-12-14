@@ -23,7 +23,7 @@ import {
 } from '../lib/http.js';
 import { pode, exigir, idsComArea } from '../lib/auth.js';
 import {
-  bancoDeHoras, minutosDe, somarDias, jornadaNaData, minutosPrevistos, limiteProva,ofertaAusenciaNaData,
+  bancoDeHoras, minutosDe, somarDias, jornadaNaData, minutosPrevistos, limiteProva,ofertaAusenciaNaData, primeiraBatidaDoBanco,
 } from '../lib/rh-banco.js';
 import { marcacoesDoPonto, sincronizarPonto, statusPonto } from '../lib/ponto.js';
 import { aplicarAjustePonto } from '../lib/rh-ajuste-ponto.js';
@@ -497,8 +497,7 @@ async function dadosDoBanco(db, f, de, ate) {
   const jornadas = await jornadasDaPessoa(db, f.usuario_id);
   // Batidas do PontoFácil, por dia (sem vínculo com o PontoFácil, o banco fica sem marcações).
   const ponto = await marcacoesDoPonto(db, f.ponto_id);
-  const primeiro = [...ponto.keys()].sort()[0] || null;
-  const inicioBanco = f.banco_inicio || f.admissao || primeiro;
+  const inicioBanco = primeiraBatidaDoBanco(ponto, f.readmitido_em);
   const pedidos = (await db.query(
     `select tipo, inicio::text as inicio, fim::text as fim, horas, estado,periodos from rh_pedidos where usuario_id = $1 and estado = 'APROVADO'`, [f.usuario_id],
   )).rows;
@@ -507,9 +506,10 @@ async function dadosDoBanco(db, f, de, ate) {
        from rh_creditos c left join usuarios u on u.id = c.criado_por
       where c.usuario_id = $1 and ($2::date is null or c.data >= $2) order by c.data, c.id`, [f.usuario_id, f.readmitido_em || null],
   )).rows;
-  // Crédito inicial (saldo de abertura) da ficha: entra no primeiro dia do banco.
-  if (Number(f.credito_inicial_min) && inicioBanco) {
-    creditos.unshift({ id: 0, data: inicioBanco, horas: Number(f.credito_inicial_min) / 60, tipo: 'INICIAL', motivo: 'Crédito inicial (saldo de abertura)', criado_por_nome: 'RH' });
+  // Saldo de abertura é um lançamento explícito: continua disponível sem batidas.
+  // Sua data de referência não antecipa a apuração dos dias de trabalho.
+  if (Number(f.credito_inicial_min)) {
+    creditos.unshift({ id: 0, data: inicioBanco || f.readmitido_em || f.banco_inicio || f.admissao || hojeISO(), horas: Number(f.credito_inicial_min) / 60, tipo: 'INICIAL', motivo: 'Crédito inicial (saldo de abertura)', criado_por_nome: 'RH' });
   }
   const deFeriados = [inicioBanco, de].filter(Boolean).sort()[0];
   const feriados = new Set(await datasDeFeriado(db, deFeriados, ate));
@@ -572,7 +572,7 @@ rotasRH.get('/rh/banco', async (req, res) => {
   const p = periodoDe(req);
   if (req.query.todos === '1') {
     const batidas = await marcacoesDoPonto(db, f.ponto_id);
-    p.de = f.banco_inicio || [...batidas.keys()].sort()[0] || `${hojeISO().slice(0, 7)}-01`;
+    p.de = primeiraBatidaDoBanco(batidas, f.readmitido_em) || `${hojeISO().slice(0, 7)}-01`;
     p.ate = hojeISO();
     if (p.de > p.ate) p.de = p.ate;
   } else if (req.query.de || req.query.ate) {
