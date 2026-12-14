@@ -80,6 +80,12 @@ cadastrado. A antiga configuração "quem aprova a folha" saiu.
 - Cada dia oferece somente os blocos de trabalho da jornada vigente, sem almoço nem aulas, rotulados apenas pelo início (09:00, 09:30). Sem grade de horários, a seleção fica bloqueada até o RH cadastrar as faixas em Planilha de horários; o total diário sozinho não define entrada e saída. Essa conferência também é aplicada no servidor. Blocos já ocupados por solicitações pendentes ou aprovadas são recusados. Dia de prova também respeita o limite do vínculo; atestado e prova não exigem saldo do banco, mas exigem comprovante no envio.
 - A consulta prévia não cria pedidos nem reservas. Respostas antigas são descartadas quando a seleção muda. Falha na consulta impede o envio até conferir novamente. O servidor recalcula os limites ao registrar o pedido, preservando as etapas de aprovação.
 
+## Desligamento e readmissão (14/12/2026)
+
+- Desligar: data e motivo na ficha (demitido pela empresa, pediu demissão, fim de contrato, outro). O cadastro continua, como Inativo.
+- Readmitir (cartão de quem está inativo): nova data de admissão obrigatória, efetivação e comentário opcionais. A linha "Readmitido(a) em … Período anterior: … (motivo)." entra nas Observações do funcionário.
+- Banco de horas e pontos de férias recomeçam: `banco_inicio` = nova admissão, crédito inicial zero, e créditos e pedidos de férias antes de `readmitido_em` não contam. Login desativado: o ADM é avisado (migração 071).
+
 ## Carta de férias (14/12/2026)
 
 - Na aprovação final (Diretor), as férias geram a carta do RH em PDF, no visual do modelo ADM-TEMP-2026-010-V2, sem assinatura. Data = dia da aprovação final; setor = o da ficha.
