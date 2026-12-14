@@ -231,3 +231,24 @@ test('Centro de custo que não recebe compras some da solicitação e recusa ped
   ok(await chamar(ADM, 'PUT', `/api/vouchers/${area.id}`, { inicio: '2026-01-01', credito_mensal: '1000', saldo_inicial: '500', motivo: 'Voucher da área (teste)' }));
   assert.equal(Number((await db.query('select saldo_inicial from vouchers where centro_id = $1', [area.id])).rows[0].saldo_inicial), 500);
 });
+
+test('RH gerencia totais por dia com fim de vigência; histórico importado permanece preservado', async () => {
+  const db=await obterBanco();
+  const uid=(await db.query("insert into usuarios(email,nome,grupos) values('horario-api@innomaker.test','Pessoa Horário','{funcionarios}') returning id")).rows[0].id;
+  await db.query("insert into rh_funcionarios(usuario_id,banco_inicio) values($1,'2026-04-27')",[uid]);
+  const dados={periodo:'2026.1',vigencia:'2026-04-27',vigencia_fim:'2026-08-02',blocos:{},minutos_dia:{0:0,1:240,2:240,3:240,4:240,5:240,6:0}};
+  assert.equal((await chamar(FUNC,'POST',`/api/rh/planilhas/${uid}`,dados)).status,403);
+  for(const extra of [{minutos_dia:{1:240}},{minutos_dia:{...dados.minutos_dia,0:-1}},{minutos_dia:{...dados.minutos_dia,0:1441}},{blocos:{'1-08:00':'T'}},{vigencia_fim:'2026-04-26'}]){
+    assert.equal((await chamar(RH,'POST',`/api/rh/planilhas/${uid}`,{...dados,...extra})).status,400);
+  }
+  const criado=ok(await chamar(RH,'POST',`/api/rh/planilhas/${uid}`,dados),201);
+  const ver=ok(await chamar(RH,'GET',`/api/rh/planilhas/${uid}`));
+  assert.deepEqual(ver.versoes[0].minutos_dia,dados.minutos_dia);
+  assert.equal(ver.versoes[0].vigencia_fim,'2026-08-02');
+  assert.equal(diaDe(ok(await chamar(ADM,'GET',`/api/rh/banco?usuario_id=${uid}&mes=2026-04`)),'2026-04-27').previsto,240);
+  assert.equal(diaDe(ok(await chamar(ADM,'GET',`/api/rh/banco?usuario_id=${uid}&mes=2026-08`)),'2026-08-03').previsto,0);
+  await db.query("update rh_planilhas set origem_legada='importacao-teste' where id=$1",[criado.id]);
+  assert.equal((await chamar(RH,'POST',`/api/rh/planilhas/${uid}`,{...dados,modo:'MODIFICAR'})).status,400);
+  ok(await chamar(RH,'POST',`/api/rh/planilhas/${uid}`,{...dados,vigencia:'2026-08-03',vigencia_fim:null,periodo:'2026.2'}),201);
+  assert.equal(ok(await chamar(RH,'GET',`/api/rh/planilhas/${uid}`)).versoes.length,2);
+});

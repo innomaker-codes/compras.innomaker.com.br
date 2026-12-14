@@ -102,6 +102,23 @@ cadastrado. A antiga configuração "quem aprova a folha" saiu.
 - As 11 referências de `01_Config_Links` ficam em ADM › Configurações › Regras gerais. São referências
   de importação, não uma sincronização automática com o Google. As batidas continuam vindo do PontoFácil.
 
+### Planilha de horários no RH
+
+- RH › Planilha de horários permite ao RH e ao ADM gerenciar os horários previstos, mantendo também
+  a consulta existente em Tarefas › Planilha de Horas e as permissões atuais de edição por gestores.
+- A aba `Jornadas_Previstas` da planilha antiga informa minutos por dia, início e fim de vigência e
+  links das planilhas individuais. Esses totais alimentam o previsto do Banco de Horas sem inventar
+  entradas e saídas. A disponibilidade por faixa de relógio exige uma grade com horários definida.
+- A tela permite editar totais diários (HH:MM), criar uma nova grade por horário, definir vigências,
+  consultar versões anteriores, abrir a fonte original e exportar CSV. O histórico importado é
+  preservado; alterações do RH são salvas como novas versões.
+- Entre versões que abrangem o mesmo dia, vale a de início mais recente; empate usa a última gravada.
+  Aplicam-se as decisões confirmadas: Antonio Davi com 20h semanais no início de 27/04/2026;
+  Hugo e Pedro com a versão de início mais recente, preservando todas as versões anteriores.
+- `scripts/importar-rh-horarios.mjs` confere a carga dos ativos; `--aplicar` grava em transação e
+  repetir a mesma carga não duplica versões. A fonte e os ajustes confirmados ficam em `rh_importacoes`.
+  `scripts/montar-pacote-rh.mjs` inclui os horários no pacote privado usado na implantação.
+
 - A folha (Diretor aprova, Financeiro paga) e o rateio do HH por projeto são coisas diferentes. A
   folha paga o salário. O rateio só passa o custo das horas para o projeto (débito em custo de
   mão de obra do projeto, crédito na conta redutora da despesa de pessoal), sem mudar o salário
