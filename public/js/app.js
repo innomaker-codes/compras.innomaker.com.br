@@ -194,8 +194,9 @@ function podeAbrir(rota) {
   if (!pagina) return false;
   if (pagina.redireciona) return podeAbrir(pagina.redireciona);
   if ((pagina.adm && !estado.usuario.adm) || (pagina.ver && !pagina.ver())) return false;
-  const item = MENU.find((m) => m.rota && m.rota === (pagina.menu || rota));
-  return !item?.ver || Boolean(item.ver());
+  const itens = MENU.filter((m) => m.rota && m.rota === (pagina.menu || rota));
+  // Um destino pode aparecer em grupos distintos conforme o perfil (ex.: Banco de Horas).
+  return !itens.length || itens.some((item) => !item.ver || Boolean(item.ver()));
 }
 
 function rotaAtual() {

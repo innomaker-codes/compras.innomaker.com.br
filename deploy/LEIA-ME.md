@@ -1,5 +1,57 @@
 # Colocar o sistema no ar (servidor naboserver)
 
+## Acesso e carga do RH
+
+O endereço registrado para este servidor é `192.168.0.201`, usuário `nabo`. Se o apelido
+`naboserver` não resolver, no PowerShell use:
+
+```powershell
+ssh nabo@192.168.0.201
+```
+
+A senha solicitada é a do usuário `nabo` no servidor, digitada no terminal. Para permitir a
+atualização sem digitar essa senha a cada comando, instale sua chave pública. Se ainda não
+tiver uma chave SSH, execute `ssh-keygen -t ed25519` e siga as perguntas do comando. Depois:
+
+```powershell
+Get-Content "$env:USERPROFILE\.ssh\id_ed25519.pub" | ssh nabo@192.168.0.201 "umask 077; mkdir -p ~/.ssh; cat >> ~/.ssh/authorized_keys"
+ssh -o BatchMode=yes nabo@192.168.0.201 "echo SSH_OK"
+```
+
+O segundo comando deve mostrar `SSH_OK`. Se a chave tiver senha, ela precisa estar carregada
+no agente SSH desta sessão para funcionar com `BatchMode=yes`.
+
+O arquivo local `deploy/.env.producao`, quando recém-copiado do modelo, ainda contém exemplos
+para banco e e-mail. Preserve a configuração já usada pelo servidor. Para o ponto, preencha
+somente as linhas abaixo no `.env.producao` existente no servidor:
+
+```dotenv
+PONTO_URL=https://innomaker.chronosagency.cloud
+PONTO_USUARIO='USUARIO_ADMINISTRADOR_DO_PONTO'
+PONTO_SENHA='SENHA_DO_PONTO'
+PONTO_MINUTOS=10
+```
+
+Depois de atualizar o código, recrie o app para carregar as variáveis novas e teste a leitura:
+
+```bash
+cd ~/apps/compras/deploy
+docker compose --env-file .env.producao up -d --build --force-recreate app
+docker compose --env-file .env.producao exec -T app node scripts/verificar-ponto.mjs
+```
+
+Para preparar os dados no computador, use `scripts/montar-pacote-rh.mjs` com o caminho do CSV
+`01_Config_Links`. O pacote fica em `data/importacao-rh/pacote-rh.json`, fora do Git. Envie-o:
+
+```powershell
+ssh nabo@192.168.0.201 "mkdir -p ~/.compras-importacao && chmod 700 ~/.compras-importacao"
+scp data/importacao-rh/pacote-rh.json nabo@192.168.0.201:~/.compras-importacao/pacote-rh.json
+ssh nabo@192.168.0.201 "sh ~/apps/compras/deploy/importacao/importar-rh.sh"
+```
+
+O importador faz backup antes da carga, concilia os funcionários existentes e reconhece
+registros já importados. Importação no computador não confirma importação no servidor.
+
 Tudo aqui é feito **do seu computador, pelo PowerShell**. Há dois jeitos de rodar os comandos do servidor:
 
 - **Entrar no servidor** e digitar lá:

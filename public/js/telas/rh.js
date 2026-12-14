@@ -304,19 +304,25 @@ export async function solicitarFeriasFolga(tipo = '') {
 // Solicitações › Férias e folgas: os pedidos da pessoa ao RH, com o saldo do banco.
 export async function feriasEFolgas(el) {
   visualRh(el);
+  const filtro = { data: '', tipo: '' };
   const carregar = async () => {
     const lista = await api('/api/rh/pedidos?escopo=meus');
     const eu = await api('/api/rh/eu');
     const livre = eu.saldo;
-    el.innerHTML = h`<div class="filtros"><span class="sub">Saldo do banco: <strong>${hm(livre)}</strong>${eu.ferias.length ? ` · férias aprovadas: ${eu.ferias.map((f) => `${f.ano}: ${f.dias} dias`).join(', ')}` : ''}</span><span class="espaco"></span>
+    const linhas = lista.filter(p => (!filtro.tipo || p.tipo === filtro.tipo) && (!filtro.data || (p.inicio <= filtro.data && p.fim >= filtro.data)));
+    el.innerHTML = h`${cabecalhoRh('Folga e Férias', 'Solicitações de folga e férias e o acompanhamento de cada pedido.', h`
         <button class="btn" data-acao="novo" data-id="PROVA">Dia de prova</button>
         <button class="btn" data-acao="novo" data-id="ATESTADO">Enviar atestado</button>
         <button class="btn" data-acao="novo" data-id="FOLGA">Pedir folga</button>
-        <button class="btn btn-principal" data-acao="novo" data-id="FERIAS">Pedir férias</button></div>
+        <button class="btn primary" data-acao="novo" data-id="FERIAS">Pedir férias</button>`)}
+      ${numeros([['Solicitações registradas', String(lista.length), 'Folgas e férias'], ['Aguardando análise', String(lista.filter(p => p.estado.startsWith('PENDENTE')).length), 'Pedidos pendentes'], ['Aprovadas', String(lista.filter(p => p.estado === 'APROVADO').length), 'Pedidos concluídos']])}
+      <div class="panel"><div class="panel-head"><div class="controls"><label class="field">Data<input type="date" data-filtro-pedido="data" value="${filtro.data}"></label><label class="field">Tipo<select data-filtro-pedido="tipo"><option value="">Todos os tipos</option>${Object.entries(TIPO).map(([v,r]) => h`<option value="${v}" ${filtro.tipo === v ? 'selected' : ''}>${r}</option>`)}</select></label><button class="btn" data-acao="limparPedidos">Limpar filtros</button></div><span class="sub">${linhas.length} registro(s) · Saldo do banco: <strong>${hm(livre)}</strong></span></div>${tabelaPedidos(linhas)}</div>
       <p class="nota">Férias: cada ano completo desde a efetivação gera 1 ponto, equivalente a um pedido de 15 dias. Pedidos pendentes reservam o ponto; recusados ou cancelados o liberam. ${eu.pontos_ferias?.efetivacao ? `Disponíveis hoje: ${eu.pontos_ferias.disponiveis} ponto(s); reservados: ${eu.pontos_ferias.reservados}.` : 'O RH precisa preencher sua data de efetivação.'} RH, Gestor e Diretor aprovam. Folga: RH e Gestor, com desconto do banco na aprovação. Atestado: o RH confere. Dia de prova: o Gestor aprova (até ${num(eu.limite_prova)} h).</p>
-      ${tabelaPedidos(lista)}`.toString();
+      `.toString();
   };
+  el.addEventListener('change', async ev => { const campo = ev.target.dataset.filtroPedido; if (campo && Object.hasOwn(filtro, campo)) { filtro[campo] = ev.target.value; await carregar(); } });
   clicar(el, {
+    limparPedidos: async () => { filtro.data = ''; filtro.tipo = ''; await carregar(); },
     novo: async (tipo) => {
       if (await solicitarFeriasFolga(tipo)) await carregar();
     },
@@ -338,8 +344,8 @@ export const rh = {
     let pessoa = params.get('pessoa') || '';
     let filho = null;
     const desenhar = async () => {
-      el.innerHTML = h`${cabecalhoRh(aba === 'funcionarios' ? 'Gestão de funcionários' : aba === 'banco' ? 'Banco de Horas' : aba === 'pedidos' ? 'Folga e Férias' : 'Folha do mês', { funcionarios: 'Cadastros, fichas individuais, crachás e exportação da equipe.', banco: 'Saldo, jornada registrada, abonos e pedidos de ajuste.', pedidos: 'Solicitações de folga e férias e o acompanhamento de cada pedido.', folha: 'Salários, conferência e geração da folha do mês.' }[aba])}
-        ${abas([['funcionarios', 'Funcionários'], ['folha', 'Folha do mês']], aba)}<div data-aba></div>`.toString();
+      el.innerHTML = h`${aba === 'funcionarios' ? '' : cabecalhoRh(aba === 'banco' ? 'Banco de Horas' : aba === 'pedidos' ? 'Folga e Férias' : 'Folha do mês', { banco: 'Saldo, jornada registrada, abonos e pedidos de ajuste.', pedidos: 'Solicitações de folga e férias e o acompanhamento de cada pedido.', folha: 'Salários, conferência e geração da folha do mês.' }[aba])}
+        ${aba === 'funcionarios' ? '' : abas([['funcionarios', 'Funcionários'], ['folha', 'Folha do mês']], aba)}<div data-aba></div>`.toString();
       const alvo = el.querySelector('[data-aba]');
       const telas = { funcionarios, banco: bancoDeTodos, pedidos: pedidosDeTodos, folha };
       filho = await telas[aba](alvo, { pessoa, abrirBanco: async (uid) => { pessoa = uid; aba = 'banco'; await desenhar(); } });
@@ -352,7 +358,7 @@ export const rh = {
 
 async function funcionarios(el, { abrirBanco }) {
   let lista = [];
-  const f = { busca: '', situacao: 'ativos' };
+  const f = { busca: '', situacao: 'todos' };
   // Pessoas do PontoFácil livres (ou a já ligada a este funcionário).
   const opcoesPonto = async (uid) => (await api('/api/rh/ponto/pessoas'))
     .filter((p) => !p.usuario_id || String(p.usuario_id) === String(uid))
@@ -362,9 +368,8 @@ async function funcionarios(el, { abrirBanco }) {
     const linhas = lista.filter((x) => (f.situacao === 'todos' || (f.situacao === 'ativos' ? !x.desligamento : x.desligamento))
       && (!b || normal(`${x.nome} ${x.nome_social || ''} ${x.email} ${x.matricula} ${x.cargo} ${x.setor} ${x.departamento}`).includes(b)));
     el.querySelector('[data-lista]').innerHTML = h`<div class="cards">${linhas.length ? linhas.map((x) => h`<article class="person ${x.desligamento ? 'inactive' : ''}">
-      <button type="button" class="person-main" data-acao="ver" data-id="${x.usuario_id}" aria-label="${'Abrir ficha de ' + (x.nome_social || x.nome)}">${fotoOuIniciais(x)}<span><strong>${x.nome_social || x.nome}</strong><small>${x.cargo || 'Cargo não informado'}</small><small class="sub">${x.departamento || 'Sem departamento'}</small></span></button>
-      <div class="person-meta"><span class="tag ${x.desligamento ? 'gray' : ''}">${x.desligamento ? 'Inativo' : 'Ativo'}</span><span class="tag gray">${VINCULO[x.vinculo]}</span>${x.matricula ? h`<span class="tag gray">${x.matricula}</span>` : ''}</div>
-      <div class="person-actions"><button type="button" data-acao="ver" data-id="${x.usuario_id}">Ver ficha</button><button type="button" class="person-edit" data-acao="editar" data-id="${x.usuario_id}">Editar ficha</button><button type="button" data-acao="cracha" data-id="${x.usuario_id}">Crachá</button></div>
+      <button type="button" class="person-main" data-acao="ver" data-id="${x.usuario_id}" aria-label="${'Abrir ficha de ' + (x.nome_social || x.nome)}">${fotoOuIniciais(x)}<span><strong>${x.nome_social || x.nome}</strong><small>${x.cargo || 'Cargo não informado'}${x.desligamento ? ' · Inativo' : ''}</small></span></button>
+      <div class="person-actions"><button type="button" data-acao="ver" data-id="${x.usuario_id}">Ver ficha</button><button type="button" class="person-edit" data-acao="editar" data-id="${x.usuario_id}">Editar</button><button type="button" data-acao="cracha" data-id="${x.usuario_id}">Crachá</button></div>
     </article>`) : h`<p class="empty employee-empty">Nenhum funcionário com esses filtros.</p>`}</div>`.toString();
     el.querySelector('[data-contagem]').textContent = `${linhas.length} de ${lista.length}`;
   };
@@ -372,26 +377,24 @@ async function funcionarios(el, { abrirBanco }) {
     lista = await api('/api/rh/funcionarios');
     const ativos = lista.filter((x) => !x.desligamento);
     el.querySelector('[data-kpis]').innerHTML = numeros([
-      ['Funcionários ativos', String(ativos.length)],
-      ['Sem vínculo com o PontoFácil', String(ativos.filter((x) => !x.ponto_id).length)],
-      ['Sem salário', String(ativos.filter((x) => !x.salario).length), 'ficam fora da folha'],
-      ['Departamentos', String(new Set(ativos.map((x) => x.departamento).filter(Boolean)).size)],
+      ['Funcionários', String(lista.length)],
+      ['Ativos', String(ativos.length)],
+      ['Inativos', String(lista.length - ativos.length)],
+      ['Registros de jornada', String(lista.reduce((s, x) => s + Number(x.jornadas || 0), 0))],
     ]).toString();
     desenharLista();
   };
-  el.innerHTML = h`<p class="nota">Todo login do sistema já aparece aqui como funcionário: o RH completa a ficha (dados pessoais, cargo, departamento, salário, ponto). A jornada de cada pessoa é a Planilha de Horas (Tarefas › Planilha de Horas).</p>
-    <div data-kpis></div>
-    <div class="filtros">
-      <label>Pesquisar<input type="search" data-filtro="busca" placeholder="Nome, e-mail, matrícula, cargo ou departamento"></label>
-      <label>Situação<select data-filtro="situacao"><option value="ativos">Ativos</option><option value="inativos">Inativos</option><option value="todos">Todos</option></select></label>
-      <span class="sub" data-contagem></span><span class="espaco"></span>
-      <button class="btn" data-acao="relatorio">Relatório mensal</button>
-      <button class="btn" data-acao="crachas">Crachás de todos</button>
+  el.innerHTML = h`${cabecalhoRh('Gestão de funcionários', 'Cadastros, fichas individuais, crachás e exportação da equipe.', h`
+      <button class="btn primary" data-acao="novo">Cadastrar funcionário</button>
       <button class="btn" data-acao="resumo">Exportar resumo (CSV)</button>
       <button class="btn" data-acao="fichas">Fichas completas (CSV)</button>
-      <button class="btn btn-principal" data-acao="novo">Incluir funcionário</button>
-    </div>
-    <div data-lista></div>`.toString();
+      <button class="btn" data-acao="crachas">Imprimir crachás</button>`)}
+    <div data-kpis></div>
+    <section class="panel"><div class="panel-head"><div><h2>Equipe cadastrada</h2><p>Clique no cartão para abrir a ficha completa.</p></div>
+      <div class="controls rh-employee-filters"><label class="field grow">Pesquisar<input type="search" data-filtro="busca" placeholder="Nome, e-mail, cargo ou departamento"></label>
+      <label class="field">Situação<select data-filtro="situacao"><option value="todos">Todas</option><option value="ativos">Ativo</option><option value="inativos">Inativo</option></select></label></div></div>
+    <div class="panel-body" data-lista></div></section>
+    <div class="row rh-employee-secondary"><span class="sub" data-contagem></span><span class="espaco"></span><button class="btn small ghost" data-acao="relatorio">Relatório mensal</button><a class="btn small ghost" href="#/funcionarios?aba=folha">Folha do mês</a></div>`.toString();
   el.addEventListener('input', (ev) => { const c = ev.target.dataset.filtro; if (c) { f[c] = ev.target.value; desenharLista(); } });
   clicar(el, {
     banco: (uid) => abrirBanco(uid),
@@ -470,7 +473,7 @@ async function bancoDeTodos(el, { pessoa }) {
   let filho = null;
   // Situação da cópia do PontoFácil, com o "Atualizar agora".
   const situacao = (s) => (!s.ligado
-    ? h`<p class="nota alerta">A ligação com o PontoFácil não está configurada no servidor (PONTO_URL, PONTO_USUARIO e PONTO_SENHA no .env). Sem ela, não chegam batidas.</p>`
+    ? ''
     : h`<p class="sub">PontoFácil: ${s.em ? `atualizado em ${dataHora(s.em)} · ${s.pessoas} pessoas · ${s.batidas} batidas` : 'ainda não atualizado'} (a cada 10 minutos).
         ${s.erro ? h`<span class="texto-alerta">Última tentativa (${dataHora(s.tentativa_em)}) falhou: ${s.erro}</span>` : ''}
         ${s.sem_vinculo?.length ? h`<span class="texto-alerta">Sem vínculo com o PontoFácil: ${s.sem_vinculo.join(', ')} (ligue em Funcionários › Editar ficha).</span>` : ''}</p>`);

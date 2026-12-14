@@ -206,13 +206,12 @@ export async function eventosAdm(el) {
     }).toString();
     pintar(el);
   };
-  el.innerHTML = h`${cabecalhoRh('Eventos', 'Lista e gerenciamento dos eventos da empresa.')}
+  el.innerHTML = h`${cabecalhoRh('Eventos', 'Lista e gerenciamento dos eventos da empresa.', h`<button class="btn primary" data-acao="novo">Novo evento</button>`)}
     <div data-kpis></div>
     <div class="filtros">
       <label>Pesquisar evento<input type="search" data-filtro="busca" placeholder="Título, tipo, organizador ou pessoa"></label>
       <label>Tipo<select data-filtro="tipo" data-tipos><option value="">Todos os tipos</option></select></label>
       <label>Mês<input type="month" data-filtro="mes"></label>
-      <span class="espaco"></span><button class="btn btn-principal" data-acao="novo">Novo evento</button>
     </div>
     <div data-lista></div>`.toString();
   el.addEventListener('input', (ev) => { const c = ev.target.dataset.filtro; if (c) { f[c] = ev.target.value; desenhar(); } });
