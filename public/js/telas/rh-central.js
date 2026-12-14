@@ -18,6 +18,7 @@ const CORES = [['#4caf50', 'Verde (padrão)'], ['#22c55e', 'Verde-claro'], ['#64
   ['#2563eb', 'Azul'], ['#8b5cf6', 'Roxo'], ['#0ea5e9', 'Azul-claro'], ['#14b8a6', 'Verde-água']];
 const ICONES = ['📌', '🎉', '🎓', '🏖️', '🎭', '🛑', '👥', '🛠️', '🎂', '📅', '✈️', '🏥', '📚', '⭐'];
 const VINCULO = { CLT: 'Funcionário (CLT)', ESTAGIO: 'Estagiário', BOLSISTA: 'Bolsista', PJ: 'Prestador (PJ)' };
+export const MOTIVO_DESLIGAMENTO = { DEMITIDO: 'Demitido(a) pela empresa', PEDIU_DEMISSAO: 'Pediu demissão', FIM_CONTRATO: 'Fim de contrato', OUTRO: 'Outro' };
 const hm = (min) => `${min < 0 ? '−' : ''}${Math.floor(Math.abs(min) / 60)}h${String(Math.abs(min) % 60).padStart(2, '0')}`;
 
 // Cor vinda do cadastro: aplicada por JavaScript (a política de segurança não deixa estilo escrito no HTML).
@@ -280,7 +281,7 @@ export async function eventosAdm(el) {
 
 const SECOES_FICHA = [
   ['Vínculo e trabalho', [['matricula', 'Matrícula (crachá)'], ['departamento', 'Departamento'], ['cargo', 'Cargo'], ['setor', 'Setor'], ['vinculo', 'Tipo de vínculo'],
-    ['funcao', 'Função'], ['admissao', 'Data da matrícula (início do ponto)'], ['efetivacao', 'Data de efetivação (férias)'], ['desligamento', 'Desligamento'], ['fim_contrato', 'Fim do contrato'], ['carga_semanal', 'Carga horária semanal (h)'],
+    ['funcao', 'Função'], ['admissao', 'Data da matrícula (início do ponto)'], ['efetivacao', 'Data de efetivação (férias)'], ['desligamento', 'Desligamento'], ['motivo_desligamento', 'Motivo do desligamento'], ['fim_contrato', 'Fim do contrato'], ['carga_semanal', 'Carga horária semanal (h)'],
     ['espaco_nuvem', 'Espaço na nuvem (GB)'], ['gestor_nome', 'Gestor'], ['diretor_nome', 'Diretor'], ['principais_funcoes', 'Principais funções'], ['resumo', 'Resumo profissional']]],
   ['Contato e endereço', [['email', 'E-mail (login)'], ['telefone', 'Telefone'], ['email_pessoal', 'E-mail pessoal'], ['cep', 'CEP'], ['logradouro', 'Logradouro'], ['numero', 'Número'],
     ['complemento', 'Complemento'], ['bairro', 'Bairro'], ['cidade', 'Cidade'], ['uf', 'Estado (UF)']]],
@@ -301,6 +302,7 @@ function juntar(f, ficha = {}) {
 function valorFicha(x, k) {
   const v = x[k];
   if (k === 'vinculo') return VINCULO[v] || v;
+  if (k === 'motivo_desligamento') return MOTIVO_DESLIGAMENTO[v] || '';
   if (k === 'salario') return v ? moeda(v) : '';
   if (k === 'fontes_salario') return (x.partes_salario || []).map((p) => `${p.fonte}: ${moeda(p.valor)}`).join(' · ');
   if (k === 'credito_inicial') return hm(Number(x.credito_inicial_min || 0));
@@ -392,6 +394,7 @@ export async function editarFicha(uid, opcoesPonto) {
     { nome: 'admissao', rotulo: 'Data da matrícula (início do ponto)', tipo: 'data' },
     { nome: 'efetivacao', rotulo: 'Data de efetivação (aquisição de férias)', tipo: 'data', ajuda: 'Cada ano completo concede 1 ponto: um pedido de 15 dias de férias.' },
     { nome: 'desligamento', rotulo: 'Desligamento (deixa a pessoa inativa)', tipo: 'data' },
+    { nome: 'motivo_desligamento', rotulo: 'Motivo do desligamento', tipo: 'select', vazio: 'Sem desligamento', opcoes: Object.entries(MOTIVO_DESLIGAMENTO).map(([valor, rotulo]) => ({ valor, rotulo })) },
     { nome: 'fim_contrato', rotulo: 'Fim do contrato', tipo: 'data' },
     { nome: 'carga_semanal', rotulo: 'Carga horária semanal (h)', tipo: 'decimal' },
     { nome: 'espaco_nuvem', rotulo: 'Espaço na nuvem (GB)', tipo: 'decimal' },

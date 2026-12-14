@@ -156,6 +156,18 @@ cadastrado. A antiga configuração "quem aprova a folha" saiu.
 - `scripts/importar-rh-horarios.mjs` confere a carga dos ativos; `--aplicar` grava em transação e
   repetir a mesma carga não duplica versões. A fonte e os ajustes confirmados ficam em `rh_importacoes`.
   `scripts/montar-pacote-rh.mjs` inclui os horários no pacote privado usado na implantação.
+- As grades individuais do Google são preparadas por `scripts/preparar-rh-grades.mjs`, a partir do
+  retrato privado `data/importacao-rh/grades-google.json`. A primeira coluna informa blocos de 30
+  minutos; o cabeçalho informa os sete dias. Usa a aba mais recente (primeira da planilha), lendo
+  trabalho por texto ou pela cor verde da legenda, e separando almoço e aulas. A carga diária deve
+  coincidir com a vigência atual já importada; divergências interrompem a preparação.
+- `scripts/importar-rh-grades.mjs` confere os vínculos existentes por matrícula; `--aplicar` grava as
+  grades em uma transação e verifica se ficaram vigentes. Não cria funcionários nem concilia contas.
+  Preserva versões anteriores, permissões, batidas e totais diários. Repetir a carga não duplica grades.
+  O pacote completo inclui essas grades quando o arquivo privado `grades-preparadas.json` existe.
+- Para aplicar somente as grades no servidor, execute `deploy/importar-grades.ps1` no PowerShell
+  deste computador. O script prepara a carga, envia por SSH, faz backup e confere as 12 grades após
+  gravar. `-Conferir` apenas prepara os arquivos locais. Não é uma sincronização contínua com o Google.
 
 - A folha (Diretor aprova, Financeiro paga) e o rateio do HH por projeto são coisas diferentes. A
   folha paga o salário. O rateio só passa o custo das horas para o projeto (débito em custo de

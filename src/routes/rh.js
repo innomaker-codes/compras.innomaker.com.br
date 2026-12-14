@@ -59,6 +59,7 @@ async function avisarAusenciaNosProjetos(q, notificar, pedidoId) {
 export const rotasRH = Router();
 
 export const VINCULOS = ['CLT', 'ESTAGIO', 'PJ', 'BOLSISTA'];
+export const MOTIVOS_DESLIGAMENTO = { DEMITIDO: 'demitido(a) pela empresa', PEDIU_DEMISSAO: 'pediu demissão', FIM_CONTRATO: 'fim de contrato', OUTRO: 'outro motivo' };
 export const TIPOS_PEDIDO = { FERIAS: 'Férias', FOLGA: 'Folga do banco de horas', ATESTADO: 'Atestado', PROVA: 'Dia de prova' };
 const FLUXO = { FERIAS: ['RH', 'GESTOR', 'DIRETOR'], FOLGA: ['RH', 'GESTOR'], ATESTADO: ['RH'], PROVA: ['GESTOR'] };
 const ESTADO_DO_PASSO = { RH: 'PENDENTE_RH', GESTOR: 'PENDENTE_GESTOR', DIRETOR: 'PENDENTE_DIRETOR' };
@@ -71,7 +72,7 @@ const horasTxt = (min) => `${min < 0 ? '−' : ''}${Math.floor(Math.abs(min) / 6
 
 async function funcionarioOu404(q, usuarioId) {
   const f = (await q.query(
-    `select f.*, f.admissao::text as admissao, f.efetivacao::text as efetivacao, f.desligamento::text as desligamento, f.banco_inicio::text as banco_inicio,
+    `select f.*, f.admissao::text as admissao, f.efetivacao::text as efetivacao, f.desligamento::text as desligamento, f.banco_inicio::text as banco_inicio, f.readmitido_em::text as readmitido_em,
             u.nome, u.email, (u.ativo and not u.excluido) as usuario_ativo
        from rh_funcionarios f join usuarios u on u.id = f.usuario_id where f.usuario_id = $1`, [usuarioId],
   )).rows[0];
@@ -196,10 +197,23 @@ function lerFuncionario(b) {
     admissao: dataISO(b.admissao, 'Admissão', { obrigatorio: false }),
     efetivacao: b.efetivacao === undefined ? undefined : dataISO(b.efetivacao, 'Data de efetivação', { obrigatorio: false }),
     desligamento: dataISO(b.desligamento, 'Desligamento', { obrigatorio: false }),
+    motivo_desligamento: b.motivo_desligamento === undefined ? undefined : opcao(b.motivo_desligamento || '', ['', ...Object.keys(MOTIVOS_DESLIGAMENTO)], 'Motivo do desligamento'),
     banco_inicio: dataISO(b.banco_inicio, 'Início do banco de horas', { obrigatorio: false }),
     observacao: texto(b.observacao, 'Observação', { max: 500 }),
     ponto_id: idOpcional(b.ponto_id, 'Pessoa no PontoFácil'),
   };
+}
+
+// Desligamento (decisão de 14/12/2026): uma data nova pede o motivo. Desligamento que já aconteceu não se
+// apaga no Editar: a pessoa volta pelo Readmitir, que pede a nova data de admissão. Devolve o motivo a gravar.
+function desligamentoDaFicha(f, d) {
+  if (!d.desligamento) {
+    if (f.desligamento && f.desligamento <= hojeISO()) throw erro(400, 'Para a pessoa voltar, use Readmitir: ele pede a nova data de admissão.');
+    return '';
+  }
+  const motivo = d.motivo_desligamento === undefined ? f.motivo_desligamento || '' : d.motivo_desligamento;
+  if (!motivo && d.desligamento !== f.desligamento) throw erro(400, 'Escolha o motivo do desligamento.');
+  return motivo;
 }
 
 // Departamento = centro de custo marcado como departamento pelo ADM. O Gestor e o Diretor do funcionário são
@@ -288,7 +302,7 @@ rotasRH.get('/rh/funcionarios', exigirRH, async (req, res) => {
     `select f.usuario_id, u.nome, u.email, u.ativo as usuario_ativo, f.matricula, f.cargo, f.setor, f.departamento, f.vinculo,
             (select x.foto from rh_fichas x where x.usuario_id = f.usuario_id) as foto,
             (select x.dados->>'nome_social' from rh_fichas x where x.usuario_id = f.usuario_id) as nome_social,
-            f.admissao::text as admissao, f.desligamento::text as desligamento, g.nome as gestor_nome, d.nome as diretor_nome,
+            f.admissao::text as admissao, f.desligamento::text as desligamento, f.motivo_desligamento, g.nome as gestor_nome, d.nome as diretor_nome,
             (select s.salario from rh_salarios s where s.usuario_id = f.usuario_id and s.inicio <= current_date order by s.inicio desc limit 1) as salario,
             (select count(*)::int from rh_jornadas j where j.usuario_id = f.usuario_id) as jornadas,
             f.ponto_id, (select pp.nome from rh_ponto_pessoas pp where pp.id = f.ponto_id) as ponto_nome
@@ -374,14 +388,15 @@ rotasRH.put('/rh/funcionarios/:id', exigirRH, mutacao(async ({ q, user, auditar,
   await conferirPontoId(q, d.ponto_id, f.usuario_id);
   await conferirEstrutura(q, d, f);
   const dep = await departamentoDaFicha(q, d.centro_id, f);
+  const motivoDesl = desligamentoDaFicha(f, d);
   // Crédito inicial (saldo de abertura): RH e ADM podem editar o de qualquer pessoa.
   const credito = d.credito_inicial_min === undefined ? f.credito_inicial_min : d.credito_inicial_min;
   const r = await q.query(
     `update rh_funcionarios set matricula = $3, cargo = $4, setor = $5, vinculo = $6, admissao = $7, desligamento = $8, gestor_id = $9,
             diretor_id = $10, banco_inicio = $11, observacao = $12, ponto_id = $13, departamento = $14, credito_inicial_min = $15,
-            efetivacao = $16, centro_id = $17, atualizado_em = now(), versao = versao + 1
+            efetivacao = $16, centro_id = $17, motivo_desligamento = $18, atualizado_em = now(), versao = versao + 1
       where usuario_id = $1 and versao = $2 returning usuario_id`,
-    [f.usuario_id, versao(req.body.versao), d.matricula, d.cargo, d.setor, d.vinculo, d.admissao, d.desligamento, dep.gestor_id, dep.diretor_id, d.banco_inicio || d.admissao, d.observacao, d.ponto_id, dep.departamento, credito, d.efetivacao === undefined ? f.efetivacao : d.efetivacao, dep.centro_id],
+    [f.usuario_id, versao(req.body.versao), d.matricula, d.cargo, d.setor, d.vinculo, d.admissao, d.desligamento, dep.gestor_id, dep.diretor_id, d.banco_inicio || d.admissao, d.observacao, d.ponto_id, dep.departamento, credito, d.efetivacao === undefined ? f.efetivacao : d.efetivacao, dep.centro_id, motivoDesl],
   );
   if (!r.rows.length) throw erro(409, 'Outra pessoa alterou este cadastro enquanto você editava. A tela foi atualizada; confira e repita.');
   // A ficha (dados pessoais) vem no mesmo formulário quando o RH abre a ficha completa.
@@ -391,8 +406,51 @@ rotasRH.put('/rh/funcionarios/:id', exigirRH, mutacao(async ({ q, user, auditar,
   const rem = req.body.remuneracao === undefined ? null : await gravarRemuneracao(q, f, req.body.remuneracao, user);
   if (rem) await auditar('rh_salario', rem.id, 'SALARIO', null, { pessoa: f.nome, inicio: rem.inicio, fontes: rem.fontes });
   // Na auditoria da ficha vão só os nomes dos campos mudados (sem os dados pessoais).
-  await auditar('rh_funcionario', f.usuario_id, 'ALTERAR', f, { ...d, ...dep, credito_inicial_min: credito, ...(ficha ? { ficha: 'dados pessoais atualizados' } : {}) });
+  await auditar('rh_funcionario', f.usuario_id, 'ALTERAR', f, { ...d, ...dep, motivo_desligamento: motivoDesl, credito_inicial_min: credito, ...(ficha ? { ficha: 'dados pessoais atualizados' } : {}) });
   avisar('rh', f.usuario_id);
+}));
+
+// Readmissão (decisão de 14/12/2026): o mesmo cadastro volta a ficar ativo com a nova data de admissão.
+// O período anterior (e o comentário do RH) vai para as Observações do funcionário; o banco de horas e os
+// pontos de férias recomeçam (créditos e pedidos de férias antes da readmissão deixam de contar).
+// Login desativado: o ADM é avisado para reativar em Acessos (o RH não mexe em logins).
+rotasRH.post('/rh/funcionarios/:id/readmitir', exigirRH, mutacao(async ({ q, user, auditar, avisar, notificar }, req) => {
+  const f = await funcionarioOu404(q, id(req.params.id));
+  if (f.versao !== versao(req.body.versao)) throw erro(409, 'Outra pessoa alterou este cadastro. A tela foi atualizada; confira e repita.');
+  if (!f.desligamento) throw erro(400, `${f.nome} está ativo(a): não há o que readmitir.`);
+  if (f.usuario_id === user.id) throw erro(403, 'Outra pessoa do RH faz a sua readmissão.');
+  const admissao = dataISO(req.body.admissao, 'Nova data de admissão');
+  if (admissao <= f.desligamento) throw erro(400, `A nova admissão precisa ser depois do desligamento (${br(f.desligamento)}).`);
+  const efetivacao = dataISO(req.body.efetivacao, 'Nova data de efetivação', { obrigatorio: false }) || null;
+  if (efetivacao && efetivacao < admissao) throw erro(400, 'A efetivação não pode ser antes da nova admissão.');
+  const comentario = texto(req.body.comentario, 'Comentário', { max: 500 });
+  const motivo = MOTIVOS_DESLIGAMENTO[f.motivo_desligamento];
+  const linha = `Readmitido(a) em ${br(admissao)}. Período anterior: ${f.admissao ? br(f.admissao) : 'sem data de admissão'} a ${br(f.desligamento)}${motivo ? ` (${motivo})` : ''}.${comentario ? ` ${comentario}` : ''}`;
+  const ficha = (await q.query('select dados from rh_fichas where usuario_id = $1 for update', [f.usuario_id])).rows[0];
+  const obsAntes = String(ficha?.dados?.obs_funcionario || '').trim();
+  const obs = obsAntes ? `${obsAntes}\n${linha}` : linha;
+  if (obs.length > 2000) throw erro(400, 'As Observações do funcionário passariam de 2000 caracteres: encurte o texto atual no Editar e repita.');
+  await q.query(
+    `insert into rh_fichas (usuario_id, dados, atualizado_por) values ($1, jsonb_build_object('obs_funcionario', $2::text), $3)
+     on conflict (usuario_id) do update set dados = rh_fichas.dados || jsonb_build_object('obs_funcionario', $2::text),
+       atualizado_por = $3, atualizado_em = now(), versao = rh_fichas.versao + 1`, [f.usuario_id, obs, user.id],
+  );
+  await q.query(
+    `update rh_funcionarios set admissao = $2, desligamento = null, motivo_desligamento = '', efetivacao = $3, banco_inicio = $2,
+       credito_inicial_min = 0, readmitido_em = $2, atualizado_em = now(), versao = versao + 1 where usuario_id = $1`,
+    [f.usuario_id, admissao, efetivacao],
+  );
+  await auditar('rh_funcionario', f.usuario_id, 'READMITIR',
+    { pessoa: f.nome, admissao: f.admissao, desligamento: f.desligamento, motivo_desligamento: f.motivo_desligamento, efetivacao: f.efetivacao },
+    { admissao, efetivacao, banco_inicio: admissao }, comentario);
+  if (!f.usuario_ativo) {
+    await notificar((await idsComArea(q, 'adm')).filter((x) => x !== user.id), {
+      titulo: `${f.nome} foi readmitido(a): reative o login`,
+      texto: `O RH readmitiu ${f.nome} a partir de ${br(admissao)}. O login está desativado: reative em ADM › Acessos.`, link: 'acessos',
+    });
+  }
+  avisar('rh', f.usuario_id);
+  return { corpo: { ok: true, login_desativado: !f.usuario_ativo } };
 }));
 
 // Salário mensal com data de início (só o RH vê). Um aumento vale da data dele em diante.
@@ -446,7 +504,8 @@ async function dadosDoBanco(db, f, de, ate) {
   )).rows;
   const creditos = (await db.query(
     `select c.id, c.data::text as data, c.horas, c.tipo, c.motivo, u.nome as criado_por_nome
-       from rh_creditos c left join usuarios u on u.id = c.criado_por where c.usuario_id = $1 order by c.data, c.id`, [f.usuario_id],
+       from rh_creditos c left join usuarios u on u.id = c.criado_por
+      where c.usuario_id = $1 and ($2::date is null or c.data >= $2) order by c.data, c.id`, [f.usuario_id, f.readmitido_em || null],
   )).rows;
   // Crédito inicial (saldo de abertura) da ficha: entra no primeiro dia do banco.
   if (Number(f.credito_inicial_min) && inicioBanco) {
@@ -736,7 +795,7 @@ async function saldoMinutos(q, f) {
 async function conferirSolicitacao(q,f,entrada,jornadas=null) {
   const saldo=await saldoMinutos(q,f);
   const pedidos=(await q.query(`select tipo,estado,inicio::text as inicio,fim::text as fim,periodos
-    from rh_pedidos where usuario_id=$1 and estado not in ('RECUSADO','CANCELADO')`,[f.usuario_id])).rows;
+    from rh_pedidos where usuario_id=$1 and estado not in ('RECUSADO','CANCELADO') and ($2::date is null or inicio>=$2)`,[f.usuario_id,f.readmitido_em||null])).rows;
   return avaliarSolicitacaoRh({funcionario:f,hoje:hojeISO(),...saldo,pedidos,jornadas:jornadas||await jornadasDaPessoa(q,f.usuario_id),...entrada});
 }
 
@@ -820,7 +879,8 @@ rotasRH.post('/rh/pedidos', mutacao(async ({ q, user, auditar, avisar, notificar
     await q.query('select usuario_id from rh_funcionarios where usuario_id = $1 for update', [f.usuario_id]);
     if (!f.efetivacao) throw erro(400, 'Peça ao RH para preencher a data de efetivação antes de solicitar férias.');
     const pontos = pontosDeFerias(f.efetivacao, inicio);
-    const usados = Number((await q.query(`select count(*)::int as n from rh_pedidos where usuario_id = $1 and tipo = 'FERIAS' and estado not in ('RECUSADO', 'CANCELADO')`, [f.usuario_id])).rows[0].n);
+    const usados = Number((await q.query(`select count(*)::int as n from rh_pedidos where usuario_id = $1 and tipo = 'FERIAS' and estado not in ('RECUSADO', 'CANCELADO')
+      and ($2::date is null or inicio >= $2)`, [f.usuario_id, f.readmitido_em || null])).rows[0].n);
     if (pontos <= usados) throw erro(400, 'Sem pontos de férias disponíveis: cada ano completo desde a efetivação concede um pedido de 15 dias. Pedidos pendentes também reservam um ponto.');
     if (fim.slice(0, 4) !== inicio.slice(0, 4)) throw erro(400, 'As férias não podem passar de 31/12: escolha outro início.');
   } else if (tipo === 'ATESTADO') {
@@ -965,7 +1025,7 @@ rotasRH.get('/rh/eu', async (req, res) => {
   const consumoFerias = (await db.query(`select
     count(*) filter (where estado = 'APROVADO')::int as usados,
     count(*) filter (where estado like 'PENDENTE%')::int as reservados
-    from rh_pedidos where usuario_id = $1 and tipo = 'FERIAS'`, [req.user.id])).rows[0];
+    from rh_pedidos where usuario_id = $1 and tipo = 'FERIAS' and ($2::date is null or inicio >= $2)`, [req.user.id, ff.readmitido_em || null])).rows[0];
   const adquiridos = pontosDeFerias(ff.efetivacao, hoje);
   res.json({
     funcionario: {

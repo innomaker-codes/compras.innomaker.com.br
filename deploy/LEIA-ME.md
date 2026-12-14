@@ -2,6 +2,18 @@
 
 ## Acesso e carga do RH
 
+Para importar apenas as grades semanais individuais já conferidas, no PowerShell do Windows execute:
+
+```powershell
+& "C:\Users\rebec\Music\compras-innomaker\deploy\importar-grades.ps1"
+```
+
+Digite a senha do SSH no terminal quando solicitada. Esse comando usa os arquivos privados já
+preparados neste computador, faz backup do banco e importa somente as grades nos funcionários
+existentes. Confere todas as matrículas antes de gravar e verifica se as grades ficaram vigentes.
+Preserva históricos, permissões e batidas; repetir a mesma carga não duplica registros. Não exige
+reconstruir a imagem do app. Com `-Conferir`, apenas valida e prepara os arquivos locais.
+
 Para enviar a carga privada preparada neste computador e importar no site, no PowerShell execute:
 
 ```powershell

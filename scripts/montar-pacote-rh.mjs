@@ -12,5 +12,7 @@ const horarios={
   pessoas:funcionarios.funcionarios,
   ajustes:JSON.parse(await readFile('data/importacao-rh/ajustes-horarios.json','utf8')),
 };
-await writeFile('data/importacao-rh/pacote-rh.json',JSON.stringify({versao:1,funcionarios,historico:{fontes,pessoas:funcionarios.funcionarios,referencias},horarios}));
+let grades;
+try{grades=JSON.parse(await readFile('data/importacao-rh/grades-preparadas.json','utf8'));}catch(e){if(e.code!=='ENOENT')throw e;}
+await writeFile('data/importacao-rh/pacote-rh.json',JSON.stringify({versao:1,funcionarios,historico:{fontes,pessoas:funcionarios.funcionarios,referencias},horarios,...(grades?{grades}:{})}));
 console.log('Pacote privado pronto em data/importacao-rh/pacote-rh.json.');

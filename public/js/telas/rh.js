@@ -14,7 +14,7 @@ import {duracaoBanco,observacaoBanco,tabelaDiasBanco,resumoDiasBanco} from './rh
 import {novaSolicitacaoRh} from './solicitacao-rh-dialogo.js';
 import {faixasFolga} from './solicitacao-rh-modelo.js';
 import {
-  verFicha, editarFicha, imprimirCrachas, exportarResumo, exportarFichas, relatorioMensal, fotoOuIniciais, baixarCsv, opcoesEstrutura,
+  verFicha, editarFicha, imprimirCrachas, exportarResumo, exportarFichas, relatorioMensal, fotoOuIniciais, baixarCsv, opcoesEstrutura, MOTIVO_DESLIGAMENTO,
 } from './rh-central.js';
 
 const VINCULO = { CLT: 'CLT', ESTAGIO: 'Estágio', PJ: 'PJ', BOLSISTA: 'Bolsista' };
@@ -370,7 +370,7 @@ async function funcionarios(el, { abrirBanco }) {
       && (!b || normal(`${x.nome} ${x.nome_social || ''} ${x.email} ${x.matricula} ${x.cargo} ${x.setor} ${x.departamento}`).includes(b)));
     el.querySelector('[data-lista]').innerHTML = h`<div class="cards">${linhas.length ? linhas.map((x) => h`<article class="person ${x.desligamento ? 'inactive' : ''}">
       <button type="button" class="person-main" data-acao="ver" data-id="${x.usuario_id}" aria-label="${'Abrir ficha de ' + (x.nome_social || x.nome)}">${fotoOuIniciais(x)}<span><strong>${x.nome_social || x.nome}</strong><small>${x.cargo || 'Cargo não informado'}${x.desligamento ? ' · Inativo' : ''}</small></span></button>
-      <div class="person-actions"><button type="button" data-acao="ver" data-id="${x.usuario_id}">Ver ficha</button><button type="button" class="person-edit" data-acao="editar" data-id="${x.usuario_id}">Editar</button><button type="button" data-acao="cracha" data-id="${x.usuario_id}">Crachá</button></div>
+      <div class="person-actions"><button type="button" data-acao="ver" data-id="${x.usuario_id}">Ver ficha</button><button type="button" class="person-edit" data-acao="editar" data-id="${x.usuario_id}">Editar</button><button type="button" data-acao="cracha" data-id="${x.usuario_id}">Crachá</button>${x.desligamento ? h`<button type="button" data-acao="readmitir" data-id="${x.usuario_id}">Readmitir</button>` : ''}</div>
     </article>`) : h`<p class="empty employee-empty">Nenhum funcionário com esses filtros.</p>`}</div>`.toString();
     el.querySelector('[data-contagem]').textContent = `${linhas.length} de ${lista.length}`;
   };
@@ -430,6 +430,25 @@ async function funcionarios(el, { abrirBanco }) {
     editar: async (uid) => {
       if (!(await editarFicha(uid, opcoesPonto))) return;
       avisar('Ficha salva.');
+      await carregar();
+    },
+    // Readmissão (14/12/2026): nova admissão obrigatória; o período anterior vai para as Observações do funcionário.
+    readmitir: async (uid) => {
+      const r = await api(`/api/rh/funcionarios/${uid}`);
+      const x = r.funcionario;
+      const motivo = MOTIVO_DESLIGAMENTO[x.motivo_desligamento];
+      const res = await pedir(formulario, {
+        titulo: `Readmitir ${x.nome}`,
+        descricao: `Desligado(a) em ${dataBR(x.desligamento)}${motivo ? ` · ${motivo}` : ''}.`,
+        campos: [
+          { nome: 'admissao', rotulo: 'Nova data de admissão', tipo: 'data', obrigatorio: true },
+          { nome: 'efetivacao', rotulo: 'Nova data de efetivação (férias)', tipo: 'data' },
+          { nome: 'comentario', rotulo: 'Comentário (vai para as Observações do funcionário)', tipo: 'textarea', max: 500, largo: true },
+        ],
+        botao: 'Readmitir',
+        aoEnviar: (dados, opId) => api(`/api/rh/funcionarios/${uid}/readmitir`, { metodo: 'POST', opId, dados: { ...dados, versao: x.versao } }),
+      });
+      avisar(res?.login_desativado ? 'Readmitido(a). O login está desativado: o ADM foi avisado para reativar.' : 'Readmitido(a).');
       await carregar();
     },
     // A jornada agora é a Planilha de Horas (blocos de meia hora), em Tarefas.
