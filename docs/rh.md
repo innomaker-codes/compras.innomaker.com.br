@@ -1,8 +1,11 @@
 # RH
 
-A Central de RH hoje está no "Sistema Innomaker", outro sistema com login e banco próprios. Ela vem
-para este sistema (decisão de 09/12/2026, ver [engenharia.md](engenharia.md)). O porte é um
-projeto à parte: as decisões ficam aqui e o código só começa quando todas estiverem fechadas.
+Os módulos do RH foram integrados a este sistema a partir do `HTML.RH`. Funcionários fica em RH;
+Banco de Horas fica em Minhas. As decisões iniciais e as alterações posteriores ficam registradas aqui.
+
+Regra atual do banco: cada pessoa consulta o próprio; gestores consultam todos; RH e ADM consultam e
+editam todos, inclusive o próprio banco. Gestores são os responsáveis cadastrados em funcionários ou
+os gerentes/diretores dos centros ativos, considerando as substituições autorizadas no sistema.
 
 ## Decisões
 
@@ -72,7 +75,9 @@ cadastrado. A antiga configuração "quem aprova a folha" saiu.
 
 ### Matrícula, efetivação e férias (definição do cadastro oficial)
 
-- Funcionários e Banco de Horas têm entradas próprias no menu RH. Os cartões de funcionários mostram
+- Funcionários fica no menu RH; Banco de Horas fica em Minhas, visível para todos. Cada funcionário
+  consulta o próprio banco; gestores consultam o de todos; RH e ADM consultam e editam o de todos.
+  O seletor da equipe não entrega salários nem fichas pessoais aos gestores. Os cartões de funcionários mostram
   ficha, edição e crachá; os atalhos de banco, salário e planilha foram retirados dos cartões.
 - A Data da matrícula é guardada como `admissao` e define o início do ponto (`banco_inicio` na importação).
   A Data de Efetivação é guardada separadamente em `efetivacao` e define a aquisição das férias.

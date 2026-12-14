@@ -48,6 +48,36 @@ const ok = (r, status = 200) => { assert.equal(r.status, status, JSON.stringify(
 const idDe = async (email) => ok(await chamar(email, 'GET', '/api/me')).usuario.id;
 const diaDe = (banco, data) => banco.dias.find((d) => d.data === data);
 
+test('Banco em Minhas: funcionário vê o próprio, gestor vê todos, RH e ADM editam todos', async () => {
+  const db = await obterBanco();
+  const usuarioId = await idDe(FUNC);
+  const rhId = await idDe(RH);
+  const outroId = (await db.query("insert into usuarios(email,nome,grupos) values('banco-outra-area@innomaker.test','Pessoa de outra área','{funcionarios}') returning id")).rows[0].id;
+  await db.query('insert into rh_funcionarios(usuario_id,departamento) values($1,\'Outra área\')',[outroId]);
+  const minhas = ok(await chamar(FUNC, 'GET', '/api/rh/banco/pessoas'));
+  assert.equal(minhas.ve_todos,false);
+  assert.equal(minhas.altera,false);
+  assert.deepEqual(minhas.pessoas.map(p=>p.usuario_id),[usuarioId]);
+  assert.equal((await chamar(FUNC,'GET',`/api/rh/banco?usuario_id=${outroId}`)).status,403);
+  for (const [email,edita] of [[GERENTE,false],[RH,true],[ADM,true]]) {
+    const acesso = ok(await chamar(email,'GET','/api/rh/banco/pessoas'));
+    assert.equal(acesso.ve_todos,true);
+    assert.equal(acesso.altera,edita);
+    assert.ok(acesso.pessoas.some(p=>p.usuario_id===outroId));
+    assert.ok(acesso.pessoas.every(p=>!Object.hasOwn(p,'salario')&&!Object.hasOwn(p,'cpf')));
+    assert.equal(ok(await chamar(email,'GET',`/api/rh/banco?usuario_id=${outroId}`)).papeis.altera,edita);
+    assert.equal((await chamar(email,'POST','/api/rh/creditos',{usuario_id:outroId,horas:1,data:'2026-12-01',motivo:'Teste da matriz de acesso'})).status,edita?201:403);
+  }
+  // Gerir uma pessoa no RH também dá consulta global, sem precisar gerir um centro de custo.
+  await db.query('update rh_funcionarios set gestor_id=$2 where usuario_id=$1',[outroId,usuarioId]);
+  assert.equal(ok(await chamar(FUNC,'GET','/api/rh/banco/pessoas')).ve_todos,true);
+  assert.equal((await chamar(FUNC,'POST','/api/rh/creditos',{usuario_id:outroId,horas:1,data:'2026-12-01',motivo:'Gestor não edita'})).status,403);
+  assert.equal((await chamar(GERENTE,'GET','/api/rh/funcionarios')).status,403);
+  assert.equal((await chamar(GERENTE,'GET',`/api/rh/funcionarios/${outroId}`)).status,403);
+  assert.equal((await chamar(RH,'POST','/api/rh/creditos',{usuario_id:rhId,horas:1,data:'2026-12-01',motivo:'RH edita o próprio banco'})).status,201);
+  await db.query('update rh_funcionarios set gestor_id=null where usuario_id=$1',[outroId]);
+});
+
 test('Férias usam a efetivação, acumulam pontos e reservam cada ponto em um único pedido', async () => {
   const db = await obterBanco();
   const email = 'ferias-acumuladas@innomaker.test';

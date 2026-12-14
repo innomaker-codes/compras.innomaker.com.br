@@ -1,11 +1,12 @@
 // RH (docs/rh.md): funcionários, salário, jornada, ponto, banco de horas, pedidos (férias, folga,
 // atestado, prova) e a folha do mês.
-//  - Só o grupo RH (área rh) vê e altera o RH de todos. Quem é do RH não altera o próprio banco, não
-//    decide o próprio ajuste de ponto e não aprova o próprio pedido (sobe um nível: outra pessoa do RH ou o ADM).
+//  - RH e ADM editam o banco de todos. Gestores consultam todos; funcionários consultam o próprio.
+//    Aprovações de ponto e de pedidos mantêm a regra de não aprovar o próprio pedido.
 //  - Ponto: as batidas vêm do PontoFácil (src/lib/ponto.js), a cada 10 minutos; ninguém lança ponto aqui.
 //    Batida errada ou que faltou: a pessoa pede o ajuste no Meu RH, o RH aprova e o sistema grava no
 //    PontoFácil, com o motivo.
-//  - Cada pessoa vê o próprio banco de horas e os próprios pedidos e pede folga, férias, atestado e prova.
+//  - Banco de Horas fica em Minhas: cada pessoa vê o próprio, gestores veem todos e RH/ADM editam todos.
+//    Os pedidos continuam com seu fluxo de aprovação.
 //  - Pedidos: Férias RH → Gestor → Diretor; Folga RH → Gestor (desconta do banco na aprovação final);
 //    Atestado só o RH; Prova só o Gestor. Sem Gestor, o passo dele é pulado; sem Diretor, decide o ADM.
 //  - Folha: o RH gera no fim do mês; aprova o centro de custo marcado em ADM › Centros de custo: o Gerente
@@ -71,14 +72,18 @@ async function funcionarioOu404(q, usuarioId) {
   return f;
 }
 
-// O RH vê todos; cada pessoa vê o que é seu.
-function exigirVerPessoa(user, usuarioId) {
-  if (usuarioId !== user.id && !ehRH(user)) throw erro(403, 'O RH de cada pessoa fica para ela e para o grupo RH.');
+// Gestores consultam o banco da empresa; RH e ADM também podem editar.
+async function veBancoDaEquipe(q, user) {
+  if (ehRH(user)) return true;
+  return Boolean((await q.query(`select 1 where
+    exists (select 1 from centros_custo where ativo and (pode_aprovar_por(gerente_id,$1) or pode_aprovar_por(diretor_id,$1)))
+    or exists (select 1 from rh_funcionarios where pode_aprovar_por(gestor_id,$1) or pode_aprovar_por(diretor_id,$1))`, [user.id])).rows[0]);
 }
-// Quem é do RH não altera o próprio banco (sobe um nível: outra pessoa do RH ou o ADM).
-function exigirAlterarPessoa(user, usuarioId) {
+async function exigirVerPessoa(q, user, usuarioId) {
+  if (usuarioId !== user.id && !(await veBancoDaEquipe(q, user))) throw erro(403, 'Você pode consultar somente o seu banco de horas.');
+}
+function exigirAlterarPessoa(user) {
   if (!ehRH(user)) throw erro(403, 'Só o grupo RH altera o RH.');
-  if (usuarioId === user.id && !user.adm) throw erro(403, 'Você não altera o seu próprio banco de horas: outra pessoa do RH faz isso.');
 }
 
 // Pessoa do PontoFácil escolhida no cadastro: precisa existir na cópia e não estar ligada a outro funcionário.
@@ -304,9 +309,8 @@ rotasRH.put('/rh/funcionarios/:id', exigirRH, mutacao(async ({ q, user, auditar,
   const f = await funcionarioOu404(q, id(req.params.id));
   const d = lerFuncionario(req.body);
   await conferirPontoId(q, d.ponto_id, f.usuario_id);
-  // Crédito inicial (saldo de abertura): só outra pessoa do RH (ou o ADM) muda o da própria pessoa.
+  // Crédito inicial (saldo de abertura): RH e ADM podem editar o de qualquer pessoa.
   const credito = d.credito_inicial_min === undefined ? f.credito_inicial_min : d.credito_inicial_min;
-  if (credito !== f.credito_inicial_min && f.usuario_id === user.id && !user.adm) throw erro(403, 'Você não altera o seu próprio banco de horas: outra pessoa do RH faz isso.');
   const r = await q.query(
     `update rh_funcionarios set matricula = $3, cargo = $4, setor = $5, vinculo = $6, admissao = $7, desligamento = $8, gestor_id = $9,
             diretor_id = $10, banco_inicio = $11, observacao = $12, ponto_id = $13, departamento = $14, credito_inicial_min = $15,
@@ -416,11 +420,22 @@ rotasRH.get('/rh/relatorio-mensal', exigirRH, async (req, res) => {
   res.json({ mes: p.mes, ate, pessoas });
 });
 
-// Banco de horas do mês: o RH escolhe a pessoa; os outros veem só o seu.
+// Lista exclusiva do banco: não entrega salários, CPF nem fichas pessoais aos gestores.
+rotasRH.get('/rh/banco/pessoas', async (req, res) => {
+  const db = await obterBanco();
+  await garantirFuncionarios(db, req.user.id);
+  const veTodos = await veBancoDaEquipe(db, req.user);
+  const pessoas = (await db.query(`select f.usuario_id, u.nome, f.cargo, f.departamento,
+    f.desligamento::text as desligamento, u.ativo from rh_funcionarios f join usuarios u on u.id=f.usuario_id
+    where not u.excluido and ($2 or f.usuario_id=$1) order by u.nome`, [req.user.id, veTodos])).rows;
+  res.json({ ve_todos: veTodos, altera: ehRH(req.user), pessoas });
+});
+
+// Todos consultam o próprio banco; gestores, RH e ADM consultam qualquer pessoa.
 rotasRH.get('/rh/banco', async (req, res) => {
   const db = await obterBanco();
   const usuarioId = req.query.usuario_id ? id(req.query.usuario_id) : req.user.id;
-  exigirVerPessoa(req.user, usuarioId);
+  await exigirVerPessoa(db, req.user, usuarioId);
   const f = await funcionarioOu404(db, usuarioId);
   const p = periodoDe(req);
   if (req.query.todos === '1') {
@@ -442,7 +457,7 @@ rotasRH.get('/rh/banco', async (req, res) => {
     ...banco,
     ajustes,
     ponto: { ligado: st.ligado, vinculado: Boolean(f.ponto_id), atualizado_em: st.em || null, erro: st.erro || null },
-    papeis: { altera: ehRH(req.user) && (f.usuario_id !== req.user.id || req.user.adm), pede_ajuste: f.usuario_id === req.user.id && Boolean(f.ponto_id) },
+    papeis: { altera: ehRH(req.user), pede_ajuste: f.usuario_id === req.user.id && Boolean(f.ponto_id) },
   });
 });
 
@@ -618,7 +633,7 @@ rotasRH.post('/rh/ajustes-ponto/:id/cancelar', mutacao(async ({ q, user, auditar
 // Ajuste do banco (crédito ou débito em horas) com motivo.
 rotasRH.post('/rh/creditos', mutacao(async ({ q, user, auditar, avisar }, req) => {
   const usuarioId = id(req.body.usuario_id, 'Pessoa');
-  exigirAlterarPessoa(user, usuarioId);
+  exigirAlterarPessoa(user);
   const f = await funcionarioOu404(q, usuarioId);
   const horas = decimal(req.body.horas, 'Horas', { min: -999, max: 999 });
   if (!horas) throw erro(400, 'Informe as horas do ajuste (negativo desconta).');

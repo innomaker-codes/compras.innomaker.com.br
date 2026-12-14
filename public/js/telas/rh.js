@@ -460,27 +460,29 @@ export const bancoHoras = {
   menu: 'banco-horas',
   entidades: ['rh', 'rh_pedido', 'eng_horas'],
   async montar(el, params) {
-    if (!pode('rh')) return meuRh.montar(el, params);
+    const acesso = await api('/api/rh/banco/pessoas');
+    if (!acesso.ve_todos) return meuRh.montar(el, params);
     visualRh(el);
     el.innerHTML = h`${cabecalhoRh('Banco de Horas', 'Saldo, jornada registrada, abonos e pedidos de ajuste.')}<div data-banco-equipe></div>`.toString();
-    return bancoDeTodos(el.querySelector('[data-banco-equipe]'), { pessoa: params.get('pessoa') });
+    return bancoDeTodos(el.querySelector('[data-banco-equipe]'), { pessoa: params.get('pessoa'), acesso });
   },
 };
 
-async function bancoDeTodos(el, { pessoa }) {
-  const lista = (await api('/api/rh/funcionarios')).filter((f) => !f.desligamento);
-  let atual = pessoa || lista[0]?.usuario_id || '';
+async function bancoDeTodos(el, { pessoa, acesso: recebido }) {
+  const acesso = recebido || await api('/api/rh/banco/pessoas');
+  const lista = acesso.pessoas;
+  let atual = lista.some(f => String(f.usuario_id) === String(pessoa)) ? pessoa : lista[0]?.usuario_id || '';
   let filho = null;
   // Situação da cópia do PontoFácil, com o "Atualizar agora".
-  const situacao = (s) => (!s.ligado
+  const situacao = (s) => (!s?.ligado
     ? ''
     : h`<p class="sub">PontoFácil: ${s.em ? `atualizado em ${dataHora(s.em)} · ${s.pessoas} pessoas · ${s.batidas} batidas` : 'ainda não atualizado'} (a cada 10 minutos).
         ${s.erro ? h`<span class="texto-alerta">Última tentativa (${dataHora(s.tentativa_em)}) falhou: ${s.erro}</span>` : ''}
         ${s.sem_vinculo?.length ? h`<span class="texto-alerta">Sem vínculo com o PontoFácil: ${s.sem_vinculo.join(', ')} (ligue em Funcionários › Editar ficha).</span>` : ''}</p>`);
   const desenhar = async () => {
-    const status = await api('/api/rh/ponto/status');
+    const status = acesso.altera ? await api('/api/rh/ponto/status') : null;
     el.innerHTML = h`<div class="filtros"><label>Funcionário<select data-pessoa>${lista.map((f) => h`<option value="${f.usuario_id}" ${String(f.usuario_id) === String(atual) ? 'selected' : ''}>${f.nome}</option>`)}</select></label>
-        <span class="espaco"></span>${status.ligado ? h`<button class="btn" data-acao="sincronizar">Atualizar agora</button>` : ''}</div>
+        <span class="espaco"></span>${status?.ligado ? h`<button class="btn" data-acao="sincronizar">Atualizar agora</button>` : ''}</div>
       ${situacao(status)}<div data-banco></div>`.toString();
     if (!lista.length) { el.querySelector('[data-banco]').innerHTML = h`<div class="bloco vazio-grande">Cadastre os funcionários primeiro.</div>`.toString(); return; }
     el.querySelector('[data-pessoa]').addEventListener('change', async (ev) => { atual = ev.target.value; await desenhar(); });
