@@ -1,0 +1,25 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+globalThis.document={addEventListener(){}};
+const {tabelaDiasBanco,observacaoBanco,duracaoBanco}=await import('../public/js/telas/rh-banco-tabela.js');
+const dia={data:'2026-12-14',previsto:240,trabalhado:120,abono:0,saldo:-120,eventos:[],pedidos:[],marcacoes:[{id:42,hora:'08:00',tipo:'ENTRADA',nota:'Totem <script>alert(1)</script>',manual:false}]};
+test('Cada data controla suas próprias batidas; ações dependem do perfil e notas são escapadas',()=>{
+  const html=tabelaDiasBanco([dia,{...dia,data:'2026-12-15',marcacoes:[]}],{hoje:'2026-12-15',abertos:new Set(['2026-12-14']),pede:true}).toString();
+  assert.match(html,/aria-expanded="true" aria-controls="batidas-2026-12-14"/);
+  assert.match(html,/aria-expanded="false" aria-controls="batidas-2026-12-15"/);
+  assert.match(html,/id="batidas-2026-12-15" hidden/);
+  assert.doesNotMatch(html,/id="batidas-2026-12-14" hidden/);
+  assert.match(html,/Nenhuma batida neste dia/);
+  assert.match(html,/data-id="2026-12-14\|ALTERAR:42"/);
+  assert.match(html,/Totem &lt;script&gt;/);assert.doesNotMatch(html,/<script>/);
+  const consulta=tabelaDiasBanco([dia],{hoje:'2026-12-15',pede:false}).toString();
+  assert.doesNotMatch(consulta,/data-acao="pedirAjuste"/);
+  assert.match(consulta,/2h 00m/);
+});
+test('Resumo não confunde jornada em aberto com zero e total considera só dias apurados',()=>{
+  const aberto={...dia,saldo:null,marcacoes:[]};
+  assert.match(observacaoBanco(aberto,'2026-12-14'),/em andamento/);
+  assert.equal(duracaoBanco(null),'—');assert.equal(duracaoBanco(0),'0h 00m');assert.equal(duracaoBanco(-135),'−2h 15m');
+  const html=tabelaDiasBanco([dia,{...aberto,data:'2026-12-15'}],{hoje:'2026-12-15'}).toString();
+  assert.match(html,/<td>−2h 00m<\/td>/);assert.match(html,/2 dia\(s\) exibido\(s\)/);
+});

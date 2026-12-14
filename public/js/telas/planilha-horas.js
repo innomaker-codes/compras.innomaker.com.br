@@ -215,6 +215,7 @@ export async function planilhaHoras(el, params, { titulo = 'Planilha de Horas' }
     },
     salvar: async () => {
       const hoje = hojeISO();
+      const vigencia = carregada && carregada.vigencia > hoje ? carregada.vigencia : hoje;
       await pedir(formulario, {
         titulo: 'Salvar horário', descricao: 'O banco de horas usa, em cada dia, a versão com a vigência mais recente até aquele dia. Uma vigência no passado recalcula o banco desde então.',
         campos: [
@@ -226,7 +227,7 @@ export async function planilhaHoras(el, params, { titulo = 'Planilha de Horas' }
             ...(!carregada?.origem_legada ? [{ valor: 'MODIFICAR', rotulo: 'Atualizar a última versão deste período (corrigir um erro)' }] : []),
           ] },
         ],
-        valores: { periodo: carregada?.periodo || periodoDe(hoje), vigencia: carregada && carregada.vigencia > hoje ? carregada.vigencia : hoje, vigencia_fim:carregada?.vigencia_fim >= hoje ? carregada.vigencia_fim : '', modo: 'NOVA' },
+        valores: { periodo: periodoDe(vigencia), vigencia, vigencia_fim:carregada?.vigencia_fim >= vigencia ? carregada.vigencia_fim : '', modo: 'NOVA' },
         botao: 'Salvar horário',
         aoEnviar: (dados, opId) => api(`/api/rh/planilhas/${pessoa}`, { metodo: 'POST', opId, dados: { ...dados, blocos, minutos_dia:minutosDia, plano, documento_id: documento?.id || null } }),
       });

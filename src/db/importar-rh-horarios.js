@@ -26,7 +26,8 @@ export function prepararHorarios(fonte,pessoas,ajustes={}) {
     const ajuste=ajustes[p.matricula]?.[inicio];
     if(ajuste){
       if(![0,1,2,3,4,5,6].every(d=>Number.isInteger(ajuste[d])&&ajuste[d]>=0&&ajuste[d]<=1440))throw Error('Ajuste dos horários inválido.');
-      Object.assign(minutos,ajuste);confirmacao='Carga confirmada pelo usuário: 20 horas semanais.';
+      Object.assign(minutos,ajuste);
+      confirmacao=`${Object.values(minutos).reduce((s,m)=>s+m,0)/60}h semanais confirmadas pelo usuário`;
     }
     const url=/^https:\/\/docs.google.com\/spreadsheets\/d\/[\w-]+/.test(r.LinkPlanilhaHorarios)?r.LinkPlanilhaHorarios:null;
     versoes.push({matricula:p.matricula,inicio,fim,minutos,url,confirmacao,origem:`google-rh:Jornadas_Previstas:${assinatura}`,linha:i+2});
@@ -55,7 +56,7 @@ export async function importarHorariosRh(db,pacote,{aplicar=false}={}) {
       const periodo=`${v.inicio.slice(0,4)}.${Number(v.inicio.slice(5,7))<=6?1:2}`;
       await q.query(`insert into rh_planilhas(usuario_id,periodo,vigencia,vigencia_fim,blocos,minutos_dia,rotulo,plano,fonte_url,origem_legada)
         values($1,$2,$3,$4,'{}',$5,$6,$7,$8,$9)`,[uid,periodo,v.inicio,v.fim,JSON.stringify(v.minutos),
-        v.confirmacao?'Horário importado · carga confirmada':'Horário previsto importado',JSON.stringify(v.confirmacao?[v.confirmacao]:[]),v.url,v.origem]);
+        v.confirmacao?`Horário importado · ${v.confirmacao}`:'Horário previsto importado','[]',v.url,v.origem]);
     }
     await q.query('insert into rh_importacoes(digest,resumo,origem) values($1,$2,$3)',[digest,JSON.stringify(resumo),JSON.stringify(pacote)]);
     await q.query("insert into auditoria(entidade,entidade_id,acao,motivo,depois) values('rh_importacao',$1,'IMPORTAR','Horários previstos antigos; início mais recente define a vigência',$2)",[digest,JSON.stringify(resumo)]);

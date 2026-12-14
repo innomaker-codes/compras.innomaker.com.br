@@ -55,6 +55,7 @@ test('Importação concilia matrícula, corrige a carga confirmada, ignora inati
     assert.equal((await importarHorariosRh(db,pacote,{aplicar:true})).repetida,true);
     const [v]=(await db.query('select * from rh_planilhas')).rows;
     assert.deepEqual(v.minutos_dia,minutos);assert.deepEqual(v.blocos,{});
+    assert.deepEqual(v.plano,[]);assert.match(v.rotulo,/20h semanais/);
     assert.equal(v.vigencia_fim,'2026-08-02');
     assert.equal((await db.query('select count(*)::int n from rh_planilhas')).rows[0].n,1);
     const original=(await db.query('select origem from rh_importacoes')).rows[0].origem;

@@ -74,6 +74,54 @@
   .bank-summary strong { display:block;font-size:20px;font-weight:650;margin-top:4px; }
   .bank-summary .big strong { font-size:clamp(30px,3.4vw,42px);letter-spacing:-1px;line-height:1.1; }
   .bank-summary em { font-style:normal;font-size:12px;color:var(--muted); }
+  .bank-panel { overflow:hidden; }
+  .bank-filters { gap:12px;align-items:end; }
+  .bank-filters .bank-person { flex:1.1 1 300px;min-width:0;display:grid;gap:6px; }
+  .bank-filters .bank-search { flex:1.2 1 300px;min-width:0;display:grid;gap:6px; }
+  .bank-filters select, .bank-filters input { width:100%;min-width:0; }
+  .bank-filters>.field { display:grid;gap:6px;font-size:12.5px;color:var(--muted); }
+  .bank-filters .segmentos>[role=group] { margin-bottom:0;min-height:40px; }
+  .bank-overview { padding:16px 22px 0; }
+  .bank-overview .bank-summary { margin:16px 0 14px; }
+  .bank-overview .bank-summary small { font-size:12px;font-weight:500; }
+  .bank-overview .bank-summary strong { font-size:20px; }
+  .bank-overview .bank-summary .big strong { font-size:clamp(30px,3vw,40px); }
+  .bank-meta { margin:0 0 10px;padding:8px 10px;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--surface-2);font-size:11.5px;color:var(--muted); }
+  .bank-approval-note { color:var(--muted);font-size:12px;margin:8px 0; }
+  .bank-period-nav { display:flex;justify-content:center;align-items:center;gap:16px;flex-wrap:wrap;padding:12px 16px;border-top:1px solid var(--line-soft); }
+  .bank-period-nav strong { font-size:14px; }
+  .bank-period-nav input { color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:var(--r-sm);padding:6px;font:inherit;max-width:150px; }
+  .bank-period-nav .btn { font-size:20px;color:var(--leaf);line-height:1;width:32px;min-height:32px;padding:4px; }
+  .bank-pick-date { display:flex; }
+  .bank-pick-date input { width:32px;color:transparent;padding:4px;cursor:pointer; }
+  .bank-pick-date input::-webkit-datetime-edit { display:none; }
+  .bank-pick-date input::-webkit-calendar-picker-indicator { margin:0;cursor:pointer; }
+  .bank-table-scroll { overflow-x:auto; }
+  .bank-days { width:100%;min-width:1050px;border-collapse:collapse; }
+  .bank-days th, .bank-days td { padding:12px 14px;text-align:left;font-size:12px; }
+  .bank-days th { font-size:11.5px; }
+  .bank-day-row td { white-space:nowrap; }
+  .bank-day-row .bank-observation { min-width:190px;white-space:normal; }
+  .bank-day-toggle { display:inline-flex;align-items:center;gap:5px;color:var(--leaf);background:transparent;border:0;padding:4px 2px;font:650 12px var(--font);cursor:pointer; }
+  .bank-day-toggle:focus-visible { outline:2px solid var(--leaf);outline-offset:3px; }
+  .bank-chevron { display:inline-block; }
+  .bank-day-toggle[aria-expanded=true] .bank-chevron { transform:rotate(90deg); }
+  .bank-day-detail[hidden] { display:none; }
+  .bank-day-detail>td { padding:10px 12px 14px;background:var(--surface-2); }
+  .bank-records { background:var(--surface);border:1px solid var(--line);border-radius:var(--r-md);overflow:hidden; }
+  .bank-records table { width:100%;min-width:0; }
+  .bank-records tr:last-child td { border-bottom:0; }
+  .bank-records .bank-empty, .bank-days .bank-empty { text-align:center;padding:36px 14px;color:var(--muted); }
+  .bank-add { margin-top:10px; }
+  .bank-days tfoot th, .bank-days tfoot td { background:var(--surface-2);font-weight:650; }
+  .bank-footer-actions { display:flex;gap:8px;flex-wrap:wrap;padding:12px 22px;border-top:1px solid var(--line-soft); }
+  .bank-actions { margin-bottom:14px; }
+  @media(max-width:720px) {
+    .bank-filters .bank-person, .bank-filters .bank-search { flex-basis:100%; }
+    .bank-overview { padding:0 14px; }
+    .bank-period-nav { gap:10px; }
+    .bank-footer-actions { padding:12px 14px; }
+  }
   .planilha-caixa { border:1px solid var(--line);border-radius:var(--r-md);background:var(--surface);overflow:auto;max-height:640px;margin-bottom:18px; }
   .planilha-horas { min-width:760px;border-collapse:separate;border-spacing:0;table-layout:fixed; }
   .planilha-horas th { text-align:center;padding:9px 4px;position:sticky;top:0;z-index:2; }

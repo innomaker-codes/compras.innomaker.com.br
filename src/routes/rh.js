@@ -454,6 +454,7 @@ rotasRH.get('/rh/banco', async (req, res) => {
   res.json({
     mes: p.mes,
     funcionario: { usuario_id: f.usuario_id, nome: f.nome, cargo: f.cargo, vinculo: f.vinculo, admissao: f.admissao, ponto_id: f.ponto_id },
+    credito_inicial_min: Number(f.credito_inicial_min || 0),
     ...banco,
     ajustes,
     ponto: { ligado: st.ligado, vinculado: Boolean(f.ponto_id), atualizado_em: st.em || null, erro: st.erro || null },

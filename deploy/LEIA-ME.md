@@ -51,6 +51,8 @@ ssh nabo@192.168.0.201 "sh ~/apps/compras/deploy/importacao/importar-rh.sh"
 
 O importador faz backup antes da carga, concilia os funcionários existentes e reconhece
 registros já importados. Importação no computador não confirma importação no servidor.
+O pacote inclui também os horários previstos de `Jornadas_Previstas` e os ajustes confirmados,
+com os arquivos privados `google-Jornadas_Previstas.json` e `ajustes-horarios.json` na preparação.
 
 Tudo aqui é feito **do seu computador, pelo PowerShell**. Há dois jeitos de rodar os comandos do servidor:
 

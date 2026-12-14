@@ -317,7 +317,7 @@ test('perfis de solicitante não liberam financeiro, etiquetas ou administraçã
   email = 'solicitante.teste@innomaker.test'; limparCache();
   const me = await (await fetch('/api/me')).json();
   estado.usuario = me.usuario;
-  for (const rota of ['pagamentos', 'centros-gastos', 'etiquetas']) assert.equal(Boolean(PAGINAS[rota].ver()), false, rota);
+  for (const rota of ['pagamentos', 'centros-gastos', 'etiquetas', 'planilha-horarios']) assert.equal(Boolean(PAGINAS[rota].ver()), false, rota);
   assert.equal(PAGINAS.estoque.ver, undefined);
   for (const rota of ['acessos', 'configuracoes', 'auditoria', 'indicadores', 'emails']) assert.equal(PAGINAS[rota].adm, true, rota);
 });
@@ -478,4 +478,26 @@ test('Cronograma: aviso das ausências, dias riscados no Gantt e selo da confer�
       assert.match(t, /<span class="selo vermelho">Devolvida<\/span>/, vista);
     }
   }
+});
+
+test('Banco de Horas expande o dia sem recarregar e mantém funcionário e período nos filtros', async () => {
+  limparCache();
+  estado.usuario=(await (await fetch('/api/me')).json()).usuario;
+  const el=new Saida();
+  await PAGINAS['banco-horas'].montar(el,new URLSearchParams());
+  assert.match(el.innerHTML,/data-pessoa-banco/);
+  assert.match(el.innerHTML,/data-id="semanal" aria-pressed="true"/);
+  assert.equal((el.innerHTML.match(/<h1>/g)||[]).length,1);
+  assert.match(el.innerHTML,/class="bank-day-detail"/);
+  const data=/data-acao="expandirDia" data-id="([^"]+)"/.exec(el.innerHTML)[1];
+  const botao={dataset:{acao:'expandirDia',id:data},setAttribute(k,v){this[k]=v;}};
+  const detalhe=el.querySelector(`#batidas-${data}`);
+  detalhe.hidden=true;
+  for(const fn of el.eventos.get('click'))fn({target:{closest:()=>botao},preventDefault(){}});
+  // Hoje inicia aberto; o primeiro clique o fecha. Os demais dias iniciam fechados.
+  const inicialmenteAberto=el.innerHTML.includes(`data-id="${data}" aria-expanded="true"`);
+  assert.equal(detalhe.hidden,inicialmenteAberto);
+  for(const fn of el.eventos.get('click'))fn({target:{closest:()=>botao},preventDefault(){}});
+  assert.equal(detalhe.hidden,!inicialmenteAberto);
+  assert.equal(botao['aria-expanded'],String(inicialmenteAberto));
 });
