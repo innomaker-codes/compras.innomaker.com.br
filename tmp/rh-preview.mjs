@@ -10,6 +10,7 @@ await semear();
 const { obterBanco } = await import('../src/db/index.js');
 const db=await obterBanco();
 const pessoa=(await db.query("select id from usuarios where email='rebecacarvalho.innomaker@gmail.com'")).rows[0];
+await db.query('insert into rh_funcionarios(usuario_id) values($1) on conflict do nothing',[pessoa.id]);
 await db.query(`insert into rh_planilhas(usuario_id,periodo,vigencia,blocos,minutos_dia,rotulo,origem_legada) values($1,'2026.2','2026-08-03','{}',$2,'Horário previsto importado','preview-horario')`,[pessoa.id,JSON.stringify({0:0,1:240,2:240,3:240,4:240,5:240,6:0})]);
 const { criarServidor } = await import('../src/server.js');
 const { server } = await criarServidor();
