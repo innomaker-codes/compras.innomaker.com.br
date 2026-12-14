@@ -9,6 +9,7 @@ import { acessaProjeto, cuidaDoCentro, AREAS_VEEM_PEDIDOS } from '../lib/regras.
 import { PERFIS, NOME_PERFIL, perfilDe, gravarPerfil, perfilPadrao } from '../lib/fin-base.js';
 import { AREAS_GEREM_ESTOQUE } from '../lib/estoque.js';
 import { garantirFuncionarios } from '../lib/rh-funcionarios.js';
+import { CONFIGS_RH_LEGADO, validarReferenciaRh } from '../lib/rh-config-legado.js';
 
 // ---------------- Acessos ----------------
 export const rotasUsuarios = Router();
@@ -203,6 +204,7 @@ rotasUsuarios.put('/:id/dados-bancarios', exigir('adm'), mutacao(async ({ q, use
 
 // ---------------- Configurações ----------------
 export const CONFIGS = {
+  ...CONFIGS_RH_LEGADO,
   emprestimos_lava_permitir_atraso: { rotulo: 'Permitir nova retirada LAVA com devolução atrasada', ajuda: 'Quando desligado, a pessoa precisa devolver os equipamentos atrasados antes de retirar outros.', tipo: 'bool' },
   margem_dias_prazo: { rotulo: 'Margem de dias no prazo de compra', ajuda: 'Dias de folga subtraídos da data desejada para calcular a data limite de compra.', tipo: 'inteiro', min: 0, max: 30 },
   exigir_conferencia_para_pagar: { rotulo: 'Exigir conferência antes de pagar (pedido × recebimento × nota)', ajuda: 'Quando ligado, o Financeiro só paga compra com o XML da nota anexado, sem divergência de CNPJ ou valor, e com a mercadoria entregue. Desligado, a conferência aparece só como aviso em Contas a pagar.', tipo: 'bool' },
@@ -227,6 +229,10 @@ rotasConfig.get('/', exigir('adm'), async (_req, res) => {
 });
 
 async function validarConfig(q, meta, valor) {
+  if (meta.tipo === 'texto') {
+    const chave = Object.keys(CONFIGS_RH_LEGADO).find(k=>CONFIGS_RH_LEGADO[k]===meta);
+    try { return validarReferenciaRh(chave, valor); } catch(e) { throw erro(400,e.message); }
+  }
   if (meta.tipo === 'bool') return bool(valor);
   if (meta.tipo === 'inteiro') return inteiro(valor, meta.rotulo, { min: meta.min, max: meta.max });
   if (meta.tipo === 'email') return email(valor, meta.rotulo);

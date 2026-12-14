@@ -89,6 +89,13 @@ cadastrado. A antiga configuração "quem aprova a folha" saiu.
 - O CSV informa o salário atual, sem histórico de vigências. Para uma pessoa sem histórico salarial,
   o valor é registrado a partir do dia da importação; salários já existentes são preservados.
   Links de fotos, documentos e horários ficam preservados na fonte, sem presumir o conteúdo dos arquivos.
+- O histórico das abas `Solicitacoes` e `ferias` é preparado por `scripts/importar-rh-historico.mjs`.
+  A carga considera somente os funcionários ativos, preserva situação e comprovante original e usa
+  o débito de cada item (sem repetir o total do pedido consolidado). Identificadores repetidos com
+  conteúdo divergente ficam pendentes. As fontes completas, incluindo `Ferias_Aprovadas`, são
+  preservadas em `rh_importacoes`; não são enviados e-mails nem se refazem aprovações antigas.
+- As 11 referências de `01_Config_Links` ficam em ADM › Configurações › Regras gerais. São referências
+  de importação, não uma sincronização automática com o Google. As batidas continuam vindo do PontoFácil.
 
 - A folha (Diretor aprova, Financeiro paga) e o rateio do HH por projeto são coisas diferentes. A
   folha paga o salário. O rateio só passa o custo das horas para o projeto (débito em custo de

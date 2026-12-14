@@ -204,9 +204,9 @@ function tabelaPedidos(lista, { mostraPessoa = false, decide = false } = {}) {
     vazio: 'Nenhum pedido.',
     colunas: [
       mostraPessoa && { titulo: 'Pessoa', ordem: (p) => p.pessoa, valor: (p) => h`<strong>${p.pessoa}</strong>` },
-      { titulo: 'Pedido', valor: (p) => h`${TIPO[p.tipo]}<span class="sub">${periodo(p)}</span>` },
+      { titulo: 'Pedido', valor: (p) => h`${p.tipo_legado || TIPO[p.tipo]}<span class="sub">${periodo(p)}</span>` },
       { titulo: 'Situação', valor: (p) => h`${seloEstado(p.estado)}${p.estado === 'PENDENTE_GESTOR' && p.gestor_nome ? h`<span class="sub">${p.gestor_nome}</span>` : ''}${p.estado === 'PENDENTE_DIRETOR' ? h`<span class="sub">${p.diretor_nome || 'ADM'}</span>` : ''}` },
-      { titulo: 'Observação', valor: (p) => h`${p.motivo || '—'}${p.documento_id ? h`<span class="sub"><a href="/api/documentos/${p.documento_id}" target="_blank" rel="noopener">Comprovante</a></span>` : ''}` },
+      { titulo: 'Observação', valor: (p) => h`${p.motivo || '—'}${p.documento_id ? h`<span class="sub"><a href="/api/documentos/${p.documento_id}" target="_blank" rel="noopener">Comprovante</a></span>` : /^https?:\/\/\S+$/i.test(p.comprovante_url || '') ? h`<span class="sub"><a href="${p.comprovante_url}" target="_blank" rel="noopener noreferrer">Comprovante original</a></span>` : ''}` },
       { titulo: 'Histórico', valor: (p) => h`<span class="sub">${(p.historico || []).map((x) => `${x.acao} (${x.quem}, ${dataHora(x.quando)})${x.motivo ? `: ${x.motivo}` : ''}`).join(' · ')}</span>` },
       { titulo: '', valor: (p) => acoes([
         decide && { acao: 'aprovarPedido', id: `${p.id}:${p.versao}`, rotulo: 'Aprovar', principal: true },

@@ -635,6 +635,7 @@ rotasRH.post('/rh/creditos', mutacao(async ({ q, user, auditar, avisar }, req) =
 // ---------------- Pedidos ----------------
 
 const PEDIDO_SQL = `select p.id, p.usuario_id, u.nome as pessoa, p.tipo, p.inicio::text as inicio, p.fim::text as fim, p.horas, p.motivo,
+    p.tipo_legado, p.comprovante_url, p.horas_debito,
     p.documento_id, p.estado, p.gestor_id, g.nome as gestor_nome, p.diretor_id, d.nome as diretor_nome, p.historico, p.criado_em, p.versao
   from rh_pedidos p join usuarios u on u.id = p.usuario_id left join usuarios g on g.id = p.gestor_id left join usuarios d on d.id = p.diretor_id`;
 
@@ -657,7 +658,7 @@ async function saldoMinutos(q, f) {
   const b = await dadosDoBanco(q, f, hoje, hoje);
   // Folgas ainda em aprovação já ocupam o saldo.
   const pend = Number((await q.query(
-    `select coalesce(sum(horas), 0) as h from rh_pedidos where usuario_id = $1 and tipo = 'FOLGA' and estado like 'PENDENTE%'`, [f.usuario_id],
+    `select coalesce(sum(coalesce(horas_debito, horas)), 0) as h from rh_pedidos where usuario_id = $1 and tipo = 'FOLGA' and estado like 'PENDENTE%'`, [f.usuario_id],
   )).rows[0].h);
   return { saldo: b.saldo + b.futuros, pendente: Math.round(pend * 60) };
 }
@@ -758,13 +759,13 @@ rotasRH.post('/rh/pedidos/:id/decidir', mutacao(async ({ q, user, auditar, avisa
   const motivoTxt = texto(req.body.motivo, 'Motivo', { max: 500, obrigatorio: !aprovar });
   const estado = aprovar ? proximoEstado(p.tipo, p.estado, p) : 'RECUSADO';
   const f = await funcionarioOu404(q, p.usuario_id);
-  if (estado === 'APROVADO' && p.tipo === 'FOLGA') {
+  if (estado === 'APROVADO' && p.tipo === 'FOLGA' && Number(p.horas_debito ?? p.horas) > 0) {
     const s = await saldoMinutos(q, f);
     // O saldo livre já desconta esta folga (ela está pendente): confere só que não ficou negativo.
     if (s.saldo - s.pendente < 0) throw erro(400, `${f.nome} não tem mais saldo para esta folga (${horasTxt(s.saldo - s.pendente + Math.round(Number(p.horas) * 60))} livres). Recuse o pedido.`);
     await q.query(
       `insert into rh_creditos (usuario_id, data, horas, tipo, motivo, pedido_id, criado_por) values ($1, $2, $3, 'FOLGA', $4, $5, $6)`,
-      [p.usuario_id, p.inicio, -Number(p.horas), `Folga de ${br(p.inicio)}`, p.id, user.id],
+      [p.usuario_id, p.inicio, -Number(p.horas_debito ?? p.horas), `Folga de ${br(p.inicio)}`, p.id, user.id],
     );
   }
   const historico = [...(p.historico || []), { quando: new Date().toISOString(), quem: user.nome, acao: aprovar ? 'Aprovou' : 'Recusou', motivo: motivoTxt }];

@@ -769,6 +769,7 @@ async function regrasGerais(el) {
       if (c.tipo === 'bool') campo = { nome: 'valor', rotulo: c.rotulo, tipo: 'checkbox', largo: true };
       else if (c.tipo === 'inteiro') campo = { nome: 'valor', rotulo: c.rotulo, tipo: 'numero', min: c.min, maxNum: c.max, obrigatorio: true, ajuda: `De ${c.min} a ${c.max}.` };
       else if (c.tipo === 'email') campo = { nome: 'valor', rotulo: c.rotulo, tipo: 'email', max: 254, largo: true };
+        else if (c.tipo === 'texto') campo = { nome: 'valor', rotulo: c.rotulo, max: 160, obrigatorio: true, largo: true };
       else campo = { nome: 'valor', rotulo: c.rotulo, tipo: 'checks', opcoes: await opcoesLista('CATEGORIA') };
       await formulario({
         titulo: c.rotulo, descricao: c.ajuda, campos: [campo], valores: { valor: c.valor }, pedirMotivo: true,
