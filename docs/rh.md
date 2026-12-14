@@ -77,6 +77,10 @@ cadastrado. A antiga configuração "quem aprova a folha" saiu.
 
 - Funcionários fica no menu RH; Banco de Horas fica em Minhas, visível para todos. Cada funcionário
   consulta o próprio banco; gestores consultam o de todos; RH e ADM consultam e editam o de todos.
+  A tela abre na semana atual, com seletor de funcionário, filtros Semanal/Mensal/Todos, busca e
+  navegação entre períodos. Cada data expande suas batidas em uma tabela de detalhes; o estado
+  aberto/fechado é mantido ao filtrar ou atualizar. Inclusões e correções continuam como pedidos
+  de ajuste do próprio ponto, sujeitos à aprovação do RH e à integração com o PontoFácil.
   O seletor da equipe não entrega salários nem fichas pessoais aos gestores. Os cartões de funcionários mostram
   ficha, edição e crachá; os atalhos de banco, salário e planilha foram retirados dos cartões.
 - A Data da matrícula é guardada como `admissao` e define o início do ponto (`banco_inicio` na importação).
