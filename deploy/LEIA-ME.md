@@ -2,6 +2,41 @@
 
 ## Acesso e carga do RH
 
+Para enviar a carga privada preparada neste computador e importar no site, no PowerShell execute:
+
+```powershell
+cd C:\Users\rebec\Music\compras-innomaker
+powershell -NoProfile -File .\deploy\importar-rh.ps1
+```
+
+Digite a senha do servidor no próprio terminal quando solicitada. O comando valida a carga,
+envia os arquivos para uma pasta privada, confere SHA256, faz backup, importa e verifica se todos
+os funcionários, fichas, pedidos e horários esperados existem no banco do servidor. Não altera
+credenciais nem configura chaves de acesso. Para conferir somente os arquivos locais, acrescente `-Conferir`.
+
+Para aplicar também as telas e regras atuais, use `-AtualizarApp`. Esse modo envia um pacote privado
+com o código atual e os dados preparados, faz backup do código e do banco, reconstrói o app, importa
+os dados e confere as durações diárias e vigências dos horários. Preserva o `.env.producao` e os volumes;
+alterações conflitantes no código do servidor interrompem a operação. A aplicação fica brevemente
+parada durante a importação. Exemplo: `powershell -NoProfile -File .\deploy\importar-rh.ps1 -AtualizarApp`.
+
+Se os vínculos dos funcionários ainda estiverem em conferência, publique as telas separadamente:
+`powershell -NoProfile -File .\deploy\importar-rh.ps1 -SomenteCodigo`.
+Esse modo envia somente o código, faz backup, aplica as migrações necessárias e reinicia o app;
+não envia o pacote de dados pessoais nem executa a importação dos cadastros do RH.
+
+Se a importação apontar mais de um cadastro para uma matrícula, consulte os candidatos sem gravar:
+
+```powershell
+powershell -NoProfile -File .\deploy\importar-rh.ps1 -Diagnosticar
+```
+
+Esse modo usa uma conexão SSH, sem atualizar código nem executar migrações. O bloco `conflitos`
+mostra os IDs, nomes, e-mails, identificadores correspondentes, situação, vínculo de ponto, permissões
+e quantidades de registros no RH. Não mostra o CPF completo nem mescla, desativa ou apaga usuários.
+Confira o vínculo correto antes de importar novamente; conflitos de matrícula e identidade não são
+resolvidos automaticamente pela preferência de e-mail ou pelo número do ID.
+
 O endereço registrado para este servidor é `192.168.0.201`, usuário `nabo`. Se o apelido
 `naboserver` não resolver, no PowerShell use:
 

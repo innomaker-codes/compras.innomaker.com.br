@@ -88,6 +88,7 @@ export async function criarServidor() {
   }));
 
   // Anexos chegam em base64 dentro do JSON (até 10 MB de arquivo).
+  app.use('/api/documentos/plano-estudo', express.json({ limit: '17mb' }));
   app.use('/api/documentos', express.json({ limit: '15mb' }));
   app.use('/api/fin/extratos', express.json({ limit: '3mb' }));
   // Importação da lista de materiais por planilha (até 2000 linhas).
@@ -124,6 +125,12 @@ export async function criarServidor() {
 
   // Telas (HTML, JS e CSS): o navegador sempre confere com o servidor (resposta 304 rápida se nada
   // mudou), então uma versão nova aparece logo depois do deploy. Imagens e fontes ficam 1 hora em cache.
+  // Leitura dos planos de estudo no navegador, com biblioteca e worker da mesma versão e origem.
+  app.get('/vendor/pdfjs/:arquivo',(req,res)=>{
+    if(!['pdf.min.mjs','pdf.worker.min.mjs'].includes(req.params.arquivo))return res.sendStatus(404);
+    res.setHeader('Cache-Control','no-cache');
+    res.sendFile(path.join(raiz,'node_modules/pdfjs-dist/build',req.params.arquivo));
+  });
   app.use(express.static(path.join(raiz, 'public'), {
     index: 'index.html',
     maxAge: producao ? '1h' : 0,

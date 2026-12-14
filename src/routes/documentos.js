@@ -27,15 +27,23 @@ function tipoReal(buf) {
   return null;
 }
 
-rotasDocumentos.post('/documentos', mutacao(async ({ q, user }, req) => {
+rotasDocumentos.post(['/documentos','/documentos/plano-estudo'], mutacao(async ({ q, user }, req) => {
+  const planoEstudo=req.path==='/documentos/plano-estudo';
+  if(planoEstudo){
+    const usuarioId=id(req.body.usuario_id,'Funcionário');
+    const f=(await q.query('select gestor_id,diretor_id from rh_funcionarios where usuario_id=$1',[usuarioId])).rows[0];
+    if(!f)throw erro(404,'Funcionário não encontrado.');
+    if(!user.adm && !(usuarioId!==user.id && (pode(user,'rh') || [f.gestor_id,f.diretor_id].includes(user.id))))throw erro(403,'Somente quem edita a planilha pode anexar o plano de estudo.');
+  }
   const tipo = opcao(req.body.tipo, TIPOS, 'Tipo de documento');
   const nome = texto(req.body.nome, 'Nome do arquivo', { max: 200, obrigatorio: true }).replace(/[\\/:*?"<>|]/g, '_');
   const b64 = String(req.body.conteudo || '');
   if (!b64) throw erro(400, 'Arquivo vazio.');
   const buf = Buffer.from(b64, 'base64');
   if (!buf.length) throw erro(400, 'Arquivo vazio.');
-  if (buf.length > MAX) throw erro(413, 'Arquivo maior que 10 MB.');
+  if (buf.length > (planoEstudo ? 12*1024*1024 : MAX)) throw erro(413, `Arquivo maior que ${planoEstudo ? 12 : 10} MB.`);
   const real = tipoReal(buf);
+  if(planoEstudo && real?.mime!=='application/pdf')throw erro(400,'O plano de estudo precisa ser um PDF.');
   if (!real) throw erro(400, 'Tipo de arquivo não aceito. Envie PDF, imagem (JPG, PNG, WEBP) ou XML da nota fiscal.');
   const sha = crypto.createHash('sha256').update(buf).digest('hex');
   const hoje = new Date().toISOString().slice(0, 7);

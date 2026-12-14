@@ -13,7 +13,13 @@ export const observacaoBanco = (dia, hoje) => [
   dia.saldo == null && (dia.data === hoje ? 'Jornada em andamento (não apurada)' : dia.data > hoje ? 'Jornada futura (não apurada)' : 'Antes do início da apuração'),
 ].filter(Boolean).join(' · ');
 
-export function tabelaDiasBanco(linhas, {hoje,abertos=new Set(),pede=false,modo='semanal'} = {}) {
+// O previsto de hoje existe mesmo antes de fechar a jornada; não altera o saldo apurado.
+export function resumoDiasBanco(dias,hoje,inicioBanco) {
+  return dias.filter(d=>d.data<=hoje && (!inicioBanco || d.data>=inicioBanco))
+    .reduce((s,d)=>({previsto:s.previsto+d.previsto,trabalhado:s.trabalhado+d.trabalhado,abono:s.abono+d.abono}),{previsto:0,trabalhado:0,abono:0});
+}
+
+export function tabelaDiasBanco(linhas, {hoje,abertos=new Set(),pede=false,direto=false,modo='semanal'} = {}) {
   const total = linhas.reduce((s,d)=>s+(d.saldo || 0),0);
   return h`<div class="bank-table-scroll" role="region" aria-label="Registros do banco de horas" tabindex="0"><table class="bank-days">
     <thead><tr><th scope="col">Data</th><th scope="col">Dia</th><th scope="col">Previsto</th><th scope="col">Trabalhado</th><th scope="col">Abono</th><th scope="col">Diferença do dia</th><th scope="col">Observação</th><th scope="col">Registros</th></tr></thead>
@@ -23,7 +29,7 @@ export function tabelaDiasBanco(linhas, {hoje,abertos=new Set(),pede=false,modo=
       <td class="${d.saldo < 0 ? 'neg' : ''}">${duracaoBanco(d.saldo)}</td><td class="bank-observation">${observacaoBanco(d,hoje) || '—'}</td><td>${d.marcacoes.length} batida(s)</td>
     </tr><tr class="bank-day-detail" id="batidas-${d.data}" ${abertos.has(d.data) ? '' : 'hidden'}><td colspan="8">
       <div class="bank-records"><table aria-label="Batidas de ${dataBR(d.data)}"><thead><tr><th scope="col">Hora</th><th scope="col">Tipo</th><th scope="col">Observação</th><th scope="col">Origem</th><th scope="col">Totem</th><th scope="col">Ações</th></tr></thead>
-        <tbody>${d.marcacoes.length ? d.marcacoes.map(m=>h`<tr><td>${m.hora}</td><td>${m.tipo === 'ENTRADA' ? 'Entrada' : 'Saída'}</td><td>${m.nota || '—'}</td><td>PontoFácil${m.manual ? ' · manual' : ' · QR'}</td><td>—</td><td>${pede ? h`<div class="acoes"><button type="button" class="btn btn-pequeno" data-acao="pedirAjuste" data-id="${d.data}|ALTERAR:${m.id}">Corrigir</button><button type="button" class="btn btn-pequeno" data-acao="pedirAjuste" data-id="${d.data}|EXCLUIR:${m.id}">Pedir exclusão</button></div>` : '—'}</td></tr>`) : h`<tr><td colspan="6" class="bank-empty">Nenhuma batida neste dia.</td></tr>`}</tbody></table></div>
+        <tbody>${d.marcacoes.length ? d.marcacoes.map(m=>h`<tr><td>${m.hora}</td><td>${m.tipo === 'ENTRADA' ? 'Entrada' : 'Saída'}</td><td>${m.nota || '—'}</td><td>PontoFácil${m.manual ? ' · manual' : ' · QR'}</td><td>—</td><td>${pede ? h`<div class="acoes"><button type="button" class="btn btn-pequeno" data-acao="pedirAjuste" data-id="${d.data}|ALTERAR:${m.id}">Corrigir</button><button type="button" class="btn btn-pequeno" data-acao="pedirAjuste" data-id="${d.data}|EXCLUIR:${m.id}">${direto ? 'Excluir' : 'Pedir exclusão'}</button></div>` : '—'}</td></tr>`) : h`<tr><td colspan="6" class="bank-empty">Nenhuma batida neste dia.</td></tr>`}</tbody></table></div>
       ${pede && d.data <= hoje ? h`<button type="button" class="btn btn-pequeno bank-add" data-acao="pedirAjuste" data-id="${d.data}"><span aria-hidden="true">＋</span> Incluir batida</button>` : ''}
     </td></tr></tbody>`)}
     ${!linhas.length ? h`<tbody><tr><td colspan="8" class="bank-empty">Nenhum dia encontrado neste período.</td></tr></tbody>` : ''}

@@ -1,6 +1,6 @@
 // RH (docs/rh.md): a Central de RH trazida do "Sistema Innomaker".
 //  - RH (só o grupo RH): funcionários, salário, jornada, ponto e banco de horas de cada pessoa, pedidos,
-//    folha do mês e ajustes. As batidas vêm do PontoFácil (ninguém lança ponto aqui).
+//    folha do mês e ajustes. O RH registra diretamente no PontoFácil; os demais pedem aprovação.
 //  - Meu RH (cada pessoa): o próprio banco de horas (com "Pedir ajuste do ponto"), os pedidos (férias,
 //    folga, atestado, prova) e as horas lançadas nos projetos.
 //  - Aprovações › Folgas e férias e Aprovações › Folha do mês.
@@ -10,7 +10,7 @@ import {
 } from '../ui.js';
 import { pedir, clicar, telaHoras } from './engenharia.js';
 import { visualRh, cabecalhoRh } from '../rh-visual.js';
-import {duracaoBanco,observacaoBanco,tabelaDiasBanco} from './rh-banco-tabela.js';
+import {duracaoBanco,observacaoBanco,tabelaDiasBanco,resumoDiasBanco} from './rh-banco-tabela.js';
 import {
   verFicha, editarFicha, imprimirCrachas, exportarResumo, exportarFichas, relatorioMensal, fotoOuIniciais, baixarCsv,
 } from './rh-central.js';
@@ -32,13 +32,13 @@ const mesBR = (m) => m.split('-').reverse().join('/');
 
 // ---------------- Banco de horas (o da pessoa ou, para o RH, o de qualquer funcionário) ----------------
 
-// De onde vêm as batidas: o PontoFácil (o totem com QR). Mostra se a pessoa está ligada e quando foi a última cópia.
+// Mostra somente impedimentos reais da integração; o texto informativo foi retirado da tela.
 function avisoPonto(d) {
   if (!d.ponto.ligado) return h`<p class="nota alerta">A ligação com o PontoFácil ainda não foi configurada no servidor. Enquanto isso, o banco de horas fica sem batidas.</p>`;
   if (!d.ponto.vinculado) {
     return h`<p class="nota alerta">${d.papeis.pede_ajuste || !d.papeis.altera ? 'Seu cadastro ainda não está ligado' : 'Este funcionário ainda não está ligado'} a uma pessoa do PontoFácil. ${d.papeis.altera ? 'Ligue em Funcionários › Editar ficha.' : 'Peça ao RH para ligar.'}</p>`;
   }
-  return h`<p class="sub">Batidas do PontoFácil${d.ponto.atualizado_em ? `, atualizadas em ${dataHora(d.ponto.atualizado_em)}` : ''} (a cada 10 minutos). ✎ = batida incluída ou corrigida à mão.${d.ponto.erro ? h` <span class="texto-alerta">Última tentativa falhou: ${d.ponto.erro}</span>` : ''}</p>`;
+  return d.ponto.erro ? h`<p class="nota alerta">A atualização das batidas falhou: ${d.ponto.erro}</p>` : '';
 }
 
 async function telaBanco(el, { usuarioId = null, pessoas = null, cabecalhoProprio = false } = {}) {
@@ -55,12 +55,14 @@ async function telaBanco(el, { usuarioId = null, pessoas = null, cabecalhoPropri
     const intervalo = modo === 'semanal' ? `&de=${seg}&ate=${somar(seg, 6)}` : modo === 'todos' ? '&todos=1' : '';
     d = await api(`/api/rh/banco?mes=${mes}${intervalo}${usuarioId ? `&usuario_id=${usuarioId}` : ''}`);
     const altera = d.papeis.altera;
-    const pede = d.papeis.pede_ajuste;
+    const pede = d.papeis.registra_ponto ?? d.papeis.pede_ajuste;
+    const resumo=resumoDiasBanco(d.dias,hojeISO(),d.inicio_banco);
     const linhas = d.dias.filter(x=>x.data <= hojeISO()).filter((x) => !busca || normal(`${dataBR(x.data)} ${observacaoBanco(x,hojeISO())} ${x.marcacoes.map((m) => `${m.hora} ${m.nota || ''}`).join(' ')}`).includes(normal(busca)));
     const pessoasDisponiveis = pessoas || [{usuario_id:d.funcionario.usuario_id,nome:d.funcionario.nome}];
-    const acoesTopo = h`${pede ? h`<button type="button" class="btn primary" data-acao="pedirAjuste"><span aria-hidden="true">＋</span> Novo registro de ponto</button>` : ''}
+    const acoesTopo = h`<button type="button" class="btn" data-acao="csvBanco">Exportar registros (CSV)</button>
+      ${altera ? h`<button type="button" class="btn" data-acao="ajuste">Ajuste no banco</button><button type="button" class="btn" data-acao="sincronizarBanco">Atualizar batidas</button>` : ''}
       ${altera ? h`<button type="button" class="btn" data-acao="relatorioBanco">Relatório mensal</button>` : ''}
-      ${pede ? h`<button type="button" class="btn primary" data-acao="pedirAjuste" data-id="${hojeISO()}"><span aria-hidden="true">＋</span> Incluir batida</button>` : ''}`;
+      ${pede ? h`<button type="button" class="btn primary" data-acao="pedirAjuste"><span aria-hidden="true">＋</span> Incluir batida</button>` : ''}`;
     el.innerHTML = h`${cabecalhoProprio ? cabecalhoRh('Banco de Horas','Saldo, jornada registrada, abonos e pedidos de ajuste.',acoesTopo) : acoesTopo ? h`<div class="acoes bank-actions">${acoesTopo}</div>` : ''}
       <section class="panel bank-panel"><div class="filtros bank-filters">
         <label class="bank-person">Funcionário<select data-pessoa-banco>${pessoasDisponiveis.map(p=>h`<option value="${p.usuario_id}" ${String(p.usuario_id) === String(d.funcionario.usuario_id) ? 'selected' : ''}>${p.nome}</option>`)}</select></label>
@@ -68,17 +70,15 @@ async function telaBanco(el, { usuarioId = null, pessoas = null, cabecalhoPropri
         <label class="bank-search">Pesquisar<input type="search" data-busca-banco value="${busca}" placeholder="Data, abono ou observação"></label>
       </div><div class="bank-overview">
       <div class="bank-summary"><div class="big"><small>Saldo atual — ${d.funcionario.nome}</small><strong class="${d.saldo < 0 ? 'neg' : 'pos'}">${duracaoBanco(d.saldo)}</strong></div>
-        ${[['Variação no período', duracaoBanco(d.periodo.saldo)], ['Previsto', duracaoBanco(d.periodo.previsto)], ['Trabalhado', duracaoBanco(d.periodo.trabalhado)], ['Abono automático', duracaoBanco(d.periodo.abono)]].map(([r, v]) => h`<div><small>${r}</small><strong>${v}</strong></div>`)}</div>
+        ${[['Variação no período', duracaoBanco(d.periodo.saldo)], ['Previsto', duracaoBanco(resumo.previsto)], ['Trabalhado', duracaoBanco(resumo.trabalhado)], ['Abono automático', duracaoBanco(resumo.abono)]].map(([r, v]) => h`<div><small>${r}</small><strong>${v}</strong></div>`)}</div>
       <p class="bank-meta">Crédito inicial: ${duracaoBanco(d.credito_inicial_min || 0)} · ${d.inicio_banco ? `Apuração desde ${dataBR(d.inicio_banco)}` : 'Início da apuração ainda não definido'} · Saldo calculado automaticamente</p>
       ${avisoPonto(d)}
-      ${pede ? h`<p class="bank-approval-note">As inclusões e correções de batidas são enviadas para Aprovações e só valem depois de aprovadas.</p>` : ''}
       ${d.creditos_lista.length ? h`<p class="sub">Créditos e débitos no período: ${d.creditos_lista.map((c) => `${dataBR(c.data)} ${Number(c.horas) > 0 ? '+' : ''}${num(c.horas)} h (${c.motivo || c.tipo})`).join(' · ')}</p>` : ''}
       </div><div class="bank-period-nav">
         ${modo !== 'todos' ? h`<button type="button" class="btn btn-pequeno" data-acao="navegarBanco" data-id="-1" aria-label="${modo === 'semanal' ? 'Semana anterior' : 'Mês anterior'}">‹</button>` : ''}
         ${modo === 'mensal' ? h`<label><span class="sr-only">Mês</span><input type="month" data-mes value="${mes}"></label>` : modo === 'semanal' ? h`<strong>${dataBR(seg)} a ${dataBR(somar(seg,6))}</strong><label class="bank-pick-date"><span class="sr-only">Ir para a semana de</span><input aria-label="Ir para a semana de" type="date" data-referencia value="${referencia}"></label>` : h`<strong>Todo o histórico</strong>`}
         ${modo !== 'todos' ? h`<button type="button" class="btn btn-pequeno" data-acao="navegarBanco" data-id="1" aria-label="${modo === 'semanal' ? 'Próxima semana' : 'Próximo mês'}">›</button>` : ''}
-      </div>${tabelaDiasBanco(linhas,{hoje:hojeISO(),abertos,pede,modo})}
-      <div class="bank-footer-actions"><button type="button" class="btn btn-pequeno" data-acao="csvBanco">Exportar registros (CSV)</button>${altera ? h`<button type="button" class="btn btn-pequeno" data-acao="ajuste">Ajuste no banco</button>${d.ponto.ligado ? h`<button type="button" class="btn btn-pequeno" data-acao="sincronizarBanco">Atualizar batidas</button>` : ''}` : ''}</div></section>
+      </div>${tabelaDiasBanco(linhas,{hoje:hojeISO(),abertos,pede,direto:altera,modo})}</section>
       ${d.ajustes.length ? h`<section class="bloco"><h2>Pedidos de ajuste do ponto no mês</h2>${tabelaAjustes(d.ajustes.map((a) => ({ ...a, pode_cancelar: a.estado === 'PENDENTE' && (pede || altera) })))}</section>` : ''}`.toString();
     el.querySelector('[data-pessoa-banco]').addEventListener('change', async ev=>{ usuarioId=ev.target.value;abertos.clear();abertos.add(hojeISO());await carregar(); });
     el.querySelector('[data-mes]')?.addEventListener('change', async (ev) => { if (ev.target.value) { mes = ev.target.value; referencia=`${mes}-01`; await carregar(); } });
@@ -98,36 +98,36 @@ async function telaBanco(el, { usuarioId = null, pessoas = null, cabecalhoPropri
       await carregar();
     },
     relatorioBanco: () => relatorioMensal(),
-    sincronizarBanco: async () => { const r=await api('/api/rh/ponto/sincronizar',{metodo:'POST',dados:{}});avisar(`PontoFácil atualizado: ${r.batidas} batidas.`);await carregar(); },
+    sincronizarBanco: async () => { const r=await api('/api/rh/ponto/sincronizar',{metodo:'POST',dados:{}});if(!r.ligado)throw Error('Configure a integração com o PontoFácil antes de atualizar as batidas.');avisar(`PontoFácil atualizado: ${r.batidas} batidas.`);await carregar(); },
     periodoBanco: async (v) => { if (['semanal', 'mensal', 'todos'].includes(v)) { modo = v; await carregar(); } },
     csvBanco: () => baixarCsv(`banco-${d.funcionario.usuario_id}-${mes}.csv`, [['Data', 'Previsto (min)', 'Trabalhado (min)', 'Abono (min)', 'Saldo (min)', 'Marcações'], ...d.dias.map((x) => [dataBR(x.data), x.previsto, x.trabalhado, x.abono, x.saldo, x.marcacoes.map((m) => `${m.tipo} ${m.hora}`).join(' / ')])]),
     // Batida que faltou, errada ou a mais: a pessoa pede, o RH aprova e o sistema grava no PontoFácil.
     pedirAjuste: async (alvo) => {
       let [data,acaoInicial='INCLUIR'] = (alvo || '').split('|');
-      if (!data) {
-        const escolha = await pedir(formulario,{titulo:'Novo registro de ponto',campos:[{nome:'data',rotulo:'Dia da batida',tipo:'data',obrigatorio:true}],valores:{data:hojeISO()},botao:'Continuar',aoEnviar:async dados=>dados});
-        data=escolha.data;
-      }
+      if (!data) data=hojeISO();
       const dia = d.dias.find((x) => x.data === data) || { marcacoes: [] };
       const nomeBatida = (m) => `${m.tipo === 'ENTRADA' ? 'entrada' : 'saída'} das ${m.hora}`;
       const opcoes = [{ valor: 'INCLUIR', rotulo: 'Incluir uma batida que faltou' },
         ...dia.marcacoes.map((m) => ({ valor: `ALTERAR:${m.id}`, rotulo: `Corrigir a ${nomeBatida(m)}` })),
         ...dia.marcacoes.map((m) => ({ valor: `EXCLUIR:${m.id}`, rotulo: `Apagar a ${nomeBatida(m)} (batida a mais)` }))];
-      await pedir(formulario, {
-        titulo: `Pedir ajuste do ponto: ${dataBR(data)}`,
-        descricao: 'O RH confere e, aprovado, a correção é gravada no PontoFácil com o seu motivo. Você recebe um aviso com a decisão.',
+      const resultado=await pedir(formulario, {
+        titulo: d.papeis.altera ? 'Registrar batida ou correção' : 'Solicitar batida ou correção',
+        descricao: d.papeis.altera ? 'O registro será gravado no PontoFácil com o motivo informado.' : 'O registro ficará aguardando a aprovação do RH.',
         campos: [
           { nome: 'acao', rotulo: 'O que fazer', tipo: 'select', opcoes, vazio: false, largo: true },
+          { nome: 'data', rotulo: 'Dia da batida', tipo: 'data', obrigatorio: true },
           { nome: 'tipo', rotulo: 'Entrada ou saída', tipo: 'select', vazio: false, opcoes: [{ valor: 'ENTRADA', rotulo: 'Entrada' }, { valor: 'SAIDA', rotulo: 'Saída' }] },
           { nome: 'hora', rotulo: 'Hora certa', placeholder: 'HH:MM' },
           { nome: 'motivo', rotulo: 'Motivo', tipo: 'textarea', obrigatorio: true, max: 500, ajuda: 'Ex.: esqueci de bater a saída; o totem estava sem internet.' },
           { nome: 'documento_id', rotulo: 'Comprovante (opcional)', tipo: 'arquivo', docTipo: 'COMPROVANTE' },
         ],
-        valores: {acao:acaoInicial},
+        valores: {acao:acaoInicial,data},
+        botao: d.papeis.altera ? 'Registrar' : 'Enviar para aprovação',
         aoMontar: (_dlg, form) => {
           const rotulo = (n) => form.querySelector(`label[for="c-${n}"]`);
           const ver = () => {
             const [acao, bid] = form.elements.acao.value.split(':');
+            rotulo('data').hidden = acao !== 'INCLUIR';
             rotulo('tipo').hidden = acao === 'EXCLUIR';
             rotulo('hora').hidden = acao === 'EXCLUIR';
             const m = bid && dia.marcacoes.find((x) => String(x.id) === bid);
@@ -141,11 +141,11 @@ async function telaBanco(el, { usuarioId = null, pessoas = null, cabecalhoPropri
           if (acao !== 'EXCLUIR' && !/^\d{1,2}:\d{2}$/.test(dados.hora.trim())) throw new Error('Informe a hora certa (HH:MM).');
           return api('/api/rh/ajustes-ponto', { metodo: 'POST', opId, dados: {
             // Corrigir ou apagar: o dia é o da própria batida (a saída de madrugada é do dia seguinte).
-            acao, batida_id: bid || null, data: acao === 'INCLUIR' ? data : '', hora: acao === 'EXCLUIR' ? '' : dados.hora.trim(), tipo: acao === 'EXCLUIR' ? '' : dados.tipo, motivo: dados.motivo, documento_id: dados.documento_id,
+            usuario_id:d.funcionario.usuario_id, acao, batida_id: bid || null, data: acao === 'INCLUIR' ? dados.data : '', hora: acao === 'EXCLUIR' ? '' : dados.hora.trim(), tipo: acao === 'EXCLUIR' ? '' : dados.tipo, motivo: dados.motivo, documento_id: dados.documento_id,
           } });
         },
       });
-      avisar('Pedido de ajuste enviado ao RH.');
+      avisar(resultado.estado === 'APLICADO' ? 'Batida registrada no PontoFácil.' : 'Pedido enviado para aprovação do RH.');
       await carregar();
     },
     ...acoesAjustes(() => carregar()),

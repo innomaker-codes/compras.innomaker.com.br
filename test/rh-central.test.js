@@ -11,6 +11,7 @@ process.env.PGLITE_DIR = 'memory://';
 process.env.DB_DRIVER = 'pglite';
 process.env.ADMIN_EMAILS = 'rebecacarvalho.innomaker@gmail.com';
 process.env.ROTINAS = 'off';
+process.env.ANEXOS_DIR = './data/anexos-teste-plano';
 delete process.env.PONTO_URL;
 
 const { criarServidor } = await import('../src/server.js');
@@ -251,4 +252,36 @@ test('RH gerencia totais por dia com fim de vigência; histórico importado perm
   assert.equal((await chamar(RH,'POST',`/api/rh/planilhas/${uid}`,{...dados,modo:'MODIFICAR'})).status,400);
   ok(await chamar(RH,'POST',`/api/rh/planilhas/${uid}`,{...dados,vigencia:'2026-08-03',vigencia_fim:null,periodo:'2026.2'}),201);
   assert.equal(ok(await chamar(RH,'GET',`/api/rh/planilhas/${uid}`)).versoes.length,2);
+});
+
+test('Registro direto sem integração falha sem gravar batida nem marcar o ajuste como aplicado',async()=>{
+  const db=await obterBanco();
+  const uid=(await db.query("insert into usuarios(email,nome) values('registro-sem-integracao@innomaker.test','Pessoa sem integração') returning id")).rows[0].id;
+  await db.query('insert into rh_funcionarios(usuario_id,ponto_id) values($1,88088)',[uid]);
+  const r=await chamar(RH,'POST','/api/rh/ajustes-ponto',{usuario_id:uid,acao:'INCLUIR',data:'2026-04-27',hora:'08:00',tipo:'ENTRADA',motivo:'Batida faltante informada pelo funcionário'});
+  assert.equal(r.status,503,JSON.stringify(r.corpo));
+  assert.equal((await db.query('select id from rh_ajustes_ponto where usuario_id=$1',[uid])).rows.length,0);
+  assert.equal((await db.query('select id from rh_batidas where pessoa_id=88088')).rows.length,0);
+});
+
+test('Plano em PDF aceita 12 MB para quem edita, recusa outros formatos e mantém a grade gerada no banco',async()=>{
+  const uid=await idDe(FUNC);
+  const pdf=Buffer.concat([Buffer.from('%PDF-1.4\n'),Buffer.alloc(10*1024*1024+1,32)]).toString('base64');
+  const dados={usuario_id:uid,tipo:'OUTRO',nome:'plano-estudo.pdf',conteudo:pdf};
+  assert.equal((await chamar(FUNC,'POST','/api/documentos/plano-estudo',dados)).status,403);
+  assert.equal((await chamar(RH,'POST','/api/documentos',dados)).status,413,'limite de anexos comuns permanece em 10 MB');
+  assert.equal((await chamar(RH,'POST','/api/documentos/plano-estudo',{...dados,conteudo:Buffer.from('<?xml version="1.0"?><NFe/>').toString('base64')})).status,400);
+  const doc=ok(await chamar(RH,'POST','/api/documentos/plano-estudo',dados),201);
+  assert.equal(doc.mime,'application/pdf');
+  const {lerAulasManuais,gerarGradeEstudo}=await import('../public/js/telas/plano-estudo-grade.js');
+  const grade=gerarGradeEstudo({aulas:lerAulasManuais('Seg 18:00-20:00\nQua 09:00-11:00'),horasSemanais:20});
+  const salvo=ok(await chamar(RH,'POST',`/api/rh/planilhas/${uid}`,{...grade,periodo:'2026.2',vigencia:'2026-08-03',documento_id:doc.id}),201);
+  const versao=ok(await chamar(FUNC,'GET',`/api/rh/planilhas/${uid}`)).versoes.find(v=>v.id===salvo.id);
+  assert.deepEqual(versao.plano,grade.plano);assert.equal(versao.documento_id,doc.id);assert.equal(versao.blocos['3-09:30'],'E');
+  const banco=ok(await chamar(FUNC,'GET','/api/rh/banco?mes=2026-08'));
+  assert.equal(diaDe(banco,'2026-08-03').previsto,240);
+  for(const arquivo of ['pdf.min.mjs','pdf.worker.min.mjs']){
+    const r=await fetch(base+'/vendor/pdfjs/'+arquivo);assert.equal(r.status,200);assert.match(r.headers.get('content-type'),/javascript/);await r.arrayBuffer();
+  }
+  assert.equal((await fetch(base+'/vendor/pdfjs/package.json')).status,404);
 });

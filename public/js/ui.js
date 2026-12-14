@@ -92,15 +92,16 @@ export function destinoDaVolta(search) {
 }
 
 // Envia um arquivo e devolve { id, nome }. O tipo real é conferido no servidor.
-export async function enviarArquivo(arquivo, tipo) {
-  if (arquivo.size > 10 * 1024 * 1024) throw new Error(`"${arquivo.name}" passa de 10 MB.`);
+export async function enviarArquivo(arquivo, tipo, {planoUsuarioId=null}={}) {
+  const limite=planoUsuarioId ? 12 : 10;
+  if (arquivo.size > limite * 1024 * 1024) throw new Error(`"${arquivo.name}" passa de ${limite} MB.`);
   const conteudo = await new Promise((resolve, reject) => {
     const fr = new FileReader();
     fr.onload = () => resolve(String(fr.result).split(',')[1] || '');
     fr.onerror = () => reject(new Error(`Não foi possível ler "${arquivo.name}".`));
     fr.readAsDataURL(arquivo);
   });
-  return api('/api/documentos', { metodo: 'POST', dados: { tipo, nome: arquivo.name, conteudo } });
+  return api(planoUsuarioId ? '/api/documentos/plano-estudo' : '/api/documentos', { metodo: 'POST', dados: { tipo, nome: arquivo.name, conteudo,...(planoUsuarioId ? {usuario_id:planoUsuarioId} : {}) } });
 }
 
 // ---------- Ícones dos botões Duplicar (copiar) e Excluir (lixeira vermelha) ----------

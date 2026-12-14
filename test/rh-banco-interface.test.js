@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 globalThis.document={addEventListener(){}};
-const {tabelaDiasBanco,observacaoBanco,duracaoBanco}=await import('../public/js/telas/rh-banco-tabela.js');
+const {tabelaDiasBanco,observacaoBanco,duracaoBanco,resumoDiasBanco}=await import('../public/js/telas/rh-banco-tabela.js');
 const dia={data:'2026-12-14',previsto:240,trabalhado:120,abono:0,saldo:-120,eventos:[],pedidos:[],marcacoes:[{id:42,hora:'08:00',tipo:'ENTRADA',nota:'Totem <script>alert(1)</script>',manual:false}]};
 test('Cada data controla suas próprias batidas; ações dependem do perfil e notas são escapadas',()=>{
   const html=tabelaDiasBanco([dia,{...dia,data:'2026-12-15',marcacoes:[]}],{hoje:'2026-12-15',abertos:new Set(['2026-12-14']),pede:true}).toString();
@@ -22,4 +22,12 @@ test('Resumo não confunde jornada em aberto com zero e total considera só dias
   assert.equal(duracaoBanco(null),'—');assert.equal(duracaoBanco(0),'0h 00m');assert.equal(duracaoBanco(-135),'−2h 15m');
   const html=tabelaDiasBanco([dia,{...aberto,data:'2026-12-15'}],{hoje:'2026-12-15'}).toString();
   assert.match(html,/<td>−2h 00m<\/td>/);assert.match(html,/2 dia\(s\) exibido\(s\)/);
+});
+
+test('Previsto de hoje aparece antes da última saída; futuro e dias anteriores à matrícula ficam fora do resumo',()=>{
+  const dias=[{...dia,data:'2026-12-13'},{...dia,saldo:null},{...dia,data:'2026-12-15',saldo:null}];
+  assert.deepEqual(resumoDiasBanco(dias,'2026-12-14','2026-12-14'),{previsto:240,trabalhado:120,abono:0});
+  assert.equal(dias[1].saldo,null);
+  const rh=tabelaDiasBanco([dia],{hoje:'2026-12-14',pede:true,direto:true}).toString();
+  assert.match(rh,/>Excluir<\/button>/);assert.doesNotMatch(rh,/Pedir exclusão/);
 });

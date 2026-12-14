@@ -2,9 +2,8 @@
 // atestado, prova) e a folha do mês.
 //  - RH e ADM editam o banco de todos. Gestores consultam todos; funcionários consultam o próprio.
 //    Aprovações de ponto e de pedidos mantêm a regra de não aprovar o próprio pedido.
-//  - Ponto: as batidas vêm do PontoFácil (src/lib/ponto.js), a cada 10 minutos; ninguém lança ponto aqui.
-//    Batida errada ou que faltou: a pessoa pede o ajuste no Meu RH, o RH aprova e o sistema grava no
-//    PontoFácil, com o motivo.
+//  - Ponto: as batidas vêm do PontoFácil (src/lib/ponto.js). RH/ADM registram diretamente lá;
+//    os demais solicitam aprovação antes de incluir ou corrigir o próprio ponto.
 //  - Banco de Horas fica em Minhas: cada pessoa vê o próprio, gestores veem todos e RH/ADM editam todos.
 //    Os pedidos continuam com seu fluxo de aprovação.
 //  - Pedidos: Férias RH → Gestor → Diretor; Folga RH → Gestor (desconta do banco na aprovação final);
@@ -23,7 +22,7 @@ import {
   bancoDeHoras, minutosDe, somarDias, jornadaNaData, minutosPrevistos, limiteProva,
 } from '../lib/rh-banco.js';
 import { marcacoesDoPonto, sincronizarPonto, statusPonto } from '../lib/ponto.js';
-import { clienteConfigurado, TIPO_PARA_LA } from '../lib/pontofacil.js';
+import { aplicarAjustePonto } from '../lib/rh-ajuste-ponto.js';
 import { emitir } from '../lib/realtime.js';
 import { datasDeFeriado } from '../lib/feriados.js';
 import { calendarioDeTrabalho } from '../lib/cronograma.js';
@@ -458,7 +457,8 @@ rotasRH.get('/rh/banco', async (req, res) => {
     ...banco,
     ajustes,
     ponto: { ligado: st.ligado, vinculado: Boolean(f.ponto_id), atualizado_em: st.em || null, erro: st.erro || null },
-    papeis: { altera: ehRH(req.user), pede_ajuste: f.usuario_id === req.user.id && Boolean(f.ponto_id) },
+    papeis: { altera: ehRH(req.user), pede_ajuste: f.usuario_id === req.user.id && Boolean(f.ponto_id),
+      registra_ponto: Boolean(f.ponto_id) && (ehRH(req.user) || f.usuario_id === req.user.id) },
   });
 });
 
@@ -494,8 +494,7 @@ rotasRH.get('/rh/ponto/pessoas', exigirRH, async (req, res) => {
 });
 
 // ---------------- Ajustes de ponto ----------------
-// A pessoa pede (incluir a batida que faltou, corrigir ou apagar), o RH aprova e o sistema grava no
-// PontoFácil, com o motivo e o nome de quem pediu e de quem aprovou. Recusado: nada muda lá.
+// RH/ADM registram diretamente. Os demais pedem aprovação; só depois da decisão há gravação no PontoFácil.
 const ACOES_AJUSTE = { INCLUIR: 'Incluir batida', ALTERAR: 'Corrigir batida', EXCLUIR: 'Apagar batida' };
 const AJUSTE_SQL = `select a.id, a.usuario_id, u.nome as pessoa, a.acao, a.batida_id, a.antes, a.data::text as data, a.hora, a.tipo, a.motivo,
     a.documento_id, a.estado, a.decidido_por, d.nome as decidido_por_nome, a.decidido_em, a.motivo_recusa, a.criado_em, a.versao
@@ -518,8 +517,10 @@ function lerHora(v) {
 }
 
 rotasRH.post('/rh/ajustes-ponto', mutacao(async ({ q, user, auditar, avisar, notificar }, req) => {
-  const f = await funcionarioOu404(q, user.id);
-  if (!f.ponto_id) throw erro(400, 'Seu cadastro ainda não está ligado ao PontoFácil. Peça ao RH para ligar.');
+  const usuarioId=req.body.usuario_id ? id(req.body.usuario_id,'Funcionário') : user.id;
+  if(usuarioId!==user.id && !ehRH(user))throw erro(403,'Somente o RH pode registrar batidas de outro funcionário.');
+  const f = await funcionarioOu404(q, usuarioId);
+  if (!f.ponto_id) throw erro(400, 'O funcionário selecionado ainda não está vinculado ao PontoFácil. Confira o cadastro no RH.');
   const acao = opcao(req.body.acao, Object.keys(ACOES_AJUSTE), 'O que fazer');
   const motivoTxt = texto(req.body.motivo, 'Motivo', { max: 500, obrigatorio: true });
   if (motivoTxt.length < 5) throw erro(400, 'Explique o motivo do ajuste (mínimo de 5 caracteres).');
@@ -531,7 +532,7 @@ rotasRH.post('/rh/ajustes-ponto', mutacao(async ({ q, user, auditar, avisar, not
   } else {
     batidaId = id(req.body.batida_id, 'Batida');
     const b = (await q.query('select id, data::text as data, hora, tipo from rh_batidas where id = $1 and pessoa_id = $2', [batidaId, f.ponto_id])).rows[0];
-    if (!b) throw erro(400, 'Essa batida não é sua ou já foi apagada no PontoFácil. A tela foi atualizada.');
+    if (!b) throw erro(400, 'Essa batida não pertence ao funcionário selecionado ou já foi apagada no PontoFácil.');
     antes = { data: b.data, hora: b.hora, tipo: b.tipo };
     data = acao === 'ALTERAR' ? dataISO(req.body.data || b.data, 'Dia') : b.data;
     const dup = (await q.query(`select 1 from rh_ajustes_ponto where batida_id = $1 and estado = 'PENDENTE'`, [batidaId])).rows[0];
@@ -552,14 +553,19 @@ rotasRH.post('/rh/ajustes-ponto', mutacao(async ({ q, user, auditar, avisar, not
     [f.usuario_id, acao, batidaId, antes ? JSON.stringify(antes) : null, data, hora, tipo, motivoTxt, documentoId],
   )).rows[0];
   if (documentoId) await q.query(`update documentos set entidade = 'rh_ajuste_ponto', entidade_id = $2 where id = $1`, [documentoId, a.id]);
-  await notificar((await idsComArea(q, 'rh')).filter((x) => x !== user.id), {
+  const direto=ehRH(user);
+  if(direto) {
+    await aplicarAjustePonto(q,{ajuste:{acao,batida_id:batidaId,data,hora,tipo},funcionario:f,autor:user,notas:`${motivoTxt} | Registro direto pelo RH no Compras por ${user.nome}`});
+    await q.query("update rh_ajustes_ponto set estado='APLICADO',decidido_por=$2,decidido_em=now(),atualizado_em=now() where id=$1",[a.id,user.id]);
+    await notificar([f.usuario_id],{titulo:`Ponto de ${br(data)} atualizado pelo RH`,texto:`${ACOES_AJUSTE[acao]}${hora ? ` · ${hora}` : ''}.`,link:'banco-horas'});
+  } else await notificar((await idsComArea(q, 'rh')).filter((x) => x !== user.id), {
     titulo: `Ajuste de ponto de ${f.nome} para aprovar`,
     texto: `${ACOES_AJUSTE[acao]} em ${br(data)}${hora ? ` · ${tipo === 'ENTRADA' ? 'entrada' : 'saída'} às ${hora}` : ''}. Motivo: ${motivoTxt}`,
     link: 'aprovacoes?tipo=rh',
   });
-  await auditar('rh_ajuste_ponto', a.id, 'PEDIR', null, { acao, data, hora, tipo, antes }, motivoTxt);
+  await auditar('rh_ajuste_ponto', a.id, direto ? 'REGISTRAR' : 'PEDIR', null, { acao, data, hora, tipo, antes, estado:direto ? 'APLICADO' : 'PENDENTE' }, motivoTxt);
   avisar('rh', f.usuario_id);
-  return { status: 201, corpo: { id: a.id } };
+  return { status: 201, corpo: { id: a.id, estado:direto ? 'APLICADO' : 'PENDENTE' } };
 }));
 
 // O RH decide. Aprovado: grava no PontoFácil e atualiza a cópia daqui; se o PontoFácil falhar, o pedido
@@ -575,36 +581,8 @@ rotasRH.post('/rh/ajustes-ponto/:id/decidir', exigirRH, mutacao(async ({ q, user
   if (aprovar) {
     const f = await funcionarioOu404(q, a.usuario_id);
     if (!f.ponto_id) throw erro(400, `${a.pessoa} não está mais ligado ao PontoFácil. Ligue no cadastro e repita.`);
-    const cliente = clienteConfigurado();
-    if (!cliente) throw erro(503, 'A ligação com o PontoFácil está desligada (falta PONTO_URL, PONTO_USUARIO e PONTO_SENHA no .env do servidor). O pedido continua esperando.');
     const notas = `${a.motivo} | Ajuste pedido por ${a.pessoa} e aprovado no Compras por ${user.nome}`;
-    const quando = a.hora ? `${a.data} ${a.hora}:00` : null;
-    const momento = a.hora ? new Date(`${a.data}T${a.hora}:00-03:00`).toISOString() : null;
-    try {
-      if (a.acao === 'INCLUIR') {
-        const r = await cliente.incluir({ employee_id: f.ponto_id, type: TIPO_PARA_LA[a.tipo], timestamp: quando, notes: notas });
-        const idLa = Number(r?.id ?? r?.record?.id);
-        if (Number.isInteger(idLa) && idLa > 0) {
-          await q.query(
-            `insert into rh_batidas (id, pessoa_id, tipo, momento, data, hora, nota, editado_por, editado_em, registrado_em)
-             values ($1, $2, $3, $4, $5, $6, $7, $8, now(), now()) on conflict (id) do nothing`,
-            [idLa, f.ponto_id, a.tipo, momento, a.data, a.hora, notas, user.nome],
-          );
-        }
-      } else if (a.acao === 'ALTERAR') {
-        await cliente.corrigir(a.batida_id, { type: TIPO_PARA_LA[a.tipo], timestamp: quando, notes: notas });
-        await q.query(
-          `update rh_batidas set tipo = $2, momento = $3, data = $4, hora = $5, nota = $6, editado_por = $7, editado_em = now() where id = $1`,
-          [a.batida_id, a.tipo, momento, a.data, a.hora, notas, user.nome],
-        );
-      } else {
-        await cliente.apagar(a.batida_id);
-        await q.query('delete from rh_batidas where id = $1', [a.batida_id]);
-      }
-    } catch (e) {
-      if (e.status) throw e;
-      throw erro(502, `${e.message} O pedido continua esperando; tente de novo em alguns minutos.`);
-    }
+    await aplicarAjustePonto(q,{ajuste:a,funcionario:f,autor:user,notas});
   }
   const estado = aprovar ? 'APLICADO' : 'RECUSADO';
   await q.query(

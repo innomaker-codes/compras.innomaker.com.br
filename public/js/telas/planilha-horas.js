@@ -8,6 +8,7 @@ import { api, h, avisar, formulario, confirmar, tabela, acoes, numeros, dataBR, 
 import { pedir, clicar } from './engenharia.js';
 import { visualRh, cabecalhoRh } from '../rh-visual.js';
 import { baixarCsv } from './rh-central.js';
+import {adicionarPlanoEstudo} from './plano-estudo-dialogo.js';
 
 export const ORDEM_DIAS = [1, 2, 3, 4, 5, 6, 0];
 const NOME_DIA = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
@@ -195,23 +196,11 @@ export async function planilhaHoras(el, params, { titulo = 'Planilha de Horas' }
       carregada=null; blocos={}; minutosDia=Object.fromEntries(ORDEM_DIAS.map(d=>[d,0])); plano=[]; documento=null; alterado=true; desenhar();
     },
     plano: async () => {
-      const r = await pedir(formulario, {
-        titulo: 'Plano de estudo', descricao: 'Uma linha por disciplina ou compromisso (ex.: Cálculo II · seg e qua 14:00–16:00). Se quiser, anexe o PDF da grade. Entra na versão quando você salvar o horário.',
-        campos: [
-          { nome: 'linhas', rotulo: 'Linhas do plano', tipo: 'textarea', max: 9000 },
-          { nome: 'pdf', rotulo: documento ? `Trocar o PDF (atual: ${documento.nome || 'PDF'})` : 'PDF da grade (opcional)', tipo: 'arquivo', docTipo: 'OUTRO' },
-          ...(documento ? [{ nome: 'sem_pdf', rotulo: 'Tirar o PDF atual', tipo: 'checkbox' }] : []),
-        ],
-        valores: { linhas: plano.join('\n') },
-        botao: 'Usar este plano',
-        aoEnviar: async (dados) => dados,
-      });
-      plano = r.linhas.split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 30);
-      if (r.pdf) documento = { id: r.pdf, nome: 'PDF anexado (salve o horário)' };
-      else if (r.sem_pdf) documento = null;
+      const r=await pedir(adicionarPlanoEstudo,{usuarioId:pessoa,blocos,plano,documento,minutosDia});
+      blocos=r.blocos;plano=r.plano;documento=r.documento;minutosDia=null;
       alterado = true;
-      desenharGrade();
-      avisar('Plano de estudo na grade. Clique em Salvar horário para gravar.');
+      desenhar();
+      avisar('Grade gerada. Confira os horários e clique em Salvar horário para gravar.');
     },
     salvar: async () => {
       const hoje = hojeISO();

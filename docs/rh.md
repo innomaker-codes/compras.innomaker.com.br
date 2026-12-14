@@ -39,10 +39,10 @@ os gerentes/diretores dos centros ativos, considerando as substituições autori
 
 | Assunto | Decisão |
 |---|---|
-| De onde vem o ponto | Do PontoFácil (o totem com QR, em innomaker.chronosagency.cloud). O sistema lê as batidas a cada 10 minutos (`PONTO_MINUTOS`) e o RH tem "Atualizar agora". Ninguém lança ponto à mão no sistema. |
+| De onde vem o ponto | Do PontoFácil (o totem com QR, em innomaker.chronosagency.cloud). O sistema lê as batidas a cada 10 minutos (`PONTO_MINUTOS`) e o RH tem "Atualizar batidas". RH/ADM também podem registrar inclusões e correções diretamente no PontoFácil pela tela do banco. |
 | Quem é quem | O RH liga cada funcionário à pessoa do PontoFácil (ficha do funcionário). Quem tem o mesmo e-mail já entra ligado. Sem vínculo, a pessoa aparece como "sem vínculo com o PontoFácil". |
-| Ajuste do ponto | A própria pessoa pede no Banco de Horas (⋯ do dia › Pedir ajuste do ponto): incluir uma batida que faltou, corrigir hora ou tipo, ou tirar uma batida a mais, com motivo (e comprovante, se tiver). Um pedido pendente por batida; sem data futura. |
-| Quem decide | O RH (o próprio pedido de alguém do RH, só o ADM). Aprovado, a correção vai para o PontoFácil com o motivo e quem aprovou, e a batida local é atualizada; se o PontoFácil não responder, o pedido continua pendente. Recusar pede motivo. A pessoa é avisada. |
+| Ajuste do ponto | O botão "Incluir batida" e as ações da linha permitem incluir, corrigir ou solicitar exclusão, com motivo e comprovante opcional. Quem não é RH solicita somente para si; RH/ADM registram para qualquer funcionário vinculado. Sem data futura. |
+| Quem decide | RH/ADM registram diretamente, com auditoria, autor e motivo. Os demais perfis geram pedidos pendentes, sem alterar o ponto antes da aprovação do RH. Pedidos antigos do próprio RH exigem outra pessoa para decidir (ADM pode). Falha na integração não marca o ajuste como aplicado. |
 | Senha | O endereço, o usuário e a senha ficam só no .env do servidor (`PONTO_URL`, `PONTO_USUARIO`, `PONTO_SENHA`), nunca no repositório. Use um usuário administrador só para a integração. |
 
 ## O resto da Central de RH antiga (09/12/2026, tarde)
@@ -79,8 +79,11 @@ cadastrado. A antiga configuração "quem aprova a folha" saiu.
   consulta o próprio banco; gestores consultam o de todos; RH e ADM consultam e editam o de todos.
   A tela abre na semana atual, com seletor de funcionário, filtros Semanal/Mensal/Todos, busca e
   navegação entre períodos. Cada data expande suas batidas em uma tabela de detalhes; o estado
-  aberto/fechado é mantido ao filtrar ou atualizar. Inclusões e correções continuam como pedidos
-  de ajuste do próprio ponto, sujeitos à aprovação do RH e à integração com o PontoFácil.
+  aberto/fechado é mantido ao filtrar ou atualizar. Exportar registros (CSV), Ajuste no banco e Atualizar
+  batidas ficam no início da tela, conforme o perfil. Há um único botão principal de inclusão.
+  RH/ADM gravam diretamente; os demais enviam pedidos sujeitos à aprovação do RH.
+  O resumo mostra a carga prevista e o trabalho registrado de hoje mesmo com a jornada aberta;
+  a variação e o saldo continuam usando somente dias apurados. Sem antecipar débitos de hoje ou de dias futuros.
   O seletor da equipe não entrega salários nem fichas pessoais aos gestores. Os cartões de funcionários mostram
   ficha, edição e crachá; os atalhos de banco, salário e planilha foram retirados dos cartões.
 - A Data da matrícula é guardada como `admissao` e define o início do ponto (`banco_inicio` na importação).
@@ -116,6 +119,16 @@ cadastrado. A antiga configuração "quem aprova a folha" saiu.
 - A tela permite editar totais diários (HH:MM), criar uma nova grade por horário, definir vigências,
   consultar versões anteriores, abrir a fonte original e exportar CSV. O histórico importado é
   preservado; alterações do RH são salvas como novas versões.
+- "Adicionar plano de estudo" usa o formulário do HTML antigo: PDF até 12 MB, horas semanais, início
+  preferido, almoço, dias de trabalho, opção de limpar a grade e aulas para conferência (uma por linha).
+  Texto informado tem prioridade sobre o PDF. PDFs em tabela são lidos localmente pelo PDF.js servido
+  pelo próprio sistema; digitalizações sem texto exigem aulas manuais. Não há OCR nem serviço externo.
+  A geração reserva as aulas e o almoço e distribui a carga exata em blocos de 30 minutos, entre 07h e
+  21h. Preservar a grade contabiliza o trabalho já marcado. Falta de espaço ou linha inválida impede a
+  aplicação da grade; nenhum horário anterior é alterado nesse caso. É necessário Salvar horário
+  para persistir a versão e atualizar o previsto do banco.
+  O PDF anexado tem limite e endpoint próprios, exclusivos para quem pode editar a planilha. Os
+  demais anexos continuam com limite de 10 MB e as permissões de documentos existentes.
 - Entre versões que abrangem o mesmo dia, vale a de início mais recente; empate usa a última gravada.
   Aplicam-se as decisões confirmadas: Antonio Davi com 20h semanais no início de 27/04/2026;
   Hugo e Pedro com a versão de início mais recente, preservando todas as versões anteriores.

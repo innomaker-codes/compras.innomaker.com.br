@@ -489,6 +489,10 @@ test('Banco de Horas expande o dia sem recarregar e mantém funcionário e perí
   assert.match(el.innerHTML,/data-id="semanal" aria-pressed="true"/);
   assert.equal((el.innerHTML.match(/<h1>/g)||[]).length,1);
   assert.match(el.innerHTML,/class="bank-day-detail"/);
+  const topo=el.innerHTML.slice(0,el.innerHTML.indexOf('<section class="panel bank-panel"'));
+  for(const acao of ['csvBanco','ajuste','sincronizarBanco']) assert.match(topo,new RegExp(`data-acao="${acao}"`));
+  for(const acao of ['csvBanco','ajuste','sincronizarBanco']) assert.equal((el.innerHTML.match(new RegExp(`data-acao="${acao}"`,'g'))||[]).length,1);
+  assert.doesNotMatch(el.innerHTML,/Novo registro de ponto|Batidas do PontoFácil, atualizadas|As inclusões e correções de batidas são enviadas/);
   const data=/data-acao="expandirDia" data-id="([^"]+)"/.exec(el.innerHTML)[1];
   const botao={dataset:{acao:'expandirDia',id:data},setAttribute(k,v){this[k]=v;}};
   const detalhe=el.querySelector(`#batidas-${data}`);
@@ -500,4 +504,13 @@ test('Banco de Horas expande o dia sem recarregar e mantém funcionário e perí
   for(const fn of el.eventos.get('click'))fn({target:{closest:()=>botao},preventDefault(){}});
   assert.equal(detalhe.hidden,!inicialmenteAberto);
   assert.equal(botao['aria-expanded'],String(inicialmenteAberto));
+});
+
+test('Plano de estudo exibe os campos e seleções iniciais do modelo',async()=>{
+  const {corpoPlanoEstudo}=await import('../public/js/telas/plano-estudo-dialogo.js');
+  const html=corpoPlanoEstudo().toString();
+  for(const nome of ['pdf','horas','inicio','almoco','dias','limpar','aulas'])assert.match(html,new RegExp(`name="${nome}"`));
+  assert.match(html,/Até 12 MB/);assert.match(html,/value="20"/);assert.match(html,/value="08:00" selected/);
+  assert.equal((html.match(/name="dias" value="\d" checked/g)||[]).length,5);
+  assert.match(html,/name="limpar" checked/);assert.match(html,/prioridade sobre o PDF/);
 });

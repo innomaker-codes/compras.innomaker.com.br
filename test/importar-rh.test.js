@@ -31,5 +31,10 @@ test('Carga de RH concilia cadastros, preserva acessos e ponto, não duplica e r
     assert.equal((await db.query('select count(*)::int as n from auditoria')).rows[0].n,1);
     await assert.rejects(importarRh(db,{...carga,funcionarios:[{...f,situacao:'Inativo'}]},{aplicar:true}),/situação/);
     assert.equal((await db.query('select count(*)::int as n from rh_importacoes')).rows[0].n,1);
+    const outro=(await db.query("insert into usuarios(email,nome,grupos) values('outro@exemplo.test','Outra Pessoa','{Financeiro}') returning id")).rows[0].id;
+    await assert.rejects(importarRh(db,{...carga,funcionarios:[{...f,email:'outro@exemplo.test',cpf:''}]},{aplicar:true}),e=>e.message.includes(`ID ${id}`)&&e.message.includes(`ID ${outro}`));
+    assert.equal((await db.query('select count(*)::int as n from rh_funcionarios')).rows[0].n,1,'conflito não transfere matrícula');
+    assert.equal((await db.query('select count(*)::int as n from auditoria')).rows[0].n,1,'conflito não importa parcialmente');
+    assert.deepEqual((await db.query('select grupos from usuarios where id=$1',[outro])).rows[0].grupos,['Financeiro']);
   } finally { await db.fechar(); }
 });

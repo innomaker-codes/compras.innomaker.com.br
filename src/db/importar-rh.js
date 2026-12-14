@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { lerCpf } from '../routes/rh.js';
 import { hojeISO } from '../lib/http.js';
+import { candidatosImportacaoRh,descreverConflitoRh } from '../lib/rh-conciliacao.js';
 
 const normal = (s) => String(s || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim();
 
@@ -17,9 +18,8 @@ export async function importarRh(db, carga, { aplicar = false } = {}) {
       if (normal(f.situacao) !== 'ativo' || !['CLT','ESTAGIO','BOLSISTA','PJ'].includes(f.vinculo_sugerido)) throw new Error(`Matrícula ${f.matricula}: situação ou vínculo inválido.`);
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(f.email) || !f.admissao || !f.efetivacao) throw new Error(`Matrícula ${f.matricula}: confira e-mail e datas.`);
       const cpf = lerCpf(f.cpf);
-      const diretos = existentes.filter(u => normal(u.email)===normal(f.email) || (u.matricula && u.matricula===f.matricula) || (cpf && u.cpf===cpf));
-      const candidatos = diretos.length ? diretos : existentes.filter(u=>normal(u.nome)===normal(f.nome));
-      if (candidatos.length>1) throw new Error(`Matrícula ${f.matricula}: mais de um cadastro corresponde à pessoa; resolva o vínculo antes de importar.`);
+      const candidatos = candidatosImportacaoRh(existentes,f,cpf);
+      if (candidatos.length>1) throw new Error(descreverConflitoRh(f.matricula,candidatos));
       const atual = candidatos[0];
       if (atual && (atual.excluido || !atual.ativo)) throw new Error(`Matrícula ${f.matricula}: cadastro de destino está desativado; não será reativado pela importação.`);
       if (atual?.cpf && cpf && atual.cpf!==cpf) throw new Error(`Matrícula ${f.matricula}: CPF diverge do cadastro de destino.`);
