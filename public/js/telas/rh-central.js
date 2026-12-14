@@ -290,7 +290,7 @@ const SECOES_FICHA = [
   ['Formação acadêmica', [['escolaridade', 'Grau de instrução'], ['area_formacao', 'Área de formação'], ['instituicao', 'Instituição'], ['matricula_academica', 'Matrícula acadêmica'],
     ['coeficiente', 'Coeficiente de rendimento'], ['lattes', 'Currículo Lattes']]],
   ['Dados financeiros', [['salario', 'Salário bruto'], ['fontes_salario', 'Fontes da remuneração'], ['pix_chave', 'Chave PIX'], ['pix_banco', 'Banco do PIX'], ['obs_salario', 'Observações sobre salário ou bolsa']]],
-  ['Banco de horas', [['banco_inicio', 'Início da apuração'], ['credito_inicial', 'Crédito inicial']]],
+  ['Banco de horas', [['banco_inicio', 'Data de referência'], ['credito_inicial', 'Crédito inicial']]],
   ['Outras informações', [['obs_funcionario', 'Observações do funcionário'], ['observacao', 'Observação do RH']]],
 ];
 const DATAS = ['admissao', 'efetivacao', 'desligamento', 'fim_contrato', 'nascimento', 'banco_inicio'];

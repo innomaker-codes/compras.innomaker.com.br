@@ -28,6 +28,7 @@ test('Previsto de hoje aparece antes da última saída; futuro e dias anteriores
   const dias=[{...dia,data:'2026-12-13'},{...dia,saldo:null},{...dia,data:'2026-12-15',saldo:null}];
   assert.deepEqual(resumoDiasBanco(dias,'2026-12-14','2026-12-14'),{previsto:240,trabalhado:120,abono:0});
   assert.equal(dias[1].saldo,null);
+  assert.deepEqual(resumoDiasBanco(dias,'2026-12-14',null),{previsto:0,trabalhado:0,abono:0});
   const rh=tabelaDiasBanco([dia],{hoje:'2026-12-14',pede:true,direto:true}).toString();
   assert.match(rh,/>Excluir<\/button>/);assert.doesNotMatch(rh,/Pedir exclusão/);
 });

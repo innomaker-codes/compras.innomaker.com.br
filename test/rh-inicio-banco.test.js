@@ -1,0 +1,73 @@
+import {test,before,after} from 'node:test';
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import {primeiraBatidaDoBanco,somarDias} from '../src/lib/rh-banco.js';
+
+process.env.AUTH_MODE='dev';process.env.DB_DRIVER='pglite';process.env.PGLITE_DIR='memory://';
+process.env.ADMIN_EMAILS='rebecacarvalho.innomaker@gmail.com';process.env.ROTINAS='off';delete process.env.PONTO_URL;
+const {criarServidor}=await import('../src/server.js');
+const {semear}=await import('../src/db/seed.js');
+const {obterBanco}=await import('../src/db/index.js');
+const {hojeISO}=await import('../src/lib/http.js');
+const ADM='rebecacarvalho.innomaker@gmail.com';
+let db,servidor,base,sequencia=0;
+const dia=n=>somarDias(hojeISO(),-n);
+async function chamar(email,url,metodo='GET',dados){
+  const r=await fetch(base+url,{method:metodo,headers:{Cookie:`dev_email=${email}`,Accept:'application/json','Content-Type':'application/json','X-Request-Id':crypto.randomUUID()},body:metodo==='GET'?undefined:JSON.stringify(dados||{})});
+  const corpo=await r.json();assert.equal(r.status,200,JSON.stringify(corpo));return corpo;
+}
+async function pessoa(){
+  const pontoId=990000+(++sequencia),email=`inicio-banco-${sequencia}@teste.test`;
+  const uid=(await db.query("insert into usuarios(email,nome,grupos) values($1,'Teste de início do banco','{funcionarios}') returning id",[email])).rows[0].id;
+  await db.query("insert into rh_ponto_pessoas(id,nome) values($1,'Teste de ponto')",[pontoId]);
+  await db.query("insert into rh_funcionarios(usuario_id,ponto_id,vinculo,admissao,banco_inicio) values($1,$2,'ESTAGIO',$3,$3)",[uid,pontoId,dia(90)]);
+  await db.query("insert into rh_jornadas(usuario_id,inicio,dias_semana,entrada,saida) values($1,$2,'{0,1,2,3,4,5,6}','09:00','10:00')",[uid,dia(90)]);
+  return {uid,pontoId,email};
+}
+async function batidas(p,data,saida='10:00'){
+  for(const [i,hora] of ['09:00',saida].entries())await db.query(`insert into rh_batidas(id,pessoa_id,tipo,momento,data,hora) values($1,$2,$3,$4,$5,$6)`,[p.pontoId*100+Number(data.slice(-2))*2+i,p.pontoId,i?'SAIDA':'ENTRADA',`${data}T${hora}:00-03:00`,data,hora]);
+}
+before(async()=>{await semear();db=await obterBanco();({server:servidor}=await criarServidor());await new Promise(r=>servidor.listen(0,'127.0.0.1',r));base=`http://127.0.0.1:${servidor.address().port}`;});
+after(async()=>{if(servidor)await new Promise(r=>servidor.close(r));});
+
+test('Primeira batida ignora dias vazios e o vínculo anterior, sem depender da ordem do mapa',()=>{
+  const ponto=new Map([['2026-12-14',[]],['2026-12-11',[{hora:'09:00'}]],['2026-10-01',[{hora:'09:00'}]]]);
+  assert.equal(primeiraBatidaDoBanco(ponto),'2026-10-01');
+  assert.equal(primeiraBatidaDoBanco(ponto,'2026-12-01'),'2026-12-11');
+  assert.equal(primeiraBatidaDoBanco(ponto,'2026-12-12'),null);
+});
+
+test('Saldo, Todos, relatório e prévia de folga começam na primeira batida, mantendo faltas posteriores',async()=>{
+  const p=await pessoa();await batidas(p,dia(4));await batidas(p,dia(2),'10:30');
+  const banco=await chamar(p.email,`/api/rh/banco?de=${dia(8)}&ate=${hojeISO()}`);
+  assert.equal(banco.inicio_banco,dia(4));assert.equal(banco.saldo,-90);
+  assert.equal(banco.dias.find(d=>d.data===dia(5)).conta,false);
+  assert.equal(banco.dias.find(d=>d.data===dia(5)).saldo,null);
+  assert.equal(banco.dias.find(d=>d.data===dia(3)).saldo,-60);
+  assert.equal(banco.dias.find(d=>d.data===dia(2)).saldo,30);
+  const todos=await chamar(p.email,'/api/rh/banco?todos=1');assert.equal(todos.dias[0].data,dia(4));assert.equal(todos.saldo,-90);
+  assert.equal((await chamar(p.email,'/api/rh/eu')).saldo,-90);
+  const previa=await chamar(p.email,'/api/rh/pedidos/conferir','POST',{});assert.equal(previa.folga.saldo_minutos,-90);
+  const relatorio=await chamar(ADM,`/api/rh/relatorio-mensal?mes=${hojeISO().slice(0,7)}`);
+  const pessoaRelatorio=relatorio.pessoas.find(f=>f.usuario_id===p.uid);assert.equal(pessoaRelatorio.saldo,-90);assert.equal(pessoaRelatorio.inicio_banco,dia(4));
+  // Uma referência de cadastro posterior também não substitui a primeira batida.
+  await db.query('update rh_funcionarios set banco_inicio=$2 where usuario_id=$1',[p.uid,dia(1)]);
+  assert.equal((await chamar(p.email,'/api/rh/banco?todos=1')).inicio_banco,dia(4));
+});
+
+test('Sem batidas não acumula dívida de jornada e mantém créditos e ajustes explícitos',async()=>{
+  const p=await pessoa();
+  let banco=await chamar(p.email,'/api/rh/banco?todos=1');assert.equal(banco.inicio_banco,null);assert.equal(banco.saldo,0);assert.ok(banco.dias.every(d=>!d.conta&&d.saldo===null));
+  await db.query('update rh_funcionarios set credito_inicial_min=120 where usuario_id=$1',[p.uid]);
+  await db.query("insert into rh_creditos(usuario_id,data,horas,tipo,motivo) values($1,$2,0.5,'AJUSTE','Crédito explícito')",[p.uid,dia(1)]);
+  banco=await chamar(p.email,'/api/rh/banco?todos=1');assert.equal(banco.saldo,150);assert.equal(banco.inicio_banco,null);
+  await batidas(p,dia(1));banco=await chamar(p.email,'/api/rh/banco?todos=1');assert.equal(banco.inicio_banco,dia(1));assert.equal(banco.saldo,150);
+});
+
+test('Readmissão inicia na primeira batida do novo vínculo e não recupera saldo anterior',async()=>{
+  const p=await pessoa();await batidas(p,dia(20));
+  await db.query('update rh_funcionarios set readmitido_em=$2,banco_inicio=$2,admissao=$2 where usuario_id=$1',[p.uid,dia(5)]);
+  await db.query("insert into rh_creditos(usuario_id,data,horas,tipo,motivo) values($1,$2,100,'AJUSTE','Vínculo anterior')",[p.uid,dia(19)]);
+  let banco=await chamar(p.email,'/api/rh/banco?todos=1');assert.equal(banco.inicio_banco,null);assert.equal(banco.saldo,0);
+  await batidas(p,dia(2));banco=await chamar(p.email,'/api/rh/banco?todos=1');assert.equal(banco.inicio_banco,dia(2));assert.equal(banco.saldo,-60);
+});
