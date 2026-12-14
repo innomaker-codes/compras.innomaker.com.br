@@ -61,8 +61,8 @@ export const diaFechado = (marcacoes = []) => marcacoes.length > 0 && marcacoes[
 // lista (as versões da Planilha de Horas vêm depois das jornadas antigas, em ordem de gravação).
 export function jornadaNaData(jornadas = [], iso) {
   let atual = null;
-  for (const j of jornadas) if (j.inicio <= iso && (!atual || j.inicio >= atual.inicio)) atual = j;
-  return atual?.fim && atual.fim < iso ? null : atual;
+  for (const j of jornadas) if (j.inicio <= iso && (!j.fim || iso <= j.fim) && (!atual || j.inicio >= atual.inicio)) atual = j;
+  return atual;
 }
 
 // Intervalos de trabalho previstos no dia, em minutos desde 00:00: da planilha (blocos de 30 min de

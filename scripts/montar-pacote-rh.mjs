@@ -7,5 +7,10 @@ const funcionarios=JSON.parse(await readFile('data/importacao-rh/funcionarios-pr
 if(funcionarios.pendencias.length)throw Error('A carga de funcionários ainda tem pendências.');
 const fontes={};for(const aba of ['Solicitacoes','ferias','Ferias_Aprovadas'])fontes[aba]=JSON.parse(await readFile(`data/importacao-rh/google-${aba}.json`,'utf8'));
 const referencias=lerCsv(await readFile(csv,'utf8')).registros.map(r=>r.slice(0,2));
-await writeFile('data/importacao-rh/pacote-rh.json',JSON.stringify({versao:1,funcionarios,historico:{fontes,pessoas:funcionarios.funcionarios,referencias}}));
+const horarios={
+  fonte:JSON.parse(await readFile('data/importacao-rh/google-Jornadas_Previstas.json','utf8')),
+  pessoas:funcionarios.funcionarios,
+  ajustes:JSON.parse(await readFile('data/importacao-rh/ajustes-horarios.json','utf8')),
+};
+await writeFile('data/importacao-rh/pacote-rh.json',JSON.stringify({versao:1,funcionarios,historico:{fontes,pessoas:funcionarios.funcionarios,referencias},horarios}));
 console.log('Pacote privado pronto em data/importacao-rh/pacote-rh.json.');

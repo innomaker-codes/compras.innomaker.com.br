@@ -313,8 +313,7 @@ rotasRHCentral.get('/rh/planilhas/:id', async (req, res) => {
       where p.usuario_id = $1 order by p.vigencia desc, p.id desc`, [usuarioId],
   )).rows;
   const hoje = hojeISO();
-  const ultima = versoes.filter((v) => v.vigencia <= hoje).sort((a, b) => (a.vigencia === b.vigencia ? b.id - a.id : a.vigencia < b.vigencia ? 1 : -1))[0] || null;
-  const vigente = ultima && (!ultima.vigencia_fim || ultima.vigencia_fim >= hoje) ? ultima : null;
+  const vigente = versoes.filter((v) => v.vigencia <= hoje && (!v.vigencia_fim || v.vigencia_fim >= hoje)).sort((a, b) => (a.vigencia === b.vigencia ? b.id - a.id : a.vigencia < b.vigencia ? 1 : -1))[0] || null;
   // Sem planilha: a jornada antiga vira a grade inicial (só para mostrar; nada é gravado).
   const jornada = jornadaNaData((await jornadasDe(db, [usuarioId])).get(usuarioId) || [], hoje);
   const daJornada = {};
