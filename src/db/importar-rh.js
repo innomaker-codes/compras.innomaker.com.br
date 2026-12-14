@@ -18,7 +18,11 @@ export async function importarRh(db, carga, { aplicar = false } = {}) {
       if (normal(f.situacao) !== 'ativo' || !['CLT','ESTAGIO','BOLSISTA','PJ'].includes(f.vinculo_sugerido)) throw new Error(`Matrícula ${f.matricula}: situação ou vínculo inválido.`);
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(f.email) || !f.admissao || !f.efetivacao) throw new Error(`Matrícula ${f.matricula}: confira e-mail e datas.`);
       const cpf = lerCpf(f.cpf);
-      const candidatos = candidatosImportacaoRh(existentes,f,cpf);
+      const todosCandidatos = candidatosImportacaoRh(existentes,f,cpf);
+      // Cadastro legado desativado (e-mail @legado.invalid, criado na migração) não disputa com um cadastro ativo.
+      // Se sobrar mais de um candidato válido, a importação continua parando para conferência manual.
+      const legadoInativo = (c) => (c.excluido || !c.ativo) && /@legado\.invalid$/i.test(String(c.email || ''));
+      const candidatos = todosCandidatos.some((c) => !legadoInativo(c)) ? todosCandidatos.filter((c) => !legadoInativo(c)) : todosCandidatos;
       if (candidatos.length>1) throw new Error(descreverConflitoRh(f.matricula,candidatos));
       const atual = candidatos[0];
       if (atual && (atual.excluido || !atual.ativo)) throw new Error(`Matrícula ${f.matricula}: cadastro de destino está desativado; não será reativado pela importação.`);

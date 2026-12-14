@@ -10,7 +10,10 @@ import {
 } from '../lib/http.js';
 import { proximo, pad } from '../lib/codigos.js';
 import { idsComArea } from '../lib/avisos.js';
-import { centroOu404, registrarDecisao, conferirQuantidade, ehServico } from '../lib/regras.js';
+import {
+  centroOu404, registrarDecisao, conferirQuantidade, ehServico, comSubstitutos, comoSubstituto, podeAprovarPor,
+} from '../lib/regras.js';
+import { aprovadorDaMudanca, nomeEtapaMudanca } from '../lib/compra-quantidade.js';
 import { criarItensEstoque, manutencaoDe } from '../lib/estoque.js';
 import { SELECT_ITENS, avisarItens, anexar } from './pedidos.js';
 import { quemAprovaReembolso } from './financeiro.js';
@@ -249,6 +252,189 @@ rotasCompras.post('/compras/:id/quantidade', exigir('suprimentos'), mutacao(asyn
   avisar('compra', co.id);
   avisar('pedido', it.pedido_id);
   return { corpo: { ...novo, situacao } };
+}));
+
+// ---------------- Mudar a quantidade comprada (decisão de 14/12/2026) ----------------
+// Regras em src/lib/compra-quantidade.js. Só compra paga pela Empresa: na paga por funcionário, o valor é o
+// do reembolso dele, e mudar o reembolso não foi decidido.
+const qtdTxt = (v) => Number(v).toLocaleString('pt-BR', { maximumFractionDigits: 3 });
+const centavos = (v) => Math.round(Number(v) * 100) / 100;
+
+async function aceitosDaCompra(q, compraId) {
+  return Number((await q.query(
+    `select (select coalesce(sum(quantidade), 0) from recebimentos where compra_id = $1)
+          - (select coalesce(sum(ins.reprovada), 0) from inspecoes ins join recebimentos re on re.id = ins.recebimento_id
+              where re.compra_id = $1 and ins.estado = 'CONCLUIDA') as n`, [compraId],
+  )).rows[0].n);
+}
+
+// A quantidade nunca fica abaixo do que já foi aceito (somando o que foi cancelado da compra).
+async function conferirAceitos(q, co, it, quantidade) {
+  const aceitos = await aceitosDaCompra(q, co.id);
+  if (quantidade - Number(co.quantidade_cancelada) < aceitos - 0.0005) {
+    throw erro(400, `Já foram aceitos ${qtdTxt(aceitos)} ${it.unidade}: a quantidade não pode ficar abaixo disso.`);
+  }
+}
+
+// Aplica a nova quantidade: total = valor do produto + despesas à parte (frete etc.) lançadas até agora.
+// novoAprovado: o total passa a ser o valor aprovado (mudança aprovada); null mantém o aprovado.
+async function aplicarQuantidade(q, co, { quantidade, valorProduto, novoAprovado }) {
+  const despesas = Number((await q.query(`select ${valorDespesasSql('co')} as v from compras co where co.id = $1`, [co.id])).rows[0].v);
+  const total = centavos(valorProduto + despesas);
+  const novo = (await q.query(
+    `update compras set quantidade = $2, valor_total = $3, valor_aprovado = case when $4 then $3 else valor_aprovado end,
+       alteracao_quantidade = null, atualizado_em = now(), versao = versao + 1 where id = $1 returning *`,
+    [co.id, quantidade, total, Boolean(novoAprovado)],
+  )).rows[0];
+  const situacao = await atualizarSituacaoCompra(q, co.id);
+  return { ...novo, situacao };
+}
+
+rotasCompras.post('/compras/:id/alterar-quantidade', exigir('suprimentos'), mutacao(async ({ q, user, auditar, avisar, notificar }, req) => {
+  const co = await buscarOu404(q, 'compras', id(req.params.id));
+  if (co.versao !== versao(req.body.versao)) throw erro(409, 'Outra pessoa alterou esta compra. A tela foi atualizada.');
+  if (co.situacao === 'CANCELADO') throw erro(400, 'Compra cancelada.');
+  if (!(Number(co.quantidade) > 0)) throw erro(400, 'Esta compra veio da planilha antiga sem quantidade: use "Informar quantidade".');
+  if (co.alteracao_quantidade) throw erro(409, 'Esta compra já tem uma mudança de quantidade esperando aprovação.');
+  if (co.quem_paga !== 'EMPRESA') throw erro(400, 'Compra paga por funcionário: o valor está no reembolso dele, e a quantidade não muda por aqui.');
+  const pago = Number((await q.query('select coalesce(sum(valor), 0) as v from pagamentos where compra_id = $1 and not anulado', [co.id])).rows[0].v);
+  if (co.pago_em || co.pago_legado || pago > 0) {
+    throw erro(400, 'O Financeiro já registrou pagamento desta compra: a quantidade não muda mais. Se o fornecedor devolveu valor, use "Registrar devolução de valor".');
+  }
+  const it = await buscarOu404(q, 'pedido_itens', co.item_id);
+  if (ehServico(it)) throw erro(400, 'É um serviço: a quantidade não muda depois da compra.');
+  const quantidade = decimal(req.body.quantidade, 'Nova quantidade', { min: 0.001, casas: 3 });
+  await conferirQuantidade(q, it.unidade, quantidade);
+  if (Math.abs(quantidade - Number(co.quantidade)) < 0.0005) throw erro(400, 'A quantidade é a mesma: informe outra.');
+  await conferirAceitos(q, co, it, quantidade);
+  const valorProduto = decimal(req.body.valor, 'Novo valor do produto', { min: 0.01 });
+  const m = motivo(req.body.motivo);
+  const despesas = Number((await q.query(`select ${valorDespesasSql('co')} as v from compras co where co.id = $1`, [co.id])).rows[0].v);
+  const total = centavos(valorProduto + despesas);
+  // Compra antiga sem valor aprovado: a referência é o valor atual.
+  const referencia = Number(co.valor_aprovado) > 0 ? Number(co.valor_aprovado) : Number(co.valor_total);
+  const pedido = (await q.query('select id, codigo, solicitante_id from pedidos where id = $1', [it.pedido_id])).rows[0];
+  const centro = await centroOu404(q, it.centro_id);
+  const mudancaTxt = `${qtdTxt(co.quantidade)} → ${qtdTxt(quantidade)} ${it.unidade}; total ${fmt(co.valor_total)} → ${fmt(total)}`;
+
+  if (total <= referencia + 0.009) {
+    const novo = await aplicarQuantidade(q, co, { quantidade, valorProduto, novoAprovado: false });
+    await registrarDecisao(q, { entidade: 'compra', entidadeId: co.id, etapa: 'QUANTIDADE', resultado: 'SEM_APROVACAO',
+      motivo: `${mudancaTxt}. Até o aprovado (${fmt(referencia)}): vale sem nova aprovação. Motivo: ${m}`, usuarioId: user.id });
+    await auditar('compra', co.id, 'Quantidade da compra mudada (sem nova aprovação)',
+      { rotulo: `${pedido.codigo} ${it.nome}`, quantidade: Number(co.quantidade), valor_total: Number(co.valor_total) },
+      { quantidade, valor_total: novo.valor_total, situacao: novo.situacao }, m);
+    await notificar([pedido.solicitante_id, centro.gerente_id].filter((x) => x && x !== user.id), {
+      titulo: `${pedido.codigo}: quantidade comprada de ${it.nome} mudou`,
+      texto: `${mudancaTxt}. Motivo: ${m}`, link: `pedido?id=${pedido.id}`, email: false,
+    });
+    avisar('compra', co.id);
+    avisar('pedido', it.pedido_id);
+    return { corpo: { ...novo, aprovacao: false } };
+  }
+
+  // Acima do aprovado: espera o Gerente (e depois o Diretor). A compra segue como estava até a decisão.
+  const mudanca = {
+    estado: 'AGUARDANDO_GESTOR', quantidade_antes: Number(co.quantidade), quantidade, valor_antes: Number(co.valor_total),
+    valor_produto: valorProduto, total, referencia, motivo: m, pedido_por: user.id, pedido_por_nome: user.nome, em: new Date().toISOString(),
+  };
+  const novo = (await q.query(
+    'update compras set alteracao_quantidade = $2, atualizado_em = now(), versao = versao + 1 where id = $1 returning *', [co.id, JSON.stringify(mudanca)],
+  )).rows[0];
+  const ap = aprovadorDaMudanca(centro, mudanca);
+  const etapa = nomeEtapaMudanca(centro, mudanca);
+  await registrarDecisao(q, { entidade: 'compra', entidadeId: co.id, etapa: 'QUANTIDADE', resultado: 'ENVIADO',
+    motivo: `${mudancaTxt}, acima do aprovado (${fmt(referencia)}): espera o ${etapa}. Motivo: ${m}`, usuarioId: user.id });
+  await auditar('compra', co.id, 'Mudança de quantidade pedida (acima do aprovado, espera aprovação)',
+    { rotulo: `${pedido.codigo} ${it.nome}`, quantidade: Number(co.quantidade), valor_total: Number(co.valor_total) },
+    { quantidade, valor_total: total, aprovacao: etapa }, m);
+  const quem = ap.papel === 'adm' ? (await idsComArea(q, 'adm')).filter((x) => x !== user.id) : await comSubstitutos(q, [ap.id]);
+  await notificar(quem, {
+    titulo: `${pedido.codigo}: nova quantidade de ${it.nome} para aprovar`,
+    texto: `${user.nome}, de Suprimentos, mudou a compra: ${mudancaTxt} (aprovado ${fmt(referencia)}). Motivo: ${m}\nAté a sua decisão, a compra segue como estava e o Financeiro não registra o pagamento.`,
+    link: 'aprovacoes',
+  });
+  avisar('compra', co.id);
+  avisar('pedido', it.pedido_id);
+  return { corpo: { ...novo, aprovacao: true, etapa } };
+}));
+
+rotasCompras.post('/compras/:id/quantidade-decisao', mutacao(async ({ q, user, auditar, avisar, notificar }, req) => {
+  const co = await buscarOu404(q, 'compras', id(req.params.id));
+  const m = co.alteracao_quantidade;
+  if (!m || co.situacao === 'CANCELADO') throw erro(409, 'Esta mudança de quantidade não está mais esperando decisão. A tela foi atualizada.');
+  if (co.versao !== versao(req.body.versao)) throw erro(409, 'Outra pessoa alterou esta compra. A tela foi atualizada.');
+  const it = await buscarOu404(q, 'pedido_itens', co.item_id);
+  const centro = await centroOu404(q, it.centro_id);
+  if (m.pedido_por === user.id) throw erro(403, 'Quem pediu a mudança não a aprova.');
+  const ap = aprovadorDaMudanca(centro, m);
+  if (ap.papel === 'adm' ? !user.adm : !(await podeAprovarPor(q, ap.id, user.id))) {
+    throw erro(403, ap.papel === 'adm' ? 'Quem decide esta mudança é o ADM.'
+      : `Você não é o ${ap.papel === 'gerente' ? 'Gerente' : 'Diretor'} de ${centro.nome} (nem o substituto dele) para esta mudança.`);
+  }
+  const resultado = opcao(req.body.resultado, ['APROVADO', 'RECUSADO'], 'Decisão');
+  const obs = resultado === 'APROVADO' ? texto(req.body.motivo, 'Comentário', { max: 500 }) : motivo(req.body.motivo);
+  const etapa = m.estado === 'AGUARDANDO_DIRETOR' ? 'QUANTIDADE_DIRETOR' : 'QUANTIDADE_GERENTE';
+  const nomeEtapa = nomeEtapaMudanca(centro, m);
+  const prefixo = `${await comoSubstituto(q, ap.id, user.id)}`;
+  const pedido = (await q.query('select id, codigo, solicitante_id from pedidos where id = $1', [it.pedido_id])).rows[0];
+  const mudancaTxt = `${qtdTxt(m.quantidade_antes)} → ${qtdTxt(m.quantidade)} ${it.unidade}; total ${fmt(m.valor_antes)} → ${fmt(m.total)}`;
+
+  if (resultado === 'RECUSADO') {
+    const novo = (await q.query('update compras set alteracao_quantidade = null, atualizado_em = now(), versao = versao + 1 where id = $1 returning *', [co.id])).rows[0];
+    await registrarDecisao(q, { entidade: 'compra', entidadeId: co.id, etapa, resultado, motivo: `${prefixo}${mudancaTxt}. ${obs}`, usuarioId: user.id });
+    await auditar('compra', co.id, 'Mudança de quantidade recusada', { rotulo: `${pedido.codigo} ${it.nome}`, quantidade: m.quantidade, valor_total: m.total },
+      { quantidade: Number(co.quantidade), valor_total: Number(co.valor_total) }, obs);
+    await notificar([m.pedido_por], {
+      titulo: `${pedido.codigo}: nova quantidade de ${it.nome} recusada`,
+      texto: `${user.nome} (${nomeEtapa}) recusou: ${mudancaTxt}. Motivo: ${obs}\nA compra continua como estava.`, link: 'acompanhamento',
+    });
+    avisar('compra', co.id);
+    avisar('pedido', it.pedido_id);
+    return { corpo: novo };
+  }
+
+  // Aprovado pelo Gerente: até a alçada (ou quando a etapa já subiu para o Diretor ou o ADM), vale; senão, vai ao Diretor.
+  let final = m.estado === 'AGUARDANDO_DIRETOR' || ap.pulaGerente || ap.papel !== 'gerente';
+  let dispensa = '';
+  if (!final) {
+    const alcada = Number((await q.query(`select valor from configuracoes where chave = 'alcada_diretor_valor'`)).rows[0]?.valor || 0);
+    if (alcada > 0 && m.total <= alcada) {
+      final = true;
+      dispensa = `Até ${fmt(alcada)} (alçada), o Gerente aprova sozinho.`;
+    }
+  }
+  await registrarDecisao(q, { entidade: 'compra', entidadeId: co.id, etapa, resultado, motivo: `${prefixo}${mudancaTxt}. ${obs}`.trim(), usuarioId: user.id });
+  if (!final) {
+    const proxima = { ...m, estado: 'AGUARDANDO_DIRETOR' };
+    const novo = (await q.query('update compras set alteracao_quantidade = $2, atualizado_em = now(), versao = versao + 1 where id = $1 returning *',
+      [co.id, JSON.stringify(proxima)])).rows[0];
+    const apD = aprovadorDaMudanca(centro, proxima);
+    await auditar('compra', co.id, `Mudança de quantidade aprovada pelo ${nomeEtapa} (vai ao Diretor)`, { rotulo: `${pedido.codigo} ${it.nome}` }, { aprovacao: nomeEtapaMudanca(centro, proxima) }, obs);
+    const quem = apD.papel === 'adm' ? (await idsComArea(q, 'adm')).filter((x) => x !== m.pedido_por) : await comSubstitutos(q, [apD.id]);
+    await notificar(quem, {
+      titulo: `${pedido.codigo}: nova quantidade de ${it.nome} para aprovar`,
+      texto: `${m.pedido_por_nome} (Suprimentos) mudou a compra: ${mudancaTxt} (aprovado ${fmt(m.referencia)}). ${user.nome} já aprovou como ${nomeEtapa}. Motivo: ${m.motivo}`,
+      link: 'aprovacoes',
+    });
+    avisar('compra', co.id);
+    avisar('pedido', it.pedido_id);
+    return { corpo: novo };
+  }
+  // Entre o pedido e a decisão pode ter chegado mais material: a regra dos aceitos vale de novo.
+  await conferirAceitos(q, co, it, m.quantidade);
+  if (dispensa) await registrarDecisao(q, { entidade: 'compra', entidadeId: co.id, etapa: 'QUANTIDADE_DIRETOR', resultado: 'DISPENSADA', motivo: dispensa, usuarioId: user.id });
+  const novo = await aplicarQuantidade(q, co, { quantidade: m.quantidade, valorProduto: m.valor_produto, novoAprovado: true });
+  await auditar('compra', co.id, 'Mudança de quantidade aprovada',
+    { rotulo: `${pedido.codigo} ${it.nome}`, quantidade: Number(co.quantidade), valor_total: Number(co.valor_total) },
+    { quantidade: m.quantidade, valor_total: novo.valor_total, situacao: novo.situacao }, obs);
+  await notificar([m.pedido_por, pedido.solicitante_id].filter((x) => x && x !== user.id), {
+    titulo: `${pedido.codigo}: nova quantidade de ${it.nome} aprovada`,
+    texto: `${user.nome} (${nomeEtapa}) aprovou: ${mudancaTxt}.${obs ? ` ${obs}` : ''}`, link: `pedido?id=${pedido.id}`, email: false,
+  });
+  avisar('compra', co.id);
+  avisar('pedido', it.pedido_id);
+  return { corpo: novo };
 }));
 
 // Antes de cancelar, a tela mostra tudo o que muda junto (reembolso, contas a pagar, entrega).

@@ -112,7 +112,7 @@ const SECOES = [
     'Etiquetas com QR (Estoque e Suprimentos): marque os itens e imprima. O QR abre a ficha do item para qualquer pessoa, mesmo sem login no celular: depois de entrar, a ficha abre. Em equipamento, Solicitar manutenção fica no alto da ficha.',
     'Excel: Estoque e Suprimentos baixam com o valor unitário; os demais, sem ele.',
     '"Passível de manutenção" marca o que é equipamento para o módulo Manutenção.',
-    'Locais podem ter sublocais (ex.: LAVA › Armário 2, Almoxarifado › Prateleira 3): em Locais de estoque, use Novo sublocal. O local marcado como "Local dos empréstimos LAVA" faz tudo o que está nele e nos sublocais entrar no catálogo de empréstimos.',
+    'Locais podem ter sublocais (ex.: LAVA › Armário 2, Almoxarifado › Prateleira 3): em Locais de estoque (menu Suprimentos, ou a aba Locais do Inventário para o Estoque), use Novo sublocal. Estoque e Suprimentos criam, editam, desativam e excluem locais. O local marcado como "Local dos empréstimos LAVA" faz tudo o que está nele e nos sublocais entrar no catálogo de empréstimos.',
   ]],
 
   // ---------------- Serviços ----------------
@@ -219,6 +219,7 @@ const SECOES = [
     'Quando chegar, registre o recebimento (pode ser parcial) e escolha o inspetor. A inspeção libera a entrada no estoque.',
     'Chegou mais do que foi comprado (bonificação, envio a mais do fornecedor)? Registre a quantidade que chegou e explique nas observações: o sistema aceita, guarda quanto veio a mais e avisa quem pediu e Suprimentos. O que veio a mais entra no estoque pelo mesmo valor unitário da compra.',
     'Quando o Financeiro pede a nota fiscal ou o boleto de uma compra, o pedido aparece aqui para Suprimentos anexar.',
+    'Comprou outra quantidade? Em ⋯ › Mudar quantidade comprada, informe a nova quantidade e confira o novo valor (já vem calculado pelo preço unitário). Vale enquanto o Financeiro não registrou o pagamento. Até o valor aprovado, muda na hora; acima, espera o Gerente e o Diretor, e o Financeiro só paga depois da decisão.',
     'As previsões de entrega e as datas desejadas ficam no Calendário (camada Compras).',
   ]],
   ['etiquetas', 'Suprimentos', 'Etiquetas de projeto', 'etiquetas', 'Estoque e Suprimentos', [

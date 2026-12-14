@@ -396,13 +396,15 @@ export const fornecedores = {
 // =====================================================================
 export const locais = {
   titulo: 'Locais de estoque',
-  menu: 'configuracoes',
+  // Item próprio no menu, no grupo Suprimentos (14/12/2026). O ADM também chega por Configurações e o Estoque pela aba Locais do Inventário.
+  menu: 'locais',
   entidades: ['local'],
   // semCabecalho: quando aparece como aba dentro do Inventário.
   async montar(el, _params, { semCabecalho = false } = {}) {
     let dados = [];
     let fSit = 'ativos';
-    const edita = pode('estoque');
+    // Estoque e Suprimentos gerenciam os locais (mesma regra do servidor, AREAS_GEREM_ESTOQUE).
+    const edita = pode('estoque', 'suprimentos');
     const botaoNovo = edita ? h`<button class="btn btn-principal" data-acao="novo">Novo local</button>` : '';
     el.innerHTML = h`
       ${semCabecalho ? h`<div class="acoes barra-direita">${botaoNovo}</div>` : cabecalho('Locais de estoque', 'Onde os materiais ficam guardados. Um local pode ter sublocais, como os armários do LAVA.', botaoNovo)}

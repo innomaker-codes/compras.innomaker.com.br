@@ -88,7 +88,8 @@ export async function cancelarCompra(ctx, co, m, acao = 'CANCELADA') {
     }
   }
   const novo = (await q.query(
-    `update compras set situacao = 'CANCELADO', atualizado_em = now(), versao = versao + 1 where id = $1 returning *`, [co.id],
+    // Uma mudança de quantidade que esperava aprovação deixa de existir com a compra.
+    `update compras set situacao = 'CANCELADO', alteracao_quantidade = null, atualizado_em = now(), versao = versao + 1 where id = $1 returning *`, [co.id],
   )).rows[0];
   await registrarDecisao(q, { entidade: 'item', entidadeId: it.id, etapa: 'COMPRA', resultado: acao, motivo: m, usuarioId: user.id });
   await auditar('compra', co.id, acao === 'RECOTACAO' ? 'Compra cancelada para comprar em outro fornecedor' : 'Compra cancelada',

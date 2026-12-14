@@ -1,0 +1,157 @@
+// Decisão de 14/12/2026: Suprimentos muda a quantidade de uma compra já registrada, até o pagamento.
+// Até o valor aprovado vale na hora; acima, espera o Gerente e o Diretor, e o Financeiro só paga depois.
+// Roda num banco em memória, sem tocar nos seus dados.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+
+process.env.AUTH_MODE = 'dev';
+process.env.DB_DRIVER = 'pglite';
+process.env.PGLITE_DIR = 'memory://';
+process.env.ADMIN_EMAILS = 'rebecacarvalho.innomaker@gmail.com';
+process.env.ROTINAS = 'off';
+process.env.ANEXOS_DIR = './data/anexos-teste';
+
+const { criarServidor } = await import('../src/server.js');
+const { semear } = await import('../src/db/seed.js');
+const { obterBanco } = await import('../src/db/index.js');
+
+const P = {
+  adm: 'rebecacarvalho.innomaker@gmail.com', gerente: 'gerente.teste@innomaker.test', diretora: 'diretora.teste@innomaker.test',
+  func: 'solicitante.teste@innomaker.test', sup: 'suprimentos.teste@innomaker.test', est: 'estoque.teste@innomaker.test',
+  fin: 'financeiro.teste@innomaker.test',
+};
+let server;
+let base;
+
+async function chamar(quem, metodo, url, dados) {
+  const headers = { Cookie: `dev_email=${quem}`, Accept: 'application/json' };
+  if (metodo !== 'GET') Object.assign(headers, { 'Content-Type': 'application/json', 'X-Request-Id': crypto.randomUUID() });
+  const r = await fetch(base + url, { method: metodo, headers, body: metodo === 'GET' ? undefined : JSON.stringify(dados || {}) });
+  const tipo = r.headers.get('content-type') || '';
+  return { status: r.status, corpo: tipo.includes('json') ? await r.json() : await r.text() };
+}
+const ok = (r, status = 200) => { assert.equal(r.status, status, JSON.stringify(r.corpo)); return r.corpo; };
+const falha = (r, status, texto) => { assert.equal(r.status, status, JSON.stringify(r.corpo)); if (texto) assert.match(r.corpo.erro, texto); };
+const avisos = async (email) => ok(await chamar(email, 'GET', '/api/notificacoes'));
+const compraDe = async (id) => ok(await chamar(P.sup, 'GET', '/api/compras?aba=todas')).find((c) => c.id === id);
+const mudancasDe = async (email) => ok(await chamar(email, 'GET', '/api/aprovacoes')).mudancas;
+
+before(async () => {
+  await semear();
+  ({ server } = await criarServidor());
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  base = `http://127.0.0.1:${server.address().port}`;
+});
+after(() => new Promise((r) => server.close(r)));
+
+// Pedido aprovado, cotado a R$ 5 a unidade e comprado pela Empresa.
+async function novaCompra(nome, quantidade) {
+  const centro = ok(await chamar(P.adm, 'GET', '/api/centros')).find((c) => c.nome === 'Manutenção').id;
+  const ped = ok(await chamar(P.func, 'POST', '/api/pedidos', { centro_id: centro,
+    itens: [{ nome, categoria: 'Consumíveis', unidade: 'un', quantidade, descricao: 'teste', prioridade: 'MEDIA', data_desejada: '2030-02-01' }] }), 201);
+  const itemId = ped.itens[0].id;
+  const item = async () => ok(await chamar(P.adm, 'GET', `/api/itens/${itemId}`));
+  ok(await chamar(P.gerente, 'POST', '/api/itens/decisoes', { decisoes: [{ item_id: itemId, versao: (await item()).versao, resultado: 'APROVADO' }] }));
+  const forn = ok(await chamar(P.sup, 'GET', '/api/fornecedores'))[0];
+  const cot = ok(await chamar(P.sup, 'POST', `/api/itens/${itemId}/cotacoes`, { fornecedor_id: forn.id, unitario: 5, frete: 0 }), 201);
+  ok(await chamar(P.sup, 'POST', `/api/itens/${itemId}/enviar-aprovacao`, { cotacao_id: cot.id, justificativa: 'Menor preço', versao: (await item()).versao }));
+  for (let volta = 0; volta < 4 && (await item()).estado !== 'APROVADO'; volta++) {
+    for (const quem of [P.gerente, P.diretora]) {
+      const x = ok(await chamar(quem, 'GET', '/api/aprovacoes')).itens.find((y) => y.id === itemId);
+      if (x) ok(await chamar(quem, 'POST', '/api/itens/decisoes', { decisoes: [{ item_id: x.id, versao: x.versao, resultado: 'APROVADO' }] }));
+    }
+  }
+  assert.equal((await item()).estado, 'APROVADO');
+  return ok(await chamar(P.sup, 'POST', '/api/compras', { item_id: itemId, quem_paga: 'EMPRESA', valor_total: 5 * quantidade, forma_pagamento: 'PIX' }), 201);
+}
+
+test('Mudar quantidade: até o aprovado vale na hora; acima, Gerente e Diretor aprovam e o Financeiro espera', async () => {
+  const compra = await novaCompra('Parafuso M6', 4);
+  let c = await compraDe(compra.id);
+  assert.equal(Number(c.valor_aprovado), 20);
+
+  // Menos unidades, dentro do aprovado: vale na hora, sem aprovação, e o aprovado continua o mesmo.
+  falha(await chamar(P.sup, 'POST', `/api/compras/${c.id}/alterar-quantidade`, { quantidade: 3, valor: 15, versao: c.versao }), 400, /Motivo/i);
+  const menor = ok(await chamar(P.sup, 'POST', `/api/compras/${c.id}/alterar-quantidade`, { quantidade: 3, valor: 15, motivo: 'Fornecedor só tinha 3', versao: c.versao }));
+  assert.equal(menor.aprovacao, false);
+  c = await compraDe(compra.id);
+  assert.equal(Number(c.quantidade), 3);
+  assert.equal(Number(c.valor_total), 15);
+  assert.equal(Number(c.valor_aprovado), 20);
+  assert.equal(c.alteracao_quantidade, null);
+  assert.ok((await avisos(P.func)).some((a) => /quantidade comprada de Parafuso M6 mudou/i.test(a.titulo)));
+
+  // Mais unidades, acima do aprovado: espera aprovação e a compra segue como estava.
+  const maior = ok(await chamar(P.sup, 'POST', `/api/compras/${c.id}/alterar-quantidade`, { quantidade: 6, valor: 30, motivo: 'Caixa fechada com 6', versao: c.versao }));
+  assert.equal(maior.aprovacao, true);
+  c = await compraDe(compra.id);
+  assert.equal(Number(c.quantidade), 3);
+  assert.equal(Number(c.valor_total), 15);
+  assert.equal(c.alteracao_quantidade.estado, 'AGUARDANDO_GESTOR');
+  assert.ok((await avisos(P.gerente)).some((a) => /nova quantidade de Parafuso M6 para aprovar/i.test(a.titulo)));
+  // Outra mudança enquanto espera: não.
+  falha(await chamar(P.sup, 'POST', `/api/compras/${c.id}/alterar-quantidade`, { quantidade: 7, valor: 35, motivo: 'x', versao: c.versao }), 409);
+  // O Financeiro não registra o pagamento enquanto espera.
+  falha(await chamar(P.fin, 'POST', `/api/compras/${c.id}/pagamentos`, { valor: 15, forma: 'PIX' }), 400, /espera aprovação/);
+  // Quem pediu a mudança não decide; o Gerente vê em Aprovações e no número do menu.
+  falha(await chamar(P.sup, 'POST', `/api/compras/${c.id}/quantidade-decisao`, { resultado: 'APROVADO', versao: c.versao }), 403);
+  let pend = (await mudancasDe(P.gerente)).find((x) => x.id === c.id);
+  assert.ok(pend, 'o Gerente vê a mudança');
+  assert.equal(pend.etapa, 'Gestor');
+  assert.ok(ok(await chamar(P.gerente, 'GET', '/api/painel')).pendencias.aprovacoes >= 1);
+  assert.equal((await mudancasDe(P.diretora)).find((x) => x.id === c.id), undefined, 'ainda não é a vez do Diretor');
+
+  // Gerente aprova (alçada 0): vai ao Diretor.
+  ok(await chamar(P.gerente, 'POST', `/api/compras/${c.id}/quantidade-decisao`, { resultado: 'APROVADO', versao: pend.versao }));
+  c = await compraDe(compra.id);
+  assert.equal(c.alteracao_quantidade.estado, 'AGUARDANDO_DIRETOR');
+  assert.equal(Number(c.quantidade), 3);
+  assert.equal((await mudancasDe(P.gerente)).find((x) => x.id === c.id), undefined);
+  pend = (await mudancasDe(P.diretora)).find((x) => x.id === c.id);
+  assert.equal(pend.etapa, 'Diretor');
+  ok(await chamar(P.diretora, 'POST', `/api/compras/${c.id}/quantidade-decisao`, { resultado: 'APROVADO', motivo: 'Ok', versao: pend.versao }));
+  c = await compraDe(compra.id);
+  assert.equal(Number(c.quantidade), 6);
+  assert.equal(Number(c.valor_total), 30);
+  assert.equal(Number(c.valor_aprovado), 30, 'o novo total passa a ser o aprovado');
+  assert.equal(c.alteracao_quantidade, null);
+  assert.ok((await avisos(P.sup)).some((a) => /nova quantidade de Parafuso M6 aprovada/i.test(a.titulo)));
+
+  // Recusa: precisa de motivo, a compra continua como estava e Suprimentos é avisado.
+  ok(await chamar(P.sup, 'POST', `/api/compras/${c.id}/alterar-quantidade`, { quantidade: 8, valor: 40, motivo: 'Mais 2 para estoque', versao: c.versao }));
+  pend = (await mudancasDe(P.gerente)).find((x) => x.id === c.id);
+  falha(await chamar(P.gerente, 'POST', `/api/compras/${c.id}/quantidade-decisao`, { resultado: 'RECUSADO', versao: pend.versao }), 400);
+  ok(await chamar(P.gerente, 'POST', `/api/compras/${c.id}/quantidade-decisao`, { resultado: 'RECUSADO', motivo: 'Não precisa', versao: pend.versao }));
+  c = await compraDe(compra.id);
+  assert.equal(Number(c.quantidade), 6);
+  assert.equal(c.alteracao_quantidade, null);
+  assert.ok((await avisos(P.sup)).some((a) => /recusada/i.test(a.titulo)));
+
+  // Nunca abaixo do que já foi aceito.
+  const pdf = Buffer.from('%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF').toString('base64');
+  const nota = ok(await chamar(P.sup, 'POST', '/api/documentos', { tipo: 'NFE', nome: 'nota.pdf', conteudo: pdf }), 201);
+  ok(await chamar(P.sup, 'POST', `/api/compras/${c.id}/documentos`, { anexos: [nota.id] }));
+  ok(await chamar(P.est, 'POST', `/api/compras/${c.id}/recebimentos`, { quantidade: 6, data: '2026-12-14', precisa_inspecao: false }), 201);
+  c = await compraDe(compra.id);
+  falha(await chamar(P.sup, 'POST', `/api/compras/${c.id}/alterar-quantidade`, { quantidade: 5, valor: 25, motivo: 'x', versao: c.versao }), 400, /aceitos/);
+
+  // Depois do pagamento, não muda mais.
+  const db = await obterBanco();
+  await db.query('update compras set pago_legado = true where id = $1', [c.id]);
+  c = await compraDe(compra.id);
+  falha(await chamar(P.sup, 'POST', `/api/compras/${c.id}/alterar-quantidade`, { quantidade: 7, valor: 35, motivo: 'x', versao: c.versao }), 400, /pagamento/);
+});
+
+test('Mudar quantidade: compra cancelada leva junto a mudança que esperava aprovação', async () => {
+  const compra = await novaCompra('Arruela M6', 2);
+  let c = await compraDe(compra.id);
+  ok(await chamar(P.sup, 'POST', `/api/compras/${c.id}/alterar-quantidade`, { quantidade: 5, valor: 25, motivo: 'Caixa com 5', versao: c.versao }));
+  c = await compraDe(compra.id);
+  assert.ok(c.alteracao_quantidade);
+  ok(await chamar(P.sup, 'POST', `/api/compras/${c.id}/cancelar`, { motivo: 'Fornecedor desistiu', versao: c.versao }));
+  c = await compraDe(compra.id);
+  assert.equal(c.situacao, 'CANCELADO');
+  assert.equal(c.alteracao_quantidade, null);
+  assert.equal((await mudancasDe(P.gerente)).find((x) => x.id === c.id), undefined);
+});

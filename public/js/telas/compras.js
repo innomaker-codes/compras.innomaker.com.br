@@ -805,7 +805,7 @@ export const aprovacoes = {
     let visaoPagamentos = null;
     let geracao = 0;
     let modo = 'pendentes';
-    let dados = { itens: [], fechamentos: [], decididos: [], reembolsos: [], reembolsos_decididos: [] };
+    let dados = { itens: [], fechamentos: [], mudancas: [], decididos: [], reembolsos: [], reembolsos_decididos: [] };
     const [fCompras, fReembolsos] = await Promise.all([
       criarFiltros({ busca: 'Pedido, item, solicitante ou centro de custo', extras: [
         { nome: 'situacao', rotulo: 'Situação', todos: 'Todas as etapas', opcoes: [['NECESSIDADE', 'Aprovação da necessidade'], ['COMERCIAL', 'Aprovação comercial (cotação)'], ['LISTA', 'Lista prevista do projeto']] },
@@ -826,6 +826,12 @@ export const aprovacoes = {
       situacao: () => 'LISTA', origem: () => 'PLANILHA',
     };
     const lerReeDecidido = { ...leituraReembolso, data: (r) => r.data };
+    // Compra já feita cuja quantidade Suprimentos mudou acima do aprovado.
+    const lerMudanca = {
+      texto: (x) => `${x.nome} ${x.pedido_codigo} ${x.fornecedor} ${x.mudanca.pedido_por_nome} ${x.centro_codigo || ''} ${x.centro_nome}`,
+      centro: (x) => x.centro_id, data: (x) => x.mudanca.em, situacao: () => 'COMERCIAL', origem: () => '',
+    };
+    const nCompras = () => dados.itens.length + dados.fechamentos.length + (dados.mudancas || []).length;
     el.innerHTML = h`${cabecalho('Aprovações', vePagamentos ? 'Decisões de compras, reembolsos e alçadas de pagamentos em um só lugar.' : 'O que depende da sua decisão como Gerente ou Diretor: compras (item a item, ou marque vários e decida de uma vez) e reembolsos dos seus centros de custo. Também o que você aprova como substituto de alguém.',
       h`<button class="btn" data-acao="substitutos">Substituto nas férias</button>`)}
       <div data-abas></div><div class="segmentos" data-modo></div><div data-filtros></div><div data-corpo></div>`.toString();
@@ -844,7 +850,7 @@ export const aprovacoes = {
     const desenhar = async () => {
       const rodada = ++geracao;
       el.querySelector('[data-abas]').innerHTML = abas([
-        ['compras', 'Compras', dados.itens.length + dados.fechamentos.length],
+        ['compras', 'Compras', nCompras()],
         ['reembolsos', 'Reembolsos', dados.reembolsos.length],
         ['horas', 'Horas', estado.pendencias?.horas_aprovar || 0],
         ['rh', 'Folgas e férias', estado.pendencias?.rh_aprovar || 0],
@@ -878,7 +884,7 @@ export const aprovacoes = {
         return;
       }
       visaoPagamentos = null;
-      const nPend = tipo === 'compras' ? dados.itens.length + dados.fechamentos.length : dados.reembolsos.length;
+      const nPend = tipo === 'compras' ? nCompras() : dados.reembolsos.length;
       el.querySelector('[data-modo]').innerHTML = h`<div role="group" aria-label="Situação">
         <button type="button" class="segmento" data-acao="modo" data-id="pendentes" aria-pressed="${String(modo === 'pendentes')}">Para aprovar${nPend ? h` <span class="cont">${nPend}</span>` : ''}</button>
         <button type="button" class="segmento" data-acao="modo" data-id="decididos" aria-pressed="${String(modo === 'decididos')}">Já decidi</button></div>`.toString();
@@ -914,6 +920,18 @@ export const aprovacoes = {
           { titulo: '', valor: (f) => acoes([{ acao: 'verFech', id: f.id, rotulo: 'Ver itens' }, { acao: 'aprovarFech', id: f.id, rotulo: 'Aprovar', principal: true }], [{ acao: 'recusarFech', id: f.id, rotulo: 'Recusar', perigo: true }]) },
         ],
       })}</section>` : '';
+      const mudancas = (dados.mudancas || []).filter((x) => f.passa(x, lerMudanca));
+      const mud = mudancas.length ? h`<section class="bloco"><h2>Quantidade mudada depois da compra</h2>
+        <p class="sub">Suprimentos mudou a quantidade de uma compra já feita e o novo total passou do aprovado. Até a sua decisão, a compra segue como estava e o Financeiro não paga.</p>${tabela({
+        linhas: mudancas,
+        colunas: [
+          { titulo: 'Item', valor: (x) => h`<strong>${x.nome}</strong><span class="sub">${x.fornecedor} · ${x.centro_nome}</span>${codigoPequeno(x.pedido_codigo, `#/pedido?id=${x.pedido_id}`)}` },
+          { titulo: 'Mudança', valor: (x) => h`${num(x.mudanca.quantidade_antes)} → <strong>${num(x.mudanca.quantidade)}</strong> ${x.unidade}<span class="sub">total ${moeda(x.mudanca.valor_antes)} → ${moeda(x.mudanca.total)}</span><span class="sub">aprovado ${moeda(x.mudanca.referencia)}</span>` },
+          { titulo: 'Pedida por', valor: (x) => h`${x.mudanca.pedido_por_nome}<span class="sub">${x.mudanca.motivo}</span><span class="sub">${desde(x.mudanca.em)}</span>` },
+          { titulo: 'Etapa', valor: (x) => h`<strong>${x.etapa}</strong>` },
+          { titulo: '', valor: (x) => acoes([{ acao: 'mudAprovar', id: x.id, rotulo: 'Aprovar', principal: true }], [{ acao: 'mudRecusar', id: x.id, rotulo: 'Recusar', perigo: true }]) },
+        ],
+      })}</section>` : '';
       const itens = itensVisiveis.length ? h`<section>
         <div class="barra-lote"><strong data-n>Nenhum item marcado</strong>
           <button class="btn btn-principal btn-pequeno" data-acao="lote" data-id="APROVADO">Aprovar marcados</button>
@@ -938,7 +956,7 @@ export const aprovacoes = {
             ) },
           ],
         })}</section>` : '';
-      corpo.innerHTML = (fech || itens ? h`${fech}${itens}` : f.ativo() ? h`<div class="bloco vazio-grande">Nenhuma aprovação com esses filtros.</div>`
+      corpo.innerHTML = (fech || mud || itens ? h`${fech}${mud}${itens}` : f.ativo() ? h`<div class="bloco vazio-grande">Nenhuma aprovação com esses filtros.</div>`
         : h`<div class="bloco vazio-grande"><strong>Nada esperando por você.</strong><p>Quando um pedido ou uma lista precisar da sua decisão, ele aparece aqui e você recebe um aviso.</p></div>`).toString();
     };
     const carregar = async () => {
@@ -968,9 +986,26 @@ export const aprovacoes = {
         return r;
       },
     });
+    const decidirMudanca = (x, resultado) => formulario({
+      titulo: `${resultado === 'APROVADO' ? 'Aprovar' : 'Recusar'} nova quantidade de ${x.nome}`,
+      descricao: `${num(x.mudanca.quantidade_antes)} → ${num(x.mudanca.quantidade)} ${x.unidade}; total ${moeda(x.mudanca.valor_antes)} → ${moeda(x.mudanca.total)} (aprovado ${moeda(x.mudanca.referencia)}). ${resultado === 'APROVADO'
+        ? 'Aprovada, a compra passa para a nova quantidade e o novo valor, e o Financeiro já pode pagar.' : 'Recusada, a compra continua como estava e Suprimentos é avisado.'}`,
+      campos: [{ nome: 'motivo', rotulo: resultado === 'APROVADO' ? 'Comentário (opcional)' : 'Motivo', tipo: 'textarea', obrigatorio: resultado !== 'APROVADO', max: 500 }],
+      botao: resultado === 'APROVADO' ? 'Aprovar' : 'Recusar',
+      perigo: resultado !== 'APROVADO',
+      aoEnviar: async (d, opId) => {
+        const r = await api(`/api/compras/${x.id}/quantidade-decisao`, { metodo: 'POST', opId, dados: { resultado, motivo: d.motivo, versao: x.versao } });
+        avisar('Decisão registrada.');
+        await carregar();
+        document.dispatchEvent(new Event('pendencias'));
+        return r;
+      },
+    });
     aoClicar(el, {
       aba: async (a) => { tipo = a; montarFiltros(); await desenhar(); },
       modo: (m) => { modo = m; desenhar(); },
+      mudAprovar: (id) => decidirMudanca(dados.mudancas.find((x) => String(x.id) === id), 'APROVADO'),
+      mudRecusar: (id) => decidirMudanca(dados.mudancas.find((x) => String(x.id) === id), 'RECUSADO'),
       substitutos: () => abrirSubstitutos(),
       reeVer: (id) => abrirReembolso(id, carregar),
       reeDecidir: (v) => {
@@ -1784,6 +1819,15 @@ export const acompanhamento = {
     const atrasada = (c) => c.previsao_entrega && c.previsao_entrega < hojeISO() && ['COMPRADO', 'EM_TRANSPORTE', 'PARCIAL'].includes(c.situacao);
     // Compras vindas da planilha antiga podem estar sem quantidade: nunca mostrar "0 de 0".
     const semQuantidade = (c) => !(Number(c.quantidade) > 0);
+    // Mudar a quantidade comprada (decisão de 14/12/2026): compra paga pela Empresa, ainda sem pagamento,
+    // sem outra mudança esperando aprovação. Serviço e compra antiga sem quantidade ficam de fora.
+    const podeMudarQtd = (c) => !semQuantidade(c) && !ehServico(c) && c.quem_paga === 'EMPRESA' && !c.alteracao_quantidade
+      && !(Number(c.pago) > 0) && !c.pago_em && !c.pago_legado;
+    const mudancaPendente = (c) => {
+      const m = c.alteracao_quantidade;
+      return m ? h`<span class="sub"><span class="selo alerta" title="Acima do valor aprovado: espera o Gerente e o Diretor. O Financeiro só paga depois da decisão.">Nova quantidade em aprovação</span></span>
+        <span class="sub">${num(m.quantidade_antes)} → ${num(m.quantidade)} ${c.unidade} · ${moeda(m.total)}</span>` : '';
+    };
     const desenhar = () => {
       el.querySelector('[data-abas]').innerHTML = abas([['andamento', 'Em andamento'], ['entregues', 'Entregues'], ['canceladas', 'Canceladas']], aba).toString();
       const linhas = dados.filter((c) => filtros.passa(c, ler));
@@ -1800,7 +1844,7 @@ export const acompanhamento = {
             ? h`<span class="sub"><span class="selo alerta" title="Anexe a nota fiscal para poder registrar a chegada">Sem nota fiscal</span></span>` : ''}${semQuantidade(c)
             ? h`<span class="sub"><span class="selo alerta">Quantidade não informada</span></span>`
             : ehServico(c) ? h`<span class="sub">${c.situacao === 'ENTREGUE' ? 'serviço prestado' : 'serviço: quem pediu confirma quando terminar'}</span>`
-            : h`<span class="sub">${num(Number(c.recebido) - Number(c.reprovado))} de ${num(Number(c.quantidade) - Number(c.quantidade_cancelada))} ${c.unidade} aceitos</span>`}` },
+            : h`<span class="sub">${num(Number(c.recebido) - Number(c.reprovado))} de ${num(Number(c.quantidade) - Number(c.quantidade_cancelada))} ${c.unidade} aceitos</span>`}${mudancaPendente(c)}` },
           { titulo: 'Previsão', ordem: (c) => c.previsao_entrega || '9999', valor: (c) => h`${dataBR(c.previsao_entrega) || '—'}${atrasada(c) ? h`<span class="sub texto-perigo">atrasada</span>` : ''}${c.rastreio ? h`<span class="sub">${c.transportadora} ${c.rastreio}</span>` : ''}` },
           { titulo: '', valor: (c) => {
             if (!edita || c.situacao === 'CANCELADO') return acoes([], [{ acao: 'historico', id: c.id, rotulo: 'Histórico' }]);
@@ -1819,6 +1863,7 @@ export const acompanhamento = {
             [c.situacao !== 'ENTREGUE' && { acao: 'atualizar', id: c.id, rotulo: 'Atualizar previsão e rastreio' },
               chegadaNoMenu && { acao: 'chegada', id: c.id, rotulo: 'Registrar chegada' },
               !docPrincipal && { acao: 'documento', id: c.id, rotulo: 'Anexar NFe ou boleto' },
+              podeMudarQtd(c) && { acao: 'mudarQtd', id: c.id, rotulo: 'Mudar quantidade comprada' },
               { acao: 'despesa', id: c.id, rotulo: 'Lançar frete ou outra despesa' },
               partesCorrigiveis(c).length && { acao: 'quemPagou', id: c.id, rotulo: 'Corrigir quem pagou' },
               { acao: 'devolucao', id: c.id, rotulo: 'Registrar devolução de valor' },
@@ -1909,6 +1954,54 @@ export const acompanhamento = {
         });
       },
       documento: (id) => anexarDocumentoCompra(compra(id), carregar),
+      // Nova quantidade: o valor do produto vem calculado pelo preço unitário da compra e Suprimentos confere.
+      // Até o aprovado, vale na hora; acima, espera o Gerente e o Diretor (e o Financeiro só paga depois).
+      mudarQtd: (id) => {
+        const c = compra(id);
+        const despesas = (c.despesas || []).reduce((s, x) => s + Number(x.valor), 0);
+        const produto = Math.round((Number(c.valor_total) - despesas) * 100) / 100;
+        const unitario = produto / Number(c.quantidade);
+        const aceitos = Number(c.recebido) - Number(c.reprovado);
+        const referencia = Number(c.valor_aprovado) > 0 ? Number(c.valor_aprovado) : Number(c.valor_total);
+        return formulario({
+          titulo: `Mudar quantidade comprada: ${c.nome}`,
+          descricao: `Comprado: ${num(c.quantidade)} ${c.unidade} por ${moeda(produto)} (${moeda(unitario)} por ${c.unidade})${despesas ? `, mais ${moeda(despesas)} de frete e despesas à parte` : ''}. ${aceitos > 0 ? `Já foram aceitos ${num(aceitos)} ${c.unidade}: a quantidade não fica abaixo disso. ` : ''}Até o valor aprovado (${moeda(referencia)}), a mudança vale na hora. Acima, ela espera o Gerente e o Diretor do centro, e o Financeiro só paga depois da decisão.`,
+          campos: [
+            { nome: 'quantidade', rotulo: `Nova quantidade (${c.unidade})`, tipo: 'decimal', obrigatorio: true },
+            { nome: 'valor', rotulo: 'Novo valor do produto (R$)', tipo: 'moeda', obrigatorio: true,
+              ajuda: 'Vem calculado pelo preço unitário da compra. Corrija se o fornecedor cobrou diferente. O frete e as despesas à parte continuam como estão.' },
+            { nome: 'aviso_qtd', tipo: 'html', largo: true, html: h`<p class="nota" data-aviso-qtd hidden></p>` },
+          ],
+          pedirMotivo: 'Motivo da mudança',
+          botao: 'Mudar quantidade',
+          aoMontar: (_dlg, form) => {
+            let editado = false;
+            const aviso = form.querySelector('[data-aviso-qtd]');
+            const conferir = () => {
+              const v = valorBR(form.elements.valor.value);
+              aviso.hidden = !(v > 0);
+              if (!(v > 0)) return;
+              const total = Math.round((v + despesas) * 100) / 100;
+              const acima = total > referencia + 0.009;
+              aviso.className = acima ? 'nota alerta' : 'nota';
+              aviso.textContent = acima
+                ? `Novo total ${moeda(total)}, acima do aprovado (${moeda(referencia)}): vai para a aprovação do Gerente e do Diretor. Até a decisão, a compra segue como está.`
+                : `Novo total ${moeda(total)}, dentro do aprovado (${moeda(referencia)}): a mudança vale na hora.`;
+            };
+            form.elements.valor.addEventListener('input', () => { editado = true; conferir(); });
+            form.elements.quantidade.addEventListener('input', () => {
+              const qtd = valorBR(form.elements.quantidade.value);
+              if (!editado && qtd > 0) form.elements.valor.value = (Math.round(unitario * qtd * 100) / 100).toFixed(2).replace('.', ',');
+              conferir();
+            });
+          },
+          aoEnviar: async (d, opId) => {
+            const r = await api(`/api/compras/${c.id}/alterar-quantidade`, { metodo: 'POST', opId, dados: { ...d, versao: c.versao } });
+            avisar(r.aprovacao ? `Mudança enviada para a aprovação do ${r.etapa}. Até a decisão, a compra segue como estava.` : 'Quantidade mudada.');
+            await carregar(); return r;
+          },
+        });
+      },
       despesa: (id) => lancarDespesa(compra(id), carregar),
       quemPagou: async (id) => {
         const c = compra(id);

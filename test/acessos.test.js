@@ -310,3 +310,17 @@ test('Inventário: todos consultam sem valores; Estoque e Suprimentos veem o val
   assert.equal(depois.nome, 'Parafuso do teste de acesso');
   assert.equal(Number(depois.saldo), 5);
 });
+
+// Locais de estoque no menu de Suprimentos (14/12/2026): Suprimentos também cria, edita e desativa; quem não é
+// do Estoque nem de Suprimentos só consulta.
+test('Locais de estoque: Suprimentos e Estoque gerenciam; os outros só consultam', async () => {
+  assert.equal((await chamar(P.sol, 'POST', '/api/locais', { nome: 'Prateleira do solicitante' })).status, 403);
+  const novo = ok(await chamar(P.sup, 'POST', '/api/locais', { nome: 'Prateleira de Suprimentos' }), 201);
+  const lido = ok(await chamar(P.sol, 'GET', '/api/locais')).find((l) => l.id === novo.id);
+  assert.ok(lido, 'todos consultam');
+  ok(await chamar(P.sup, 'PUT', `/api/locais/${novo.id}`, { nome: 'Prateleira 2 de Suprimentos', versao: lido.versao, motivo: 'Renumerada' }));
+  const editado = ok(await chamar(P.est, 'GET', '/api/locais')).find((l) => l.id === novo.id);
+  assert.equal(editado.nome, 'Prateleira 2 de Suprimentos');
+  ok(await chamar(P.sup, 'POST', `/api/locais/${novo.id}/situacao`, { ativo: false, versao: editado.versao, motivo: 'Saiu do almoxarifado' }));
+  assert.equal(ok(await chamar(P.sup, 'GET', '/api/locais')).find((l) => l.id === novo.id).ativo, false);
+});

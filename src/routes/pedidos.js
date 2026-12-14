@@ -20,6 +20,7 @@ import { cancelarCompra, conferirCancelavel, efeitosCancelarCompra } from '../li
 import { CUSTOS_SQL } from '../lib/regras.js';
 import { vouchersDosProjetos, voucherCurto } from '../lib/voucher.js';
 import { valorEmpresaSql } from '../lib/despesas.js';
+import { mudancasQueAguardam } from '../lib/compra-quantidade.js';
 import { omParaPecas, ligarPedidoNaOm, compraDaOmEncerrada, pedidoDaOmEnviado } from '../lib/manutencao.js';
 
 export const rotasPedidos = Router();
@@ -866,6 +867,8 @@ rotasPedidos.get('/aprovacoes', async (req, res) => {
   ]);
   res.json({
     itens: itens.rows, fechamentos: fechamentos.rows, decididos: decididos.rows,
+    // Compras já feitas cuja quantidade Suprimentos mudou acima do aprovado (src/lib/compra-quantidade.js).
+    mudancas: await mudancasQueAguardam(db, req.user),
     reembolsos: reembolsos.rows, reembolsos_decididos: reembolsosDecididos.rows,
     saldos: await saldosDosCentros(db, [...itens.rows, ...reembolsos.rows].map((x) => x.centro_id)),
   });

@@ -97,6 +97,10 @@ rotasFinanceiro.post('/compras/:id/pagamentos', gravaFinanceiro(), mutacao(async
   if (!(empresa > 0)) throw erro(400, 'Compra paga por funcionário: o pagamento é feito pelo reembolso.');
   const soDespesas = co.quem_paga !== 'EMPRESA';
   if (co.pago_em || co.pago_legado) throw erro(409, 'Esta compra já está paga.');
+  // Mudança de quantidade acima do aprovado esperando o Gerente ou o Diretor: paga-se depois da decisão.
+  if (co.alteracao_quantidade) {
+    throw erro(400, 'Suprimentos mudou a quantidade desta compra e a mudança espera aprovação do Gerente ou do Diretor. Registre o pagamento depois da decisão.');
+  }
   const forma = opcao(req.body.forma || (FORMAS.includes(co.forma_pagamento) ? co.forma_pagamento : 'PIX'), FORMAS, 'Forma de pagamento');
   const valor = decimal(req.body.valor, 'Valor pago', { min: 0.01 });
   const data = dataISO(req.body.data || hojeISO(), 'Data do pagamento');

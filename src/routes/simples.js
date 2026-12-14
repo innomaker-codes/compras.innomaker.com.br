@@ -1,12 +1,14 @@
 // Cadastros simples: locais de estoque e listas (categorias e unidades).
 import { Router } from 'express';
 import { exigir } from '../lib/auth.js';
+import { AREAS_GEREM_ESTOQUE } from '../lib/estoque.js';
 import { mutacao, atualizarComVersao, buscarOu404 } from '../lib/mutacao.js';
 import { obterBanco } from '../db/index.js';
 import { texto, id, idOpcional, inteiro, bool, motivo, versao, opcao, erro } from '../lib/http.js';
 
 // ---------------- Locais ----------------
-// Ler: todos. Alterar: Estoque ou ADM. Um local pode ficar dentro de outro (LAVA › Armário 2).
+// Ler: todos. Alterar: Estoque, Suprimentos (menu Suprimentos › Locais de estoque, 14/12/2026) ou ADM.
+// Um local pode ficar dentro de outro (LAVA › Armário 2).
 // O caminho e o "está no LAVA" são calculados no banco (migração 034).
 export const rotasLocais = Router();
 
@@ -40,7 +42,7 @@ async function conferirPai(q, paiId, localId = 0) {
 
 const lerLocal = (q, localId) => q.query(`${SELECT_LOCAIS} where l.id = $1`, [localId]).then((r) => r.rows[0]);
 
-rotasLocais.post('/', exigir('estoque'), mutacao(async ({ q, auditar, avisar }, req) => {
+rotasLocais.post('/', exigir(...AREAS_GEREM_ESTOQUE), mutacao(async ({ q, auditar, avisar }, req) => {
   const nome = texto(req.body.nome, 'Nome', { max: 100, obrigatorio: true });
   const descricao = texto(req.body.descricao, 'Descrição', { max: 300 });
   const paiId = idOpcional(req.body.pai_id, 'Dentro de');
@@ -54,7 +56,7 @@ rotasLocais.post('/', exigir('estoque'), mutacao(async ({ q, auditar, avisar }, 
   return { status: 201, corpo: novo };
 }));
 
-rotasLocais.put('/:id', exigir('estoque'), mutacao(async ({ q, auditar, avisar }, req) => {
+rotasLocais.put('/:id', exigir(...AREAS_GEREM_ESTOQUE), mutacao(async ({ q, auditar, avisar }, req) => {
   const localId = id(req.params.id);
   const atual = await lerLocal(q, localId);
   if (!atual) throw erro(404, 'Local não encontrado.');
@@ -73,7 +75,7 @@ rotasLocais.put('/:id', exigir('estoque'), mutacao(async ({ q, auditar, avisar }
   return { corpo: novo };
 }));
 
-rotasLocais.post('/:id/situacao', exigir('estoque'), mutacao(async ({ q, auditar, avisar }, req) => {
+rotasLocais.post('/:id/situacao', exigir(...AREAS_GEREM_ESTOQUE), mutacao(async ({ q, auditar, avisar }, req) => {
   const localId = id(req.params.id);
   const atual = await buscarOu404(q, 'locais', localId);
   const ativo = bool(req.body.ativo);
@@ -86,7 +88,7 @@ rotasLocais.post('/:id/situacao', exigir('estoque'), mutacao(async ({ q, auditar
 
 // Excluir local: só se nenhum item do inventário está ou já esteve nele. Com itens, a saída é
 // mover os itens para outro local ou desativar (o histórico continua apontando para ele).
-rotasLocais.delete('/:id', exigir('estoque'), mutacao(async ({ q, auditar, avisar }, req) => {
+rotasLocais.delete('/:id', exigir(...AREAS_GEREM_ESTOQUE), mutacao(async ({ q, auditar, avisar }, req) => {
   const localId = id(req.params.id);
   const atual = await buscarOu404(q, 'locais', localId);
   const m = motivo(req.body?.motivo);

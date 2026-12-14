@@ -31,6 +31,7 @@ const ICONES = {
   ajuda: '<circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3M12 17h.01"/>',
   livro: '<path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2zM22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/>',
   lista: '<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
+  local: '<path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/>',
 };
 const icone = (nome) => (ICONES[nome] ? seguro(`<svg class="nav-icone" viewBox="0 0 24 24" aria-hidden="true">${ICONES[nome]}</svg>`) : '');
 const equipeManutencao = () => Boolean(estado.papeis?.manutencao?.ve_tudo);
@@ -75,6 +76,9 @@ const MENU = [
   { rota: 'comprar', rotulo: 'Comprar', icone: 'carrinho', ver: () => pode('suprimentos'), n: ['comprar'] },
   { rota: 'acompanhamento', rotulo: 'Acompanhamento', icone: 'caminhao', ver: () => pode('suprimentos'), n: ['atrasadas', 'documentos_pedidos'], alerta: true },
   { rota: 'fornecedores', rotulo: 'Fornecedores', icone: 'pessoas', ver: () => pode('suprimentos') },
+  // Locais de estoque (14/12/2026): Suprimentos cria, edita, desativa e exclui; o Estoque continua pela aba
+  // Locais do Inventário e o ADM também por Configurações.
+  { rota: 'locais', rotulo: 'Locais de estoque', icone: 'local', ver: () => pode('suprimentos') },
   { grupo: 'Financeiro', ver: () => pode('financeiro') },
   { rota: 'financeiro', rotulo: 'Visão geral', icone: 'barras', ver: verFinanceiro },
   { rota: 'pagamentos', rotulo: 'Contas a pagar', icone: 'cartao', ver: () => pode('financeiro'), n: ['a_pagar'] },

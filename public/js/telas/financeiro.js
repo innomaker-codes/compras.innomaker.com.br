@@ -157,7 +157,8 @@ export const pagamentos = {
         <button class="btn" data-acao="pedirLote">Pedir NF ou boleto das marcadas</button></div>`.toString() : '';
       el.querySelector('[data-lista]').innerHTML = tabela({ linhas, vazio: 'Nenhuma compra nesta aba.', selecionar: aba === 'a_pagar' && gravaFin() ? {} : null, colunas: [
         { titulo: 'Compra', valor: (r) => h`<strong>${r.nome}</strong><span class="sub">${r.centro_nome}</span>${codigoPequeno(r.pedido_codigo, `#/pedido?id=${r.pedido_id}`)}` },
-        { titulo: 'Fornecedor', valor: (r) => r.fornecedor }, { titulo: 'Total', classe: 'num', valor: (r) => h`${moeda(r.total ?? r.valor_total)}${Math.abs(Number(r.total ?? r.valor_total) - Number(r.valor_total)) > 0.009 ? h`<span class="sub">parte da Empresa · compra ${moeda(r.valor_total)}</span>` : ''}` },
+        { titulo: 'Fornecedor', valor: (r) => r.fornecedor }, { titulo: 'Total', classe: 'num', valor: (r) => h`${moeda(r.total ?? r.valor_total)}${Math.abs(Number(r.total ?? r.valor_total) - Number(r.valor_total)) > 0.009 ? h`<span class="sub">parte da Empresa · compra ${moeda(r.valor_total)}</span>` : ''}${r.alteracao_quantidade
+          ? h`<span class="sub"><span class="selo alerta" title="Suprimentos mudou a quantidade acima do aprovado. O pagamento fica para depois da decisão do Gerente ou do Diretor.">Nova quantidade em aprovação</span></span><span class="sub">pode passar a ${moeda(r.alteracao_quantidade.total)}</span>` : ''}` },
         aba === 'a_pagar' && { titulo: 'Vencimento', ordem: (r) => r.vencimento || '9999', valor: seloVencimento },
         { titulo: 'Pago / Pendente', classe: 'num', valor: (r) => h`${moeda(r.pago)}<span class="sub">${moeda(saldo(r))} pendente</span>` },
         { titulo: 'Documentos', valor: (r) => h`${(r.documentos || []).map((d) => h`${linkAnexo(d)} `)}
@@ -167,7 +168,8 @@ export const pagamentos = {
         { titulo: '', valor: (r) => {
           // Perfis Aprovador e Consulta do Financeiro só olham os pagamentos.
           const aberta = !r.pago_em && !r.pago_legado && gravaFin();
-          return acoes([aberta && { acao: 'pagar', id: r.id, rotulo: 'Registrar pagamento', principal: true }],
+          // Mudança de quantidade esperando aprovação: o pagamento fica para depois da decisão.
+          return acoes([aberta && !r.alteracao_quantidade && { acao: 'pagar', id: r.id, rotulo: 'Registrar pagamento', principal: true }],
             [aberta && { acao: 'vencimento', id: r.id, rotulo: r.vencimento ? 'Alterar vencimento' : 'Informar vencimento' },
               aberta && { acao: 'pedirDocs', id: r.id, rotulo: r.docs_pedidos ? 'Pedir NF ou boleto de novo' : 'Pedir NF ou boleto a Suprimentos' },
               gravaFin() && { acao: 'anexar', id: r.id, rotulo: 'Anexar documento' }, { acao: 'historico', id: r.id, rotulo: 'Pagamentos' }]);

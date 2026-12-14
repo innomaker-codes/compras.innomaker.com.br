@@ -20,6 +20,7 @@ import { assuntosQueCuida } from '../lib/faq.js';
 import { DECIDE_HORAS_SQL } from '../lib/engenharia-hh.js';
 import { DECIDE_PEDIDO_SQL, DECIDE_FOLHA_SQL } from './rh.js';
 import { ausenciasPendentes } from '../lib/ausencias.js';
+import { mudancasQueAguardam } from '../lib/compra-quantidade.js';
 
 export const rotasPainel = Router();
 
@@ -52,6 +53,8 @@ rotasPainel.get('/painel', async (req, res) => {
   // Inspeções única (Minhas › Inspeções): quem vê todas conta todas as pendentes; os outros, as suas (sem contar duas vezes).
   p.inspecoes_geral = pode(u, 'suprimentos', 'estoque')
     ? await n(`select count(*)::int as n from inspecoes where estado = 'PENDENTE'`) : p.inspecoes;
+  // Mudanças de quantidade de compras já feitas, acima do aprovado, que esperam esta pessoa.
+  p.aprovacoes += (await mudancasQueAguardam(db, u)).length;
   p.aprovacoes_compras = p.aprovacoes;
   p.aprovacoes += p.aprovacoes_reembolsos;
   // Engenharia: horas lançadas que esperam esta pessoa. RH: pedidos (férias, folga, atestado, prova) e a folha do mês.
