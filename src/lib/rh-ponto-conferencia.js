@@ -1,4 +1,4 @@
-import {intervalosPrevistos,minutosDe,somarDias,sobreposicao} from './rh-banco.js';
+import {somarDias} from './rh-banco.js';
 
 export const HORA_PONTO=/^([01]\d|2[0-3]):[0-5]\d$/;
 const instante=b=>b.momento?new Date(b.momento).getTime():Date.parse(`${b.data}T${b.hora}:00-03:00`);
@@ -35,8 +35,7 @@ export function conferirDiaPonto({data,marcacoes=[],hoje,agora='23:59',jornada,p
   if(!marcacoes.length&&inicioBanco&&data>=inicioBanco&&data<hoje&&previsto>abono)add('SEM_BATIDAS','Dia de trabalho previsto sem batidas.','Confira o ponto ou solicite a ausência correspondente.','AVISO');
   const total=pares.reduce((s,p)=>s+p.minutos,0);
   if(total>720||pares.some(p=>p.minutos>720))add('DURACAO_LONGA','A jornada registrada ultrapassa 12 horas.','Confira os horários e justifique o trabalho realizado.','AVISO');
-  if(jornada&&!jornada.minutos_dia&&(pares.some(p=>p.entrada.data!==p.saida.data||sobreposicao(intervalosPrevistos(jornada,data),minutosDe(p.entrada.hora),minutosDe(p.saida.hora))<p.minutos)
-    ||aberta&&!intervalosPrevistos(jornada,data).some(([a,b])=>minutosDe(aberta.hora)>=a&&minutosDe(aberta.hora)<b)))add('FORA_JORNADA','Há trabalho fora dos horários previstos.','Confira o período e informe a justificativa.','AVISO');
+  // Trabalhar fora do horário previsto não gera aviso nem pede conferência (15/12/2026).
   return avisos;
 }
 

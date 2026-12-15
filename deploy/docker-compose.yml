@@ -51,13 +51,25 @@ services:
     labels:
       - traefik.enable=true
       - traefik.docker.network=${TRAEFIK_REDE:?defina TRAEFIK_REDE no .env.producao}
-      - traefik.http.routers.compras.rule=Host(`${DOMINIO:-compras.innomaker.com.br}`)
+      - traefik.http.routers.compras.rule=Host(`${DOMINIO:-gestao.innomaker.com.br}`)
       - traefik.http.routers.compras.entrypoints=${TRAEFIK_ENTRYPOINT:-websecure}
       - traefik.http.routers.compras.tls=true
       - traefik.http.routers.compras.tls.certresolver=${TRAEFIK_CERTRESOLVER:?defina TRAEFIK_CERTRESOLVER no .env.producao}
       # Sem middleware: como o vagas, o próprio app consulta o Authelia (AUTH_MODE=authelia).
       # Assim a configuração do Authelia não precisa mudar.
       - traefik.http.services.compras.loadbalancer.server.port=3000
+      # Endereço antigo (15/12/2026): compras.innomaker.com.br leva ao novo com o mesmo caminho, para as
+      # etiquetas com QR e os links de e-mails antigos continuarem abrindo. Prioridade 1: se DOMINIO_ANTIGO
+      # for igual ao DOMINIO, a rota principal vence e não há redirecionamento.
+      - traefik.http.routers.compras-antigo.rule=Host(`${DOMINIO_ANTIGO:-compras.innomaker.com.br}`)
+      - traefik.http.routers.compras-antigo.priority=1
+      - traefik.http.routers.compras-antigo.entrypoints=${TRAEFIK_ENTRYPOINT:-websecure}
+      - traefik.http.routers.compras-antigo.tls=true
+      - traefik.http.routers.compras-antigo.tls.certresolver=${TRAEFIK_CERTRESOLVER:?defina TRAEFIK_CERTRESOLVER no .env.producao}
+      - traefik.http.routers.compras-antigo.middlewares=compras-antigo
+      - traefik.http.routers.compras-antigo.service=compras
+      - traefik.http.middlewares.compras-antigo.redirectregex.regex=^https?://[^/]+/(.*)
+      - traefik.http.middlewares.compras-antigo.redirectregex.replacement=https://${DOMINIO:-gestao.innomaker.com.br}/$${1}
 
 networks:
   interna:

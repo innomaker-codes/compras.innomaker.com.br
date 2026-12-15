@@ -350,7 +350,7 @@ rotasRH.get('/rh/fichas', exigirRH, async (req, res) => {
   const db = await obterBanco();
   await garantirFuncionarios(db);
   res.json((await db.query(
-    `select f.usuario_id, u.nome, u.email, f.matricula, f.cargo, f.setor, f.departamento, f.vinculo,
+    `select f.usuario_id, u.nome, u.email, f.matricula, f.cargo, f.setor, f.departamento, f.vinculo,f.registra_ponto,f.pasta_url,
             f.admissao::text as admissao, f.efetivacao::text as efetivacao, f.desligamento::text as desligamento, f.banco_inicio::text as banco_inicio, f.credito_inicial_min,
             coalesce(x.cpf, '') as cpf, coalesce(x.foto, '') as foto, coalesce(x.dados, '{}') as dados,
             s.salario, s.partes as partes_salario
@@ -618,7 +618,7 @@ rotasRH.get('/rh/ponto/status', exigirRH, async (req, res) => {
   const db = await obterBanco();
   const sem = (await db.query(
     `select u.nome from rh_funcionarios f join usuarios u on u.id = f.usuario_id
-      where f.ponto_id is null and (f.desligamento is null or f.desligamento >= current_date) order by u.nome`,
+      where f.ponto_id is null and f.registra_ponto and (f.desligamento is null or f.desligamento >= current_date) order by u.nome`,
   )).rows.map((x) => x.nome);
   res.json({ ...(await statusPonto(db)), sem_vinculo: sem });
 });
@@ -749,6 +749,7 @@ rotasRH.post('/rh/pedidos/conferir',async(req,res)=>{
 });
 
 rotasRH.post('/rh/avisos-ausencia',mutacao(async({q,user,auditar,avisar,notificar},req)=>{
+  if(req.body.usuario_id&&id(req.body.usuario_id)!==user.id)throw erro(403,'Você só pode comunicar sua própria ausência.');
   const f=await funcionarioOu404(q,user.id);
   if(f.registra_ponto)throw erro(400,'Quem possui banco de horas deve usar a solicitação de folga.');
   const inicio=dataISO(req.body.inicio,'Início da ausência'),fim=dataISO(req.body.fim||req.body.inicio,'Fim da ausência');

@@ -10,18 +10,18 @@ export function clienteGoogleRh(credencial,{buscar=fetch}={}){
   async function acesso(){
     if(token&&Date.now()<vence)return token;
     const r=await buscar('https://oauth2.googleapis.com/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({client_id:credencial.client_id,client_secret:credencial.client_secret,refresh_token:credencial.refresh_token,grant_type:'refresh_token'}),signal:AbortSignal.timeout(30000)});
-    const d=await r.json();if(!r.ok||!d.access_token)throw Error('A autorização do Google expirou ou foi recusada. Reconecte a conta do RH.');token=d.access_token;vence=Date.now()+Math.max(30,Number(d.expires_in||3600)-60)*1000;return token;
+    const d=await r.json().catch(()=>({}));if(!r.ok||!d.access_token)throw Error('A autorização do Google expirou ou foi recusada. Reconecte a conta do RH.');token=d.access_token;vence=Date.now()+Math.max(30,Number(d.expires_in||3600)-60)*1000;return token;
   }
   async function api(url,{method='GET',body,headers={},ausente=false}={}){
     let r;try{r=await buscar(url,{method,headers:{Authorization:`Bearer ${await acesso()}`,...headers},body,signal:AbortSignal.timeout(60000)});}catch(e){if(e.message.startsWith('A autorização'))throw e;throw Error('Não foi possível confirmar a comunicação com o Google. A operação permanece pendente.');}
     if(ausente&&r.status===404)return null;
     if(!r.ok)throw Error(`O Google não confirmou a operação (HTTP ${r.status}). Confira autorização e acesso à planilha/pasta.`);
-    return r.json();
+    try{return await r.json();}catch{throw Error('O Google não confirmou uma resposta válida. Confira a fila antes de repetir.');}
   }
   const sheets=`https://sheets.googleapis.com/v4/spreadsheets/${CADASTRO_RH_GOOGLE.id}`;
   const drive='https://www.googleapis.com/drive/v3/files';
   async function anexarFuncionario(f){
-    const meta=await api(`${sheets}?fields=sheets.properties(sheetId,title,gridProperties)`),aba=meta.sheets?.find(s=>s.properties.sheetId===CADASTRO_RH_GOOGLE.gid)?.properties;
+    const meta=await api(`${sheets}?fields=sheets(properties(sheetId,title,gridProperties))`),aba=meta.sheets?.find(s=>s.properties.sheetId===CADASTRO_RH_GOOGLE.gid)?.properties;
     if(!aba)throw Error('A aba oficial de Registros não foi encontrada. Confira a conexão do RH.');
     const nome=`'${aba.title.replaceAll("'","''")}'`,head=(await api(`${sheets}/values/${encodeURIComponent(`${nome}!A1:BQ1`)}`)).values?.[0]||[];
     const idx=h=>head.findIndex(v=>normal(v)===normal(h)),iMat=idx('Matricula'),iNome=idx('Nome Completo'),iEmail=idx('E-mail');

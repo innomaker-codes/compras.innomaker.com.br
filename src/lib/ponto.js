@@ -63,7 +63,7 @@ export async function sincronizarPonto(db, { cliente = clienteConfigurado() } = 
     const ligados = (await q.query(
       `update rh_funcionarios f set ponto_id = p.id, atualizado_em = now()
          from usuarios u, rh_ponto_pessoas p
-        where u.id = f.usuario_id and f.ponto_id is null and p.ativo and p.email <> '' and lower(u.email) = p.email
+        where u.id = f.usuario_id and f.ponto_id is null and f.registra_ponto and p.ativo and p.email <> '' and lower(u.email) = p.email
           and not exists (select 1 from rh_funcionarios x where x.ponto_id = p.id)
           and (select count(*) from rh_ponto_pessoas p2 where p2.email = p.email) = 1
         returning f.usuario_id`,

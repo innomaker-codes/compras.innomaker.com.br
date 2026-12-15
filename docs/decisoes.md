@@ -24,7 +24,7 @@ Nenhuma parte do sistema novo depende de planilhas. Elas são lidas uma única v
 | Login | O Authelia (já existente) autentica. O app recebe `Remote-Email`, `Remote-Name` e `Remote-Groups` e não guarda senha. |
 | Contas e 2FA | Ficam no Authelia e no lldap, administrados à parte. |
 | Permissões | Pelos grupos do Authelia (Remote-Groups): `funcionarios` é obrigatório para entrar e libera Minhas; `sac_admin` libera ADM; `Compras_Financeiro` libera Financeiro e Consulta; `Compras_Suprimentos` libera Suprimentos e Consulta. `Compras_Manutencao` libera Manutenção (técnico). Ser Gerente, Diretor ou substituto de um centro de custo não dá área (desde 08/12/2026): a pessoa vê os pedidos, as compras e os números só dos centros de que cuida. Áreas extras (ex.: Estoque, Consulta) são dadas em ADM > Acessos; Solicitação e Minhas não são extras, todos já têm. Os nomes dos grupos podem ser trocados no `.env`. |
-| Endereço | `compras.innomaker.com.br` |
+| Endereço | `gestao.innomaker.com.br` desde 15/12/2026. `compras.innomaker.com.br` leva ao novo (etiquetas com QR e e-mails antigos). `sistema.innomaker.com.br` é de outro sistema (ponto e RH em desenvolvimento). |
 | Servidor | Servidor próprio da empresa, com Docker. |
 | Proxy | Funciona com Caddy, Nginx ou Traefik (configurações em `deploy/proxy`). |
 | E-mail de envio | processos.innomaker@gmail.com, SMTP do Gmail com senha de app. |

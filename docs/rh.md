@@ -90,8 +90,9 @@ cadastrado. A antiga configuração "quem aprova a folha" saiu.
 - O banco mostra funcionário, data, problema e ação de correção para entradas sem saída, saídas sem
   entrada, sequência incorreta e dias previstos sem batidas. Jornada de hoje pode permanecer aberta;
   feriados e ausências aprovadas com abono integral não geram aviso de dia sem batidas. A regra
-  respeita a primeira batida do vínculo atual. Horas fora da grade e jornadas acima de 12 horas
-  exigem conferência e justificativa, mas não são descartadas automaticamente.
+  respeita a primeira batida do vínculo atual. Trabalhar fora do horário previsto não gera aviso nem
+  pede conferência (15/12/2026). Jornadas acima de 12 horas exigem conferência e justificativa, mas
+  não são descartadas automaticamente.
 - Todas as batidas do conjunto precisam de confirmação do PontoFácil. Se uma etapa falha, o sistema
   tenta desfazer e conferir as anteriores. Sem confirmação da restauração, mantém o pedido pendente,
   exibe a falha, bloqueia novos pedidos conflitantes e oferece **Restaurar conjunto** ao responsável.

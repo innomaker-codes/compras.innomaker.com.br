@@ -8,7 +8,7 @@
 #   Compras_Suprimentos -> Suprimentos e Consulta
 access_control:
   rules:
-    - domain: compras.innomaker.com.br
+    - domain: gestao.innomaker.com.br
       policy: one_factor   # ou two_factor, se quiserem exigir o código do celular
       subject:
         - 'group:funcionarios'

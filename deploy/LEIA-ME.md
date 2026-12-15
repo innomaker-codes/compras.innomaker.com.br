@@ -215,8 +215,10 @@ Se faltar alguma coisa, o sistema não sobe e diz o que falta (veja o passo 6).
 
 O Authelia **não muda**: o sistema confere o login sozinho e só deixa entrar quem está no grupo `funcionarios`.
 
-**DNS** (Cloudflare ou onde estiver o domínio): crie `compras.innomaker.com.br` igual ao do vagas
-(mesmo IP ou mesmo Cloudflare Tunnel).
+**DNS** (Cloudflare ou onde estiver o domínio): crie `gestao.innomaker.com.br` igual ao do vagas
+(mesmo IP ou mesmo Cloudflare Tunnel). Se o Pi-hole tiver uma linha para o vagas, crie outra igual.
+Mantenha o `compras.innomaker.com.br`: desde 15/12/2026 ele leva ao endereço novo (etiquetas com QR antigas).
+`sistema.innomaker.com.br` é de outro sistema (ponto e RH em desenvolvimento): não use.
 
 ## 5. Subir o sistema
 
@@ -234,7 +236,7 @@ docker compose --env-file .env.producao logs --tail=50 app  # deve aparecer "Sis
 curl -s http://127.0.0.1:3080/healthz                       # {"ok":true}  (troque 3080 pela sua PORTA_LOCAL)
 ```
 
-Abra https://compras.innomaker.com.br: o Authelia pede o login e o sistema abre.
+Abra https://gestao.innomaker.com.br: o Authelia pede o login e o sistema abre.
 O banco de produção começa **vazio**. Para preencher com o histórico da planilha SC, veja a **carga completa** em [`../docs/importacao-sc.md`](../docs/importacao-sc.md). O instalador inclui os centros definidos, pedidos, compras, reembolsos, quitações e demais vínculos, com backup e conferência. Cadastros novos continuam pelo ADM (grupo `sac_admin`).
 
 ### Se algo der errado

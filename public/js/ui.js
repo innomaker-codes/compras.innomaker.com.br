@@ -308,7 +308,7 @@ function campoHtml(c, valor) {
   } else if (c.tipo === 'arquivo') {
     controle = h`<input type="file" name="${c.nome}" id="${idc}" accept=".pdf,.png,.jpg,.jpeg,.webp,.xml"${req}${dis}>`;
   } else {
-    const tipo = { numero: 'number', email: 'email', url: 'url', data: 'date', hora: 'time', moeda: 'text', decimal: 'text' }[c.tipo] || 'text';
+    const tipo = { numero: 'number', email: 'email', url: 'url', data: 'date',mes:'month', hora: 'time', moeda: 'text', decimal: 'text' }[c.tipo] || 'text';
     const modo = c.tipo === 'moeda' || c.tipo === 'decimal' ? seguro(' inputmode="decimal"') : '';
     let v = valor ?? '';
     if ((c.tipo === 'moeda' || c.tipo === 'decimal') && v !== '') v = String(v).replace('.', ',');

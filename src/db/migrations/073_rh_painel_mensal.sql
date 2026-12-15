@@ -20,6 +20,12 @@ create table rh_google_fila(
 );
 alter table rh_google_fila enable row level security;
 create policy rh_google_fila_rh on rh_google_fila for all to compras_app using(app_tem_area('rh')) with check(app_tem_area('rh'));
+create function rh_enfileirar_cadastro_google() returns trigger language plpgsql security definer set search_path=pg_catalog,public as $$
+begin
+  insert into public.rh_google_fila(tipo,usuario_id,chave) values('FUNCIONARIO',new.usuario_id,'funcionario:'||new.usuario_id::text) on conflict(chave) do nothing;
+  return new;
+end $$;
+create trigger rh_novo_cadastro_google after insert on rh_funcionarios for each row execute function rh_enfileirar_cadastro_google();
 create table rh_matricula_trava(id integer primary key check(id=1));
 insert into rh_matricula_trava values(1);
 create function rh_atribuir_matricula() returns trigger language plpgsql security definer set search_path=pg_catalog,public as $$

@@ -280,6 +280,7 @@ export async function eventosAdm(el) {
 // RH › Funcionários: ficha completa, crachá e planilhas (CSV)
 
 const SECOES_FICHA = [
+  ['Registro e documentos', [['registra_ponto', 'Registra ponto'], ['pasta_url', 'Pasta do funcionário']]],
   ['Vínculo e trabalho', [['matricula', 'Matrícula (crachá)'], ['departamento', 'Departamento'], ['cargo', 'Cargo'], ['setor', 'Setor'], ['vinculo', 'Tipo de vínculo'],
     ['funcao', 'Função'], ['admissao', 'Data da matrícula (início do ponto)'], ['efetivacao', 'Data de efetivação (férias)'], ['desligamento', 'Desligamento'], ['motivo_desligamento', 'Motivo do desligamento'], ['fim_contrato', 'Fim do contrato'], ['carga_semanal', 'Carga horária semanal (h)'],
     ['espaco_nuvem', 'Espaço na nuvem (GB)'], ['gestor_nome', 'Gestor'], ['diretor_nome', 'Diretor'], ['principais_funcoes', 'Principais funções'], ['resumo', 'Resumo profissional']]],
@@ -297,10 +298,12 @@ const DATAS = ['admissao', 'efetivacao', 'desligamento', 'fim_contrato', 'nascim
 
 // Junta cadastro + ficha num objeto só (para mostrar e para o CSV).
 function juntar(f, ficha = {}) {
-  return { ...f, ...(ficha.dados || f.dados || {}), cpf: ficha.cpf ?? f.cpf ?? '', foto: ficha.foto ?? f.foto ?? '' };
+  const dados = ficha.dados || f.dados || {};
+  return { ...f, ...dados, nome: dados.nome_completo || f.nome, cpf: ficha.cpf ?? f.cpf ?? '', foto: ficha.foto ?? f.foto ?? '' };
 }
 function valorFicha(x, k) {
   const v = x[k];
+  if (k === 'registra_ponto') return v === false ? 'Não — sem banco de horas' : 'Sim';
   if (k === 'vinculo') return VINCULO[v] || v;
   if (k === 'motivo_desligamento') return MOTIVO_DESLIGAMENTO[v] || '';
   if (k === 'salario') return v ? moeda(v) : '';
@@ -548,26 +551,10 @@ export async function exportarFichas() {
 
 // Relatório mensal do banco de horas (todos os funcionários), para imprimir ou salvar em PDF.
 export async function relatorioMensal() {
-  const r = await formulario({
-    titulo: 'Relatório mensal do banco de horas', descricao: 'Todos os funcionários ativos no mês, com o dia a dia e o saldo. Abre a impressão (dá para salvar em PDF).',
-    campos: [{ nome: 'mes', rotulo: 'Mês', tipo: 'texto', placeholder: 'AAAA-MM', obrigatorio: true }], valores: { mes: hojeISO().slice(0, 7) }, botao: 'Gerar',
-    aoEnviar: (d) => api(`/api/rh/relatorio-mensal?mes=${encodeURIComponent(d.mes)}`),
+  return formulario({titulo:'Relatório mensal do banco de horas',descricao:'Uma página por funcionário e resumo final. O PDF usa os mesmos cálculos do Painel do RH.',
+    campos:[{nome:'mes',rotulo:'Competência',tipo:'mes',obrigatorio:true}],valores:{mes:hojeISO().slice(0,7)},botao:'Gerar PDF',
+    aoEnviar:async(dados)=>{if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(dados.mes))throw Error('Selecione uma competência válida.');window.open('/api/rh/gestao/relatorio.pdf?mes='+encodeURIComponent(dados.mes),'_blank','noopener');return{ok:true};},
   });
-  if (!r) return;
-  const mesBR = r.mes.split('-').reverse().join('/');
-  const obs = (d) => [d.feriado && 'feriado', d.dobra && 'horas em dobro', ...(d.pedidos || []).map((p) => ({ FERIAS: 'férias', FOLGA: 'folga', ATESTADO: 'atestado', PROVA: 'prova' }[p] || p)), ...(d.eventos || [])].filter(Boolean).join(', ');
-  const html = h`<section class="relatorio-banco"><h1>Relatório mensal de banco de horas</h1><p>Competência ${mesBR} · Apuração até ${dataBR(r.ate)}</p>
-    ${r.pessoas.map((p) => h`<article><h2>${p.nome}</h2><p class="sub">${[p.departamento, p.cargo].filter(Boolean).join(' · ') || '—'} · Saldo atual: <strong>${hm(p.saldo)}</strong> · Crédito inicial: ${hm(p.credito_inicial_min)} · Desde ${p.inicio_banco ? dataBR(p.inicio_banco) : '—'}</p>
-      <table><thead><tr><th>Data</th><th>Trabalhado</th><th>Previsto</th><th>Abono</th><th>Diferença*</th><th>Observações</th></tr></thead>
-      <tbody>${p.dias.map((d) => h`<tr><td>${dataBR(d.data)}</td><td>${hm(d.creditado)}</td><td>${hm(d.previsto)}</td><td>${hm(d.abono)}</td><td>${hm(d.saldo)}</td><td>${obs(d)}</td></tr>`)}
-      <tr class="soma"><td>Total</td><td>${hm(p.periodo.creditado)}</td><td>${hm(p.periodo.previsto)}</td><td>${hm(p.periodo.abono)}</td><td>${hm(p.periodo.saldo)}</td><td></td></tr></tbody></table></article>`)}
-    <h2>Resumo consolidado</h2>
-    <table><thead><tr><th>Funcionário</th><th>Trabalhado</th><th>Previsto</th><th>Abono</th><th>Diferença do mês</th><th>Saldo atual</th></tr></thead>
-    <tbody>${r.pessoas.map((p) => h`<tr><td>${p.nome}</td><td>${hm(p.periodo.creditado)}</td><td>${hm(p.periodo.previsto)}</td><td>${hm(p.periodo.abono)}</td><td>${hm(p.periodo.saldo)}</td><td>${hm(p.saldo)}</td></tr>`)}</tbody></table>
-    <p class="sub">* Diferença: trabalhado contabilizado (com as horas em dobro) + abonos − previsto. Créditos e débitos (folga aprovada, ajuste do RH, crédito inicial) entram só no saldo.</p>
-    <div class="assinaturas"><span>Elaboração / RH</span><span>Conferência / Gestor</span><span>Aprovação / Direção</span></div></section>`;
-  imprimir(html.toString(), 'imprimindo-relatorio');
-  avisar(`Relatório de ${mesBR} pronto para imprimir (${r.pessoas.length} funcionários).`);
 }
 
 export { dataHora, juntar };

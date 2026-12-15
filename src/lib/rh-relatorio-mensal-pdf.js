@@ -4,7 +4,7 @@ import {fileURLToPath} from 'node:url';
 
 const assets=path.join(path.dirname(fileURLToPath(import.meta.url)),'../assets/carta-ferias');
 const verde='#2F7D38',tinta='#17251D',linha='#DCE6DE',claro='#EFF6EF';
-const hm=n=>n==null?'—':`${n<0?'-':n>0?'+':''}${Math.floor(Math.abs(n)/60)}h${String(Math.abs(n)%60).padStart(2,'0')}`;
+const hm=(n,sinal=false)=>n==null?'—':`${n<0?'-':sinal&&n>0?'+':''}${Math.floor(Math.abs(n)/60)}h${String(Math.abs(n)%60).padStart(2,'0')}`;
 const br=s=>s.split('-').reverse().join('/');
 const curtos={ENTRADA_SEM_SAIDA:'Entrada sem saída',SAIDA_SEM_ENTRADA:'Saída sem entrada',ENTRADAS_SEGUIDAS:'Entradas seguidas',SAIDAS_SEGUIDAS:'Saídas seguidas',DUPLICADA:'Batida duplicada',SOBREPOSICAO:'Sobreposição',FUTURA:'Batida futura',ORDEM_INVALIDA:'Sequência inválida',SEM_BATIDAS:'Sem ponto e sem justificativa integral',FORA_JORNADA:'Trabalho fora da jornada',DURACAO_LONGA:'Jornada acima de 12 horas'};
 const diaTipo=d=>d.data>new Date(Date.now()-3*3600000).toISOString().slice(0,10)?'Futuro':d.feriado?'Feriado':d.pedidos?.includes('FERIAS')?'Férias':d.pedidos?.length?'Ausência':d.saldo==null?'Não apurado':!d.previsto?'Sem escala':!d.marcacoes?.length&&d.abono<d.previsto?'Falta':'Trabalhado';
@@ -33,12 +33,12 @@ export function pdfRelatorioMensalRh(r){
       if(!p.registra_ponto){text('NÃO REGISTRA PONTO - SEM BANCO DE HORAS',L,164,W,11,true,verde);text('Este funcionário não participa da apuração de horas. Férias seguem os pontos anuais e ausências são comunicadas ao RH para ciência.',L,193,W,9,false,tinta,60);continue;}
       tabela(['Matrícula','Chronos','Departamento','Carga semanal da grade'],[75,75,235,146],[[p.matricula,p.ponto_id||'Sem vínculo',p.departamento||'—',hm(p.carga_semanal_min)]],154,{altura:21,font:8});
       const cards=[['Previsto apurado',p.previsto],['Trabalhado',p.trabalhado],['Abonos',p.abono],['Resultado',p.resultado],['Lançamentos',p.lancamentos_min],['Saldo do mês',p.saldo_mensal]];
-      cards.forEach(([label,v],i)=>{const x=L+i*(W/6);doc.rect(x,202,W/6-3,38).lineWidth(0.5).strokeColor(linha).stroke();text(label,x+5,208,W/6-10,6.5,false,'#526457');text(hm(v),x+5,222,W/6-10,9,true,v<0?'#A8332E':tinta);});
+      cards.forEach(([label,v],i)=>{const x=L+i*(W/6);doc.rect(x,202,W/6-3,38).lineWidth(0.5).strokeColor(linha).stroke();text(label,x+5,208,W/6-10,6.5,false,'#526457');text(hm(v,['Resultado','Lançamentos','Saldo do mês'].includes(label)),x+5,222,W/6-10,9,true,v<0?'#A8332E':tinta);});
       text('Detalhamento diário',L,252,W,9,true);text('Previsto da grade vigente + abonos; trabalhado conforme Chronos. Batidas individuais não são exibidas.',L,267,W,6.9,false,'#526457');
-      const rows=p.dias.map(d=>[br(d.data),['Dom','Seg','Ter','Qua','Qui','Sex','Sáb'][new Date(d.data+'T00:00:00Z').getUTCDay()],diaTipo(d),hm(d.previsto),hm(d.trabalhado),hm(d.abono),hm(d.saldo),[...new Set((d.avisos||[]).map(a=>curtos[a.codigo]||'Conferir ponto')),...(d.eventos||[]),...(d.pedidos||[])].join('; ')]);
+      const rows=p.dias.map(d=>[br(d.data),['Dom','Seg','Ter','Qua','Qui','Sex','Sáb'][new Date(d.data+'T00:00:00Z').getUTCDay()],diaTipo(d),hm(d.previsto),hm(d.trabalhado),hm(d.abono),hm(d.saldo,true),[...new Set((d.avisos||[]).map(a=>curtos[a.codigo]||'Conferir ponto')),...(d.eventos||[]),...(d.pedidos||[])].join('; ')]);
       const y=tabela(['Data','Dia','Tipo','Previsto','Trabalhado','Abono','Resultado','Observação'],[48,27,48,45,49,40,49,225],rows,286,{altura:14,font:6.6,corLinha:(i,c)=>c===6&&p.dias[i].saldo<0?'#A8332E':null});
-      text(`Resultado diário usa horas contabilizadas (${hm(p.creditado)}), com as regras de dobra aplicáveis. Lançamentos manuais e folgas debitadas: ${hm(p.lancamentos_min)}.`,L,y+10,W,7,false,'#526457',25);
-      text(`Saldo acumulado até a apuração: ${hm(p.saldo_atual)} | Alertas para conferência: ${p.avisos.length}`,L,y+36,W,8,true);
+      text(`Somente dias apurados desde ${p.inicio_banco?br(p.inicio_banco):'a primeira batida'} entram nos totais. Horas contabilizadas: ${hm(p.creditado)}, com as regras de dobra aplicáveis. Lançamentos e folgas debitadas: ${hm(p.lancamentos_min,true)}.`,L,y+10,W,7,false,'#526457',25);
+      text(`Saldo acumulado até a apuração: ${hm(p.saldo_atual,true)} | Alertas para conferência: ${p.avisos.length}`,L,y+36,W,8,true);
     }
     cabecalho('RESUMO GERAL - BANCO DE HORAS');
     text(`Funcionários: ${r.indicadores.funcionarios} | Com banco: ${r.indicadores.com_banco} | Sem banco: ${r.indicadores.sem_banco}`,L,122,W,8);
@@ -46,9 +46,9 @@ export function pdfRelatorioMensalRh(r){
     let y=147;
     for(let offset=0;offset<ord.length;offset+=20){
       if(offset){cabecalho('RESUMO GERAL - CONTINUAÇÃO');y=137;}
-      y=tabela(['Funcionário','Mat.','Previsto','Trabalhado','Abono','Resultado','Lançam.','Saldo mês','Acima prev.'],[158,30,48,51,45,50,48,50,51],ord.slice(offset,offset+20).map(p=>[p.nome,p.matricula,p.registra_ponto?hm(p.previsto):'Sem banco',p.registra_ponto?hm(p.trabalhado):'—',p.registra_ponto?hm(p.abono):'—',p.registra_ponto?hm(p.resultado):'—',p.registra_ponto?hm(p.lancamentos_min):'—',hm(p.saldo_mensal),p.registra_ponto?hm(p.extra_trabalhado_min):'—']),y,{altura:19,font:6.5});
+      y=tabela(['Funcionário','Mat.','Previsto','Trabalhado','Abono','Resultado','Lançam.','Saldo mês','Acima prev.'],[158,30,48,51,45,50,48,50,51],ord.slice(offset,offset+20).map(p=>[p.nome,p.matricula,p.registra_ponto?hm(p.previsto):'Sem banco',p.registra_ponto?hm(p.trabalhado):'—',p.registra_ponto?hm(p.abono):'—',p.registra_ponto?hm(p.resultado,true):'—',p.registra_ponto?hm(p.lancamentos_min,true):'—',hm(p.saldo_mensal,true),p.registra_ponto?hm(p.extra_trabalhado_min):'—']),y,{altura:19,font:6.5});
     }
-    text(`Totais: previsto ${hm(r.totais.previsto)} | trabalhado ${hm(r.totais.trabalhado)} | abono ${hm(r.totais.abono)} | saldo mensal ${hm(r.totais.saldo_mensal)}`,L,y+15,W,8,true,tinta,25);
+    text(`Totais: previsto ${hm(r.totais.previsto)} | trabalhado ${hm(r.totais.trabalhado)} | abono ${hm(r.totais.abono)} | saldo mensal ${hm(r.totais.saldo_mensal,true)}`,L,y+15,W,8,true,tinta,25);
     text('“Acima do previsto” compara somente trabalho efetivo e previsão apurada, sem transformar abonos em trabalho realizado.',L,y+46,W,7,false,'#526457',25);
     const sy=Math.max(y+110,610);text('Conferência e assinaturas',L,sy,W,11,true,verde);
     ['Elaboração / RH','Conferência / Gestor','Aprovação / Direção'].forEach((t,i)=>{const x=L+i*180;doc.moveTo(x,sy+66).lineTo(x+160,sy+66).strokeColor('#7B8D80').stroke();text(t,x,sy+72,165,8,true);text('Nome: ____________________\nData: ____/____/________',x,sy+90,165,7,false,'#526457',35);});

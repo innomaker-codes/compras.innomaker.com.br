@@ -51,7 +51,7 @@ rebecacarvalho.innomaker@gmail.com compartilha as planilhas e pastas atuais com 
 Itens com manutenção
 Depois da inspeção, cada unidade aprovada vira uma linha no estoque, com ID e série próprios. Sem manutenção, uma linha com a quantidade.
 Endereço do site
-compras.innomaker.com.br, no domínio innomaker.com.br. Quem administra o Authelia inclui esse endereço nas regras de acesso.
+gestao.innomaker.com.br (até 15/12/2026, compras.innomaker.com.br, que agora leva ao novo), no domínio innomaker.com.br. A regra geral do Authelia (*.innomaker.com.br) já libera o endereço.
 Número de série
 Na chegada, um campo de série por unidade. Equipamento sem série pode ficar em branco; o sistema registra e avisa.
 Ligação com o Authelia

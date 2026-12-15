@@ -8,8 +8,10 @@ import {painelMensalRh,periodoMensalRh} from '../lib/rh-painel-mensal.js';
 import {pdfRelatorioMensalRh} from '../lib/rh-relatorio-mensal-pdf.js';
 import {TIPOS_CREDITO_RH,minutosCredito} from '../../public/js/telas/rh-creditos-modelo.js';
 import {googleRhConfigurado,processarGoogleRh} from '../lib/rh-google.js';
+import {statusPonto} from '../lib/ponto.js';
 
 export const rotasRHGestao=Router();
+async function visaoMensalRh(db,mes){const r=await painelMensalRh(db,mes,{dadosBanco:dadosDoBanco}),ponto=await statusPonto(db);return {...r,ponto,previa:r.previa||!ponto.ligado||!ponto.em||Boolean(ponto.erro)||r.pessoas.some(p=>p.avisos.some(a=>a.nivel==='ERRO'))};}
 rotasRHGestao.use('/rh/gestao',exigir('rh'));
 rotasRHGestao.get('/rh/gestao/google',async(_req,res)=>{
   const db=await obterBanco(),configurado=await googleRhConfigurado();
@@ -22,12 +24,12 @@ rotasRHGestao.post('/rh/gestao/google/tentar',mutacao(async({q,auditar,avisar})=
 }));
 rotasRHGestao.post('/rh/gestao/google/processar',async(_req,res)=>res.json(await comoSistema(async()=>processarGoogleRh(await obterBanco()))));
 rotasRHGestao.get('/rh/gestao/painel',async(req,res)=>{
-  const db=await obterBanco();const r=await painelMensalRh(db,req.query.mes||hojeISO().slice(0,7),{dadosBanco:dadosDoBanco});
+  const db=await obterBanco();const r=await visaoMensalRh(db,req.query.mes||hojeISO().slice(0,7));
   const termo=(await db.query("select valor from configuracoes where chave='rh_termo_horas_extras_url'")).rows[0]?.valor;
   res.json({...r,termo_url:termo||''});
 });
 rotasRHGestao.get('/rh/gestao/relatorio.pdf',async(req,res)=>{
-  const db=await obterBanco(),r=await painelMensalRh(db,req.query.mes||hojeISO().slice(0,7),{dadosBanco:dadosDoBanco});
+  const db=await obterBanco(),r=await visaoMensalRh(db,req.query.mes||hojeISO().slice(0,7));
   const pdf=await pdfRelatorioMensalRh(r);res.type('application/pdf').set('Content-Disposition',`attachment; filename="Relatorio_Mensal_Banco_Horas_${r.mes}.pdf"`).send(pdf);
 });
 rotasRHGestao.get('/rh/gestao/creditos',async(req,res)=>{

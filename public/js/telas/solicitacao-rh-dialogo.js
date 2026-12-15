@@ -1,4 +1,4 @@
-import {h,api,dialogoEnvio,enviarArquivo,dataBR} from '../ui.js';
+import {h,api,dialogoEnvio,enviarArquivo,dataBR,avisar} from '../ui.js';
 import {normalizarPeriodosFolga,totalMinutosFolga,linkComprovante} from './solicitacao-rh-modelo.js';
 import {resumoDireitosRh,parecerSolicitacaoRh} from './solicitacao-rh-limites.js';
 const tipos=[['FOLGA','Folga banco de horas'],['ATESTADO','Atestado'],['PROVA','Dia de prova / exame']];
@@ -74,7 +74,7 @@ export async function novaSolicitacaoRh(tipoInicial='') {
         try{
           const acao=b.dataset.pedidoAcao,alvo=b.dataset.id;
           if(acao==='conferir'){estado.agendarConferencia();return;}
-          if(acao==='modo'){estado.modo=alvo;desenharModo();estado.agendarConferencia();return;}
+          if(acao==='modo'){if(eu.funcionario?.registra_ponto===false&&alvo==='folga'){dlg.close();avisarAusenciaSemBanco(eu.funcionario).then(r=>{if(r)avisar('Aviso enviado para ciência do RH.');}).catch(e=>avisar(e.message,'erro'));return;}estado.modo=alvo;desenharModo();estado.agendarConferencia();return;}
           if(acao==='adicionar'){
             const usuario=form.elements.usuario_id.value,data=form.elements.adicionar_data.value;
             if(!usuario)throw Error('Selecione o funcionário.');if(!data)throw Error('Informe a data da folga.');
@@ -122,7 +122,7 @@ export async function novaSolicitacaoRh(tipoInicial='') {
 function avisarAusenciaSemBanco(funcionario){
   return dialogoEnvio({titulo:'Férias ou aviso de ausência',descricao:'Você não possui banco de horas. O aviso de ausência segue somente para ciência do RH.',botao:'Enviar aviso ao RH',
     corpo:h`<div class="form-grid"><label class="field full">Funcionário<input value="${funcionario.nome}" disabled></label><label class="field">Início da ausência<input type="date" name="inicio"></label><label class="field">Fim da ausência<input type="date" name="fim"></label><label class="field full">Motivo *<input name="motivo" maxlength="300"></label><label class="field full">Observação<textarea name="observacao" maxlength="1000"></textarea></label></div><button type="button" class="btn" data-ferias-sem-banco>Solicitar férias de 15 dias</button>`,
-    aoMontar:(dlg,form)=>{dlg.classList.add('rh-solicitacao');dlg.setAttribute('data-rh-visual','');form.querySelector('[data-ferias-sem-banco]').addEventListener('click',()=>{dlg.close();novaSolicitacaoRh('FERIAS').catch(()=>{});});},
+    aoMontar:(dlg,form)=>{dlg.classList.add('rh-solicitacao');dlg.setAttribute('data-rh-visual','');form.querySelector('[data-ferias-sem-banco]').addEventListener('click',()=>{dlg.close();novaSolicitacaoRh('FERIAS').then(r=>{if(r)avisar('Pedido de ferias enviado.');}).catch(e=>avisar(e.message,'erro'));});},
     aoEnviar:(form,opId)=>api('/api/rh/avisos-ausencia',{metodo:'POST',opId,dados:{inicio:form.elements.inicio.value,fim:form.elements.fim.value,motivo:form.elements.motivo.value,observacao:form.elements.observacao.value}}),
   });
 }

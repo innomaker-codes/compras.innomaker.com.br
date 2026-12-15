@@ -17,7 +17,7 @@ http:
           X-Proxy-Secret: "COLE_AQUI_O_PROXY_SHARED_SECRET"
   routers:
     compras:
-      rule: "Host(`compras.innomaker.com.br`)"
+      rule: "Host(`gestao.innomaker.com.br`)"
       entryPoints: [websecure]
       middlewares: [authelia, segredo-compras]
       service: compras

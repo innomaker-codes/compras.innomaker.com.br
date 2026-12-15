@@ -116,7 +116,7 @@ test('Prévia mostra o par reparado; pendências, futuro, exclusão incompleta e
   assert.equal((await chamar(p.email,'POST','/api/rh/ajustes-ponto',corpo(p,par(somarDias(hojeISO(),1))))).status,400);
   const aviso=corpo(p,par(dia,'04:00','17:00'));
   assert.equal((await chamar(p.email,'POST','/api/rh/ajustes-ponto',aviso)).status,400);
-  const c2=ok(await chamar(p.email,'POST','/api/rh/ajustes-ponto/conferir',aviso));assert.ok(c2.avisos.some(a=>a.codigo==='FORA_JORNADA'));assert.ok(c2.avisos.some(a=>a.codigo==='DURACAO_LONGA'));
+  const c2=ok(await chamar(p.email,'POST','/api/rh/ajustes-ponto/conferir',aviso));assert.ok(!c2.avisos.some(a=>a.codigo==='FORA_JORNADA'),'trabalho fora do horário previsto não pede conferência');assert.ok(c2.avisos.some(a=>a.codigo==='DURACAO_LONGA'));
   ok(await chamar(p.email,'POST','/api/rh/ajustes-ponto',{...aviso,confirmar_avisos:true}),201);
 });
 
