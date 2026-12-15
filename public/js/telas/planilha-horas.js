@@ -44,6 +44,7 @@ export async function planilhaHoras(el, params, { titulo = 'Planilha de Horas' }
   let plano = [];
   let documento = null; // { id, nome }
   let carregada = null; // versão mostrada na grade (null = jornada antiga / nova)
+  let editandoVersao = false;
   let alterado = false;
   let pincel = 'T';
   let pintando = false;
@@ -73,6 +74,7 @@ export async function planilhaHoras(el, params, { titulo = 'Planilha de Horas' }
 
   const carregarVersao = (v) => {
     carregada = v;
+    editandoVersao = false;
     blocos = v ? { ...v.blocos } : { ...d.da_jornada };
     minutosDia = v?.minutos_dia ? {...v.minutos_dia} : null;
     plano = v ? [...(v.plano || [])] : [];
@@ -105,7 +107,9 @@ export async function planilhaHoras(el, params, { titulo = 'Planilha de Horas' }
           { titulo: 'Trabalho', classe: 'num', valor: (v) => hm(v.minutos_dia ? Object.values(v.minutos_dia).reduce((s,m)=>s+m,0) : totaisPlanilha(v.blocos).total.T) },
           { titulo: 'Plano de estudo', valor: (v) => (v.plano?.length || v.documento_id ? `${v.plano?.length || 0} linha(s)${v.documento_id ? ' + PDF' : ''}` : '—') },
           { titulo: 'Salva', valor: (v) => h`${v.rotulo}<span class="sub">${v.criado_por_nome || '—'} · ${dataHora(v.criado_em)}</span>` },
-          { titulo: '', valor: (v) => acoes([{ acao: 'carregar', id: v.id, rotulo: carregada?.id === v.id ? 'Na grade' : 'Carregar' }]) },
+          { titulo: '', valor: (v) => acoes([{ acao: 'carregar', id: v.id, rotulo: carregada?.id === v.id ? 'Na grade' : 'Carregar' },
+            d.gerencia_versoes && {acao:'editarVersao',id:v.id,rotulo:'Editar versão'},
+            d.gerencia_versoes && {acao:'excluirVersao',id:v.id,rotulo:'Excluir versão',perigo:true}].filter(Boolean)) },
         ],
       })}</section>`.toString();
     el.querySelector('[data-pessoa]')?.addEventListener('change', async (ev) => {
@@ -158,6 +162,18 @@ export async function planilhaHoras(el, params, { titulo = 'Planilha de Horas' }
   el.addEventListener('pointerleave', parar);
 
   clicar(el, {
+    editarVersao: (vid) => {
+      if(alterado&&!window.confirm('Descartar as alterações não salvas?'))return;
+      carregarVersao(d.versoes.find(v=>String(v.id)===String(vid)));
+      editandoVersao=true;desenhar();
+      avisar('Edite a grade e clique em Salvar horário para atualizar esta versão.');
+    },
+    excluirVersao: async(vid) => {
+      const v=d.versoes.find(v=>String(v.id)===String(vid));
+      await pedir(confirmar,{titulo:'Excluir esta versão do horário?',descricao:`Vigência ${dataBR(v.vigencia)}. O banco será recalculado usando as versões restantes.`,motivo:'Motivo da exclusão',botao:'Excluir versão',perigo:true,
+        aoEnviar:(motivo,opId)=>api(`/api/rh/planilhas/${pessoa}/versoes/${v.id}`,{metodo:'DELETE',opId,dados:{motivo,versao:v.versao}})});
+      await carregar();avisar('Versão excluída.');
+    },
     csv: () => {
       const p = pessoas.find((x) => String(x.usuario_id) === String(pessoa));
       if (minutosDia) { baixarCsv(`horario-${pessoa}.csv`, [['Funcionário','Dia','Previsto (minutos)','Previsto (horas)'], ...ORDEM_DIAS.map(d=>[p.nome,NOME_DIA[d],minutosDia[d],hm(minutosDia[d])])]); return; }
@@ -180,6 +196,7 @@ export async function planilhaHoras(el, params, { titulo = 'Planilha de Horas' }
         aoEnviar: async () => true,
       });
       carregada = null;
+      editandoVersao=false;
       blocos = {};
       minutosDia = null;
       plano = [];
@@ -196,21 +213,22 @@ export async function planilhaHoras(el, params, { titulo = 'Planilha de Horas' }
     },
     salvar: async () => {
       const hoje = hojeISO();
-      const vigencia = carregada && carregada.vigencia > hoje ? carregada.vigencia : hoje;
+      const vigencia = editandoVersao ? carregada.vigencia : carregada && carregada.vigencia > hoje ? carregada.vigencia : hoje;
       await pedir(formulario, {
-        titulo: 'Salvar horário', descricao: 'O banco de horas usa, em cada dia, a versão com a vigência mais recente até aquele dia. Uma vigência no passado recalcula o banco desde então.',
+        titulo: editandoVersao?'Editar versão do horário':'Salvar horário', descricao: 'O banco de horas usa, em cada dia, a versão com a vigência mais recente até aquele dia. Uma vigência no passado recalcula o banco desde então.',
+        pedirMotivo:editandoVersao?'Motivo da edição':false,
         campos: [
           { nome: 'periodo', rotulo: 'Período (ano e semestre)', obrigatorio: true, max: 6, placeholder: '2026.2' },
           { nome: 'vigencia', rotulo: 'Vale a partir de', tipo: 'data', obrigatorio: true },
           { nome: 'vigencia_fim', rotulo: 'Válido até (opcional)', tipo: 'data' },
-          { nome: 'modo', rotulo: 'O que fazer', tipo: 'select', vazio: false, largo: true, opcoes: [
+          ...(!editandoVersao?[{ nome: 'modo', rotulo: 'O que fazer', tipo: 'select', vazio: false, largo: true, opcoes: [
             { valor: 'NOVA', rotulo: 'Criar uma nova versão (o histórico guarda a anterior)' },
             ...(!carregada?.origem_legada ? [{ valor: 'MODIFICAR', rotulo: 'Atualizar a última versão deste período (corrigir um erro)' }] : []),
-          ] },
+          ] }]:[]),
         ],
         valores: { periodo: periodoDe(vigencia), vigencia, vigencia_fim:carregada?.vigencia_fim >= vigencia ? carregada.vigencia_fim : '', modo: 'NOVA' },
         botao: 'Salvar horário',
-        aoEnviar: (dados, opId) => api(`/api/rh/planilhas/${pessoa}`, { metodo: 'POST', opId, dados: { ...dados, blocos, minutos_dia:minutosDia, plano, documento_id: documento?.id || null } }),
+        aoEnviar: (dados, opId) => api(`/api/rh/planilhas/${pessoa}`, { metodo: 'POST', opId, dados: { ...dados,...(editandoVersao?{modo:'EDITAR',versao_id:carregada.id,versao:carregada.versao}:{}), blocos, minutos_dia:minutosDia, plano, documento_id: documento?.id || null } }),
       });
       avisar('Horário salvo. O previsto do banco de horas já segue esta versão.');
       await carregar();

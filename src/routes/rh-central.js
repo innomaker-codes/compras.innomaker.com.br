@@ -277,7 +277,7 @@ rotasRHCentral.delete('/rh/eventos/:id', exigir('adm'), mutacao(async ({ q, audi
 // ---------------- Planilha de Horas ----------------
 
 // Pode ver: a própria pessoa, o RH, o Gestor e o Diretor dela e o ADM. Pode montar: o RH, o Gestor, o
-// Diretor e o ADM; nunca a própria pessoa (sobe um nível), a não ser o ADM.
+// Diretor e o ADM; RH/Admin gerenciam também suas próprias versões de horário.
 async function papelPlanilha(q, user, usuarioId) {
   const f = (await q.query(
     `select f.usuario_id, f.gestor_id, f.diretor_id, u.nome from rh_funcionarios f join usuarios u on u.id = f.usuario_id where f.usuario_id = $1`, [usuarioId],
@@ -285,7 +285,7 @@ async function papelPlanilha(q, user, usuarioId) {
   if (!f) throw erro(404, 'Esta pessoa não tem cadastro de funcionário no RH.');
   const gestor = [f.gestor_id, f.diretor_id].includes(user.id);
   const ve = user.adm || ehRH(user) || gestor || usuarioId === user.id;
-  const edita = user.adm || ((ehRH(user) || gestor) && usuarioId !== user.id);
+  const edita = ehRH(user) || (gestor && usuarioId !== user.id);
   return { f, ve, edita };
 }
 
@@ -299,7 +299,7 @@ rotasRHCentral.get('/rh/planilhas/pessoas', async (req, res) => {
         and ($2 or f.usuario_id = $1 or f.gestor_id = $1 or f.diretor_id = $1)
       order by (f.usuario_id = $1) desc, u.nome`, [req.user.id, todos],
   )).rows;
-  res.json(r.map((p) => ({ ...p, edita: req.user.adm || (p.usuario_id !== req.user.id && (todos || p.gerencio)) })));
+  res.json(r.map((p) => ({ ...p, edita: todos || (p.usuario_id !== req.user.id && p.gerencio) })));
 });
 
 rotasRHCentral.get('/rh/planilhas/:id', async (req, res) => {
@@ -309,9 +309,9 @@ rotasRHCentral.get('/rh/planilhas/:id', async (req, res) => {
   if (!p.ve) throw erro(403, 'A Planilha de Horas fica para a pessoa, o Gestor, o Diretor e o RH.');
   const versoes = (await db.query(
     `select p.id, p.periodo, p.vigencia::text as vigencia, p.vigencia_fim::text as vigencia_fim,
-            p.blocos, p.minutos_dia, p.fonte_url, p.origem_legada, p.plano, p.documento_id, d.nome as documento_nome, p.rotulo, p.criado_em, u.nome as criado_por_nome
+            p.blocos, p.minutos_dia, p.fonte_url, p.origem_legada, p.plano, p.documento_id, d.nome as documento_nome, p.rotulo, p.criado_em, p.versao, u.nome as criado_por_nome
        from rh_planilhas p left join usuarios u on u.id = p.criado_por left join documentos d on d.id = p.documento_id and d.ativo
-      where p.usuario_id = $1 order by p.vigencia desc, p.id desc`, [usuarioId],
+      where p.usuario_id = $1 and p.excluido_em is null order by p.vigencia desc, p.id desc`, [usuarioId],
   )).rows;
   const hoje = hojeISO();
   const vigente = versoes.filter((v) => v.vigencia <= hoje && (!v.vigencia_fim || v.vigencia_fim >= hoje)).sort((a, b) => (a.vigencia === b.vigencia ? b.id - a.id : a.vigencia < b.vigencia ? 1 : -1))[0] || null;
@@ -324,10 +324,21 @@ rotasRHCentral.get('/rh/planilhas/:id', async (req, res) => {
       for (const [a, b] of intervalosPrevistos(jornada, iso)) for (let m = a; m + 30 <= b; m += 30) daJornada[`${dia}-${horaDe(m)}`] = 'T';
     }
   }
-  res.json({ pessoa: { usuario_id: usuarioId, nome: p.f.nome }, edita: p.edita, versoes, vigente_id: vigente?.id || null, da_jornada: daJornada });
+  res.json({ pessoa: { usuario_id: usuarioId, nome: p.f.nome }, edita: p.edita, gerencia_versoes:ehRH(req.user), versoes, vigente_id: vigente?.id || null, da_jornada: daJornada });
 });
 
 const CHAVE_BLOCO = /^[0-6]-(0[6-9]|1\d|2[0-3]):(00|30)$/;
+rotasRHCentral.delete('/rh/planilhas/:id/versoes/:vid', exigir('rh'), mutacao(async({q,user,auditar,avisar,notificar},req)=>{
+  const usuarioId=id(req.params.id),vid=id(req.params.vid);
+  const atual=(await q.query('select * from rh_planilhas where id=$1 and usuario_id=$2 and excluido_em is null for update',[vid,usuarioId])).rows[0];
+  if(!atual)throw erro(404,'Versão do horário não encontrada.');
+  if(Number(req.body.versao)!==atual.versao)throw erro(409,'Esta versão foi alterada. Atualize a tela antes de excluir.');
+  const motivo=texto(req.body.motivo,'Motivo da exclusão',{obrigatorio:true,max:500});
+  await q.query('update rh_planilhas set excluido_em=now(),excluido_por=$2,versao=versao+1 where id=$1',[vid,user.id]);
+  await auditar('rh_planilha',vid,'EXCLUIR',atual,{usuario_id:usuarioId,excluido:true},motivo);
+  await notificar([usuarioId],{titulo:'Uma versão do seu horário foi excluída',texto:'O banco de horas passa a usar as versões restantes ou a jornada cadastrada.',link:'planilha-horas'});
+  avisar('rh',usuarioId);
+}));
 rotasRHCentral.post('/rh/planilhas/:id', mutacao(async ({ q, user, auditar, avisar, notificar }, req) => {
   const usuarioId = id(req.params.id);
   const p = await papelPlanilha(q, user, usuarioId);
@@ -337,7 +348,8 @@ rotasRHCentral.post('/rh/planilhas/:id', mutacao(async ({ q, user, auditar, avis
   const vigencia = dataISO(req.body.vigencia, 'Vigência da jornada');
   const vigenciaFim = dataISO(req.body.vigencia_fim, 'Fim da vigência', { obrigatorio: false });
   if (vigenciaFim && vigenciaFim < vigencia) throw erro(400, 'O fim da vigência precisa ser igual ou depois do início.');
-  const modo = opcao(req.body.modo || 'NOVA', ['NOVA', 'MODIFICAR'], 'O que fazer com o plano atual');
+  const modo = opcao(req.body.modo || 'NOVA', ['NOVA', 'MODIFICAR', 'EDITAR'], 'O que fazer com o plano atual');
+  if (modo === 'EDITAR' && !ehRH(user)) throw erro(403,'Somente RH e Admin podem editar uma versão específica.');
   const entrada = req.body.blocos && typeof req.body.blocos === 'object' ? req.body.blocos : {};
   const blocos = {};
   let minutosDia = null;
@@ -363,12 +375,16 @@ rotasRHCentral.post('/rh/planilhas/:id', mutacao(async ({ q, user, auditar, avis
     if (!doc || (!daPessoa && (doc.enviado_por !== user.id || doc.entidade))) throw erro(400, 'Envie o PDF do plano de estudo de novo.');
   }
   let r;
-  const anterior = modo === 'MODIFICAR'
-    ? (await q.query('select id, origem_legada from rh_planilhas where usuario_id = $1 and periodo = $2 order by id desc limit 1', [usuarioId, periodo])).rows[0] : null;
-  if (anterior?.origem_legada) throw erro(400, 'O histórico importado é preservado. Escolha criar uma nova versão para alterar os horários.');
+  const anterior = modo === 'EDITAR'
+    ? (await q.query('select * from rh_planilhas where id=$1 and usuario_id=$2 and excluido_em is null for update',[id(req.body.versao_id,'Versão do horário'),usuarioId])).rows[0]
+    : modo === 'MODIFICAR' ? (await q.query('select * from rh_planilhas where usuario_id = $1 and periodo = $2 and excluido_em is null order by id desc limit 1 for update', [usuarioId, periodo])).rows[0] : null;
+  if(modo==='EDITAR'&&!anterior)throw erro(404,'Versão do horário não encontrada.');
+  if(modo==='EDITAR'&&Number(req.body.versao)!==anterior.versao)throw erro(409,'Esta versão foi alterada. Atualize a tela antes de salvar.');
+  const motivoEdicao=modo==='EDITAR'?texto(req.body.motivo,'Motivo da edição',{obrigatorio:true,max:500}):'';
+  if (anterior?.origem_legada && modo!=='EDITAR') throw erro(400, 'O histórico importado é preservado. Escolha criar uma nova versão para alterar os horários.');
   if (anterior) {
-    r = (await q.query(`update rh_planilhas set vigencia = $2, blocos = $3, rotulo = 'Atualização', criado_por = $4, criado_em = now(), plano = $5, documento_id = $6, minutos_dia=$7, vigencia_fim=$8 where id = $1 returning id`,
-      [anterior.id, vigencia, JSON.stringify(blocos), user.id, JSON.stringify(plano), documentoId, minutosDia && JSON.stringify(minutosDia), vigenciaFim])).rows[0];
+    r = (await q.query(`update rh_planilhas set vigencia = $2, blocos = $3, rotulo = 'Atualização', periodo = $4, atualizado_em = now(), plano = $5, documento_id = $6, minutos_dia=$7, vigencia_fim=$8,versao=versao+1 where id = $1 returning id`,
+      [anterior.id, vigencia, JSON.stringify(blocos), periodo, JSON.stringify(plano), documentoId, minutosDia && JSON.stringify(minutosDia), vigenciaFim])).rows[0];
   } else {
     r = (await q.query(
       `insert into rh_planilhas (usuario_id, periodo, vigencia, blocos, rotulo, criado_por, plano, documento_id, minutos_dia, vigencia_fim) values ($1, $2, $3, $4, 'Nova versão', $5, $6, $7,$8,$9) returning id`,
@@ -378,8 +394,8 @@ rotasRHCentral.post('/rh/planilhas/:id', mutacao(async ({ q, user, auditar, avis
   // O PDF fica com a primeira versão que o recebeu (as seguintes reaproveitam o mesmo arquivo).
   if (documentoId) await q.query(`update documentos set entidade = 'rh_planilha', entidade_id = $2 where id = $1 and entidade is null`, [documentoId, r.id]);
   const conta = (v) => Object.values(blocos).filter((x) => x === v).length * 30;
-  await auditar('rh_planilha', r.id, anterior ? 'Planilha de horas atualizada' : 'Planilha de horas salva', null,
-    { pessoa: p.f.nome, periodo, vigencia, vigencia_fim:vigenciaFim, trabalho_min: minutosDia ? Object.values(minutosDia).reduce((s,m)=>s+m,0) : conta('T'), aula_min: conta('E'), almoco_min: conta('A'), plano_linhas: plano.length, plano_pdf: Boolean(documentoId) });
+  await auditar('rh_planilha', r.id, anterior ? 'Planilha de horas atualizada' : 'Planilha de horas salva', anterior || null,
+    { pessoa: p.f.nome, periodo, vigencia, vigencia_fim:vigenciaFim,blocos,minutos_dia:minutosDia,plano,documento_id:documentoId, trabalho_min: minutosDia ? Object.values(minutosDia).reduce((s,m)=>s+m,0) : conta('T'), aula_min: conta('E'), almoco_min: conta('A'), plano_linhas: plano.length, plano_pdf: Boolean(documentoId) },motivoEdicao);
   if (usuarioId !== user.id) {
     await notificar([usuarioId], { titulo: 'Sua Planilha de Horas mudou', texto: `Período ${periodo}, vale a partir de ${vigencia.split('-').reverse().join('/')}. O previsto do banco de horas segue a planilha.`, link: 'tarefas?aba=planilha' });
   }

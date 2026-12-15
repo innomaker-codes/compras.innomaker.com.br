@@ -8,6 +8,7 @@ export const duracaoBanco = (min, sinal = false) => {
 const DIAS = ['domingo','segunda-feira','terça-feira','quarta-feira','quinta-feira','sexta-feira','sábado'];
 const TIPOS = {FERIAS:'Férias',FOLGA:'Folga',ATESTADO:'Atestado',PROVA:'Dia de prova'};
 export const observacaoBanco = (dia, hoje) => [
+  ...(dia.avisos||[]).map(a=>a.problema),
   dia.feriado && 'Feriado', ...(dia.eventos || []), ...(dia.pedidos || []).map(p=>TIPOS[p] || p),
   dia.dobra && dia.trabalhado > 0 && 'Horas em dobro',
   dia.saldo == null && (dia.data === hoje ? 'Jornada em andamento (não apurada)' : dia.data > hoje ? 'Jornada futura (não apurada)' : 'Antes do início da apuração'),

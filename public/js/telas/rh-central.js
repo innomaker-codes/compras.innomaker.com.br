@@ -326,23 +326,33 @@ export async function verFicha(uid) {
 }
 
 // Reduz a foto para até 250 px (JPEG), como na ficha antiga.
+// Lê o arquivo como data: (FileReader): a política de segurança do site só deixa carregar imagens do
+// próprio site e data:, então um blob: (URL.createObjectURL) era bloqueado e a foto nunca entrava.
+// O original pode ser grande (foto de celular): só a versão reduzida é enviada.
 function reduzirFoto(arquivo) {
   return new Promise((resolve, reject) => {
     if (!/^image\/(jpeg|png|webp)$/.test(arquivo.type)) { reject(new Error('A foto precisa ser JPG, PNG ou WebP.')); return; }
-    if (arquivo.size > 2 * 1024 * 1024) { reject(new Error('A foto pode ter até 2 MB.')); return; }
-    const img = new Image();
-    const url = URL.createObjectURL(arquivo);
-    img.onload = () => {
-      const escala = Math.min(1, 250 / Math.max(img.width, img.height));
-      const c = document.createElement('canvas');
-      c.width = Math.round(img.width * escala);
-      c.height = Math.round(img.height * escala);
-      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
-      URL.revokeObjectURL(url);
-      resolve(c.toDataURL('image/jpeg', 0.75));
+    if (arquivo.size > 15 * 1024 * 1024) { reject(new Error('A foto pode ter até 15 MB.')); return; }
+    const leitor = new FileReader();
+    leitor.onerror = () => reject(new Error('Não foi possível ler a imagem.'));
+    leitor.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const escala = Math.min(1, 250 / Math.max(img.width, img.height));
+        const c = document.createElement('canvas');
+        c.width = Math.round(img.width * escala);
+        c.height = Math.round(img.height * escala);
+        const ctx = c.getContext('2d');
+        // Fundo branco: PNG transparente não fica preto no JPEG.
+        ctx.fillStyle = '#fff';
+        ctx.fillRect(0, 0, c.width, c.height);
+        ctx.drawImage(img, 0, 0, c.width, c.height);
+        resolve(c.toDataURL('image/jpeg', 0.75));
+      };
+      img.onerror = () => reject(new Error('Não foi possível ler a imagem.'));
+      img.src = leitor.result;
     };
-    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('Não foi possível ler a imagem.')); };
-    img.src = url;
+    leitor.readAsDataURL(arquivo);
   });
 }
 
@@ -382,9 +392,11 @@ export async function editarFicha(uid, opcoesPonto) {
   const campos = [
     { tipo: 'html', html: h`<div class="ficha-topo"><span data-foto>${fotoOuIniciais({ ...f, foto: r.ficha.foto }, 'foto-ficha')}</span><div><strong>${f.nome}</strong><p class="sub">${f.email}</p>
       <label class="btn btn-pequeno">Trocar foto<input type="file" accept="image/jpeg,image/png,image/webp" data-arquivo-foto hidden></label>
-      <button type="button" class="btn btn-pequeno" data-remover-foto>Remover foto</button><small>JPG, PNG ou WebP até 2 MB.</small></div></div>` },
+      <button type="button" class="btn btn-pequeno" data-remover-foto>Remover foto</button><small>JPG, PNG ou WebP até 15 MB.</small></div></div>` },
     sec('Vínculo e trabalho'),
     { nome: 'matricula', rotulo: 'Matrícula (crachá)', max: 30 },
+    {nome:'nome_completo',rotulo:'Nome completo',max:160},
+    {nome:'pasta_url',rotulo:'Pasta do funcionário no Google Drive',tipo:'url',largo:true,max:500},
     { nome: 'centro_id', rotulo: 'Departamento', tipo: 'select', opcoes: opcoesDepartamento(centros, f.centro_id),
       vazio: !f.centro_id && f.departamento ? `${f.departamento} (sem centro de custo)` : 'Sem departamento' },
     { nome: 'cargo', rotulo: 'Cargo', tipo: 'select', opcoes: opcoesEstrutura(estrutura, 'CARGO', f.cargo), vazio: 'Sem cargo' },
@@ -401,6 +413,7 @@ export async function editarFicha(uid, opcoesPonto) {
     { nome: 'principais_funcoes', rotulo: 'Principais funções', tipo: 'textarea', max: 2000 },
     { nome: 'resumo', rotulo: 'Resumo profissional', tipo: 'textarea', max: 2000 },
     sec('Ponto e banco de horas'),
+    {nome:'registra_ponto',rotulo:'Registra ponto e possui banco de horas',tipo:'checkbox',largo:true,ajuda:'Desmarcado: férias normais e avisos de ausência para ciência do RH, sem banco ou débitos de ponto.'},
     { nome: 'ponto_id', rotulo: 'Pessoa no PontoFácil (de onde vêm as batidas)', tipo: 'select', largo: true, opcoes: await opcoesPonto(uid), vazio: 'Sem vínculo (com o mesmo e-mail, liga sozinho)' },
     { nome: 'banco_inicio', rotulo: 'Data de referência do banco', tipo: 'data', ajuda: 'A apuração começa na primeira batida no PontoFácil. Esta data não gera débitos anteriores às batidas.' },
     { nome: 'credito_inicial_horas', rotulo: 'Crédito inicial (horas)', tipo: 'decimal', ajuda: 'Saldo de abertura do banco (ex.: 12,5 ou -3). Entra no primeiro dia da apuração.' },
@@ -517,7 +530,7 @@ export async function imprimirCrachas(uid = null) {
 export async function exportarResumo() {
   const [lista, pedidos] = await Promise.all([api('/api/rh/fichas'), api('/api/rh/pedidos?escopo=todos')]);
   const TIPO = { FERIAS: 'Férias', FOLGA: 'Folga do banco', ATESTADO: 'Atestado', PROVA: 'Dia de prova' };
-  const linhas = [['FUNCIONÁRIOS'], ['ID', 'Nome', 'E-mail', 'Departamento', 'Cargo', 'Situação', 'Carga semanal (h)', 'Início da apuração', 'Crédito inicial (min)'],
+  const linhas = [['FUNCIONÁRIOS'], ['ID', 'Nome', 'E-mail', 'Departamento', 'Cargo', 'Situação', 'Carga semanal (h)', 'Data de referência do banco', 'Crédito inicial (min)'],
     ...lista.map((x) => [x.usuario_id, x.nome, x.email, x.departamento, x.cargo, x.desligamento ? 'Inativo' : 'Ativo', x.dados?.carga_semanal ?? '', x.banco_inicio ? dataBR(x.banco_inicio) : '', x.credito_inicial_min || 0]),
     [], ['SOLICITAÇÕES'], ['Funcionário', 'Tipo', 'Início', 'Fim', 'Horas', 'Situação', 'Motivo'],
     ...pedidos.map((p) => [p.pessoa, TIPO[p.tipo] || p.tipo, dataBR(p.inicio), dataBR(p.fim), p.horas ?? '', p.estado, p.motivo || ''])];

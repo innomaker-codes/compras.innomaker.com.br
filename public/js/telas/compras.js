@@ -1932,43 +1932,86 @@ export const acompanhamento = {
       chegada: async (id) => {
         const c = compra(id);
         const saldo = Number(c.quantidade) - Number(c.quantidade_cancelada) - (Number(c.recebido) - Number(c.reprovado));
+        // Chegou a mais por erro na quantidade da compra (decisão de 15/12/2026): só Suprimentos corrige, junto
+        // com a chegada, e diz se o valor mudou. Mesmas regras de "Mudar quantidade comprada"; compra já paga
+        // só corrige a quantidade sem mudar o valor.
+        const paga = c.quem_paga === 'EMPRESA' ? Boolean(Number(c.pago) > 0 || c.pago_em || c.pago_legado) : Boolean(c.reembolso?.pago || c.reembolso?.estado === 'PAGO');
+        const podeCorrigir = pode('suprimentos') && !semQuantidade(c) && !ehServico(c) && !c.alteracao_quantidade
+          && (c.quem_paga === 'EMPRESA' || (c.reembolso && !['CANCELADO', 'RECUSADO'].includes(c.reembolso.estado)));
+        const despesas = (c.despesas || []).reduce((t, x) => t + Number(x.valor), 0);
+        const produto = Math.round((Number(c.valor_total) - despesas) * 100) / 100;
+        const unitario = Number(c.quantidade) > 0 ? produto / Number(c.quantidade) : 0;
+        const referencia = Number(c.valor_aprovado) > 0 ? Number(c.valor_aprovado) : Number(c.valor_total);
+        const ree = c.quem_paga === 'EMPRESA' ? null : c.reembolso;
         return formulario({
           titulo: `Registrar chegada: ${c.nome}`,
-          descricao: `Falta receber ${num(Math.max(saldo, 0))} ${c.unidade}. Chegou mais do que isso? Informe a quantidade que chegou e explique nas observações. Decida se o material precisa de inspeção: com inspeção, a pessoa escolhida aprova ou reprova as unidades; sem inspeção, você mesmo dá a entrada no estoque.`,
+          descricao: `Falta receber ${num(Math.max(saldo, 0))} ${c.unidade}. Decida se o material precisa de inspeção: com inspeção, a pessoa escolhida aprova ou reprova as unidades; sem inspeção, você mesmo dá a entrada no estoque.`,
           campos: [
             { nome: 'quantidade', rotulo: `Quantidade que chegou (${c.unidade})`, tipo: 'decimal', obrigatorio: true },
             { nome: 'data', rotulo: 'Data da chegada', tipo: 'data', obrigatorio: true },
             { nome: 'precisa_inspecao', rotulo: 'Precisa de inspeção?', tipo: 'select', vazio: false, largo: true,
               opcoes: [{ valor: 'true', rotulo: 'Sim: encaminhar para alguém inspecionar' }, { valor: 'false', rotulo: 'Não: dar entrada direto no estoque' }] },
             { nome: 'inspetor_id', rotulo: 'Quem inspeciona', tipo: 'select', opcoes: await opcoesPessoas(), largo: true, ajuda: 'A pessoa recebe o aviso e a inspeção aparece em Minhas › Inspeções.' },
+            { nome: 'motivo_a_mais', rotulo: 'Por que chegou a mais?', tipo: 'select', vazio: false, largo: true,
+              opcoes: [{ valor: 'BONIFICACAO', rotulo: 'Bonificação ou envio a mais do fornecedor' },
+                ...(podeCorrigir ? [{ valor: 'QUANTIDADE_ERRADA', rotulo: 'A quantidade da compra estava errada' }] : [])] },
+            { nome: 'valor_mudou', rotulo: paga ? 'O valor da compra (já paga) não muda' : 'O valor da compra mudou?', tipo: 'select', vazio: false,
+              opcoes: [{ valor: 'false', rotulo: `Não, continua ${moeda(produto)}` }, ...(paga ? [] : [{ valor: 'true', rotulo: 'Sim, mudou' }])] },
+            { nome: 'valor', rotulo: 'Novo valor do produto (R$)', tipo: 'moeda' },
             { nome: 'a_mais', tipo: 'html', largo: true, html: h`<p class="nota alerta" data-a-mais hidden></p>` },
             { nome: 'observacoes', rotulo: 'Observações', tipo: 'textarea', max: 1000 },
           ],
-          valores: { quantidade: Math.max(saldo, 0) || '', data: hojeISO(), precisa_inspecao: 'true' },
+          valores: { quantidade: Math.max(saldo, 0) || '', data: hojeISO(), precisa_inspecao: 'true', motivo_a_mais: 'BONIFICACAO', valor_mudou: 'false' },
           botao: 'Registrar chegada',
           aoMontar: (_dlg, form) => {
-            const campo = form.querySelector('label[for="c-inspetor_id"]');
+            const rotulo = (nome) => form.querySelector(`label[for="c-${nome}"]`);
+            const campo = rotulo('inspetor_id');
             const ver = () => { campo.hidden = form.elements.precisa_inspecao.value !== 'true'; };
             form.elements.precisa_inspecao.addEventListener('change', ver);
             ver();
-            // Chegou mais do que falta receber: avisa e pede o motivo nas observações.
             const aviso = form.querySelector('[data-a-mais]');
+            let valorEditado = false;
             const conferirAMais = () => {
               const qtd = valorBR(form.elements.quantidade.value);
               const extra = Math.round((qtd - Math.max(saldo, 0)) * 1000) / 1000;
+              const corrige = extra > 0 && form.elements.motivo_a_mais.value === 'QUANTIDADE_ERRADA';
+              const mudou = corrige && form.elements.valor_mudou.value === 'true';
+              const novaQtd = Math.round((Number(c.quantidade) + Math.max(extra, 0)) * 1000) / 1000;
+              rotulo('motivo_a_mais').hidden = !(extra > 0);
+              rotulo('valor_mudou').hidden = !corrige;
+              rotulo('valor').hidden = !mudou;
+              form.elements.valor.required = mudou;
+              if (mudou && !valorEditado) form.elements.valor.value = (Math.round(unitario * novaQtd * 100) / 100).toFixed(2).replace('.', ',');
+              form.elements.observacoes.required = extra > 0 && !corrige;
               aviso.hidden = !(extra > 0);
-              if (extra > 0) aviso.textContent = `Chegou ${num(extra)} ${c.unidade} a mais do que falta receber. Explique nas observações (bonificação, envio a mais do fornecedor...). O que veio a mais entra no estoque com o mesmo valor unitário da compra, e quem pediu e Suprimentos são avisados.`;
-              form.elements.observacoes.required = extra > 0;
+              if (!(extra > 0)) return;
+              if (!corrige) {
+                aviso.className = 'nota alerta';
+                aviso.textContent = `Chegou ${num(extra)} ${c.unidade} a mais do que falta receber. Explique nas observações. O que veio a mais entra no estoque com o mesmo valor unitário da compra, e quem pediu e Suprimentos são avisados.`;
+                return;
+              }
+              const v = mudou ? valorBR(form.elements.valor.value) : produto;
+              const total = Math.round((v + despesas) * 100) / 100;
+              const acima = mudou && !ree && total > referencia + 0.009;
+              aviso.className = acima ? 'nota alerta' : 'nota';
+              aviso.textContent = `A compra passa de ${num(c.quantidade)} para ${num(novaQtd)} ${c.unidade}${mudou ? `, produto ${moeda(produto)} → ${moeda(v)}` : ''}.`
+                + (ree ? ` O reembolso ${ree.codigo} muda junto.`
+                  : acima ? ` Acima do aprovado (${moeda(referencia)}): vai para a aprovação do Gerente e do Diretor; o pagamento e a entrada no estoque esperam a decisão.` : '');
             };
-            form.elements.quantidade.addEventListener('input', conferirAMais);
+            form.elements.valor.addEventListener('input', () => { valorEditado = true; conferirAMais(); });
+            for (const nome of ['quantidade', 'motivo_a_mais', 'valor_mudou']) form.elements[nome].addEventListener(nome === 'quantidade' ? 'input' : 'change', conferirAMais);
             conferirAMais();
           },
           aoEnviar: async (d, opId) => {
             delete d.a_mais;
             const precisa = d.precisa_inspecao === 'true';
             if (precisa && !d.inspetor_id) throw new Error('Escolha quem vai inspecionar.');
-            const r = await api(`/api/compras/${c.id}/recebimentos`, { metodo: 'POST', opId, dados: { ...d, precisa_inspecao: precisa, inspetor_id: precisa ? d.inspetor_id : '' } });
-            avisar(precisa ? 'Chegada registrada e encaminhada para inspeção.' : 'Chegada registrada sem inspeção. Dê a entrada no estoque em Inspeções.');
+            const corrige = d.motivo_a_mais === 'QUANTIDADE_ERRADA';
+            const dados = { ...d, precisa_inspecao: precisa, inspetor_id: precisa ? d.inspetor_id : '', valor_mudou: corrige && d.valor_mudou === 'true' };
+            if (!dados.valor_mudou) delete dados.valor;
+            const r = await api(`/api/compras/${c.id}/recebimentos`, { metodo: 'POST', opId, dados });
+            const qtdTxt = r.correcao ? (r.correcao.aprovacao ? ` A nova quantidade foi para a aprovação do ${r.correcao.etapa}; o pagamento e a entrada no estoque esperam a decisão.` : ' Quantidade da compra corrigida.') : '';
+            avisar((precisa ? 'Chegada registrada e encaminhada para inspeção.' : 'Chegada registrada sem inspeção. Dê a entrada no estoque em Inspeções.') + qtdTxt);
             await carregar(); return r;
           },
         });

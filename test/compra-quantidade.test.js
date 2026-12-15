@@ -136,11 +136,14 @@ test('Mudar quantidade: até o aprovado vale na hora; acima, Gerente e Diretor a
   c = await compraDe(compra.id);
   falha(await chamar(P.sup, 'POST', `/api/compras/${c.id}/alterar-quantidade`, { quantidade: 5, valor: 25, motivo: 'x', versao: c.versao }), 400, /aceitos/);
 
-  // Depois do pagamento, não muda mais.
+  // Depois do pagamento, o valor não muda mais; só a quantidade, se o valor continuar o mesmo (15/12/2026).
   const db = await obterBanco();
   await db.query('update compras set pago_legado = true where id = $1', [c.id]);
   c = await compraDe(compra.id);
   falha(await chamar(P.sup, 'POST', `/api/compras/${c.id}/alterar-quantidade`, { quantidade: 7, valor: 35, motivo: 'x', versao: c.versao }), 400, /pagamento/);
+  ok(await chamar(P.sup, 'POST', `/api/compras/${c.id}/alterar-quantidade`, { quantidade: 7, valor: 30, motivo: 'Eram 7 pelo mesmo valor', versao: c.versao }));
+  c = await compraDe(compra.id);
+  assert.deepEqual([Number(c.quantidade), Number(c.valor_total)], [7, 30]);
 });
 
 test('Mudar quantidade: compra cancelada leva junto a mudança que esperava aprovação', async () => {
@@ -216,4 +219,66 @@ test('Mudar quantidade: compra paga por funcionário atualiza o reembolso', asyn
   await db.query(`update reembolsos set estado = 'PAGO' where id = $1`, [r.id]);
   c = await compraDe(compra.id);
   falha(await chamar(P.sup, 'POST', `/api/compras/${c.id}/alterar-quantidade`, { quantidade: 5, valor: 25, motivo: 'x', versao: c.versao }), 400, /já pagou/);
+});
+
+// Chegou a mais porque a quantidade da compra estava errada (decisão de 15/12/2026): só Suprimentos corrige,
+// na própria chegada, dizendo se o valor mudou. Acima do aprovado, vai para aprovação e o estoque espera.
+test('Chegada a mais: quantidade da compra errada é corrigida na chegada, com ou sem mudança de valor', async () => {
+  const pdf = Buffer.from('%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF').toString('base64');
+  const comNota = async (compraId) => {
+    const nota = ok(await chamar(P.sup, 'POST', '/api/documentos', { tipo: 'NFE', nome: 'nota.pdf', conteudo: pdf }), 201);
+    ok(await chamar(P.sup, 'POST', `/api/compras/${compraId}/documentos`, { anexos: [nota.id] }));
+  };
+  const chegada = (quem, compraId, dados) => chamar(quem, 'POST', `/api/compras/${compraId}/recebimentos`,
+    { data: '2026-12-15', precisa_inspecao: false, ...dados });
+
+  // Valor igual: registrou 1, eram 10 pelo mesmo total.
+  const a = await novaCompra('Abraçadeira', 1);
+  await comNota(a.id);
+  falha(await chegada(P.est, a.id, { quantidade: 10, motivo_a_mais: 'QUANTIDADE_ERRADA', valor_mudou: false }), 403, /Só Suprimentos/);
+  const r1 = ok(await chegada(P.sup, a.id, { quantidade: 10, motivo_a_mais: 'QUANTIDADE_ERRADA', valor_mudou: false }), 201);
+  assert.equal(r1.correcao.aprovacao, false);
+  assert.equal(Number(r1.recebimento.a_mais), 0, 'não é bonificação');
+  let c = await compraDe(a.id);
+  assert.equal(Number(c.quantidade), 10);
+  assert.equal(Number(c.valor_total), 5, 'o valor não mudou');
+  assert.equal(c.situacao, 'AGUARDANDO_INSPECAO');
+  ok(await chamar(P.sup, 'POST', `/api/inspecoes/${r1.inspecao.id}/concluir`, { versao: r1.inspecao.versao, aprovada: 10, classificacao: 'CON', baixa_direta: true }));
+  const db = await obterBanco();
+  const unit = Number((await db.query('select unitario from estoque_itens where inspecao_id = $1 limit 1', [r1.inspecao.id])).rows[0].unitario);
+  assert.equal(unit, 0.5, 'entra no estoque com o valor unitário certo');
+
+  // Valor mudou acima do aprovado: a chegada fica registrada, a mudança vai ao Gerente e ao Diretor e o estoque espera.
+  const b = await novaCompra('Conector', 2);
+  await comNota(b.id);
+  const r2 = ok(await chegada(P.sup, b.id, { quantidade: 6, motivo_a_mais: 'QUANTIDADE_ERRADA', valor_mudou: true, valor: '30,00' }), 201);
+  assert.equal(r2.correcao.aprovacao, true);
+  c = await compraDe(b.id);
+  assert.equal(Number(c.quantidade), 2, 'segue como estava até a decisão');
+  assert.equal(c.alteracao_quantidade.quantidade, 6);
+  falha(await chamar(P.sup, 'POST', `/api/inspecoes/${r2.inspecao.id}/concluir`, { versao: r2.inspecao.versao, aprovada: 6, classificacao: 'CON', baixa_direta: true }), 409, /espera a decisão/);
+  for (const quem of [P.gerente, P.diretora]) {
+    const pend = (await mudancasDe(quem)).find((x) => x.id === b.id);
+    ok(await chamar(quem, 'POST', `/api/compras/${b.id}/quantidade-decisao`, { resultado: 'APROVADO', motivo: 'Ok', versao: pend.versao }));
+  }
+  c = await compraDe(b.id);
+  assert.deepEqual([Number(c.quantidade), Number(c.valor_total), c.alteracao_quantidade], [6, 30, null]);
+  ok(await chamar(P.sup, 'POST', `/api/inspecoes/${r2.inspecao.id}/concluir`, { versao: r2.inspecao.versao, aprovada: 6, classificacao: 'CON', baixa_direta: true }));
+
+  // Já paga: corrige a quantidade se o valor não mudar; mudando o valor, não.
+  const d = await novaCompra('Terminal', 1);
+  await comNota(d.id);
+  await db.query('update compras set pago_legado = true where id = $1', [d.id]);
+  falha(await chegada(P.sup, d.id, { quantidade: 3, motivo_a_mais: 'QUANTIDADE_ERRADA', valor_mudou: true, valor: '15,00' }), 400, /pagamento/);
+  const r3 = ok(await chegada(P.sup, d.id, { quantidade: 3, motivo_a_mais: 'QUANTIDADE_ERRADA', valor_mudou: false }), 201);
+  assert.equal(r3.correcao.aprovacao, false);
+  c = await compraDe(d.id);
+  assert.deepEqual([Number(c.quantidade), Number(c.valor_total)], [3, 5]);
+
+  // Bonificação continua como antes: explicação obrigatória e o que veio a mais fica registrado.
+  const e = await novaCompra('Fusível', 1);
+  await comNota(e.id);
+  falha(await chegada(P.sup, e.id, { quantidade: 3, motivo_a_mais: 'BONIFICACAO' }), 400, /Explique/);
+  const r4 = ok(await chegada(P.sup, e.id, { quantidade: 3, motivo_a_mais: 'BONIFICACAO', observacoes: 'Bonificação do fornecedor' }), 201);
+  assert.equal(Number(r4.recebimento.a_mais), 2);
 });

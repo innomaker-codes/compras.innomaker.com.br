@@ -32,10 +32,11 @@ export async function importarGradesRh(db,pacote,{aplicar=false}={}){
       const candidatos=pessoas.filter(p=>normalizarMatricula(p.matricula)===normalizarMatricula(g.matricula));
       if(candidatos.length!==1||!candidatos[0].ativo||candidatos[0].excluido)throw Error(`Matrícula ${g.matricula}: falta vínculo único com um funcionário ativo. Nenhum cadastro será criado ou conciliado automaticamente.`);
       const uid=candidatos[0].usuario_id;
-      const existente=(await q.query('select id,usuario_id,vigencia::text as inicio,vigencia_fim::text as fim,blocos,minutos_dia from rh_planilhas where origem_legada=$1',[g.origem])).rows[0];
+      const existente=(await q.query("select id,usuario_id,vigencia::text as inicio,vigencia_fim::text as fim,blocos,minutos_dia,to_jsonb(rh_planilhas)->>'excluido_em' as excluido_em from rh_planilhas where origem_legada=$1",[g.origem])).rows[0];
+      if(existente?.excluido_em)throw Error('Esta grade foi excluída pelo RH. A importação não pode restaurá-la automaticamente.');
       if(existente&&(existente.usuario_id!==uid||existente.inicio!==g.inicio||existente.fim!==g.fim||existente.minutos_dia!=null||JSON.stringify(Object.entries(existente.blocos).sort())!==JSON.stringify(Object.entries(g.blocos).sort())))throw Error('Uma grade já importada diverge do pacote. Confira antes de substituir.');
       // Não deixa uma grade manual mais recente esconder silenciosamente a importação.
-      const posteriores=(await q.query('select id from rh_planilhas where usuario_id=$1 and vigencia>$2 and vigencia<=$3 and (vigencia_fim is null or vigencia_fim>=$3) and origem_legada is distinct from $4 limit 1',[uid,g.inicio,g.referencia,g.origem])).rows;
+      const posteriores=(await q.query("select id from rh_planilhas where usuario_id=$1 and vigencia>$2 and vigencia<=$3 and (vigencia_fim is null or vigencia_fim>=$3) and origem_legada is distinct from $4 and to_jsonb(rh_planilhas)->>'excluido_em' is null limit 1",[uid,g.inicio,g.referencia,g.origem])).rows;
       if(posteriores.length)throw Error(`Matrícula ${g.matricula}: existe uma versão com início mais recente. Confira a vigência antes de importar.`);
       plano.push({g,uid,existente});
     }
@@ -47,7 +48,7 @@ export async function importarGradesRh(db,pacote,{aplicar=false}={}){
         values($1,$2,$3,$4,$5,null,$6,'[]',$7,$8)`,[uid,`${g.inicio.slice(0,4)}.${Number(g.inicio.slice(5,7))<=6?1:2}`,g.inicio,g.fim,JSON.stringify(g.blocos),`Grade importada · ${g.aba}`,g.fonte_url,g.origem]);
     }
     for(const {g,uid}of plano){
-      const atual=(await q.query('select origem_legada from rh_planilhas where usuario_id=$1 and vigencia<=$2 and (vigencia_fim is null or vigencia_fim>=$2) order by vigencia desc,id desc limit 1',[uid,g.referencia])).rows[0];
+      const atual=(await q.query("select origem_legada from rh_planilhas where usuario_id=$1 and vigencia<=$2 and (vigencia_fim is null or vigencia_fim>=$2) and to_jsonb(rh_planilhas)->>'excluido_em' is null order by vigencia desc,id desc limit 1",[uid,g.referencia])).rows[0];
       if(atual?.origem_legada!==g.origem)throw Error(`Matrícula ${g.matricula}: outra versão está vigente. A grade importada não pode ficar escondida por uma versão mais recente.`);
     }
     resumo.grades_conferidas=plano.length;

@@ -35,6 +35,7 @@ export async function sincronizarPonto(db, { cliente = clienteConfigurado() } = 
   }
   const validas = batidas.filter((b) => Number.isInteger(Number(b.id)) && Number.isInteger(Number(b.employee_id)) && TIPO_DE_LA[b.type] && !Number.isNaN(Date.parse(b.timestamp)));
   const exec = async (q) => {
+    await q.query('select usuario_id from rh_funcionarios order by usuario_id for update');
     // Pessoas.
     const ids = pessoas.map((p) => Number(p.id)).filter(Number.isInteger);
     await q.query(
@@ -82,13 +83,13 @@ export async function marcacoesDoPonto(q, pontoId) {
   const mapa = new Map();
   if (!pontoId) return mapa;
   const lista = (await q.query(
-    'select id, data::text as data, hora, tipo, nota, editado_por from rh_batidas where pessoa_id = $1 order by momento, id', [pontoId],
+    'select id, data::text as data, hora, tipo, momento, nota, editado_por from rh_batidas where pessoa_id = $1 order by momento, id', [pontoId],
   )).rows;
   let anterior = null;
   for (const b of lista) {
     let dia = b.data;
     if (b.tipo === 'SAIDA' && b.hora < '06:00' && anterior?.tipo === 'ENTRADA' && anterior.data < b.data) dia = anterior.dia;
-    const m = { hora: b.hora, tipo: b.tipo, id: b.id, nota: b.nota, manual: !/qr/i.test(b.nota || '') || Boolean(b.editado_por) };
+    const m = { hora: b.hora, tipo: b.tipo, id: b.id, data:b.data,momento:b.momento, nota: b.nota, manual: !/qr/i.test(b.nota || '') || Boolean(b.editado_por) };
     if (!mapa.has(dia)) mapa.set(dia, []);
     mapa.get(dia).push(m);
     anterior = { ...b, dia };

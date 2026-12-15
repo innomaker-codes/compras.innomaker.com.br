@@ -49,7 +49,7 @@ o botão "Novos totais por dia" e sem as notas sobre a versão.
 | De onde vem o ponto | Do PontoFácil (o totem com QR, em innomaker.chronosagency.cloud). O sistema lê as batidas a cada 10 minutos (`PONTO_MINUTOS`) e o RH tem "Atualizar batidas". RH/ADM também podem registrar inclusões e correções diretamente no PontoFácil pela tela do banco. |
 | Quem é quem | O RH liga cada funcionário à pessoa do PontoFácil (ficha do funcionário). Quem tem o mesmo e-mail já entra ligado. Sem vínculo, a pessoa aparece como "sem vínculo com o PontoFácil". |
 | Ajuste do ponto | O botão "Incluir batida" e as ações da linha permitem incluir, corrigir ou solicitar exclusão, com motivo e comprovante opcional. Quem não é RH solicita somente para si; RH/ADM registram para qualquer funcionário vinculado. Sem data futura. |
-| Quem decide | RH/ADM registram diretamente, com auditoria, autor e motivo. Os demais perfis geram pedidos pendentes, sem alterar o ponto antes da aprovação do RH. Pedidos antigos do próprio RH exigem outra pessoa para decidir (ADM pode). Falha na integração não marca o ajuste como aplicado. |
+| Quem decide | RH/ADM registram diretamente apenas para outras pessoas. O próprio ponto sempre fica pendente, inclusive para RH/Admin. Gerente ou diretor do departamento responsável pelo ponto (RH) aprova; o gerente pode aprovar o diretor. Nem o beneficiário nem o autor aprovam o próprio pedido. Falha na integração não marca o conjunto como aplicado. |
 | Senha | O endereço, o usuário e a senha ficam só no .env do servidor (`PONTO_URL`, `PONTO_USUARIO`, `PONTO_SENHA`), nunca no repositório. Use um usuário administrador só para a integração. |
 
 ## O resto da Central de RH antiga (09/12/2026, tarde)
@@ -59,7 +59,7 @@ O HTML do site antigo (`HTML.RH`, fora do repositório) foi trazido inteiro, men
 | Tela antiga | Onde ficou | Decisão |
 |---|---|---|
 | Funcionários | RH › Funcionários | Todo login ativo já é funcionário (a lista vem dos logins; o ADM pré-cadastra quem ainda não entrou). O RH completa a ficha: dados pessoais, contato, endereço, formação, PIX, observações, foto (reduzida para 250 px), CPF (dígitos conferidos, único). Ver ficha, Editar ficha, crachá (85 × 54 mm, 10 por A4, QR com o CPF), Exportar resumo e Fichas completas (CSV, sem fotos), Relatório mensal do banco (com assinaturas). Busca de CEP pela internet não entrou (mandaria dado pessoal para fora). |
-| Planilha de Horas | RH › Planilha de horários; consulta também em Tarefas | Substitui a jornada: totais por dia ou blocos de 30 min (06:00–24:00, domingo a sábado), Trabalho / Almoço / Aula. Versões com período (2026.1, 2026.2) e vigência; Atualizar corrige a última do período, exceto o histórico importado. Plano de estudo (linhas e um PDF). Montam o RH e o Gestor ou Diretor da pessoa; ninguém monta a própria (o ADM pode). A pessoa vê a dela. Sem planilha, vale a jornada antiga. |
+| Planilha de Horas | RH › Planilha de horários; consulta também em Tarefas | Substitui a jornada: totais por dia ou blocos de 30 min (06:00–24:00, domingo a sábado), Trabalho / Almoço / Aula. Versões com período (2026.1, 2026.2) e vigência; Atualizar corrige a última do período, exceto o histórico importado. Plano de estudo (linhas e um PDF). Montam o RH e o Gestor ou Diretor da pessoa; RH/Admin gerenciam as versões. Gestores não montam a própria. A pessoa vê a dela. Sem planilha, vale a jornada antiga. |
 | Banco de Horas | Banco de Horas (era "Meu RH") | O previsto sai da planilha vigente em cada dia. Crédito inicial (saldo de abertura) na ficha. Eventos que abonam tiram o previsto; eventos de horas em dobro dobram o trabalhado (menos estagiário). |
 | Folga e Férias | Minhas › Solicitações › Férias e folgas | Nova solicitação reúne folga e férias em abas. Todos solicitam somente para si, inclusive RH e Admin; o servidor também bloqueia solicitar e enviar comprovante por outra pessoa. Folga tem datas individuais e blocos de 30 minutos; férias têm início e término de 15 dias. Motivo e observação são separados. Comprovante por arquivo (PDF/JPG/PNG/DOCX, até 10 MB) ou link; atestado e prova exigem um deles. Documento de férias: aguardando o modelo da Rebeca. |
 | Calendário | Tarefas › Calendário | Camadas novas para todos: Eventos da empresa e Férias e folgas da equipe (aprovadas; atestados e provas só com o RH). |
@@ -73,6 +73,34 @@ Folha do mês (mesma tarde): quem aprova é o centro de custo que o ADM marca co
 cadastrado. A antiga configuração "quem aprova a folha" saiu.
 
 ## Conferência antes de solicitar (14/12/2026)
+
+### Ajustes de ponto e versões de horário (15/12/2026)
+
+- Em ADM › Centros de custo, marque o departamento do RH em **Departamento responsável pelo ponto
+  (RH)** e defina seu gerente e diretor. Apenas esses responsáveis decidem ajustes, sem aprovar o
+  próprio ponto nem o próprio pedido. O gerente pode aprovar o diretor e vice-versa. Sem outro
+  responsável ativo, o pedido permanece pendente; Admin não recebe exceção para se aprovar.
+- RH/Admin registram diretamente apenas para outras pessoas. No próprio ponto, seguem o pedido
+  pendente. Entrada e saída complementares podem ser informadas em um único conjunto, com motivo,
+  comprovante opcional e prévia antes/depois. A aprovação confere novamente as batidas e os avisos.
+- Dias passados exigem pares completos. É possível completar uma batida existente, corrigir várias
+  batidas ou excluir o par no mesmo pedido. Duplicatas, futuro (inclusive hora de hoje), sequência
+  inválida, sobreposição e correções que deixem pares incompletos impedem o envio. Outro pedido
+  pendente para um dos dias também impede o envio, para não aplicar conjuntos conflitantes.
+- O banco mostra funcionário, data, problema e ação de correção para entradas sem saída, saídas sem
+  entrada, sequência incorreta e dias previstos sem batidas. Jornada de hoje pode permanecer aberta;
+  feriados e ausências aprovadas com abono integral não geram aviso de dia sem batidas. A regra
+  respeita a primeira batida do vínculo atual. Horas fora da grade e jornadas acima de 12 horas
+  exigem conferência e justificativa, mas não são descartadas automaticamente.
+- Todas as batidas do conjunto precisam de confirmação do PontoFácil. Se uma etapa falha, o sistema
+  tenta desfazer e conferir as anteriores. Sem confirmação da restauração, mantém o pedido pendente,
+  exibe a falha, bloqueia novos pedidos conflitantes e oferece **Restaurar conjunto** ao responsável.
+  Não declara a aplicação completa em uma falha parcial. Reenvio com a mesma operação não duplica.
+- No histórico de Planilha de horários, RH/Admin podem usar **Editar versão** e **Excluir versão**,
+  inclusive em versões importadas. A edição atua na versão selecionada; exclusão remove sua influência
+  no previsto e mantém os dados na auditoria. Ambas exigem motivo e conferem alterações concorrentes.
+
+### Solicitações de férias e folga
 
 - Férias: cada ano completo desde a **efetivação** concede 1 ponto, equivalente a um pedido de 15 dias corridos. Pedidos aprovados consomem pontos; pendentes reservam; recusados e cancelados liberam. Sem efetivação, o sistema orienta procurar o RH.
 - O formulário separa a disponibilidade de hoje dos pontos disponíveis na **data de início escolhida** e informa quando o próximo ponto estará disponível. Mantém a restrição de não atravessar 31/12 e impede conflito com férias já solicitadas.
@@ -108,7 +136,8 @@ cadastrado. A antiga configuração "quem aprova a folha" saiu.
   navegação entre períodos. Cada data expande suas batidas em uma tabela de detalhes; o estado
   aberto/fechado é mantido ao filtrar ou atualizar. Exportar registros (CSV), Ajuste no banco e Atualizar
   batidas ficam no início da tela, conforme o perfil. Há um único botão principal de inclusão.
-  RH/ADM gravam diretamente; os demais enviam pedidos sujeitos à aprovação do RH.
+  RH/ADM gravam diretamente para outras pessoas. O próprio ponto sempre exige aprovação de outro
+  gerente/diretor do RH, sem exceção para Admin.
   O resumo mostra a carga prevista e o trabalho registrado de hoje mesmo com a jornada aberta;
   a variação e o saldo continuam usando somente dias apurados. Sem antecipar débitos de hoje ou de dias futuros.
   O seletor da equipe não entrega salários nem fichas pessoais aos gestores. Os cartões de funcionários mostram
@@ -150,7 +179,9 @@ cadastrado. A antiga configuração "quem aprova a folha" saiu.
   entradas e saídas. A disponibilidade por faixa de relógio exige uma grade com horários definida.
 - A tela permite editar totais diários (HH:MM), criar uma nova grade por horário, definir vigências,
   consultar versões anteriores, abrir a fonte original e exportar CSV. O histórico importado é
-  preservado; alterações do RH são salvas como novas versões.
+  preservado na auditoria. RH/Admin também podem editar ou excluir uma versão específica, inclusive
+  importada, com motivo e conferência de versão. Exclusão é lógica e retira a versão do cálculo;
+  as versões restantes ou a jornada antiga passam a valer. Gestores continuam criando novas versões.
 - "Adicionar plano de estudo" usa o formulário do HTML antigo: PDF até 12 MB, horas semanais, início
   preferido, almoço, dias de trabalho, opção de limpar a grade e aulas para conferência (uma por linha).
   Texto informado tem prioridade sobre o PDF. PDFs em tabela são lidos localmente pelo PDF.js servido

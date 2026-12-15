@@ -21,7 +21,7 @@ export function avaliarSolicitacaoRh({funcionario:f,hoje,saldo,pendente,pedidos=
   const ativo=f.usuario_ativo!==false&&!(f.desligamento&&f.desligamento<hoje);
   const livre=saldo-pendente,total=periodos.reduce((s,d)=>s+d.blocos.length*30,0);
   const resultado={
-    referencia:hoje,tipo,pode_solicitar:null,motivos:[],selecao_completa:tipo==='FERIAS'?Boolean(inicio&&fim):periodos.length>0,
+    referencia:hoje,tipo,tem_banco:f.registra_ponto!==false,pode_solicitar:null,motivos:[],selecao_completa:tipo==='FERIAS'?Boolean(inicio&&fim):periodos.length>0,
     ferias:{efetivacao:f.efetivacao||null,adquiridos,usados,reservados,disponiveis,dias_disponiveis:disponiveis*15,
       pode_hoje:ativo&&disponiveis>0,proxima_liberacao:proximaLiberacao,dias_por_pedido:15,
       referencia:tipo==='FERIAS'&&inicio?inicio:hoje,
@@ -31,6 +31,7 @@ export function avaliarSolicitacaoRh({funcionario:f,hoje,saldo,pendente,pedidos=
       solicitado_minutos:total,restante_minutos:livre-total,faltam_minutos:Math.max(0,total-livre)},
   };
   if(!tipo)return resultado;
+  if(f.registra_ponto===false&&tipo!=='FERIAS'){resultado.pode_solicitar=false;resultado.folga.pode=false;resultado.motivos.push('Você não possui banco de horas. Use Comunicar ausência para ciência do RH.');return resultado;}
   const motivos=resultado.motivos;
   if(!ativo)motivos.push('Seu cadastro no RH está inativo ou desligado.');
   if(tipo==='FERIAS'){

@@ -51,14 +51,14 @@ export const centros = {
     const resumoPedido = async (a) => {
       const c = dados.find((x) => x.id === a.centro_id);
       if (a.acao === 'SITUACAO') return a.dados.ativo ? 'Reativar o centro de custo' : 'Desativar o centro de custo';
-      const campos = [['numero', 'Número'], ['nome', 'Nome'], ['gerente_id', 'Gerente/Gestor'], ['diretor_id', 'Diretor'], ['etiqueta_obrigatoria', 'Etiqueta obrigatória'], ['aceita_compras', 'Recebe compras'], ['aprova_folha', 'Aprova a folha do mês'], ['departamento', 'Também é departamento'], ['grupo_acesso', 'Grupo no login']];
+      const campos = [['numero', 'Número'], ['nome', 'Nome'], ['gerente_id', 'Gerente/Gestor'], ['diretor_id', 'Diretor'], ['etiqueta_obrigatoria', 'Etiqueta obrigatória'], ['aceita_compras', 'Recebe compras'], ['aprova_folha', 'Aprova a folha do mês'], ['departamento', 'Também é departamento'],['aprova_ponto_rh','Departamento responsável pelo ponto (RH)'], ['grupo_acesso', 'Grupo no login']];
       const linhas = [];
       for (const [k, rot] of campos) {
         if (a.dados[k] === undefined) continue;
         let novo = a.dados[k];
         let atual = c ? c[k] : undefined;
         if (k.endsWith('_id')) { novo = await nomePessoa(novo); atual = c ? await nomePessoa(atual) : undefined; }
-        if (['etiqueta_obrigatoria', 'aceita_compras', 'aprova_folha', 'departamento'].includes(k)) { novo = novo ? 'Sim' : 'Não'; atual = c ? (atual ? 'Sim' : 'Não') : undefined; }
+        if (['etiqueta_obrigatoria', 'aceita_compras', 'aprova_folha', 'departamento','aprova_ponto_rh'].includes(k)) { novo = novo ? 'Sim' : 'Não'; atual = c ? (atual ? 'Sim' : 'Não') : undefined; }
         if (k === 'numero' && c && String(Number(novo)).padStart(3, '0') === c.numero) continue;
         if (c && String(atual ?? '') === String(novo ?? '')) continue;
         linhas.push(h`<li><strong>${rot}:</strong> ${c ? h`<del>${atual ?? '—'}</del> → ` : ''}<ins>${novo || '—'}</ins></li>`);
@@ -138,6 +138,7 @@ export const centros = {
         ajuda: 'Desmarcado, o centro some de Solicitar compra e das solicitações do projeto. Os pedidos que já existem continuam; o reembolso não muda.' },
       { nome: 'aprova_folha', rotulo: 'Aprova a folha do mês', tipo: 'checkbox', largo: true,
         ajuda: 'O Gerente (ou Gestor) deste centro aprova a folha gerada pelo RH e depois o Diretor. Só um centro aprova a folha: marcar este desmarca o outro. Sem centro marcado, o ADM aprova.' },
+      {nome:'aprova_ponto_rh',rotulo:'Departamento responsável pelo ponto (RH)',tipo:'checkbox',largo:true,ajuda:'O gerente e o diretor deste departamento aprovam os ajustes de ponto. Ninguém aprova o próprio.'},
       { nome: 'departamento', rotulo: 'Também é departamento', tipo: 'checkbox', largo: true,
         ajuda: 'Aparece no campo Departamento da ficha do funcionário. O Gerente (ou Gestor) e o Diretor deste centro aprovam as folgas e as férias de quem está nele.' },
       ...(tipo === 'PROJETO' ? [

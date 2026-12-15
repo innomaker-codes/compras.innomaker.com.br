@@ -17,6 +17,8 @@ export function corpoSolicitacaoRh(pessoas,selecionado='') {
     <div data-pedido-conferencia aria-live="polite"></div>`;
 }
 export async function novaSolicitacaoRh(tipoInicial='') {
+  const eu=await api('/api/rh/eu');
+  if(eu.funcionario?.registra_ponto===false&&tipoInicial!=='FERIAS')return avisarAusenciaSemBanco(eu.funcionario);
   const pessoas=await api('/api/rh/pedidos/pessoas');
   const estado={modo:tipoInicial==='FERIAS'?'ferias':'folga',tipo:tipoInicial&&tipoInicial!=='FERIAS'?tipoInicial:'',dias:new Map(),inicio:'',fim:''};
   let versaoPessoa=0,anexoSalvo=null;
@@ -114,6 +116,14 @@ export async function novaSolicitacaoRh(tipoInicial='') {
       if(arquivo){if(!anexoSalvo||anexoSalvo.arquivo!==arquivo||anexoSalvo.usuario!==dados.usuario_id){const doc=await enviarArquivo(arquivo,'COMPROVANTE',{solicitacaoUsuarioId:dados.usuario_id,opId:'anexo-'+opId});anexoSalvo={arquivo,usuario:dados.usuario_id,id:doc.id};}dados.documento_id=anexoSalvo.id;}
       return registrarPedido(tentativa,estado);
     },
+  });
+}
+
+function avisarAusenciaSemBanco(funcionario){
+  return dialogoEnvio({titulo:'Férias ou aviso de ausência',descricao:'Você não possui banco de horas. O aviso de ausência segue somente para ciência do RH.',botao:'Enviar aviso ao RH',
+    corpo:h`<div class="form-grid"><label class="field full">Funcionário<input value="${funcionario.nome}" disabled></label><label class="field">Início da ausência<input type="date" name="inicio"></label><label class="field">Fim da ausência<input type="date" name="fim"></label><label class="field full">Motivo *<input name="motivo" maxlength="300"></label><label class="field full">Observação<textarea name="observacao" maxlength="1000"></textarea></label></div><button type="button" class="btn" data-ferias-sem-banco>Solicitar férias de 15 dias</button>`,
+    aoMontar:(dlg,form)=>{dlg.classList.add('rh-solicitacao');dlg.setAttribute('data-rh-visual','');form.querySelector('[data-ferias-sem-banco]').addEventListener('click',()=>{dlg.close();novaSolicitacaoRh('FERIAS').catch(()=>{});});},
+    aoEnviar:(form,opId)=>api('/api/rh/avisos-ausencia',{metodo:'POST',opId,dados:{inicio:form.elements.inicio.value,fim:form.elements.fim.value,motivo:form.elements.motivo.value,observacao:form.elements.observacao.value}}),
   });
 }
 export function diaSolicitacaoRh(data,d) {

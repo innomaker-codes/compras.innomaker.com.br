@@ -4,6 +4,7 @@ import { Router } from 'express';
 import { exigir, pode } from '../lib/auth.js';
 import { mutacao } from '../lib/mutacao.js';
 import { obterBanco, comoSistema } from '../db/index.js';
+import {DECIDE_AJUSTE_PONTO_SQL} from '../lib/rh-ponto-aprovacao.js';
 import { texto, id, erro, hojeISO } from '../lib/http.js';
 import {
   CUSTOS_SQL, projetoOu404, exigirVerProjeto, exigirAcessoProjeto, APROVADOR_REEMBOLSO_SQL, ITEM_AGUARDA_SQL, APROVADOR_ITEM_SQL, ESTADOS_APROVACAO_SQL,
@@ -62,7 +63,7 @@ rotasPainel.get('/painel', async (req, res) => {
       where h.estado = 'AGUARDANDO' and ${DECIDE_HORAS_SQL('$1', '$2')}`, [u.id, u.adm]);
   p.rh_aprovar = await n(`select count(*)::int as n from rh_pedidos p where p.estado like 'PENDENTE%' and ${DECIDE_PEDIDO_SQL}`, [u.id, pode(u, 'rh'), u.adm])
     // Ajustes de ponto pedidos no Meu RH: o RH decide (o próprio, só o ADM).
-    + (pode(u, 'rh') ? await n(`select count(*)::int as n from rh_ajustes_ponto where estado = 'PENDENTE' and (usuario_id <> $1 or $2)`, [u.id, Boolean(u.adm)]) : 0);
+    + await n(`select count(*)::int as n from rh_ajustes_ponto a where ${DECIDE_AJUSTE_PONTO_SQL()}`, [u.id]);
   p.folha_aprovar = await n(`select count(*)::int as n from rh_folhas fo where ${DECIDE_FOLHA_SQL}`, [u.id, u.adm]);
   p.aprovacoes += p.horas_aprovar + p.rh_aprovar + p.folha_aprovar;
   // Tarefas (aba Tarefas): as que recebi em aberto, as atrasadas e as que esperam a minha conferência.

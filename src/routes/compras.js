@@ -302,7 +302,7 @@ async function mudarComReembolso({ q, user, auditar, avisar, notificar }, { co, 
   const totalAntes = Number((await q.query('select coalesce(sum(valor), 0) as t from reembolso_despesas where reembolso_id = $1', [ree.id])).rows[0].t);
   const totalRee = centavos(totalAntes - Number(linha.valor) + valorLinha);
   const novo = await aplicarQuantidade(q, co, { quantidade, valorProduto, novoAprovado: false });
-  await q.query('update reembolso_despesas set valor = $2 where id = $1', [linha.id, valorLinha]);
+  if (Math.abs(valorLinha - Number(linha.valor)) >= 0.005) await q.query('update reembolso_despesas set valor = $2 where id = $1', [linha.id, valorLinha]);
   const sobe = valorProduto > produtoAntes + 0.009;
   const estado = sobe && ree.estado === 'APROVADO' ? 'AGUARDANDO_APROVACAO' : ree.estado;
   await q.query('update reembolsos set estado = $2, atualizado_em = now(), versao = versao + 1 where id = $1', [ree.id, estado]);
@@ -317,7 +317,8 @@ async function mudarComReembolso({ q, user, auditar, avisar, notificar }, { co, 
   await auditar('reembolso', ree.id, 'Valor do reembolso atualizado pela quantidade da compra',
     { rotulo: ree.codigo, total: totalAntes, estado: ree.estado }, { total: totalRee, estado }, m);
   const aviso = { titulo: `${ree.codigo}: valor do reembolso mudou`, texto: `Suprimentos mudou a quantidade comprada de ${it.nome} (${pedido.codigo}): ${mudancaTxt}. Reembolso ${fmt(totalAntes)} → ${fmt(totalRee)}. Motivo: ${m}` };
-  await notificar([ree.favorecido_id].filter((x) => x !== user.id), { ...aviso, link: `meus-reembolsos?id=${ree.id}` });
+  // Mesmo valor (só a quantidade estava errada): quem recebe o reembolso não precisa de aviso.
+  if (Math.abs(totalRee - totalAntes) >= 0.005) await notificar([ree.favorecido_id].filter((x) => x !== user.id), { ...aviso, link: `meus-reembolsos?id=${ree.id}` });
   if (estado === 'AGUARDANDO_APROVACAO') {
     await notificar((await quemAprovaReembolso(q, ree)).filter((x) => x !== user.id), {
       titulo: `${ree.codigo}: reembolso aguardando aprovação`,
@@ -333,37 +334,49 @@ async function mudarComReembolso({ q, user, auditar, avisar, notificar }, { co, 
   return { corpo: { ...novo, aprovacao: false, reembolso: { codigo: ree.codigo, total: totalRee, estado } } };
 }
 
-rotasCompras.post('/compras/:id/alterar-quantidade', exigir('suprimentos'), mutacao(async ({ q, user, auditar, avisar, notificar }, req) => {
-  const co = await buscarOu404(q, 'compras', id(req.params.id));
+rotasCompras.post('/compras/:id/alterar-quantidade', exigir('suprimentos'), mutacao(async (ctx, req) => {
+  const co = await buscarOu404(ctx.q, 'compras', id(req.params.id));
   if (co.versao !== versao(req.body.versao)) throw erro(409, 'Outra pessoa alterou esta compra. A tela foi atualizada.');
+  return { corpo: await mudarQuantidade(ctx, co, req.body) };
+}));
+
+// Mudança da quantidade de uma compra (decisão de 14/12/2026), pela tela "Mudar quantidade comprada" ou na
+// chegada, quando a quantidade da compra estava errada (decisão de 15/12/2026). dados: { quantidade, valor, motivo }.
+// Devolve a compra com aprovacao: true (espera o Gerente e o Diretor) ou false (valeu na hora).
+async function mudarQuantidade({ q, user, auditar, avisar, notificar }, co, dados) {
   if (co.situacao === 'CANCELADO') throw erro(400, 'Compra cancelada.');
   if (!(Number(co.quantidade) > 0)) throw erro(400, 'Esta compra veio da planilha antiga sem quantidade: use "Informar quantidade".');
   if (co.alteracao_quantidade) throw erro(409, 'Esta compra já tem uma mudança de quantidade esperando aprovação.');
   // Paga por funcionário: o valor do produto está no reembolso dele, que muda junto enquanto não foi pago.
+  // Já paga (decisão de 15/12/2026): só corrige a quantidade se o valor não mudar (o erro sai mais abaixo).
   let ree = null;
+  let erroPago = null;
   if (co.quem_paga !== 'EMPRESA') {
     ree = (await q.query('select * from reembolsos where compra_id = $1 and not despesa_extra for update', [co.id])).rows[0];
     if (!ree) throw erro(400, 'Compra paga por funcionário sem reembolso no sistema (veio do histórico): a quantidade não muda por aqui.');
     const pagos = Number((await q.query('select count(*)::int as n from pagamentos where reembolso_id = $1 and not anulado', [ree.id])).rows[0].n);
-    if (pagos > 0 || ree.estado === 'PAGO') throw erro(400, `O Financeiro já pagou o ${ree.codigo} a quem comprou: a quantidade não muda mais.`);
+    if (pagos > 0 || ree.estado === 'PAGO') erroPago = `O Financeiro já pagou o ${ree.codigo} a quem comprou: só dá para corrigir a quantidade sem mudar o valor.`;
     if (['CANCELADO', 'RECUSADO'].includes(ree.estado)) {
       throw erro(400, `O ${ree.codigo} está ${ree.estado === 'CANCELADO' ? 'cancelado' : 'recusado'}: a quantidade não muda por aqui.`);
     }
   } else {
     const pago = Number((await q.query('select coalesce(sum(valor), 0) as v from pagamentos where compra_id = $1 and not anulado', [co.id])).rows[0].v);
     if (co.pago_em || co.pago_legado || pago > 0) {
-      throw erro(400, 'O Financeiro já registrou pagamento desta compra: a quantidade não muda mais. Se o fornecedor devolveu valor, use "Registrar devolução de valor".');
+      erroPago = 'O Financeiro já registrou pagamento desta compra: só dá para corrigir a quantidade sem mudar o valor. Se o fornecedor devolveu valor, use "Registrar devolução de valor".';
     }
   }
   const it = await buscarOu404(q, 'pedido_itens', co.item_id);
   if (ehServico(it)) throw erro(400, 'É um serviço: a quantidade não muda depois da compra.');
-  const quantidade = decimal(req.body.quantidade, 'Nova quantidade', { min: 0.001, casas: 3 });
+  const quantidade = decimal(dados.quantidade, 'Nova quantidade', { min: 0.001, casas: 3 });
   await conferirQuantidade(q, it.unidade, quantidade);
   if (Math.abs(quantidade - Number(co.quantidade)) < 0.0005) throw erro(400, 'A quantidade é a mesma: informe outra.');
   await conferirAceitos(q, co, it, quantidade);
-  const valorProduto = decimal(req.body.valor, 'Novo valor do produto', { min: 0.01 });
-  const m = motivo(req.body.motivo);
+  const valorProduto = decimal(dados.valor, 'Novo valor do produto', { min: 0.01 });
   const despesas = Number((await q.query(`select ${valorDespesasSql('co')} as v from compras co where co.id = $1`, [co.id])).rows[0].v);
+  // Mesmo valor: só a quantidade estava errada. Não muda o que se paga, então não pede aprovação.
+  const mesmoValor = Math.abs(valorProduto - centavos(Number(co.valor_total) - despesas)) < 0.005;
+  if (erroPago && !mesmoValor) throw erro(400, erroPago);
+  const m = motivo(dados.motivo);
   const total = centavos(valorProduto + despesas);
   // Compra antiga sem valor aprovado: a referência é o valor atual.
   const referencia = Number(co.valor_aprovado) > 0 ? Number(co.valor_aprovado) : Number(co.valor_total);
@@ -371,12 +384,12 @@ rotasCompras.post('/compras/:id/alterar-quantidade', exigir('suprimentos'), muta
   const centro = await centroOu404(q, it.centro_id);
   const mudancaTxt = `${qtdTxt(co.quantidade)} → ${qtdTxt(quantidade)} ${it.unidade}; total ${fmt(co.valor_total)} → ${fmt(total)}`;
 
-  if (ree) return mudarComReembolso({ q, user, auditar, avisar, notificar }, { co, it, ree, pedido, centro, quantidade, valorProduto, despesas, m, mudancaTxt });
+  if (ree) return (await mudarComReembolso({ q, user, auditar, avisar, notificar }, { co, it, ree, pedido, centro, quantidade, valorProduto, despesas, m, mudancaTxt })).corpo;
 
-  if (total <= referencia + 0.009) {
+  if (total <= referencia + 0.009 || mesmoValor) {
     const novo = await aplicarQuantidade(q, co, { quantidade, valorProduto, novoAprovado: false });
     await registrarDecisao(q, { entidade: 'compra', entidadeId: co.id, etapa: 'QUANTIDADE', resultado: 'SEM_APROVACAO',
-      motivo: `${mudancaTxt}. Até o aprovado (${fmt(referencia)}): vale sem nova aprovação. Motivo: ${m}`, usuarioId: user.id });
+      motivo: `${mudancaTxt}. ${mesmoValor ? 'Mesmo valor: só a quantidade foi corrigida' : `Até o aprovado (${fmt(referencia)}): vale sem nova aprovação`}. Motivo: ${m}`, usuarioId: user.id });
     await auditar('compra', co.id, 'Quantidade da compra mudada (sem nova aprovação)',
       { rotulo: `${pedido.codigo} ${it.nome}`, quantidade: Number(co.quantidade), valor_total: Number(co.valor_total) },
       { quantidade, valor_total: novo.valor_total, situacao: novo.situacao }, m);
@@ -386,7 +399,7 @@ rotasCompras.post('/compras/:id/alterar-quantidade', exigir('suprimentos'), muta
     });
     avisar('compra', co.id);
     avisar('pedido', it.pedido_id);
-    return { corpo: { ...novo, aprovacao: false } };
+    return { ...novo, aprovacao: false };
   }
 
   // Acima do aprovado: espera o Gerente (e depois o Diretor). A compra segue como estava até a decisão.
@@ -412,8 +425,8 @@ rotasCompras.post('/compras/:id/alterar-quantidade', exigir('suprimentos'), muta
   });
   avisar('compra', co.id);
   avisar('pedido', it.pedido_id);
-  return { corpo: { ...novo, aprovacao: true, etapa } };
-}));
+  return { ...novo, aprovacao: true, etapa };
+}
 
 rotasCompras.post('/compras/:id/quantidade-decisao', mutacao(async ({ q, user, auditar, avisar, notificar }, req) => {
   const co = await buscarOu404(q, 'compras', id(req.params.id));
@@ -853,8 +866,23 @@ rotasCompras.post('/compras/:id/recebimentos', exigir('suprimentos', 'estoque'),
   // (bonificação, envio a mais). O que veio a mais fica registrado e entra no estoque com o mesmo valor
   // unitário da compra; quem pediu e Suprimentos são avisados.
   const observacoes = textoLongo(req.body.observacoes, 'Observações', { max: 1000 });
-  const aMais = Math.max(0, Math.round((quantidade - Math.max(Number(r.saldo), 0)) * 1000) / 1000);
-  if (aMais > 0.0005 && observacoes.trim().length < 5) {
+  let aMais = Math.max(0, Math.round((quantidade - Math.max(Number(r.saldo), 0)) * 1000) / 1000);
+  // Ou a quantidade da compra estava errada (decisão de 15/12/2026): só Suprimentos corrige, junto com a
+  // chegada, dizendo se o valor mudou. Vale a regra de "Mudar quantidade comprada": até o aprovado, na hora;
+  // acima, espera o Gerente e o Diretor (o pagamento e a entrada no estoque esperam); paga, não muda mais.
+  const erroDeQuantidade = aMais > 0.0005 && req.body.motivo_a_mais === 'QUANTIDADE_ERRADA';
+  let correcao = null;
+  if (erroDeQuantidade) {
+    if (!pode(user, 'suprimentos')) throw erro(403, 'Só Suprimentos corrige a quantidade da compra. Registre o que veio a mais e explique nas observações: Suprimentos é avisado.');
+    const valorMudou = bool(req.body.valor_mudou);
+    const despesas = Number((await q.query(`select ${valorDespesasSql('co')} as v from compras co where co.id = $1`, [co.id])).rows[0].v);
+    correcao = await mudarQuantidade({ q, user, auditar, avisar, notificar }, co, {
+      quantidade: Math.round((Number(co.quantidade) + aMais) * 1000) / 1000,
+      valor: valorMudou ? req.body.valor : centavos(Number(co.valor_total) - despesas),
+      motivo: `Corrigida na chegada: a quantidade da compra estava errada${valorMudou ? '' : ' (o valor não mudou)'}.${observacoes ? ` ${observacoes}` : ''}`.slice(0, 500),
+    });
+    aMais = 0;
+  } else if (aMais > 0.0005 && observacoes.trim().length < 5) {
     throw erro(400, `Chegou ${aMais} ${it.unidade} a mais do que falta receber (${Math.max(Number(r.saldo), 0)}). Explique nas observações: bonificação, envio a mais do fornecedor...`);
   }
   // Precisa de inspeção? Quem registra a chegada decide; sem resposta, vale a regra das categorias
@@ -892,7 +920,7 @@ rotasCompras.post('/compras/:id/recebimentos', exigir('suprimentos', 'estoque'),
   avisar('compra', co.id);
   avisar('inspecao', ins.id);
   avisar('pedido', pedido.id);
-  return { status: 201, corpo: { recebimento: rec, inspecao: ins } };
+  return { status: 201, corpo: { recebimento: rec, inspecao: ins, correcao: correcao && { aprovacao: correcao.aprovacao, etapa: correcao.etapa || null } } };
 }));
 
 // ---------------- Serviço prestado ----------------
@@ -1003,6 +1031,11 @@ rotasCompras.post('/inspecoes/:id/concluir', mutacao(async (ctx, req) => {
   const aprovada = decimal(req.body.aprovada, 'Quantidade aprovada', { min: 0, casas: 3 });
   const reprovada = Math.round((Number(rec.quantidade) - aprovada) * 1000) / 1000;
   if (reprovada < 0) throw erro(400, `A quantidade aprovada passa do que chegou (${Number(rec.quantidade)}).`);
+  // Mudança de quantidade esperando o Gerente e o Diretor (decisão de 15/12/2026): o valor unitário ainda
+  // pode mudar, então a entrada no estoque espera a decisão.
+  if (aprovada > 0 && co.alteracao_quantidade) {
+    throw erro(409, 'A compra tem uma mudança de quantidade esperando aprovação: a entrada no estoque espera a decisão, para o material entrar com o valor certo.');
+  }
   await conferirQuantidade(q, it.unidade, aprovada);
   if (ins.dispensada && reprovada > 0) throw erro(400, 'Categoria dispensada de inspeção: dê entrada em toda a quantidade.');
   const tratativa = reprovada > 0 ? opcao(req.body.tratativa, ['TROCA', 'DEVOLUCAO', 'RECOTACAO'], 'Tratativa das unidades com defeito') : null;

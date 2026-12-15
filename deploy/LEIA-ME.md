@@ -2,6 +2,12 @@
 
 ## Acesso e carga do RH
 
+A atualização de 15/12/2026 inclui a migração 072. Para publicar o código e as regras de ponto sem
+reimportar cadastros, use `deploy/importar-rh.ps1 -SomenteCodigo`. Depois, em ADM › Centros de custo,
+confira **Departamento responsável pelo ponto (RH)**, gerente e diretor. A migração marca
+automaticamente somente um departamento RH com nome inequívoco; sem responsável, os pedidos
+permanecem pendentes. Gerente/diretor do RH aprovam o ponto uns dos outros, nunca o próprio.
+
 Para importar apenas as grades semanais individuais já conferidas, no PowerShell do Windows execute:
 
 ```powershell

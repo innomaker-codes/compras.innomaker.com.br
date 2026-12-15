@@ -69,6 +69,11 @@ rotasDocumentos.post(['/documentos','/documentos/plano-estudo','/documentos/soli
 async function podeBaixar(db, user, d) {
   if (user.adm || d.enviado_por === user.id) return true;
   if (!d.entidade) return false;
+  if(d.entidade==='rh_ajuste_ponto'){
+    if(pode(user,'rh'))return true;
+    return Boolean((await db.query(`select 1 from rh_ajustes_ponto a join centros_custo c on c.ativo and c.departamento and c.aprova_ponto_rh
+      where a.id=$1 and a.usuario_id<>$2 and coalesce(a.criado_por,a.usuario_id)<>$2 and ($2=c.gerente_id or $2=c.diretor_id)`,[d.entidade_id,user.id])).rows[0]);
+  }
   // Um comprovante pode ser compartilhado por despesas de vários reembolsos.
   // Confira todas as referências, inclusive quando o arquivo pertence à compra.
   if (['despesa', 'compra'].includes(d.entidade)) {

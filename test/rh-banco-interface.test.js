@@ -24,7 +24,7 @@ test('Resumo não confunde jornada em aberto com zero e total considera só dias
   assert.match(html,/<td>−2h 00m<\/td>/);assert.match(html,/2 dia\(s\) exibido\(s\)/);
 });
 
-test('Previsto de hoje aparece antes da última saída; futuro e dias anteriores à matrícula ficam fora do resumo',()=>{
+test('Previsto de hoje aparece antes da última saída; futuro e dias anteriores à primeira batida ficam fora do resumo',()=>{
   const dias=[{...dia,data:'2026-12-13'},{...dia,saldo:null},{...dia,data:'2026-12-15',saldo:null}];
   assert.deepEqual(resumoDiasBanco(dias,'2026-12-14','2026-12-14'),{previsto:240,trabalhado:120,abono:0});
   assert.equal(dias[1].saldo,null);

@@ -267,7 +267,12 @@ test('Registro direto sem integração falha sem gravar batida nem marcar o ajus
   const db=await obterBanco();
   const uid=(await db.query("insert into usuarios(email,nome) values('registro-sem-integracao@innomaker.test','Pessoa sem integração') returning id")).rows[0].id;
   await db.query('insert into rh_funcionarios(usuario_id,ponto_id) values($1,88088)',[uid]);
-  const r=await chamar(RH,'POST','/api/rh/ajustes-ponto',{usuario_id:uid,acao:'INCLUIR',data:'2026-04-27',hora:'08:00',tipo:'ENTRADA',motivo:'Batida faltante informada pelo funcionário'});
+  for (const hora of ['9:00', '09:0', '09:00texto', '09:00:30', '24:00', '09:60']) {
+    const invalida=await chamar(RH,'POST','/api/rh/ajustes-ponto',{usuario_id:uid,acao:'INCLUIR',data:'2026-04-27',hora,tipo:'ENTRADA',motivo:'Conferência do formato da hora'});
+    assert.equal(invalida.status,400,JSON.stringify(invalida.corpo));
+    assert.match(invalida.corpo.erro,/HH:MM/);
+  }
+  const r=await chamar(RH,'POST','/api/rh/ajustes-ponto',{usuario_id:uid,itens:[{acao:'INCLUIR',data:'2026-04-27',hora:'08:00',tipo:'ENTRADA'},{acao:'INCLUIR',data:'2026-04-27',hora:'09:00',tipo:'SAIDA'}],motivo:'Batidas faltantes informadas pelo funcionário'});
   assert.equal(r.status,503,JSON.stringify(r.corpo));
   assert.equal((await db.query('select id from rh_ajustes_ponto where usuario_id=$1',[uid])).rows.length,0);
   assert.equal((await db.query('select id from rh_batidas where pessoa_id=88088')).rows.length,0);

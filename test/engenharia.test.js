@@ -67,6 +67,9 @@ before(async () => {
   await semear();
   const db = await obterBanco();
   await db.query(`update usuarios set grupos = array_append(grupos, 'RH') where email = $1`, [RH]);
+  await db.query('update centros_custo set aprova_ponto_rh=false');
+  await db.query(`insert into centros_custo(tipo,nome,departamento,aprova_ponto_rh,gerente_id,diretor_id)
+    select 'AREA','RH responsável pelo ponto',true,true,r.id,a.id from usuarios r,usuarios a where r.email=$1 and a.email=$2`,[RH,ADM]);
   ({ server: servidor } = await criarServidor());
   await new Promise((r) => servidor.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${servidor.address().port}`;
@@ -300,7 +303,7 @@ test('RH: batidas do PontoFácil (liga pelo e-mail), banco de horas com hora ext
 
 test('Ponto: a pessoa pede o ajuste no Meu RH, o RH aprova e o sistema grava no PontoFácil com o motivo', async () => {
   // Pede para corrigir a entrada das 08:00 para 07:30.
-  const pedido = await chamar(FUNC, 'POST', '/api/rh/ajustes-ponto', { acao: 'ALTERAR', batida_id: 100, hora: '07:30', tipo: 'ENTRADA', motivo: 'Cheguei 07:30, o totem estava sem internet' });
+  const pedido = await chamar(FUNC, 'POST', '/api/rh/ajustes-ponto', { acao: 'ALTERAR', batida_id: 100, hora: '07:30', tipo: 'ENTRADA', motivo: 'Cheguei 07:30, o totem estava sem internet',confirmar_avisos:true });
   assert.equal(pedido.status, 201, JSON.stringify(pedido.corpo));
   assert.equal((await chamar(FUNC, 'POST', '/api/rh/ajustes-ponto', { acao: 'ALTERAR', batida_id: 100, hora: '07:40', tipo: 'ENTRADA', motivo: 'Pedido repetido' })).status, 409);
   assert.equal((await chamar(FUNC, 'POST', '/api/rh/ajustes-ponto', { acao: 'EXCLUIR', batida_id: 999, motivo: 'Batida de outra pessoa' })).status, 400);
@@ -312,7 +315,7 @@ test('Ponto: a pessoa pede o ajuste no Meu RH, o RH aprova e o sistema grava no 
   // Quem pediu não decide; o RH aprova e a correção vai para o PontoFácil.
   assert.equal((await chamar(FUNC, 'POST', `/api/rh/ajustes-ponto/${a.id}/decidir`, { aprovar: true, versao: a.versao })).status, 403);
   const antes = ponto.chamadas.length;
-  const ok = await chamar(RH, 'POST', `/api/rh/ajustes-ponto/${a.id}/decidir`, { aprovar: true, versao: a.versao });
+  const ok = await chamar(RH, 'POST', `/api/rh/ajustes-ponto/${a.id}/decidir`, { aprovar: true, versao: a.versao,confirmar_avisos:true });
   assert.equal(ok.status, 200, JSON.stringify(ok.corpo));
   assert.equal(ok.corpo.estado, 'APLICADO');
   const put = ponto.chamadas.slice(antes).find((c) => c.metodo === 'PUT');
@@ -324,7 +327,7 @@ test('Ponto: a pessoa pede o ajuste no Meu RH, o RH aprova e o sistema grava no 
   assert.equal(banco.dias.find((d) => d.data === diaPonto).trabalhado, 630);
   assert.equal(banco.ajustes.find((x) => x.id === a.id).estado, 'APLICADO');
   // Incluir uma batida e o RH recusar: nada vai para o PontoFácil.
-  const inc = await chamar(FUNC, 'POST', '/api/rh/ajustes-ponto', { acao: 'INCLUIR', data: diaPonto, hora: '20:00', tipo: 'ENTRADA', motivo: 'Voltei para terminar o relatório' });
+  const inc = await chamar(FUNC, 'POST', '/api/rh/ajustes-ponto', { itens:[{acao:'INCLUIR',data:diaPonto,hora:'20:00',tipo:'ENTRADA'},{acao:'INCLUIR',data:diaPonto,hora:'21:00',tipo:'SAIDA'}], motivo: 'Voltei para terminar o relatório',confirmar_avisos:true });
   assert.equal(inc.status, 201, JSON.stringify(inc.corpo));
   const v = (await chamar(RH, 'GET', '/api/rh/ajustes-ponto?escopo=aprovar')).corpo.find((x) => x.id === inc.corpo.id).versao;
   const n = ponto.chamadas.length;
@@ -426,9 +429,10 @@ test('HH no Financeiro: fecha o mês por projeto (D custo do projeto, C redutora
 
 test('RH registra diretamente, demais perfis aguardam aprovação e ninguém registra por outro sem RH', async () => {
   const db=await obterBanco(), uid=await idDe(FUNC), rhId=await idDe(RH);
-  const dados={usuario_id:uid,acao:'INCLUIR',data:hojeISO(),hora:'21:00',tipo:'ENTRADA',motivo:'Registro de teste pela equipe do RH'};
+  const dataDireta=somar(diaPonto,-1),dataFila=somar(diaPonto,-2);
+  const dados={usuario_id:uid,itens:[{acao:'INCLUIR',data:dataDireta,hora:'18:00',tipo:'ENTRADA'},{acao:'INCLUIR',data:dataDireta,hora:'19:00',tipo:'SAIDA'}],motivo:'Registro de teste pela equipe do RH',confirmar_avisos:true};
   const antesDaFila=ponto.chamadas.length;
-  const fila=(await chamar(FUNC,'POST','/api/rh/ajustes-ponto',dados));
+  const fila=(await chamar(FUNC,'POST','/api/rh/ajustes-ponto',{...dados,itens:dados.itens.map(i=>({...i,data:dataFila}))}));
   assert.equal(fila.status,201,JSON.stringify(fila.corpo));assert.equal(fila.corpo.estado,'PENDENTE');
   assert.equal(ponto.chamadas.length,antesDaFila,'pedido de quem não é RH não grava no PontoFácil');
   assert.equal((await chamar(GERENTE,'POST','/api/rh/ajustes-ponto',dados)).status,403);
@@ -437,14 +441,14 @@ test('RH registra diretamente, demais perfis aguardam aprovação e ninguém reg
   const n=ponto.chamadas.filter(c=>c.metodo==='POST').length;
   let r=await incluir();assert.equal(r.status,201);const aplicado=await r.json();assert.equal(aplicado.estado,'APLICADO');
   r=await incluir();assert.equal(r.status,201);assert.deepEqual(await r.json(),aplicado);
-  assert.equal(ponto.chamadas.filter(c=>c.metodo==='POST').length,n+1,'reenvio não duplica batida externa');
+  assert.equal(ponto.chamadas.filter(c=>c.metodo==='POST').length,n+2,'reenvio não duplica o par de batidas externas');
   const a=(await db.query('select estado,decidido_por from rh_ajustes_ponto where id=$1',[aplicado.id])).rows[0];
   assert.equal(a.estado,'APLICADO');assert.equal(a.decidido_por,rhId);
-  const idBatida=ponto.batidas.at(-1).id;
-  const corrigir=await chamar(RH,'POST','/api/rh/ajustes-ponto',{...dados,acao:'ALTERAR',batida_id:idBatida,hora:'21:30'});
+  const idBatida=ponto.batidas.at(-2).id,idSaida=ponto.batidas.at(-1).id;
+  const corrigir=await chamar(RH,'POST','/api/rh/ajustes-ponto',{...dados,itens:[{acao:'ALTERAR',batida_id:idBatida,hora:'18:30',tipo:'ENTRADA'}]});
   assert.equal(corrigir.status,201,JSON.stringify(corrigir.corpo));assert.equal(corrigir.corpo.estado,'APLICADO');
-  assert.equal((await db.query('select hora from rh_batidas where id=$1',[idBatida])).rows[0].hora,'21:30');
-  const excluir=await chamar(ADM,'POST','/api/rh/ajustes-ponto',{...dados,acao:'EXCLUIR',batida_id:idBatida});
+  assert.equal((await db.query('select hora from rh_batidas where id=$1',[idBatida])).rows[0].hora,'18:30');
+  const excluir=await chamar(ADM,'POST','/api/rh/ajustes-ponto',{...dados,itens:[{acao:'EXCLUIR',batida_id:idBatida},{acao:'EXCLUIR',batida_id:idSaida}]});
   assert.equal(excluir.status,201,JSON.stringify(excluir.corpo));assert.equal(excluir.corpo.estado,'APLICADO');
   assert.equal((await db.query('select id from rh_batidas where id=$1',[idBatida])).rows.length,0);
   // O pedido do funcionário continua pendente: o registro do RH não decide o pedido dele.
