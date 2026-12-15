@@ -2,6 +2,7 @@ node_modules/
 data/
 .env
 deploy/.env.producao
+deploy/google-rh/
 *.log
 
 # Dados exportados das planilhas (pessoais e financeiros): nunca no Git.
