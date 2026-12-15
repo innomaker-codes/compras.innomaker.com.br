@@ -233,7 +233,7 @@ export async function avisarItens(ctx, itens) {
       }
     } else if (['NAO_ENVIADO', 'NOVA_COTACAO'].includes(it.estado)) {
       alvos = await idsComArea(q, 'suprimentos');
-      titulo = `${pedido.codigo}: itens para cotar`;
+      titulo = it.motivo_aviso && it.estado === 'NOVA_COTACAO' ? `${pedido.codigo}: itens recusados e devolvidos para nova cotação` : `${pedido.codigo}: itens para cotar`;
       link = 'cotacoes';
     } else if (it.estado === 'APROVADO') {
       alvos = [...await idsComArea(q, 'suprimentos'), pedido.solicitante_id];
@@ -248,7 +248,8 @@ export async function avisarItens(ctx, itens) {
       if (!a) continue;
       const chave = `${a}|${titulo}`;
       if (!grupos.has(chave)) grupos.set(chave, { alvo: a, titulo, link, nomes: [] });
-      grupos.get(chave).nomes.push(it.nome);
+      // Observação de quem recusou ou devolveu: vai junto no aviso.
+      grupos.get(chave).nomes.push(it.motivo_aviso ? `${it.nome} (${it.motivo_aviso.length > 140 ? `${it.motivo_aviso.slice(0, 140)}…` : it.motivo_aviso})` : it.nome);
     }
   }
   for (const g of grupos.values()) {
@@ -986,7 +987,7 @@ rotasPedidos.post('/itens/decisoes', mutacao(async (ctx, req) => {
     if (dispensaDiretor) await registrarDecisao(q, { entidade: 'item', entidadeId: it.id, etapa: 'COMERCIAL_DIRETOR', resultado: 'DISPENSADA', motivo: dispensaDiretor, usuarioId: user.id });
     await auditar('item', it.id, `Decisão: ${{ APROVADO: 'aprovado', RECUSADO: 'recusado', ALTERACAO: 'alteração pedida' }[resultado]}`,
       { estado: it.estado, rotulo: it.nome }, { estado }, m);
-    mudados.push(novo);
+    mudados.push(resultado === 'APROVADO' ? novo : { ...novo, motivo_aviso: m });
     pedidos.add(it.pedido_id);
     if (resultado === 'RECUSADO') recusados.push({ pedidoId: it.pedido_id, nome: it.nome, motivo: m });
   }
@@ -1133,6 +1134,14 @@ rotasPedidos.post('/itens/reenviar-aprovacao', exigir('suprimentos'), mutacao(as
   }
   return { corpo: { enviados, ignorados: emAprovacao.length - liberados.length } };
 }));
+// Item que o Gerente/Gestor ou o Diretor recusou e devolveu para Suprimentos: a observação dele, enquanto não
+// houver uma nova cotação enviada (15/12/2026).
+const DEVOLUCAO_SQL = `case when i.estado = 'NOVA_COTACAO' then (
+    select json_build_object('motivo', d.motivo, 'data', d.data, 'quem', u.nome, 'etapa', d.etapa)
+      from decisoes d left join usuarios u on u.id = d.usuario_id
+     where d.entidade = 'item' and d.entidade_id = i.id and d.resultado = 'ALTERACAO' and d.destino = 'SUPRIMENTOS'
+       and d.id > coalesce((select max(c.id) from decisoes c where c.entidade = 'item' and c.entidade_id = i.id and c.etapa = 'COTACAO'), 0)
+     order by d.id desc limit 1) end as devolucao,`;
 rotasPedidos.get('/cotacoes', exigir('suprimentos', 'consulta'), async (req, res) => {
   const db = await obterBanco();
   const aba = req.query.aba || 'para_cotar';
@@ -1156,7 +1165,8 @@ rotasPedidos.get('/cotacoes', exigir('suprimentos', 'consulta'), async (req, res
         'prazo_dias', x.prazo_dias, 'pagamento', x.pagamento, 'validade', x.validade, 'link', x.link,
         'origem', x.origem, 'escolhida', x.escolhida) order by x.id), '[]'::json)
        from cotacoes x left join fornecedores fx on fx.id = x.fornecedor_id
-      where x.item_id = i.id and x.ativo) as lista_propostas,`);
+      where x.item_id = i.id and x.ativo) as lista_propostas,
+    ${DEVOLUCAO_SQL}`);
   const r = await db.query(`${sel} where ${where} order by i.aguardando_desde, i.pedido_id, i.seq limit 500`);
   res.json(r.rows);
 });

@@ -2,55 +2,147 @@
 // cuida, em camadas (Minhas datas, Compras, Financeiro, Empréstimos LAVA, Manutenção, Engenharia, RH, Eventos
 // da empresa, Férias e folgas, Feriados). Cada camada liga e desliga; a escolha fica guardada no navegador.
 // Os calendários antigos (Suprimentos, Manutenção e o próprio #/calendario) levam a Tarefas › Calendário.
-import { api, h, aoClicar, cabecalho, tabela, dataBR, hojeISO, mesISO } from '../ui.js';
-import { mesBR } from '../graficos.js';
+//
+// Desde 15/12/2026 desenhado com o EventCalendar (MIT, public/js/vendor/event-calendar.esm.js), carregado só
+// no navegador: Mês, Semana e Lista. As tarefas de Engenharia aparecem do início ao fim. Clicar numa tarefa
+// abre o painel da tarefa; clicar num dia cria uma tarefa com esse prazo (quando a tela de Tarefas passa
+// abrirTarefa e novaTarefa). Arrastar muda o prazo das avulsas (quem passou e o ADM) e das pessoais (a dona);
+// as do cronograma não arrastam (a data é do Gerente, no Cronograma).
+import { api, h, avisar } from '../ui.js';
 
 const CHAVE = 'calendario-camadas-ocultas';
-const ocultasGuardadas = () => { try { return new Set(JSON.parse(localStorage.getItem(CHAVE) || '[]')); } catch { return new Set(); } };
-const guardar = (set) => { try { localStorage.setItem(CHAVE, JSON.stringify([...set])); } catch { /* sem armazenamento */ } };
+const CHAVE_VISAO = 'calendario-visao';
+const VISOES = { dayGridMonth: 'Mês', dayGridWeek: 'Semana', listMonth: 'Lista' };
+const lerLocal = (k, padrao) => { try { return JSON.parse(localStorage.getItem(k) || 'null') ?? padrao; } catch { return padrao; } };
+const gravarLocal = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* sem armazenamento */ } };
+const diaMais = (iso, n) => new Date(Date.parse(`${iso}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
+const isoLocal = (d) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+
+let biblioteca = null;
+const carregarBiblioteca = () => (biblioteca ||= import('../vendor/event-calendar.esm.js').then((m) => m.default));
+let anterior = null; // um calendário por vez: o da tela anterior é desfeito ao abrir outro
+
+// Evento do servidor → evento do EventCalendar.
+function paraCalendario(ev, i) {
+  const hora = ev.hora_inicio ? `${ev.data} ${ev.hora_inicio}` : null;
+  const e = {
+    id: String(i),
+    allDay: !hora,
+    start: hora || ev.inicio || ev.data,
+    title: ev.titulo,
+    startEditable: Boolean(ev.arrasta),
+    durationEditable: false,
+    classNames: [`cam-${ev.camada.toLowerCase()}`, ev.atrasado && 'atrasado', ev.finalizado && 'finalizado', ev.arrasta && 'arrasta'].filter(Boolean),
+    extendedProps: { ev },
+  };
+  if (!hora) e.end = diaMais(ev.data, 1);
+  else if (ev.hora_fim && ev.hora_fim > ev.hora_inicio) e.end = `${ev.data} ${ev.hora_fim}`;
+  return e;
+}
 
 export const calendarioGeral = {
-  titulo: 'Calendário', entidades: ['compra', 'pedido', 'manutencao', 'manutencao_plano', 'emprestimo', 'pagamento', 'rh_evento', 'rh_pedido'],
-  async montar(el, _params, { embutida = false } = {}) {
-    let mes = mesISO();
-    const ocultas = ocultasGuardadas();
+  titulo: 'Calendário', entidades: ['compra', 'pedido', 'manutencao', 'manutencao_plano', 'emprestimo', 'pagamento', 'rh_evento', 'rh_pedido', 'tarefa', 'cronograma'],
+  async montar(el, _params, { abrirTarefa, novaTarefa } = {}) {
+    const ocultas = new Set(lerLocal(CHAVE, []));
     let dados = { camadas: [], eventos: [] };
-    const classe = (ev) => `evento cam-${ev.camada.toLowerCase()}${ev.atrasado ? ' atrasado' : ''}${ev.finalizado ? ' finalizado' : ''}`;
-    const desenhar = () => {
-      const eventos = dados.eventos.filter((ev) => !ocultas.has(ev.camada));
-      const [a, m] = mes.split('-').map(Number);
-      const dias = new Date(Date.UTC(a, m, 0)).getUTCDate();
-      const inicio = (new Date(Date.UTC(a, m - 1, 1)).getUTCDay() + 6) % 7; // segunda primeiro
-      const porDia = {};
-      eventos.forEach((ev) => { (porDia[ev.data] ||= []).push(ev); });
-      const celulas = [];
-      for (let i = 0; i < inicio; i++) celulas.push(h`<div class="dia vazio-dia"></div>`);
-      for (let d = 1; d <= dias; d++) {
-        const iso = `${mes}-${String(d).padStart(2, '0')}`;
-        celulas.push(h`<div class="dia ${iso === hojeISO() ? 'hoje' : ''}"><span class="n">${d}</span>
-          ${(porDia[iso] || []).map((ev) => h`<a href="#/${ev.link}" class="${classe(ev)}" data-cor="${ev.cor || ''}" title="${ev.titulo}${ev.sub ? ` · ${ev.sub}` : ''}">${ev.titulo}</a>`)}</div>`);
-      }
+    let periodo = null;
+    let pedido = 0;
+    el.innerHTML = h`<div class="camadas cal-camadas" role="group" aria-label="Camadas" data-camadas></div><div class="cal-ec" data-ec></div>`.toString();
+    const caixaCamadas = el.querySelector('[data-camadas]');
+    const alvo = el.querySelector('[data-ec]');
+    let ec = null;
+
+    const desenharCamadas = () => {
       const conta = (id) => dados.eventos.filter((ev) => ev.camada === id).length;
-      const navegar = h`<button class="btn" data-acao="mes" data-id="-1">Anterior</button><strong class="mes-atual">${mesBR(mes)}</strong><button class="btn" data-acao="mes" data-id="1">Próximo</button><button class="btn" data-acao="hoje">Hoje</button>`;
-      el.innerHTML = h`${embutida ? h`<div class="filtros"><span class="sub">Tudo o que é seu ou de que você cuida, num calendário só. Ligue e desligue as camadas.</span><span class="espaco"></span>${navegar}</div>`
-        : cabecalho('Calendário', 'Tudo o que é seu ou de que você cuida, num calendário só. Ligue e desligue as camadas.', navegar)}
-        <div class="camadas" role="group" aria-label="Camadas">${dados.camadas.map((c) => h`<button type="button" class="camada cam-${c.id.toLowerCase()}" data-acao="camada" data-id="${c.id}" aria-pressed="${String(!ocultas.has(c.id))}"><i></i>${c.rotulo}<span class="cont">${conta(c.id)}</span></button>`)}</div>
-        <div class="calendario">${['seg', 'ter', 'qua', 'qui', 'sex', 'sáb', 'dom'].map((d) => h`<div class="dia-semana">${d}</div>`)}${celulas}</div>
-        <section class="bloco"><h2>No mês</h2>${tabela({ linhas: eventos.map((ev, i) => ({ ...ev, id: i })), vazio: 'Nada marcado neste mês nas camadas ligadas.', colunas: [
-          { titulo: 'Data', valor: (ev) => h`${dataBR(ev.data)}${ev.atrasado ? h`<span class="sub texto-perigo">atrasado</span>` : ''}` },
-          { titulo: 'O quê', valor: (ev) => h`<a href="#/${ev.link}">${ev.titulo}</a>${ev.sub ? h`<span class="sub">${ev.sub}</span>` : ''}` },
-          { titulo: 'Camada', valor: (ev) => dados.camadas.find((c) => c.id === ev.camada)?.rotulo || ev.camada },
-        ] })}</section>`.toString();
-      // Cor do tipo de evento (ADM › Configurações › Estrutura): aplicada aqui, a página não aceita estilo no HTML.
-      el.querySelectorAll?.('.calendario [data-cor]').forEach((a) => { if (/^#[0-9a-f]{6}$/i.test(a.dataset.cor)) a.style.setProperty('--cam', a.dataset.cor); });
+      caixaCamadas.innerHTML = h`${dados.camadas.map((c) => h`<button type="button" class="camada cam-${c.id.toLowerCase()}" data-camada="${c.id}" aria-pressed="${String(!ocultas.has(c.id))}"><i></i>${c.rotulo}<span class="cont">${conta(c.id)}</span></button>`)}`.toString();
     };
-    const carregar = async () => { dados = await api(`/api/calendario/geral?mes=${mes}`); desenhar(); };
-    aoClicar(el, {
-      mes: async (passo) => { const [a, m] = mes.split('-').map(Number); mes = new Date(Date.UTC(a, m - 1 + Number(passo), 1)).toISOString().slice(0, 7); await carregar(); },
-      hoje: async () => { mes = mesISO(); await carregar(); },
-      camada: (id) => { if (ocultas.has(id)) ocultas.delete(id); else ocultas.add(id); guardar(ocultas); desenhar(); },
+    const aplicar = () => {
+      desenharCamadas();
+      ec?.setOption('events', dados.eventos.filter((ev) => !ocultas.has(ev.camada)).map(paraCalendario));
+    };
+    const carregar = async () => {
+      if (!periodo) return;
+      const n = ++pedido;
+      const r = await api(`/api/calendario/geral?de=${periodo.de}&ate=${periodo.ate}`);
+      if (n !== pedido) return;
+      dados = r;
+      aplicar();
+    };
+    caixaCamadas.addEventListener('click', (ev) => {
+      const b = ev.target.closest('[data-camada]');
+      if (!b) return;
+      const id = b.dataset.camada;
+      if (ocultas.has(id)) ocultas.delete(id); else ocultas.add(id);
+      gravarLocal(CHAVE, [...ocultas]);
+      aplicar();
     });
-    await carregar();
-    return { recarregar: carregar };
+
+    let EventCalendar;
+    try { EventCalendar = await carregarBiblioteca(); } catch {
+      alvo.textContent = 'Não foi possível abrir o calendário. Recarregue a página.';
+      return { recarregar: async () => {} };
+    }
+    if (anterior && !anterior.alvo.isConnected) { try { EventCalendar.destroy(anterior.ec); } catch { /* já desfeito */ } }
+    const visao = VISOES[lerLocal(CHAVE_VISAO, '')] ? lerLocal(CHAVE_VISAO, '') : 'dayGridMonth';
+    ec = EventCalendar.create(alvo, {
+      view: visao,
+      locale: 'pt-BR',
+      firstDay: 1,
+      height: 'auto',
+      headerToolbar: { start: 'prev,next today', center: 'title', end: 'dayGridMonth,dayGridWeek,listMonth' },
+      buttonText: { today: 'Hoje', dayGridMonth: 'Mês', dayGridWeek: 'Semana', listMonth: 'Lista', close: 'Fechar' },
+      allDayContent: 'Dia todo',
+      noEventsContent: 'Nada marcado nas camadas ligadas.',
+      moreLinkContent: (arg) => `+${arg.num} mais`,
+      dayMaxEvents: true,
+      editable: true,
+      eventStartEditable: false,
+      eventDurationEditable: false,
+      eventTimeFormat: { hour: '2-digit', minute: '2-digit' },
+      events: [],
+      datesSet: (info) => {
+        const de = String(info.startStr).slice(0, 10);
+        const ate = diaMais(String(info.endStr).slice(0, 10), -1);
+        gravarLocal(CHAVE_VISAO, info.view?.type || visao);
+        if (periodo?.de === de && periodo?.ate === ate) return;
+        periodo = { de, ate };
+        carregar().catch((e) => avisar(e.message, 'erro'));
+      },
+      eventContent: (info) => {
+        const ev = info.event.extendedProps.ev;
+        if (!String(info.view?.type).startsWith('list')) return undefined;
+        return { html: h`${info.timeText ? h`<span class="ec-event-time">${info.timeText}</span>` : ''}<span class="cal-titulo">${ev.titulo}</span>${ev.sub ? h`<span class="sub">${ev.sub}</span>` : ''}`.toString() };
+      },
+      eventDidMount: (info) => {
+        const ev = info.event.extendedProps.ev;
+        info.el.title = `${ev.titulo}${ev.sub ? ` · ${ev.sub}` : ''}`;
+        // Cor do tipo de evento (ADM › Configurações › Estrutura): a página não aceita estilo no HTML.
+        if (/^#[0-9a-f]{6}$/i.test(ev.cor || '')) info.el.style.setProperty('--cam', ev.cor);
+      },
+      eventClick: (info) => {
+        info.jsEvent?.preventDefault?.();
+        const ev = info.event.extendedProps.ev;
+        if (ev.tarefa && abrirTarefa) abrirTarefa(ev.tarefa);
+        else if (ev.link) location.hash = `#/${ev.link}`;
+      },
+      dateClick: novaTarefa ? (info) => novaTarefa(isoLocal(info.date)) : undefined,
+      eventDrop: async (info) => {
+        const ev = info.event.extendedProps.ev;
+        const prazo = isoLocal(info.event.start);
+        try {
+          await api(`/api/tarefas/avulsa/${ev.tarefa.split('-')[1]}/prazo`, { metodo: 'POST', dados: { prazo, versao: ev.versao } });
+          avisar('Prazo alterado.');
+        } catch (e) {
+          info.revert();
+          avisar(e.message, 'erro');
+        }
+        await carregar().catch(() => {});
+      },
+    });
+    anterior = { ec, alvo };
+    return {
+      recarregar: carregar,
+      sair: () => { try { EventCalendar.destroy(ec); } catch { /* já desfeito */ } if (anterior?.ec === ec) anterior = null; },
+    };
   },
 };

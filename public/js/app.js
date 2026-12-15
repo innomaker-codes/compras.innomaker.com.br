@@ -62,7 +62,7 @@ const MENU = [
   { rota: 'projetos', rotulo: 'Projetos', icone: 'servicos', n: ['ausencias_cronograma'] },
   // Disponibilidade (da Central de RH antiga): quem está na jornada em cada meia hora da semana. Para os
   // Gerentes e Diretores dos centros, o RH e o ADM.
-  { rota: 'disponibilidade', rotulo: 'Disponibilidade', icone: 'grade', ver: () => estado.usuario.adm || pode('rh') || Boolean(estado.papeis?.aprova) },
+  { rota: 'disponibilidade', rotulo: 'Disponibilidade', icone: 'grade', ver: () => estado.usuario.adm || pode('rh') || Boolean(estado.papeis?.disponibilidade) },
   { grupo: 'RH', ver: () => pode('rh') },
   {rota:'rh-painel',rotulo:'Painel do RH',icone:'grade',ver:()=>pode('rh')},
   {rota:'rh-creditos',rotulo:'Créditos de horas',icone:'lista',ver:()=>pode('rh')},

@@ -130,7 +130,7 @@ test('todas as telas renderizam com os dados reais do servidor', async (t) => {
   // Endereços antigos não têm tela: o roteador leva à tela única (conferido no teste das telas juntadas).
   for (const [rota, pagina] of Object.entries(PAGINAS).filter(([, p]) => !p.redireciona)) await t.test(rota, async () => {
     const el = new Saida();
-    const id = rota === 'projeto' ? ids.projeto : rota === 'pedido' ? ids.pedido : rota === 'estoque-item' ? ids.estoque : rota === 'om' ? ids.om : rota === 'equipamento' ? ids.equipamento : '';
+    const id = ['projeto', 'projeto-equipe', 'projeto-disponibilidade'].includes(rota) ? ids.projeto : rota === 'pedido' ? ids.pedido : rota === 'estoque-item' ? ids.estoque : rota === 'om' ? ids.om : rota === 'equipamento' ? ids.equipamento : '';
     const parametros = new URLSearchParams(id ? { id: String(id) } : {});
     if (rota === 'etiquetas') { parametros.set('texto', 'LAVA'); parametros.set('qtd', '12'); }
     await pagina.montar(el, parametros);

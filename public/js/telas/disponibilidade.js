@@ -2,6 +2,8 @@
 // (Planilha de Horas) em cada meia hora da semana, das 06:00 à meia-noite. Feriados, férias, atestados de dia
 // inteiro e eventos que abonam tiram a pessoa do bloco. Jornada prevista não quer dizer livre para reunião.
 // Para os Gerentes e Diretores dos centros, o RH e o ADM. Servidor: GET /api/rh/disponibilidade.
+// Desde 15/12/2026: o Gerente e o Diretor veem só as equipes dos seus projetos e departamentos com voucher
+// (o RH e o ADM, todos). Cada projeto tem a aba Disponibilidade (telas/projeto-equipe.js), só com a equipe.
 import { api, h, avisar, painel, numeros, cabecalho, abas, dataBR, hojeISO, normal } from '../ui.js';
 import { clicar } from './engenharia.js';
 import { HORAS } from './planilha-horas.js';
@@ -15,7 +17,7 @@ const nivel = (n, total) => (!n || !total ? 0 : Math.min(6, Math.max(1, Math.cei
 export const disponibilidade = {
   titulo: 'Disponibilidade',
   entidades: ['rh', 'rh_evento', 'rh_pedido'],
-  async montar(el, params) {
+  async montar(el, params, { centro = null } = {}) {
     visualRh(el);
     let semana = /^\d{4}-\d{2}-\d{2}$/.test(params?.get('semana') || '') ? params.get('semana') : hojeISO();
     let aba = 'mapa';
@@ -74,19 +76,22 @@ export const disponibilidade = {
     };
 
     const desenhar = () => {
-      el.innerHTML = h`${cabecalhoRh('Disponibilidade', 'Visão da equipe, mapa de calor e planejamento de horários.',
-        h`<button class="btn" data-acao="csv">Baixar CSV</button><button class="btn" data-acao="imprimir">Imprimir / PDF</button>`)}
+      const botoes = h`<button class="btn" data-acao="csv">Baixar CSV</button><button class="btn" data-acao="imprimir">Imprimir / PDF</button>`;
+      const grupos = centro ? [['todos', 'A equipe toda'], ['pessoas', 'Escolher pessoas']]
+        : [['todos', 'Todos'], ['departamento', 'Um departamento'], ['projeto', 'Um projeto'], ['pessoas', 'Escolher pessoas']];
+      el.innerHTML = h`${centro ? '' : cabecalhoRh('Disponibilidade', 'Visão da equipe, mapa de calor e planejamento de horários.', botoes)}
         ${abas([['mapa', 'Mapa da semana'], ['painel', 'Painel']], aba)}
         <div class="filtros">
           <button class="btn" data-acao="semana" data-id="-7" aria-label="Semana anterior">‹</button>
           <label>Semana de<input type="date" data-semana value="${d.semana}"></label>
           <button class="btn" data-acao="semana" data-id="7" aria-label="Próxima semana">›</button>
           <button class="btn" data-acao="estaSemana">Esta semana</button>
-          <label>Quem entra<select data-f="grupo">${[['todos', 'Todos'], ['departamento', 'Um departamento'], ['projeto', 'Um projeto'], ['pessoas', 'Escolher pessoas']].map(([v, r]) => h`<option value="${v}" ${f.grupo === v ? 'selected' : ''}>${r}</option>`)}</select></label>
+          <label>Quem entra<select data-f="grupo">${grupos.map(([v, r]) => h`<option value="${v}" ${f.grupo === v ? 'selected' : ''}>${r}</option>`)}</select></label>
           ${f.grupo === 'departamento' ? h`<label>Departamento<select data-f="departamento"><option value="">Escolha</option>${d.departamentos.map((x) => h`<option value="${x}" ${f.departamento === x ? 'selected' : ''}>${x}</option>`)}</select></label>` : ''}
           ${f.grupo === 'projeto' ? h`<label>Projeto<select data-f="projeto"><option value="">Escolha</option>${d.projetos.map((x) => h`<option value="${x.id}" ${f.projeto === String(x.id) ? 'selected' : ''}>${x.nome}</option>`)}</select></label>` : ''}
           ${f.grupo === 'pessoas' ? h`<button class="btn" data-acao="escolher">Escolher pessoas (${escolhidas.size})</button>` : ''}
           <label>Procurar pessoa<select data-f="pessoa"><option value="">Ninguém em destaque</option>${d.pessoas.map((p) => h`<option value="${p.id}" ${f.pessoa === String(p.id) ? 'selected' : ''}>${p.nome}</option>`)}</select></label>
+          ${centro ? h`<span class="espaco"></span>${botoes}` : ''}
         </div>
         <p class="nota">Jornada prevista ≠ livre para reunião. O mapa mostra quem deveria estar trabalhando, pela Planilha de Horas de cada pessoa (Tarefas › Planilha de Horas).</p>
         <div data-corpo></div>`.toString();
@@ -95,7 +100,7 @@ export const disponibilidade = {
     };
 
     const carregar = async () => {
-      d = await api(`/api/rh/disponibilidade?semana=${semana}`);
+      d = await api(`/api/rh/disponibilidade?semana=${semana}${centro ? `&centro=${centro.id}` : ''}`);
       semana = d.semana;
       escolhidas = new Set([...escolhidas].filter((x) => d.pessoas.some((p) => p.id === x)));
       desenhar();
@@ -144,7 +149,7 @@ export const disponibilidade = {
       csv: () => {
         const { total, celulas } = contar();
         const nome = (id) => d.pessoas.find((p) => p.id === id)?.nome || id;
-        baixarCsv(`disponibilidade-${d.semana}.csv`, [['Data', 'Dia', 'Hora', 'Pessoas na jornada', 'Pessoas consideradas', 'Quem'],
+        baixarCsv(`disponibilidade-${centro ? `${normal(centro.nome).replace(/[^a-z0-9]+/g, '-')}-` : ''}${d.semana}.csv`, [['Data', 'Dia', 'Hora', 'Pessoas na jornada', 'Pessoas consideradas', 'Quem'],
           ...celulas.map((c) => [dataBR(c.dia), NOME_DIA[c.i], c.hora, c.n, total, c.quem.map(nome).join(', ')])]);
         avisar('Planilha da semana gerada.');
       },

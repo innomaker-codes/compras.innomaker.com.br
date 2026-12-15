@@ -108,7 +108,7 @@ export const cronograma = {
             <button class="btn" data-acao="config">Dias de trabalho</button>
             <button class="btn" data-acao="linhaBase">Salvar linha de base</button>
             <button class="btn btn-principal" data-acao="nova">Nova tarefa</button>` : ''}`)}
-        ${abasProjeto(p.id, 'cronograma')}
+        ${abasProjeto(p.id, 'cronograma', { lista: !p.departamento_voucher })}
         ${numeros([
           ['Andamento', `${r.progresso}%`, `${r.feitas} de ${r.tarefas} tarefas feitas`],
           ['Início', r.inicio ? dataBR(r.inicio) : '—'],

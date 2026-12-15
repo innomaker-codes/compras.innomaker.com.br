@@ -63,7 +63,7 @@ export const projetos = {
         vazio: 'Nenhum projeto com esses filtros.',
         classeLinha: (p) => (p.ativo ? 'clicavel' : 'inativo clicavel'),
         colunas: [
-          { titulo: 'Projeto', ordem: (p) => p.codigo || p.nome, valor: (p) => h`<a href="#/${p.so_cronograma ? 'cronograma' : 'projeto'}?id=${p.id}" class="forte">${p.nome}</a><span class="sub">${[p.codigo, p.so_cronograma ? '' : `${p.materiais} materiais`].filter(Boolean).join(' · ')}</span>` },
+          { titulo: 'Projeto', ordem: (p) => p.codigo || p.nome, valor: (p) => h`<a href="#/${p.so_cronograma ? 'cronograma' : 'projeto'}?id=${p.id}" class="forte">${p.nome}</a><span class="sub">${[p.codigo, p.departamento_voucher ? 'Departamento com voucher' : p.so_cronograma ? '' : `${p.materiais} materiais`].filter(Boolean).join(' · ')}</span>` },
           { titulo: 'Pessoas', valor: (p) => h`Gerente: ${p.gerente_nome || '—'}<span class="sub">Diretor: ${p.diretor_nome || '—'}</span>` },
           { titulo: 'Lista prevista', ordem: (p) => (p.tem_voucher ? 'VOUCHER' : p.fechamento_estado || ''), valor: (p) => (p.so_cronograma ? '—' : p.tem_voucher ? h`<span class="selo azul">Voucher</span><span class="sub">sem lista prevista</span>` : h`${selo(SIT_LISTA, sitLista(p.fechamento_estado))}${p.revisao ? h`<span class="sub">${rev(p.revisao)}</span>` : ''}`) },
           { titulo: 'Cronograma', ordem: (p) => p.crono?.progresso ?? -1, valor: (p) => (!p.crono ? '—' : p.crono.tarefas

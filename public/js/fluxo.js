@@ -63,10 +63,10 @@ function antesDaCompra() {
     seta([[C, 838], [C, 870]]), rotulo(C + 10, 856, 'aprova'),
     nota(C - 14, 852, 'até a alçada (Configurações):\naprovado sem o Diretor', 'end'),
     losango(C, 920, 250, 96, 'Diretor aprova\na cotação?', 'apr'),
-    // Pedir alteração na cotação: volta para Suprimentos.
+    // Recusar na cotação: volta para Suprimentos (ou para o solicitante, ou encerra o item).
     seta([[625, 790], [720, 790]], false),
     seta([[625, 920], [720, 920], [720, 676], [660, 676]]),
-    rotulo(732, 820, 'pedir alteração:\nnova cotação\n(ou volta ao solicitante)'),
+    rotulo(732, 820, 'recusar:\nnova cotação\n(ou volta ao solicitante)'),
 
     // Aprovado para compra.
     seta([[C, 968], [C, 1016]]), rotulo(C + 10, 992, 'aprova'),
@@ -136,7 +136,7 @@ const legenda = () => h`<div class="fx-legenda">
 </div>`;
 
 const regras = () => h`<ul class="lista-simples fx-regras">
-  <li><strong>Em toda aprovação:</strong> Aprovar segue; Recusar encerra o item; Pedir alteração devolve o item. Na necessidade, ele volta ao solicitante, que corrige e reenvia. Na cotação, quem aprova escolhe: Suprimentos refaz a cotação ou o solicitante corrige.</li>
+  <li><strong>Em toda aprovação:</strong> Aprovar segue. Recusar pede para onde o item volta, com observação: o solicitante corrige e reenvia, Suprimentos refaz a cotação (só na aprovação da cotação) ou o item é encerrado.</li>
   <li><strong>Antes da cotação só o Gerente (ou Gestor) aprova.</strong> Gerente e depois Diretor aprovam na cotação. Cotação até o valor da alçada (ADM › Configurações) é aprovada só pelo Gerente.</li>
   <li><strong>Substituto nas férias:</strong> durante o período cadastrado, o substituto também aprova no lugar do titular, e a decisão fica registrada como substituto.</li>
   <li><strong>Quem pede é o próprio Gerente (ou Gestor) do centro:</strong> a aprovação da necessidade é dispensada e o item vai direto para a cotação. A da cotação continua.</li>
@@ -151,7 +151,7 @@ const emTexto = () => h`<details class="ver-tabela"><summary>Ver o fluxo em text
   <li>O solicitante faz a solicitação (Minhas › Solicitações › Solicitar compra).</li>
   <li>Aprovação da necessidade: item de área, pelo Gestor da área; item de projeto fora da lista (não previsto, acima do aprovado ou projeto com voucher), pelo Gerente. O Diretor não aprova nesta etapa. Material da lista prevista aprovada, dentro do aprovado, pula esta etapa.</li>
   <li>Cotação (Suprimentos): propostas dos fornecedores e escolha de uma, com justificativa.</li>
-  <li>Aprovação comercial: Gerente (ou Gestor) e depois Diretor. Pedir alteração volta para nova cotação ou para o solicitante.</li>
+  <li>Aprovação comercial: Gerente (ou Gestor) e depois Diretor. Recusar devolve para nova cotação ou para o solicitante, ou encerra o item.</li>
   <li>Aprovado para compra (Suprimentos › Comprar). Trocar o fornecedor ou pedir reajuste volta para a aprovação comercial, que vê o que já estava aprovado e o que mudou.</li>
   <li>Compra registrada. Valor acima do aprovado avisa o Gerente e o Diretor.</li>
   <li>Entrega: acompanhamento (previsão, rastreio), chegada, inspeção. Tudo certo: entra no estoque (ou baixa direta no projeto) e o solicitante é avisado. Com defeito: troca, devolução do valor ou nova cotação.</li>

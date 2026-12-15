@@ -288,9 +288,7 @@ Em cada etapa, o aprovador escolhe por item:
 - 
 Aprovar: segue para a próxima etapa.
 - 
-Recusar: encerra só aquele item, com motivo.
-- 
-Pedir alteração: devolve o item com motivo. Na necessidade, volta ao solicitante. Na comercial, o aprovador escolhe se volta para Suprimentos (cotação) ou para o solicitante (dados do item).
+Recusar: o aprovador escolhe para onde o item volta e escreve a observação (15/12/2026). Solicitante: corrige e reenvia. Suprimentos: refaz a cotação (só na aprovação comercial) e vê a observação no item em Cotações › Para cotar. Encerrar o item: recusa definitiva (só Suprimentos ou ADM reenviam). Não existe mais o botão "Pedir alteração" na aprovação.
 Ao devolver um item, o aprovador escolhe se os aprovados do mesmo pedido seguem agora ou esperam o devolvido voltar. Na aprovação de necessidade, o Gerente pode trocar o centro de custo antes da cotação.
 Estados do item de compra
 Cada item segue sozinho do rascunho ao estoque. O estado AGUARDANDO_DIRETOR_NECESSIDADE não é mais usado: desde 11/2026 o Diretor não aprova a necessidade (migração 026); ele fica só para o histórico.

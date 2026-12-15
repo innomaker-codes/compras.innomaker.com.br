@@ -53,6 +53,7 @@ import * as rh from './telas/rh.js';
 import { planilhaHoras } from './telas/planilha-horas.js';
 import { tarefas } from './telas/tarefas.js';
 import { disponibilidade } from './telas/disponibilidade.js';
+import { projetoEquipe, projetoDisponibilidade } from './telas/projeto-equipe.js';
 
 export const PAGINAS = {
   'rh-painel':painelRh,'rh-creditos':creditosRh,'rh-manual':manualBancoRh,'rh-google':conexaoGoogleRh,
@@ -69,6 +70,8 @@ export const PAGINAS = {
   'inspecoes-geral': leva('inspecoes'), 'minhas-inspecoes': leva('tarefas'),
   // Engenharia › Disponibilidade (da Central de RH antiga): Gerentes e Diretores dos centros, RH e ADM.
   disponibilidade,
+  // Projetos › Funcionários e Disponibilidade (15/12/2026): a equipe de cada projeto e departamento com voucher.
+  'projeto-equipe': projetoEquipe, 'projeto-disponibilidade': projetoDisponibilidade,
   // Vouchers ficam em Centros de custo › Gastos, vouchers e tetos.
   vouchers: leva('centros-gastos'),
   pagamentos: financeiroOficial(contasPagar, 'pagamentos'), reembolsos: financeiroOficial(reembolsos, 'reembolsos'),

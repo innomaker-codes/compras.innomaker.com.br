@@ -47,9 +47,9 @@ after(async () => { await new Promise((r) => server.close(r)); await (await obte
 test('Tarefa avulsa: quem cuida de área passa, quem recebeu anota e conversa, conclui e quem passou confere', async () => {
   const funcId = await idDe(P.func);
   const gerenteId = await idDe(P.gerente);
-  // Só quem cuida de área ou projeto (e o ADM) passa tarefa; ninguém passa tarefa para si.
+  // Só quem cuida de área ou projeto (e o ADM) passa tarefa. Para si mesmo, desde 15/12/2026, é tarefa pessoal.
   assert.equal((await chamar(P.func, 'POST', '/api/tarefas', { titulo: 'X', responsavel_id: gerenteId })).status, 403);
-  assert.equal((await chamar(P.gerente, 'POST', '/api/tarefas', { titulo: 'X', responsavel_id: gerenteId })).status, 400);
+  assert.equal(ok(await chamar(P.gerente, 'POST', '/api/tarefas', { titulo: 'X', responsavel_id: gerenteId }), 201).pessoal, true);
   const nova = ok(await chamar(P.gerente, 'POST', '/api/tarefas', { titulo: 'Levantar as medidas da bancada', responsavel_id: funcId, prazo: '2030-01-10' }), 201);
   const url = `/api/tarefas/avulsa/${nova.id}`;
   assert.ok((await avisos(P.func)).some((a) => a.titulo.toLowerCase().includes('levantar as medidas da bancada')));

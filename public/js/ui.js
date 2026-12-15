@@ -654,10 +654,14 @@ export async function opcoesResponsaveis(atual = '') {
   if (atual && !lista.some((p) => p.valor === atual)) lista.unshift({ valor: atual, rotulo: atual });
   return lista;
 }
-// Projeto (Engenharia › Projetos): entra pelo nome do projeto e abre a Lista de compras ou o Cronograma.
-export const abasProjeto = (centroId, atual) => h`<nav class="abas" aria-label="Projeto">
-  <a href="#/projeto?id=${centroId}" aria-current="${atual === 'lista' ? 'page' : 'false'}">Lista de compras</a>
-  <a href="#/cronograma?id=${centroId}" aria-current="${atual === 'cronograma' ? 'page' : 'false'}">Cronograma</a></nav>`;
+// Projeto (Engenharia › Projetos): entra pelo nome do projeto e abre a Lista de compras, o Cronograma, os
+// Funcionários (a equipe) e a Disponibilidade da equipe (15/12/2026). Departamento com voucher: sem Lista de
+// compras. Disponibilidade: Gerente, Diretor e substituto do centro, o RH e o ADM.
+export const veDisponibilidadeDe = (centroId) => Boolean(estado.usuario?.adm || pode('rh') || (estado.usuario?.cuida || []).includes(Number(centroId)));
+export const abasProjeto = (centroId, atual, { lista = true } = {}) => {
+  const aba = (rota, id, rotulo) => h`<a href="#/${rota}?id=${centroId}" aria-current="${atual === id ? 'page' : 'false'}">${rotulo}</a>`;
+  return h`<nav class="abas" aria-label="Projeto">${lista ? aba('projeto', 'lista', 'Lista de compras') : ''}${aba('cronograma', 'cronograma', 'Cronograma')}${aba('projeto-equipe', 'equipe', 'Funcionários')}${veDisponibilidadeDe(centroId) ? aba('projeto-disponibilidade', 'disponibilidade', 'Disponibilidade') : ''}</nav>`;
+};
 
 // inativos: true inclui os centros desativados (para filtros de consulta do histórico).
 // compras: true deixa só os centros que recebem compras (o ADM pode marcar que um centro não recebe).

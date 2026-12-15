@@ -170,6 +170,9 @@ const NOME_ETAPA = {
 // Resultado que depende da etapa (ex.: a reaprovação enviada volta para aprovação; a mais barata segue).
 const RESULTADO_ETAPA = { 'REAPROVACAO:ENVIADO': 'volta para aprovação', 'REAPROVACAO:SEM_APROVACAO': 'segue sem nova aprovação (igual ou mais barato)', 'DETALHES_SUPRIMENTOS:ALTERACAO': 'pediu alteração ou mais detalhes a quem pediu' };
 const RESULTADO = { DISPENSADA: 'dispensada (quem pediu é o Gerente)', APROVADO: 'aprovado', RECUSADO: 'recusado', ALTERACAO: 'alteração pedida', ENVIADO: '', CANCELADO: 'cancelado', COMPRADO: 'comprado', CANCELADA: 'compra cancelada', RECOTACAO: 'nova cotação', ADICIONADO: '' };
+// Recusa com devolução (decisão "alteração" com destino): diz para onde o item voltou.
+const DEVOLVIDO = { SUPRIMENTOS: 'recusado, volta para Suprimentos refazer a cotação', SOLICITANTE: 'recusado, volta para o solicitante corrigir' };
+const rotuloResultado = (d) => (d.resultado === 'ALTERACAO' && DEVOLVIDO[d.destino] ? DEVOLVIDO[d.destino] : RESULTADO[d.resultado]);
 const tipoSelo = (t) => h`<span class="selo ${t === 'PREVISTO' ? 'off' : 'alerta'}">${TIPOS_ITEM[t] || t}</span>`;
 const diasDesde = (d) => Math.max(0, Math.floor((Date.now() - new Date(d).getTime()) / 86400000));
 const desde = (d) => {
@@ -197,7 +200,7 @@ export async function detalheItem(id) {
     // Suprimentos e Financeiro anexam NFe ou boleto mesmo com a compra já entregue.
     const podeAnexar = (c) => c.situacao !== 'CANCELADO' && (pode('suprimentos') || gravaFin());
     const passos = [
-      ...i.decisoes.map((d) => ({ data: d.data, titulo: `${NOME_ETAPA[d.etapa] || d.etapa}${RESULTADO_ETAPA[`${d.etapa}:${d.resultado}`] ? `: ${RESULTADO_ETAPA[`${d.etapa}:${d.resultado}`]}` : RESULTADO[d.resultado] ? `: ${RESULTADO[d.resultado]}` : d.resultado && !RESULTADO[d.resultado] && d.resultado !== 'ENVIADO' ? `: ${d.resultado}` : ''}`, quem: d.usuario_nome, texto: d.motivo })),
+      ...i.decisoes.map((d) => ({ data: d.data, titulo: `${NOME_ETAPA[d.etapa] || d.etapa}${RESULTADO_ETAPA[`${d.etapa}:${d.resultado}`] ? `: ${RESULTADO_ETAPA[`${d.etapa}:${d.resultado}`]}` : rotuloResultado(d) ? `: ${rotuloResultado(d)}` : d.resultado && !RESULTADO[d.resultado] && d.resultado !== 'ENVIADO' ? `: ${d.resultado}` : ''}`, quem: d.usuario_nome, texto: d.motivo })),
       ...i.recebimentos.map((r) => ({ data: r.criado_em, titulo: Number(r.quantidade) > 0 ? `Chegada de ${num(r.quantidade)} ${i.unidade}${Number(r.a_mais) > 0 ? ` (${num(r.a_mais)} a mais do que o comprado)` : ''}` : "Chegada registrada (quantidade não informada na planilha)", quem: '', texto: r.inspecao_estado === 'CONCLUIDA' ? `Inspeção: ${num(r.aprovada)} aprovada(s)${Number(r.reprovada) ? `, ${num(r.reprovada)} reprovada(s) (${r.tratativa?.toLowerCase()})` : ''}` : `Inspeção pendente com ${r.inspetor_nome || '—'}` })),
     ].sort((a, b) => new Date(a.data) - new Date(b.data));
     dlg.querySelector('.dlg-corpo').innerHTML = h`
@@ -697,7 +700,7 @@ function situacaoCentro(saldo, valor = 0) {
 
 function decidirItens(itens, resultado, aoConcluir, saldos = {}) {
   const temComercial = itens.some((i) => COMERCIAL.includes(i.estado));
-  const titulos = { APROVADO: 'Aprovar', RECUSADO: 'Recusar', ALTERACAO: 'Pedir alteração' };
+  const titulos = { APROVADO: 'Aprovar', RECUSADO: 'Recusar' };
   // Valor de cada item: na aprovação comercial, a proposta escolhida; na de necessidade, o estimado
   // por quem pediu (unitário × quantidade + frete). Sem valor informado, conta zero e avisa.
   const cotado = (i) => COMERCIAL.includes(i.estado) && i.cotacao_total != null;
@@ -722,21 +725,29 @@ function decidirItens(itens, resultado, aoConcluir, saldos = {}) {
       ${semValor ? h`<small>${semValor} ${semValor === 1 ? 'item está' : 'itens estão'} sem valor informado e não ${semValor === 1 ? 'entra' : 'entram'} no total.</small>` : ''}</div>` },
     ...(blocoSaldos.length ? [{ tipo: 'html', largo: true, html: h`<div class="nota"><strong>Situação do centro de custo</strong><ul class="lista-simples">${blocoSaldos}</ul></div>` }] : []),
   ];
-  if (resultado === 'ALTERACAO' && temComercial) {
-    campos.push({ nome: 'destino', rotulo: 'Devolver itens da aprovação comercial para', tipo: 'select', vazio: false, largo: true,
-      opcoes: [{ valor: 'SUPRIMENTOS', rotulo: 'Suprimentos (refazer a cotação)' }, { valor: 'SOLICITANTE', rotulo: 'Solicitante (corrigir os dados do item)' }] });
+  // Recusar (15/12/2026): quem recusa escolhe para onde o item volta, com observação. Suprimentos só na
+  // aprovação da cotação; na necessidade, o item volta para o solicitante.
+  if (resultado === 'RECUSADO') {
+    const mistura = temComercial && itens.some((i) => !COMERCIAL.includes(i.estado));
+    campos.push({ nome: 'destino', rotulo: 'Devolver para', tipo: 'select', obrigatorio: true, largo: true,
+      opcoes: [
+        { valor: 'SOLICITANTE', rotulo: 'Solicitante (corrige e reenvia)' },
+        ...(temComercial ? [{ valor: 'SUPRIMENTOS', rotulo: mistura ? 'Suprimentos (refaz a cotação; itens da necessidade voltam ao solicitante)' : 'Suprimentos (refaz a cotação)' }] : []),
+        { valor: 'ENCERRAR', rotulo: 'Encerrar o item (recusa definitiva)' },
+      ] });
   }
-  campos.push({ nome: 'motivo', rotulo: resultado === 'APROVADO' ? 'Comentário (opcional)' : 'Motivo', tipo: 'textarea', obrigatorio: resultado !== 'APROVADO', max: 500 });
+  campos.push({ nome: 'motivo', rotulo: resultado === 'APROVADO' ? 'Comentário (opcional)' : 'Observação', tipo: 'textarea', obrigatorio: resultado !== 'APROVADO', max: 500 });
   return formulario({
     titulo: `${titulos[resultado]} ${itens.length === 1 ? 'item' : `${itens.length} itens`}`,
-    descricao: resultado === 'ALTERACAO' ? 'Na necessidade, o item volta para o solicitante corrigir.' : (resultado === 'RECUSADO' ? 'Recusa apenas estes itens. Somente Suprimentos ou ADM poderão reenviar uma nova revisão para análise.' : ''),
     campos,
     botao: titulos[resultado],
     perigo: resultado === 'RECUSADO',
     aoEnviar: async (d, opId) => {
+      // Devolver é a decisão "alteração" com destino; Encerrar é a recusa definitiva.
+      const devolve = resultado === 'RECUSADO' && d.destino !== 'ENCERRAR';
       const r = await api('/api/itens/decisoes', {
         metodo: 'POST', opId,
-        dados: { decisoes: itens.map((i) => ({ item_id: i.id, versao: i.versao, resultado, motivo: d.motivo, destino: d.destino })) },
+        dados: { decisoes: itens.map((i) => ({ item_id: i.id, versao: i.versao, resultado: devolve ? 'ALTERACAO' : resultado, motivo: d.motivo, destino: devolve ? d.destino : undefined })) },
       });
       avisar(`${r.decididos} ${r.decididos === 1 ? 'item decidido' : 'itens decididos'}.`);
       await aoConcluir();
@@ -916,7 +927,7 @@ export const aprovacoes = {
             { titulo: 'Quando', valor: (d) => h`<span class="nowrap">${dataHora(d.data)}</span>` },
             { titulo: 'Item', valor: (d) => h`<a href="#" data-item="${d.entidade_id}">${d.nome}</a><span class="sub"><a href="#/pedido?id=${d.pedido_id}">${d.pedido_codigo}</a></span>` },
             { titulo: 'Etapa', valor: (d) => NOME_ETAPA[d.etapa] || d.etapa },
-            { titulo: 'Decisão', valor: (d) => h`<strong>${RESULTADO[d.resultado]}</strong>${d.motivo ? h`<span class="sub">${d.motivo}</span>` : ''}` },
+            { titulo: 'Decisão', valor: (d) => h`<strong>${rotuloResultado(d)}</strong>${d.motivo ? h`<span class="sub">${d.motivo}</span>` : ''}` },
             { titulo: 'Agora', valor: (d) => selo(ESTADOS_ITEM, d.estado) },
           ],
         }).toString();
@@ -948,7 +959,6 @@ export const aprovacoes = {
       const itens = itensVisiveis.length ? h`<section>
         <div class="barra-lote"><strong data-n>Nenhum item marcado</strong>
           <button class="btn btn-principal btn-pequeno" data-acao="lote" data-id="APROVADO">Aprovar marcados</button>
-          <button class="btn btn-pequeno" data-acao="lote" data-id="ALTERACAO">Pedir alteração</button>
           <button class="btn btn-pequeno btn-perigo" data-acao="lote" data-id="RECUSADO">Recusar</button>
           <button class="btn btn-pequeno" data-acao="centroLote">Trocar centro de custo</button></div>
         ${tabela({
@@ -963,7 +973,7 @@ export const aprovacoes = {
               : h`${Number(i.preco_estimado) ? moeda(i.preco_estimado * i.quantidade) : '—'}<span class="sub">estimado</span>`) },
             { titulo: '', valor: (i) => acoes(
               [{ acao: 'um', id: `${i.id}:APROVADO`, rotulo: 'Aprovar', principal: true }],
-              [{ acao: 'um', id: `${i.id}:ALTERACAO`, rotulo: 'Pedir alteração' }, { acao: 'um', id: `${i.id}:RECUSADO`, rotulo: 'Recusar', perigo: true },
+              [{ acao: 'um', id: `${i.id}:RECUSADO`, rotulo: 'Recusar', perigo: true },
                 trocaCentro(i) && { acao: 'centro', id: i.id, rotulo: 'Trocar centro de custo' },
                 { acao: 'detalhe', id: i.id, rotulo: 'Detalhes' }],
             ) },
@@ -1216,7 +1226,8 @@ export const pedido = {
             { titulo: 'Item', valor: (i) => h`${nomeItem(i)}<span class="sub">${[i.material_codigo, i.categoria, i.revisao ? `R${String(i.revisao).padStart(2, '0')}` : ''].filter(Boolean).join(' · ')}</span>` },
             { titulo: 'Qtd.', classe: 'num', valor: (i) => `${num(i.quantidade)} ${i.unidade}` },
             { titulo: 'Tipo', valor: (i) => tipoSelo(i.tipo) },
-            { titulo: 'Situação', valor: (i) => h`${situacaoItem(i)}${perguntaDeSuprimentos(i) ? h`<span class="sub texto-alerta">Suprimentos (${i.alteracao.usuario_nome || '—'}) pediu: ${i.alteracao.motivo}</span>` : ''}${i.previsao_entrega && i.compra_situacao !== 'ENTREGUE' ? h`<span class="sub">previsão ${dataBR(i.previsao_entrega)}</span>` : ''}${i.encerramento && ['RECUSADO', 'CANCELADO'].includes(i.estado) ? h`<span class="sub">${i.encerramento.resultado === 'CANCELADO' ? 'Cancelado' : 'Recusado'}${i.encerramento.usuario_nome ? ` por ${i.encerramento.usuario_nome}` : ''} em ${dataBR(i.encerramento.data)}</span>${i.encerramento.motivo ? h`<span class="sub">Motivo: ${i.encerramento.motivo}</span>` : ''}` : ''}` },
+            { titulo: 'Situação', valor: (i) => h`${situacaoItem(i)}${perguntaDeSuprimentos(i) ? h`<span class="sub texto-alerta">Suprimentos (${i.alteracao.usuario_nome || '—'}) pediu: ${i.alteracao.motivo}</span>`
+              : i.estado === 'CORRECAO_SOLICITACAO' && i.alteracao ? h`<span class="sub texto-alerta">Recusado por ${i.alteracao.usuario_nome || '—'}: ${i.alteracao.motivo}</span>` : ''}${i.previsao_entrega && i.compra_situacao !== 'ENTREGUE' ? h`<span class="sub">previsão ${dataBR(i.previsao_entrega)}</span>` : ''}${i.encerramento && ['RECUSADO', 'CANCELADO'].includes(i.estado) ? h`<span class="sub">${i.encerramento.resultado === 'CANCELADO' ? 'Cancelado' : 'Recusado'}${i.encerramento.usuario_nome ? ` por ${i.encerramento.usuario_nome}` : ''} em ${dataBR(i.encerramento.data)}</span>${i.encerramento.motivo ? h`<span class="sub">Motivo: ${i.encerramento.motivo}</span>` : ''}` : ''}` },
             { titulo: 'Valor', classe: 'num', valor: (i) => (i.compra_valor != null ? h`${moeda(i.compra_valor)}<span class="sub">${i.compra_fornecedor}</span>`
               : i.cotacao_total != null ? h`${moeda(i.cotacao_total)}<span class="sub">cotado · ${i.cotacao_fornecedor}</span>` : h`<span class="sub">${Number(i.preco_estimado) ? `${moeda(i.preco_estimado * i.quantidade)} estimado` : '—'}</span>`) },
             { titulo: '', valor: (i) => acoes(
@@ -1273,7 +1284,7 @@ export const pedido = {
           ];
         return formulario({
           titulo: `Corrigir ${i.nome}`,
-          descricao: ultima ? `${ultima.resultado === 'RECUSADO' ? 'Recusa' : 'Pedido de alteração'} de ${ultima.usuario_nome}: ${ultima.motivo}` : '',
+          descricao: ultima ? `${ultima.etapa === 'DETALHES_SUPRIMENTOS' ? 'Pedido de Suprimentos' : 'Recusado'} por ${ultima.usuario_nome}: ${ultima.motivo}` : '',
           campos,
           valores: i,
           botao: 'Salvar correção',
@@ -1437,7 +1448,8 @@ function cartaoPedidoCotacao(itens, aba) {
     return h`<section class="cot-item${i.estado === 'NOVA_COTACAO' ? ' destaque' : ''}">
       <div class="cot-item-cab">
         <div>${nomeItem(i)}<span class="sub">${num(i.quantidade)} ${i.unidade}${i.categoria ? ` · ${i.categoria}` : ''}${itens.some((x) => x.centro_id !== i.centro_id) ? ` · ${i.centro_nome}` : ''}${i.descricao ? ` · ${i.descricao}` : ''}</span>
-          ${aba === 'em_aprovacao' ? aprovadorAtual(i) : ''}</div>
+          ${aba === 'em_aprovacao' ? aprovadorAtual(i) : ''}
+          ${i.devolucao ? h`<div class="nota cot-devolucao"><strong>Recusado por ${i.devolucao.quem || '—'}</strong> · ${NOME_ETAPA[i.devolucao.etapa] || i.devolucao.etapa} · ${dataHora(i.devolucao.data)}<span class="sub">${i.devolucao.motivo}</span></div>` : ''}</div>
         <div class="cot-item-selos">${selo(ESTADOS_ITEM, i.estado)}
           ${i.data_item ? h`<span class="selo ${atrasado ? 'alerta' : 'info'}">${atrasado ? 'Passou de' : 'Para'} ${dataBR(i.data_item)}</span>` : ''}
           ${['ALTA', 'URGENTE'].includes(prio) ? h`<span class="selo alerta">${prio === 'URGENTE' ? 'Urgente' : 'Alta'}</span>` : ''}</div>

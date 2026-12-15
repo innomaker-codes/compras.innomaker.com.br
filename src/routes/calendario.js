@@ -159,7 +159,11 @@ rotasCalendario.get('/calendario/geral', async (req, res) => {
   // ---- Manutenção (gestor, Diretor e ADM): preventivas e OMs, como no calendário de manutenção.
   if (camadas.includes('MANUTENCAO')) {
     const nomes = { PREVENTIVA: 'Preventiva', CORRETIVA: 'Corretiva', OM: 'OM', FINALIZADA: 'Finalizada' };
-    for (const ev of await eventosManutencao(db, mes)) {
+    // O período pode cruzar dois meses (visão de semana): junta os meses e corta no período.
+    const meses = [];
+    for (let m = ini.slice(0, 7); m <= fim.slice(0, 7); m = new Date(Date.UTC(+m.slice(0, 4), +m.slice(5, 7), 1)).toISOString().slice(0, 7)) meses.push(m);
+    const doPeriodo = (await Promise.all(meses.map((m) => eventosManutencao(db, m)))).flat().filter((ev) => iso(ev.data) >= ini && iso(ev.data) <= fim);
+    for (const ev of doPeriodo) {
       add('MANUTENCAO', {
         data: ev.data, tipo: ev.tipo, titulo: ev.titulo, link: ev.om_id ? `om?id=${ev.om_id}` : `equipamento?id=${ev.estoque_id}`,
         sub: ev.tipo === 'PREVENTIVA' && ev.status === 'PROJETADA' ? 'Preventiva (próxima repetição)' : nomes[ev.tipo],
@@ -230,6 +234,7 @@ rotasCalendario.get('/calendario/geral', async (req, res) => {
       for (let d = r.data < ini ? ini : r.data; d <= r.data_fim && d <= fim; d = new Date(Date.parse(`${d}T00:00:00Z`) + 86400000).toISOString().slice(0, 10)) {
         add('EVENTOS', {
           data: d, tipo: 'EVENTO', titulo: `${r.icone} ${r.titulo}`, cor: r.cor, link: 'tarefas?aba=calendario',
+          hora_inicio: r.hora_inicio || null, hora_fim: r.hora_fim || null,
           sub: [r.tipo, r.hora_inicio ? `${r.hora_inicio}–${r.hora_fim}` : '', r.pessoa ? `só ${r.pessoa}` : '', r.abona ? 'abona horas' : '', r.dobra ? 'horas em dobro' : ''].filter(Boolean).join(' · '),
         });
       }
