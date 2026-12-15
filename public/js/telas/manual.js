@@ -95,9 +95,9 @@ const SECOES = [
     'Concluiu? A tarefa fica "Esperando conferência" e quem passou (no cronograma, o Gerente do projeto; se ele for o responsável, o Diretor) é avisado. Conferir aprova; Devolver volta a tarefa para Fazendo, com o que falta, e você é avisado.',
     'Quem passou uma tarefa avulsa pode alterar ou cancelar (com motivo) enquanto ela está aberta. As tarefas do cronograma têm os botões Abrir no cronograma e Lançar horas.',
   ]],
-  ['planilha-horas', 'Minhas', 'Planilha de Horas', 'tarefas?aba=planilha', 'Todos veem a sua; RH e o Gestor ou Diretor da pessoa montam', [
+  ['planilha-horas', 'Minhas', 'Planilha de Horas', 'tarefas?aba=planilha', 'Todos veem a sua; o Gestor e o Diretor consultam; só o RH monta', [
     'A Planilha de Horas é a jornada de cada pessoa, em blocos de meia hora, das 06:00 à meia-noite, de domingo a sábado. Trabalho conta no previsto do banco de horas; Almoço e Aula não contam.',
-    'Quem monta: o RH e o Gestor ou Diretor da pessoa (ninguém monta a própria). Escolha o pincel (Trabalho, Almoço, Aula ou Apagar) e clique ou arraste nos blocos. Os totais do dia e da semana aparecem embaixo.',
+    'Quem monta: só o RH. Escolha o pincel (Trabalho, Almoço, Aula ou Apagar) e clique ou arraste nos blocos. Os totais do dia e da semana aparecem embaixo.',
     'Salvar horário pede o período (2026.1 ou 2026.2) e a data em que passa a valer. Criar uma nova versão guarda a anterior no histórico; Atualizar a última versão do período serve para corrigir um erro. A pessoa é avisada.',
     'Adicionar plano de estudo: importe um PDF em tabela de até 12 MB ou informe aulas como Seg 18:00-20:00. Escolha a carga semanal, início, almoço e dias disponíveis e clique em Gerar grade. As aulas digitadas têm prioridade sobre o PDF. Confira a distribuição e use Salvar horário para gravar uma nova versão. PDFs digitalizados exigem o preenchimento manual das aulas.',
     'O banco de horas usa, em cada dia, a versão com a vigência mais recente até aquele dia. Sem planilha salva, vale a jornada antiga (segunda a sexta, 08:00 às 18:00 com almoço, se ninguém mudou).',

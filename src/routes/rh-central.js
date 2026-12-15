@@ -16,6 +16,7 @@ import { pode, exigir } from '../lib/auth.js';
 import { jornadaNaData, intervalosPrevistos, minutosDe, horaDe, somarDias, diaDaSemana, sobreposicao } from '../lib/rh-banco.js';
 import { jornadasDe, eventosNoPeriodo, eventosDaPessoa } from '../lib/rh-jornadas.js';
 import { datasDeFeriado } from '../lib/feriados.js';
+import {enfileirarPlanoRh} from '../lib/rh-cadastro.js';
 
 export const rotasRHCentral = Router();
 
@@ -276,8 +277,8 @@ rotasRHCentral.delete('/rh/eventos/:id', exigir('adm'), mutacao(async ({ q, audi
 
 // ---------------- Planilha de Horas ----------------
 
-// Pode ver: a própria pessoa, o RH, o Gestor e o Diretor dela e o ADM. Pode montar: o RH, o Gestor, o
-// Diretor e o ADM; RH/Admin gerenciam também suas próprias versões de horário.
+// Pode ver: a própria pessoa, o RH, o Gestor e o Diretor dela e o ADM. Pode montar: só o RH e o ADM
+// (15/12/2026: Gestor e Diretor só consultam), inclusive as próprias versões de horário.
 async function papelPlanilha(q, user, usuarioId) {
   const f = (await q.query(
     `select f.usuario_id, f.gestor_id, f.diretor_id, u.nome from rh_funcionarios f join usuarios u on u.id = f.usuario_id where f.usuario_id = $1`, [usuarioId],
@@ -285,7 +286,7 @@ async function papelPlanilha(q, user, usuarioId) {
   if (!f) throw erro(404, 'Esta pessoa não tem cadastro de funcionário no RH.');
   const gestor = [f.gestor_id, f.diretor_id].includes(user.id);
   const ve = user.adm || ehRH(user) || gestor || usuarioId === user.id;
-  const edita = ehRH(user) || (gestor && usuarioId !== user.id);
+  const edita = ehRH(user);
   return { f, ve, edita };
 }
 
@@ -299,7 +300,7 @@ rotasRHCentral.get('/rh/planilhas/pessoas', async (req, res) => {
         and ($2 or f.usuario_id = $1 or f.gestor_id = $1 or f.diretor_id = $1)
       order by (f.usuario_id = $1) desc, u.nome`, [req.user.id, todos],
   )).rows;
-  res.json(r.map((p) => ({ ...p, edita: todos || (p.usuario_id !== req.user.id && p.gerencio) })));
+  res.json(r.map((p) => ({ ...p, edita: todos })));
 });
 
 rotasRHCentral.get('/rh/planilhas/:id', async (req, res) => {
@@ -342,7 +343,7 @@ rotasRHCentral.delete('/rh/planilhas/:id/versoes/:vid', exigir('rh'), mutacao(as
 rotasRHCentral.post('/rh/planilhas/:id', mutacao(async ({ q, user, auditar, avisar, notificar }, req) => {
   const usuarioId = id(req.params.id);
   const p = await papelPlanilha(q, user, usuarioId);
-  if (!p.edita) throw erro(403, usuarioId === user.id ? 'Você não monta a sua própria planilha: o RH ou o seu Gestor faz isso.' : 'Só o RH e o Gestor ou Diretor da pessoa montam a planilha.');
+  if (!p.edita) throw erro(403, 'Só o RH monta a planilha de horários.');
   const periodo = String(req.body.periodo || '').trim();
   if (!/^\d{4}\.[12]$/.test(periodo)) throw erro(400, 'O período é o ano e o semestre: 2026.1 ou 2026.2.');
   const vigencia = dataISO(req.body.vigencia, 'Vigência da jornada');
@@ -393,6 +394,7 @@ rotasRHCentral.post('/rh/planilhas/:id', mutacao(async ({ q, user, auditar, avis
   }
   // O PDF fica com a primeira versão que o recebeu (as seguintes reaproveitam o mesmo arquivo).
   if (documentoId) await q.query(`update documentos set entidade = 'rh_planilha', entidade_id = $2 where id = $1 and entidade is null`, [documentoId, r.id]);
+  if(documentoId)await enfileirarPlanoRh(q,usuarioId,documentoId);
   const conta = (v) => Object.values(blocos).filter((x) => x === v).length * 30;
   await auditar('rh_planilha', r.id, anterior ? 'Planilha de horas atualizada' : 'Planilha de horas salva', anterior || null,
     { pessoa: p.f.nome, periodo, vigencia, vigencia_fim:vigenciaFim,blocos,minutos_dia:minutosDia,plano,documento_id:documentoId, trabalho_min: minutosDia ? Object.values(minutosDia).reduce((s,m)=>s+m,0) : conta('T'), aula_min: conta('E'), almoco_min: conta('A'), plano_linhas: plano.length, plano_pdf: Boolean(documentoId) },motivoEdicao);

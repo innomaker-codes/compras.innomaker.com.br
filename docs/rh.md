@@ -59,7 +59,7 @@ O HTML do site antigo (`HTML.RH`, fora do repositório) foi trazido inteiro, men
 | Tela antiga | Onde ficou | Decisão |
 |---|---|---|
 | Funcionários | RH › Funcionários | Todo login ativo já é funcionário (a lista vem dos logins; o ADM pré-cadastra quem ainda não entrou). O RH completa a ficha: dados pessoais, contato, endereço, formação, PIX, observações, foto (reduzida para 250 px), CPF (dígitos conferidos, único). Ver ficha, Editar ficha, crachá (85 × 54 mm, 10 por A4, QR com o CPF), Exportar resumo e Fichas completas (CSV, sem fotos), Relatório mensal do banco (com assinaturas). Busca de CEP pela internet não entrou (mandaria dado pessoal para fora). |
-| Planilha de Horas | RH › Planilha de horários; consulta também em Tarefas | Substitui a jornada: totais por dia ou blocos de 30 min (06:00–24:00, domingo a sábado), Trabalho / Almoço / Aula. Versões com período (2026.1, 2026.2) e vigência; Atualizar corrige a última do período, exceto o histórico importado. Plano de estudo (linhas e um PDF). Montam o RH e o Gestor ou Diretor da pessoa; RH/Admin gerenciam as versões. Gestores não montam a própria. A pessoa vê a dela. Sem planilha, vale a jornada antiga. |
+| Planilha de Horas | RH › Planilha de horários; consulta também em Tarefas | Substitui a jornada: totais por dia ou blocos de 30 min (06:00–24:00, domingo a sábado), Trabalho / Almoço / Aula. Versões com período (2026.1, 2026.2) e vigência; Atualizar corrige a última do período, exceto o histórico importado. Plano de estudo (linhas e um PDF). Só o RH (e o ADM) monta e gerencia as versões (15/12/2026); Gestor e Diretor consultam. A pessoa vê a dela. Sem planilha, vale a jornada antiga. |
 | Banco de Horas | Banco de Horas (era "Meu RH") | O previsto sai da planilha vigente em cada dia. Crédito inicial (saldo de abertura) na ficha. Eventos que abonam tiram o previsto; eventos de horas em dobro dobram o trabalhado (menos estagiário). |
 | Folga e Férias | Minhas › Solicitações › Férias e folgas | Nova solicitação reúne folga e férias em abas. Todos solicitam somente para si, inclusive RH e Admin; o servidor também bloqueia solicitar e enviar comprovante por outra pessoa. Folga tem datas individuais e blocos de 30 minutos; férias têm início e término de 15 dias. Motivo e observação são separados. Comprovante por arquivo (PDF/JPG/PNG/DOCX, até 10 MB) ou link; atestado e prova exigem um deles. Documento de férias: aguardando o modelo da Rebeca. |
 | Calendário | Tarefas › Calendário | Camadas novas para todos: Eventos da empresa e Férias e folgas da equipe (aprovadas; atestados e provas só com o RH). |
@@ -173,7 +173,7 @@ cadastrado. A antiga configuração "quem aprova a folha" saiu.
 ### Planilha de horários no RH
 
 - RH › Planilha de horários permite ao RH e ao ADM gerenciar os horários previstos, mantendo também
-  a consulta existente em Tarefas › Planilha de Horas e as permissões atuais de edição por gestores.
+  a consulta existente em Tarefas › Planilha de Horas. Desde 15/12/2026 os gestores só consultam.
 - A aba `Jornadas_Previstas` da planilha antiga informa minutos por dia, início e fim de vigência e
   links das planilhas individuais. Esses totais alimentam o previsto do Banco de Horas sem inventar
   entradas e saídas. A disponibilidade por faixa de relógio exige uma grade com horários definida.
@@ -181,7 +181,7 @@ cadastrado. A antiga configuração "quem aprova a folha" saiu.
   consultar versões anteriores, abrir a fonte original e exportar CSV. O histórico importado é
   preservado na auditoria. RH/Admin também podem editar ou excluir uma versão específica, inclusive
   importada, com motivo e conferência de versão. Exclusão é lógica e retira a versão do cálculo;
-  as versões restantes ou a jornada antiga passam a valer. Gestores continuam criando novas versões.
+  as versões restantes ou a jornada antiga passam a valer.
 - "Adicionar plano de estudo" usa o formulário do HTML antigo: PDF até 12 MB, horas semanais, início
   preferido, almoço, dias de trabalho, opção de limpar a grade e aulas para conferência (uma por linha).
   Texto informado tem prioridade sobre o PDF. PDFs em tabela são lidos localmente pelo PDF.js servido
@@ -190,7 +190,7 @@ cadastrado. A antiga configuração "quem aprova a folha" saiu.
   21h. Preservar a grade contabiliza o trabalho já marcado. Falta de espaço ou linha inválida impede a
   aplicação da grade; nenhum horário anterior é alterado nesse caso. É necessário Salvar horário
   para persistir a versão e atualizar o previsto do banco.
-  O PDF anexado tem limite e endpoint próprios, exclusivos para quem pode editar a planilha. Os
+  O PDF anexado tem limite e endpoint próprios, exclusivos do RH. Os
   demais anexos continuam com limite de 10 MB e as permissões de documentos existentes.
 - Entre versões que abrangem o mesmo dia, vale a de início mais recente; empate usa a última gravada.
   Aplicam-se as decisões confirmadas: Antonio Davi com 20h semanais no início de 27/04/2026;

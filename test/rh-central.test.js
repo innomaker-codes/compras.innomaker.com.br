@@ -203,6 +203,15 @@ test('Planilha de Horas: o RH monta, a pessoa só vê; o previsto do banco segue
   const blocos = { '3-08:00': 'T', '3-08:30': 'T', '3-09:00': 'T', '3-09:30': 'T', '3-12:00': 'A', '3-14:00': 'E', '3-14:30': 'E' };
   const dados = { periodo: '2026.2', vigencia: '2026-11-01', blocos, plano: ['Cálculo II · qua 14:00–15:00'] };
   assert.equal((await chamar(FUNC, 'POST', `/api/rh/planilhas/${funcId}`, dados)).status, 403, 'ninguém monta a própria planilha');
+  // 15/12/2026: o Gestor da pessoa só consulta; montar e anexar o plano de estudo é do RH.
+  const db = await obterBanco();
+  await db.query('update rh_funcionarios set gestor_id = $2 where usuario_id = $1', [funcId, await idDe(GERENTE)]);
+  assert.equal(ok(await chamar(GERENTE, 'GET', `/api/rh/planilhas/${funcId}`)).edita, false);
+  assert.ok(ok(await chamar(GERENTE, 'GET', '/api/rh/planilhas/pessoas')).every((p) => !p.edita));
+  assert.equal((await chamar(GERENTE, 'POST', `/api/rh/planilhas/${funcId}`, dados)).status, 403);
+  const pdfPequeno = Buffer.from('%PDF-1.4\n%%EOF').toString('base64');
+  assert.equal((await chamar(GERENTE, 'POST', '/api/documentos/plano-estudo', { usuario_id: funcId, tipo: 'OUTRO', nome: 'plano.pdf', conteudo: pdfPequeno })).status, 403);
+  await db.query('update rh_funcionarios set gestor_id = null where usuario_id = $1', [funcId]);
   assert.equal((await chamar(RH, 'POST', `/api/rh/planilhas/${funcId}`, { ...dados, periodo: '2026.3' })).status, 400);
   assert.equal((await chamar(RH, 'POST', `/api/rh/planilhas/${funcId}`, { ...dados, blocos: { '7-08:00': 'T' } })).status, 400);
   assert.equal((await chamar(RH, 'POST', `/api/rh/planilhas/${funcId}`, { ...dados, blocos: { '3-08:00': 'X' } })).status, 400);

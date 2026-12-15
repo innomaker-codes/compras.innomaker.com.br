@@ -13,6 +13,7 @@ import { obterBanco } from '../db/index.js';
 import { texto, id, opcao, erro } from '../lib/http.js';
 import {ehDocx} from '../lib/documento-docx.js';
 import {podeSolicitarPor} from '../lib/rh-solicitante.js';
+import {nomePlanoRh} from '../lib/rh-cadastro.js';
 
 export const rotasDocumentos = Router();
 
@@ -29,26 +30,32 @@ function tipoReal(buf) {
   return null;
 }
 
-rotasDocumentos.post(['/documentos','/documentos/plano-estudo','/documentos/solicitacao-rh'], mutacao(async ({ q, user }, req) => {
+rotasDocumentos.post(['/documentos','/documentos/plano-estudo','/documentos/solicitacao-rh','/documentos/credito-rh'], mutacao(async ({ q, user }, req) => {
   const planoEstudo=req.path==='/documentos/plano-estudo';
   const solicitacaoRh=req.path==='/documentos/solicitacao-rh';
+  const creditoRh=req.path==='/documentos/credito-rh';
+  let nomeFuncionarioPlano='';
+  if(creditoRh&&!pode(user,'rh'))throw erro(403,'Somente RH e Admin podem enviar comprovantes de crédito.');
   if(solicitacaoRh&&!podeSolicitarPor(user,id(req.body.usuario_id,'Funcionário')))throw erro(403,'Você só pode enviar comprovante para a sua solicitação.');
   if(solicitacaoRh&&!(await q.query('select 1 from usuarios where id=$1 and ativo and not excluido',[id(req.body.usuario_id)])).rows.length)throw erro(400,'Selecione um funcionário ativo.');
   if(planoEstudo){
     const usuarioId=id(req.body.usuario_id,'Funcionário');
-    const f=(await q.query('select gestor_id,diretor_id from rh_funcionarios where usuario_id=$1',[usuarioId])).rows[0];
+    const f=(await q.query("select f.gestor_id,f.diretor_id,coalesce(nullif(x.dados->>'nome_completo',''),u.nome) as nome from rh_funcionarios f join usuarios u on u.id=f.usuario_id left join rh_fichas x on x.usuario_id=f.usuario_id where f.usuario_id=$1",[usuarioId])).rows[0];
     if(!f)throw erro(404,'Funcionário não encontrado.');
-    if(!user.adm && !(usuarioId!==user.id && (pode(user,'rh') || [f.gestor_id,f.diretor_id].includes(user.id))))throw erro(403,'Somente quem edita a planilha pode anexar o plano de estudo.');
+    if(!pode(user,'rh'))throw erro(403,'Só o RH anexa o plano de estudo.');
+    nomeFuncionarioPlano=f.nome;
   }
   const tipo = opcao(req.body.tipo, TIPOS, 'Tipo de documento');
-  const nome = texto(req.body.nome, 'Nome do arquivo', { max: 200, obrigatorio: true }).replace(/[\\/:*?"<>|]/g, '_');
+  let nome = texto(req.body.nome, 'Nome do arquivo', { max: 200, obrigatorio: true }).replace(/[\\/:*?"<>|]/g, '_');
+  if(planoEstudo)nome=nomePlanoRh(texto(req.body.nome_plano,'Nome do plano',{max:80}),nome,nomeFuncionarioPlano);
   const b64 = String(req.body.conteudo || '');
   if (!b64) throw erro(400, 'Arquivo vazio.');
   const buf = Buffer.from(b64, 'base64');
   if (!buf.length) throw erro(400, 'Arquivo vazio.');
   if (buf.length > (planoEstudo ? 12*1024*1024 : MAX)) throw erro(413, `Arquivo maior que ${planoEstudo ? 12 : 10} MB.`);
-  const real = solicitacaoRh&&ehDocx(buf) ? {mime:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',ext:'docx'} : tipoReal(buf);
+  const real = (solicitacaoRh||creditoRh)&&ehDocx(buf) ? {mime:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',ext:'docx'} : tipoReal(buf);
   if(solicitacaoRh&&!['application/pdf','image/jpeg','image/png','application/vnd.openxmlformats-officedocument.wordprocessingml.document'].includes(real?.mime))throw erro(400,'Envie PDF, JPG, PNG ou DOCX como comprovante.');
+  if(creditoRh&&!['application/pdf','image/jpeg','image/png','application/vnd.openxmlformats-officedocument.wordprocessingml.document'].includes(real?.mime))throw erro(400,'Envie PDF, JPG, PNG ou DOCX como comprovante.');
   if(planoEstudo && real?.mime!=='application/pdf')throw erro(400,'O plano de estudo precisa ser um PDF.');
   if (!real) throw erro(400, 'Tipo de arquivo não aceito. Envie PDF, imagem (JPG, PNG, WEBP) ou XML da nota fiscal.');
   const sha = crypto.createHash('sha256').update(buf).digest('hex');
@@ -69,6 +76,7 @@ rotasDocumentos.post(['/documentos','/documentos/plano-estudo','/documentos/soli
 async function podeBaixar(db, user, d) {
   if (user.adm || d.enviado_por === user.id) return true;
   if (!d.entidade) return false;
+  if(d.entidade==='rh_credito')return pode(user,'rh')||Boolean((await db.query('select 1 from rh_creditos where documento_id=$1 and usuario_id=$2',[d.id,user.id])).rows[0]);
   if(d.entidade==='rh_ajuste_ponto'){
     if(pode(user,'rh'))return true;
     return Boolean((await db.query(`select 1 from rh_ajustes_ponto a join centros_custo c on c.ativo and c.departamento and c.aprova_ponto_rh

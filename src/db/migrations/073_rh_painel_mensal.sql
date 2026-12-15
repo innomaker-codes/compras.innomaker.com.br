@@ -14,7 +14,7 @@ create table rh_google_fila(
   id integer generated always as identity primary key,
   tipo text not null check(tipo in ('FUNCIONARIO','PLANO_ESTUDO')),
   usuario_id integer not null references usuarios(id),documento_id integer references documentos(id),
-  chave text not null unique,estado text not null default 'PENDENTE' check(estado in ('PENDENTE','ENVIADO','ERRO')),
+  chave text not null unique,estado text not null default 'PENDENTE' check(estado in ('PENDENTE','EXECUTANDO','ENVIADO','ERRO')),
   tentativas integer not null default 0,erro text not null default '',resultado jsonb,
   criado_em timestamptz not null default now(),atualizado_em timestamptz not null default now()
 );
@@ -35,3 +35,4 @@ begin
   return new;
 end $$;
 create trigger rh_matricula_automatica before insert or update of matricula on rh_funcionarios for each row execute function rh_atribuir_matricula();
+create policy ver_credito_rh on documentos for select to compras_app using(entidade='rh_credito' and (app_tem_area('rh') or exists(select 1 from rh_creditos c where c.documento_id=documentos.id and c.usuario_id=app_usuario())));

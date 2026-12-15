@@ -1,6 +1,6 @@
 // Tarefas › Planilha de Horas (09/12/2026, da Central de RH antiga): a jornada de cada pessoa em blocos de
 // meia hora, das 06:00 à meia-noite, de domingo a sábado. Trabalho conta no previsto do banco de horas;
-// Almoço e Aula não contam. O RH e o Gestor (ou Diretor) da pessoa montam; a pessoa só vê a dela.
+// Almoço e Aula não contam. Só o RH monta (15/12/2026); Gestor, Diretor e a pessoa só consultam.
 // Cada "Salvar horário" cria uma versão com período (2026.1 / 2026.2) e vigência; o banco usa a versão
 // vigente em cada dia. Sem planilha, vale a jornada antiga (mostrada como ponto de partida).
 // Servidor: src/routes/rh-central.js (/api/rh/planilhas).

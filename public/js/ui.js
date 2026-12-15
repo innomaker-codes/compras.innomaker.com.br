@@ -92,7 +92,7 @@ export function destinoDaVolta(search) {
 }
 
 // Envia um arquivo e devolve { id, nome }. O tipo real é conferido no servidor.
-export async function enviarArquivo(arquivo, tipo, {planoUsuarioId=null,solicitacaoUsuarioId=null,opId=null}={}) {
+export async function enviarArquivo(arquivo, tipo, {planoUsuarioId=null,solicitacaoUsuarioId=null,creditoRh=false,nomePlano=null,opId=null}={}) {
   const limite=planoUsuarioId ? 12 : 10;
   if (arquivo.size > limite * 1024 * 1024) throw new Error(`"${arquivo.name}" passa de ${limite} MB.`);
   const conteudo = await new Promise((resolve, reject) => {
@@ -101,7 +101,7 @@ export async function enviarArquivo(arquivo, tipo, {planoUsuarioId=null,solicita
     fr.onerror = () => reject(new Error(`Não foi possível ler "${arquivo.name}".`));
     fr.readAsDataURL(arquivo);
   });
-  return api(planoUsuarioId ? '/api/documentos/plano-estudo' : solicitacaoUsuarioId ? '/api/documentos/solicitacao-rh' : '/api/documentos', { metodo: 'POST',opId, dados: { tipo, nome: arquivo.name, conteudo,...(planoUsuarioId||solicitacaoUsuarioId ? {usuario_id:planoUsuarioId||solicitacaoUsuarioId} : {}) } });
+  return api(planoUsuarioId ? '/api/documentos/plano-estudo' : solicitacaoUsuarioId ? '/api/documentos/solicitacao-rh' : creditoRh?'/api/documentos/credito-rh':'/api/documentos', { metodo: 'POST',opId, dados: { tipo, nome: arquivo.name, conteudo,nome_plano:nomePlano,...(planoUsuarioId||solicitacaoUsuarioId ? {usuario_id:planoUsuarioId||solicitacaoUsuarioId} : {}) } });
 }
 
 // ---------- Ícones dos botões Duplicar (copiar) e Excluir (lixeira vermelha) ----------

@@ -343,6 +343,7 @@ async function funcionarios(el, { abrirBanco }) {
       && (!b || normal(`${x.nome} ${x.nome_social || ''} ${x.email} ${x.matricula} ${x.cargo} ${x.setor} ${x.departamento}`).includes(b)));
     el.querySelector('[data-lista]').innerHTML = h`<div class="cards">${linhas.length ? linhas.map((x) => h`<article class="person ${x.desligamento ? 'inactive' : ''}">
       <button type="button" class="person-main" data-acao="ver" data-id="${x.usuario_id}" aria-label="${'Abrir ficha de ' + (x.nome_social || x.nome)}">${fotoOuIniciais(x)}<span><strong>${x.nome_social || x.nome}</strong><small>${x.cargo || 'Cargo não informado'}${x.desligamento ? ' · Inativo' : ''}</small></span></button>
+      <p class="sub">${x.registra_ponto?'Registra ponto':'Sem ponto e sem banco de horas'}</p>
       <div class="person-actions"><button type="button" data-acao="ver" data-id="${x.usuario_id}">Ver ficha</button><button type="button" class="person-edit" data-acao="editar" data-id="${x.usuario_id}">Editar</button><button type="button" data-acao="cracha" data-id="${x.usuario_id}">Crachá</button>${x.desligamento ? h`<button type="button" data-acao="readmitir" data-id="${x.usuario_id}">Readmitir</button>` : ''}</div>
     </article>`) : h`<p class="empty employee-empty">Nenhum funcionário com esses filtros.</p>`}</div>`.toString();
     el.querySelector('[data-contagem]').textContent = `${linhas.length} de ${lista.length}`;

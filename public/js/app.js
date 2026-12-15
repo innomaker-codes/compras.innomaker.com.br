@@ -64,6 +64,8 @@ const MENU = [
   // Gerentes e Diretores dos centros, o RH e o ADM.
   { rota: 'disponibilidade', rotulo: 'Disponibilidade', icone: 'grade', ver: () => estado.usuario.adm || pode('rh') || Boolean(estado.papeis?.aprova) },
   { grupo: 'RH', ver: () => pode('rh') },
+  {rota:'rh-painel',rotulo:'Painel do RH',icone:'grade',ver:()=>pode('rh')},
+  {rota:'rh-creditos',rotulo:'Créditos de horas',icone:'lista',ver:()=>pode('rh')},
   { rota: 'funcionarios', rotulo: 'Funcionários', icone: 'pessoas', ver: () => pode('rh') },
   { rota: 'planilha-horarios', rotulo: 'Planilha de horários', icone: 'grade', ver: () => pode('rh') },
   { grupo: 'Manutenção', ver: equipeManutencao },

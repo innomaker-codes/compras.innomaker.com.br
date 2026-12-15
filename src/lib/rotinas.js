@@ -18,6 +18,7 @@ import { comSubstitutos, APROVADOR_ITEM_SQL, QUEM_APROVA_ITEM_SQL, ESTADOS_APROV
 import { sincronizarPonto } from './ponto.js';
 import { clienteConfigurado } from './pontofacil.js';
 import { garantirFuncionarios } from './rh-funcionarios.js';
+import {processarGoogleRh} from './rh-google.js';
 import { config as configuracao } from '../config.js';
 
 let ultimoPonto = 0;
@@ -177,6 +178,7 @@ async function tique() {
     // Todo login ativo é funcionário (ficha em branco para o RH): antes do ponto, para ligar pelo e-mail.
     await garantirFuncionarios(db);
     await batidasDoPonto(db);
+    await processarGoogleRh(db);
     await processarFilaEmails();
   } catch (e) {
     console.error('[rotinas]', e.message);

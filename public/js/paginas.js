@@ -6,6 +6,10 @@ import { estoque, estoqueItem, etiquetas } from './telas/estoque.js';
 import { reembolsos, centrosGastos } from './telas/financeiro.js';
 import { inicio, indicadores, emails } from './telas/painel.js';
 import { manual } from './telas/manual.js';
+import {painelRh} from './telas/rh-painel.js';
+import {creditosRh} from './telas/rh-creditos.js';
+import {manualBancoRh} from './telas/rh-manual.js';
+import {conexaoGoogleRh} from './telas/rh-google.js';
 import { emprestimosLava } from './telas/emprestimos.js';
 import { importacoes } from './telas/importacoes.js';
 import { reembolso } from './telas/reembolso.js';
@@ -51,6 +55,7 @@ import { tarefas } from './telas/tarefas.js';
 import { disponibilidade } from './telas/disponibilidade.js';
 
 export const PAGINAS = {
+  'rh-painel':painelRh,'rh-creditos':creditosRh,'rh-manual':manualBancoRh,'rh-google':conexaoGoogleRh,
   financeiro: financeiroOficial(finRel.finPainel, 'fin-painel'),
   'clientes-fornecedores': cadastroFinanceiro(finCfg.finPessoas),
   clientes: cadastroFinanceiro(finCfg.finPessoas),

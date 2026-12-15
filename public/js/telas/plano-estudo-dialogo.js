@@ -4,6 +4,7 @@ import {dadosPdfPlano,lerPlanoEstudo} from './plano-estudo-pdf.js';
 
 export function corpoPlanoEstudo({linhas='',horas=20}={}) {
   return h`<div class="estudo-campos">
+    <label class="estudo-field estudo-full">Nome do plano<input name="nome_plano" maxlength="80" placeholder="Ex.: Plano de estudo 2026.2"><small>O PDF será guardado como Nome do plano _ Nome completo do funcionário.pdf.</small></label>
     <label class="estudo-field estudo-full">Plano de estudo em PDF<input type="file" name="pdf" accept=".pdf,application/pdf"><small>Até 12 MB. Compatível com planos em tabela (dias nas colunas). PDFs digitalizados exigem lançamento manual abaixo.</small></label>
     <label class="estudo-field">Horas semanais de trabalho<input type="number" name="horas" min="1" max="80" step="0.5" value="${horas}"></label>
     <label class="estudo-field">Início preferido<select name="inicio">${Array.from({length:9},(_,i)=>`${String(7+Math.floor(i/2)).padStart(2,'0')}:${i%2?'30':'00'}`).map(hora=>h`<option value="${hora}" ${hora==='08:00'?'selected':''}>${hora}</option>`)}</select></label>
@@ -29,7 +30,7 @@ export function adicionarPlanoEstudo({usuarioId,blocos={},plano=[],documento=nul
       const aulas=await lerPlanoEstudo({texto,arquivo});
       const grade=gerarGradeEstudo({aulas,horasSemanais:form.elements.horas.value,inicio:form.elements.inicio.value,almoco:Number(form.elements.almoco.value),diasDisponiveis,limpar:form.elements.limpar.checked,blocosAtuais:blocos});
       let novoDocumento=documento;
-      if(arquivo){await dadosPdfPlano(arquivo);const doc=await enviarArquivo(arquivo,'OUTRO',{planoUsuarioId:usuarioId});novoDocumento={id:doc.id,nome:doc.nome};}
+      if(arquivo){await dadosPdfPlano(arquivo);const doc=await enviarArquivo(arquivo,'OUTRO',{planoUsuarioId:usuarioId,nomePlano:form.elements.nome_plano.value.trim()});novoDocumento={id:doc.id,nome:doc.nome};}
       return {...grade,documento:novoDocumento};
     },
   });

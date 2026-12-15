@@ -211,6 +211,7 @@ rotasUsuarios.put('/:id/dados-bancarios', exigir('adm'), mutacao(async ({ q, use
 
 // ---------------- Configurações ----------------
 export const CONFIGS = {
+  rh_termo_horas_extras_url:{rotulo:'RH · Termo de Horas Extras',tipo:'url',ajuda:'Link do termo institucional de horas extras, usado nos lançamentos de crédito.'},
   ...CONFIGS_RH_LEGADO,
   emprestimos_lava_permitir_atraso: { rotulo: 'Permitir nova retirada LAVA com devolução atrasada', ajuda: 'Quando desligado, a pessoa precisa devolver os equipamentos atrasados antes de retirar outros.', tipo: 'bool' },
   margem_dias_prazo: { rotulo: 'Margem de dias no prazo de compra', ajuda: 'Dias de folga subtraídos da data desejada para calcular a data limite de compra.', tipo: 'inteiro', min: 0, max: 30 },
@@ -237,6 +238,7 @@ rotasConfig.get('/', exigir('adm'), async (_req, res) => {
 });
 
 async function validarConfig(q, meta, valor) {
+  if(meta.tipo==='url'){const s=texto(valor,meta.rotulo,{max:500});if(s&&!/^https:\/\/\S+$/.test(s))throw erro(400,'Informe um link HTTPS.');return s;}
   if (meta.tipo === 'texto') {
     const chave = Object.keys(CONFIGS_RH_LEGADO).find(k=>CONFIGS_RH_LEGADO[k]===meta);
     try { return validarReferenciaRh(chave, valor); } catch(e) { throw erro(400,e.message); }

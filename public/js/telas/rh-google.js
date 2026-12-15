@@ -1,0 +1,11 @@
+import {h,api,estado,avisar,dataHora} from '../ui.js';
+import {visualRh,cabecalhoRh} from '../rh-visual.js';
+export const conexaoGoogleRh={titulo:'Conexão Google do RH',ver:()=>Boolean(estado.usuario?.adm||estado.usuario?.permissoes.includes('rh')),entidades:['rh'],async montar(el){
+  visualRh(el);
+  const carregar=async()=>{
+    const d=await api('/api/rh/gestao/google');
+    el.innerHTML=h`${cabecalhoRh('Conexão Google do RH','Acompanhe o envio de novos cadastros e planos de estudo.')}<section class="panel"><div class="panel-body"><h2>${d.configurado?'Conexão autorizada no servidor':'Conexão ainda não configurada no servidor'}</h2><p>${d.configurado?'Cadastros e planos são processados automaticamente. Confira os resultados abaixo.':'Os documentos continuam guardados no sistema. Para enviar ao Google, conclua a autorização do RH com o procedimento de configuração.'}</p><div class="row"><button class="btn" data-processar-google ${!d.configurado?'disabled':''}>Processar pendências</button><a class="btn" href="#/rh-painel">Painel do RH</a><a class="btn" href="#/funcionarios">Funcionários e pastas</a></div></div></section><section class="panel"><div class="panel-body cred30-table"><table><thead><tr><th>Funcionário</th><th>Tipo</th><th>Documento</th><th>Situação</th><th>Conferência</th><th>Atualizado</th></tr></thead><tbody>${d.fila.map(j=>h`<tr><td>${j.nome}</td><td>${j.tipo==='FUNCIONARIO'?'Novo cadastro':'Plano de estudo'}</td><td>${j.documento_nome||'—'}</td><td>${j.estado}</td><td>${j.erro||''}${j.resultado?.url?h`<a href="${j.resultado.url}" target="_blank" rel="noopener">Abrir no Google</a>`:''}</td><td>${dataHora(j.atualizado_em)}</td></tr>`)}</tbody></table>${!d.fila.length?h`<p>Nenhum envio pendente.</p>`:''}</div></section>`.toString();
+  };
+  el.addEventListener('click',async ev=>{const b=ev.target.closest('[data-processar-google]');if(!b)return;b.disabled=true;try{await api('/api/rh/gestao/google/tentar',{metodo:'POST',dados:{}});const r=await api('/api/rh/gestao/google/processar',{metodo:'POST',dados:{}});avisar(r.configurado===false?'Conclua a conexão com o Google no servidor.':`${r.enviados||0} envio(s) confirmado(s), ${r.erros||0} pendência(s) para conferir.`);await carregar();}catch(e){avisar(e.message,'erro');}finally{b.disabled=false;}});
+  await carregar();return{recarregar:carregar};
+}};

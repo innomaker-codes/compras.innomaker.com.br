@@ -504,7 +504,7 @@ rotasRH.post('/rh/funcionarios/:id/jornadas', exigirRH, mutacao(async ({ q, user
 
 // ---------------- Banco de horas e ponto ----------------
 
-async function dadosDoBanco(db, f, de, ate) {
+export async function dadosDoBanco(db, f, de, ate) {
   // Previsto: a Planilha de Horas vigente (sem ela, a jornada antiga).
   const jornadas = await jornadasDaPessoa(db, f.usuario_id);
   if(f.registra_ponto===false)return{dias:[],periodo:{previsto:0,trabalhado:0,creditado:0,abono:0,saldo:0},saldo:0,creditos:0,futuros:0,inicio_banco:null,creditos_lista:[],jornadas,ate:ate<hojeISO()?ate:hojeISO(),sem_banco:true};
