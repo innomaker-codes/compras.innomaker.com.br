@@ -1,0 +1,17 @@
+{
+  "fonte": "Calendário da Innomaker na planilha antiga do RH (15/12/2026). Os feriados oficiais já estão em ADM › Feriados; aqui ficam os eventos.",
+  "eventos": [
+    { "titulo": "Carnaval", "tipo": "Carnaval", "data": "2026-02-16", "data_fim": "2026-02-18" },
+    { "titulo": "Período letivo (1º semestre)", "tipo": "Período letivo", "data": "2026-03-09", "data_fim": "2026-07-10" },
+    { "titulo": "Reunião Geral", "tipo": "Reunião", "data": "2026-04-17", "hora_inicio": "14:00", "hora_fim": "15:00", "descricao": "Local: LAVA. Iremos falar sobre o feriadão dos dias 21 e 23 de abril." },
+    { "titulo": "Folga", "tipo": "Recesso", "data": "2026-04-20", "descricao": "Folga dada." },
+    { "titulo": "Trabalho normal", "tipo": "Evento", "data": "2026-04-22" },
+    { "titulo": "Folga", "tipo": "Recesso", "data": "2026-04-24", "descricao": "Folga dada." },
+    { "titulo": "Trabalho normal", "tipo": "Evento", "data": "2026-06-05" },
+    { "titulo": "Aniversário Innomaker", "tipo": "Evento", "data": "2026-07-16", "hora_inicio": "14:00", "descricao": "Local: Terraço - UFF - Núcleo de Estudos em Biomassa e Gerenciamento de Águas. Será um dia de festa: venha com a camisa da Innomaker." },
+    { "titulo": "Rio Innovation Weekend", "tipo": "Evento", "data": "2026-08-04", "data_fim": "2026-08-07", "descricao": "Participação institucional da Innomaker." },
+    { "titulo": "Trabalho normal", "tipo": "Evento", "data": "2026-10-15", "data_fim": "2026-10-16" },
+    { "titulo": "Férias coletivas de final de ano", "tipo": "Férias coletivas", "data": "2026-12-21", "data_fim": "2027-01-04" },
+    { "titulo": "Carnaval", "tipo": "Carnaval", "data": "2027-02-06", "data_fim": "2027-02-10" }
+  ]
+}

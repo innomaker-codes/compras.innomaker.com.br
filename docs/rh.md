@@ -124,6 +124,14 @@ cadastrado. A antiga configuração "quem aprova a folha" saiu.
 - A pessoa recebe a carta por e-mail com o convite de calendário do período. O Gestor e o Diretor da ficha e a conta geral do RH (ADM › Configurações › Regras gerais) recebem só o convite, organizado pela conta geral do RH.
 - O pedido mostra "Carta enviada por e-mail" e o histórico registra o envio. Recusa não gera carta. Código em `src/lib/rh-carta-ferias.js`; anexos e convite vão na fila de e-mails (migração 070).
 
+## Virada da planilha antiga (15/12/2026)
+
+- Na planilha "Solicitação de Folga", o RH fechava cada mês lançando créditos e mantinha o saldo atual de cada pessoa. O sistema calcula o banco pelas batidas. Decisão: até a véspera da virada vale o saldo fechado na planilha, que vira o **saldo de abertura** (crédito inicial). Da virada em diante, o sistema calcula sozinho. A data fica em `configuracoes.rh_banco_virada`: 01/12/2026 (decidido em 15/12, porque o RH já tinha fechado novembro na planilha).
+- Saldo de abertura = saldo da aba Saldos + folgas aprovadas a partir da virada (a planilha descontou na aprovação; o sistema desconta de novo no dia, pelo pedido importado) − créditos lançados a partir do mês seguinte ao da virada. Um crédito lançado no mês M fecha o mês M−1 ou um anterior. O lote de 15/12/2026 ("trabalhadas de Outubro", mas que paga quem entrou em 11/11) é o fechamento de novembro: com a virada em 01/12, fica no saldo de abertura.
+- Créditos da planilha e lançamentos do sistema com competência anterior à virada não somam de novo. No Banco de Horas eles aparecem em "Lançamentos antes de …, já no saldo de abertura" (tabela `rh_historico_banco` para os da planilha, migração 074). Folgas e férias da planilha entram como pedidos, sem duplicar a carga de 09/12.
+- Calendário: segue o de Niterói. Entra São João Batista (24/06) e os feriados de São Gonçalo ficam registrados com "não conta". Os eventos de `deploy/importacao/calendario-innomaker.json` valem para todos: Carnaval, folgas dadas (Recesso) e férias coletivas abonam, sem gastar ponto de férias; os demais só aparecem no calendário. O Rio Innovation Weekend entra como Evento, sem dobra.
+- Como aplicar: `node scripts/montar-pacote-virada-rh.mjs "<planilha .xlsx>" [--virada=AAAA-MM-DD]` gera o pacote privado em `data/importacao-rh/` e a prévia. No servidor, `sh deploy/importacao/importar-rh-virada.sh` mostra a conferência, pede APLICAR e faz backup antes de gravar. Repetir o mesmo pacote não muda nada. Depois, o RH ajusta qualquer abertura em Funcionários › Editar ficha › Crédito inicial.
+
 ## Ainda não trazido do Sistema Innomaker
 
 - Desligamento com termos, documentos do funcionário e avaliações.

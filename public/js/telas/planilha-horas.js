@@ -93,9 +93,10 @@ export async function planilhaHoras(el, params, { titulo = 'Planilha de Horas' }
       </div>
       ${d.edita && !minutosDia ? h`<div class="segmentos pinceis"><div role="group" aria-label="Pincel">${PINCEIS.map(([v, r]) => h`<button type="button" class="segmento pincel-${v || 'apagar'}" data-acao="pincel" data-id="${v}" aria-pressed="${String(pincel === v)}"><i></i>${r}</button>`)}</div></div>` : ''}
       <p class="sub" data-situacao></p>
-      <div data-totais></div>
-      <div class="planilha-caixa" data-grade></div>
-      <div data-plano></div>
+      <div class="planilha-layout${minutosDia ? ' por-dia' : ''}">
+        <div class="planilha-caixa" data-grade></div>
+        <div class="planilha-lado"><div data-totais></div><div data-plano></div></div>
+      </div>
       <section class="bloco"><h2>Histórico de versões</h2>${tabela({
         linhas: d.versoes,
         vazio: 'Nenhuma versão salva ainda.',

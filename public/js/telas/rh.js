@@ -77,9 +77,10 @@ async function telaBanco(el, { usuarioId = null, pessoas = null, cabecalhoPropri
       </div><div class="bank-overview">
       <div class="bank-summary"><div class="big"><small>Saldo atual — ${d.funcionario.nome}</small><strong class="${d.saldo < 0 ? 'neg' : 'pos'}">${duracaoBanco(d.saldo)}</strong></div>
         ${[['Variação no período', duracaoBanco(d.periodo.saldo)], ['Previsto', duracaoBanco(resumo.previsto)], ['Trabalhado', duracaoBanco(resumo.trabalhado)], ['Abono automático', duracaoBanco(resumo.abono)]].map(([r, v]) => h`<div><small>${r}</small><strong>${v}</strong></div>`)}</div>
-      <p class="bank-meta">Crédito inicial: ${duracaoBanco(d.credito_inicial_min || 0)} · ${d.inicio_banco ? `Apuração desde ${dataBR(d.inicio_banco)}` : 'Aguardando a primeira batida para iniciar a apuração'} · Saldo calculado automaticamente</p>
+      <p class="bank-meta">${d.saldo_planilha_min != null ? `Saldo da planilha antiga até ${dataBR(somar(d.virada, -1))}: ${duracaoBanco(d.saldo_planilha_min)}` : `Crédito inicial: ${duracaoBanco(d.credito_inicial_min || 0)}`} · ${d.inicio_banco ? `Apuração desde ${dataBR(d.inicio_banco)}` : 'Aguardando a primeira batida para iniciar a apuração'} · Saldo calculado automaticamente</p>
       ${avisoPonto(d)}
       ${d.creditos_lista.length ? h`<p class="sub">Créditos e débitos no período: ${d.creditos_lista.map((c) => `${dataBR(c.data)} ${duracaoBanco(Math.round(Number(c.horas)*60),true)} (${c.motivo || c.tipo})`).join(' · ')}</p>` : ''}
+      ${d.historico_lista?.length ? h`<details class="sub"><summary>Lançamentos antes de ${dataBR(d.virada)}, já no saldo da planilha (${d.historico_lista.length})</summary><ul class="lista-simples">${d.historico_lista.map((c) => h`<li>${dataBR(c.data)} ${duracaoBanco(c.minutos, true)} · ${c.motivo || '—'}</li>`)}</ul></details>` : ''}
       </div><div class="bank-period-nav">
         ${modo !== 'todos' ? h`<button type="button" class="btn btn-pequeno" data-acao="navegarBanco" data-id="-1" aria-label="${modo === 'semanal' ? 'Semana anterior' : 'Mês anterior'}">‹</button>` : ''}
         ${modo === 'mensal' ? h`<label><span class="sr-only">Mês</span><input type="month" data-mes value="${mes}"></label>` : modo === 'semanal' ? h`<strong>${dataBR(seg)} a ${dataBR(somar(seg,6))}</strong><label class="bank-pick-date"><span class="sr-only">Ir para a semana de</span><input aria-label="Ir para a semana de" type="date" data-referencia value="${referencia}"></label>` : h`<strong>Todo o histórico</strong>`}
@@ -354,7 +355,6 @@ async function funcionarios(el, { abrirBanco }) {
       && (!b || normal(`${x.nome} ${x.nome_social || ''} ${x.email} ${x.matricula} ${x.cargo} ${x.setor} ${x.departamento}`).includes(b)));
     el.querySelector('[data-lista]').innerHTML = h`<div class="cards">${linhas.length ? linhas.map((x) => h`<article class="person ${x.desligamento ? 'inactive' : ''}">
       <button type="button" class="person-main" data-acao="ver" data-id="${x.usuario_id}" aria-label="${'Abrir ficha de ' + (x.nome_social || x.nome)}">${fotoOuIniciais(x)}<span><strong>${x.nome_social || x.nome}</strong><small>${x.cargo || 'Cargo não informado'}${x.desligamento ? ' · Inativo' : ''}</small></span></button>
-      <p class="sub">${x.registra_ponto?'Registra ponto':'Sem ponto e sem banco de horas'}</p>
       <div class="person-actions"><button type="button" data-acao="ver" data-id="${x.usuario_id}">Ver ficha</button><button type="button" class="person-edit" data-acao="editar" data-id="${x.usuario_id}">Editar</button><button type="button" data-acao="cracha" data-id="${x.usuario_id}">Crachá</button>${x.desligamento ? h`<button type="button" data-acao="readmitir" data-id="${x.usuario_id}">Readmitir</button>` : ''}</div>
     </article>`) : h`<p class="empty employee-empty">Nenhum funcionário com esses filtros.</p>`}</div>`.toString();
     el.querySelector('[data-contagem]').textContent = `${linhas.length} de ${lista.length}`;

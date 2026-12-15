@@ -123,11 +123,22 @@
     .bank-footer-actions { padding:12px 14px; }
   }
   .planilha-caixa { border:1px solid var(--line);border-radius:var(--r-md);background:var(--surface);overflow:auto;max-height:640px;margin-bottom:18px; }
-  .planilha-horas { min-width:560px;border-collapse:separate;border-spacing:0;table-layout:fixed; }
-  .planilha-horas th { text-align:center;padding:6px 3px;position:sticky;top:0;z-index:2;font-size:11px; }
-  .planilha-horas th:first-child { width:56px; }
-  .planilha-horas tbody th { left:0;z-index:1;font-size:10.5px;line-height:1.2;padding:0 4px;border-right:1px solid var(--line); }
-  .planilha-horas td { height:20px;padding:0;font-size:11px;border-right:1px solid var(--line-soft);border-bottom:1px solid var(--line-soft); }
+  /* Planilha de horários compacta (15/12/2026): grade estreita à esquerda, totais e plano de estudo ao lado. */
+  .planilha-layout { display:grid;grid-template-columns:minmax(0,440px) minmax(0,1fr);gap:18px;align-items:start;margin-bottom:18px; }
+  .planilha-layout.por-dia { grid-template-columns:1fr; }
+  .planilha-layout .planilha-caixa { max-height:none;margin:0; }
+  .planilha-lado { display:grid;gap:14px;align-content:start;min-width:0; }
+  .planilha-lado .kpis { grid-template-columns:repeat(auto-fit,minmax(130px,1fr));margin:0; }
+  .planilha-lado .kpi { padding:12px 16px; }
+  .planilha-lado .kpi strong { font-size:22px;letter-spacing:-.5px; }
+  .planilha-lado .bloco { margin:0; }
+  @media(max-width:900px) { .planilha-layout { grid-template-columns:1fr; } }
+  .planilha-horas { width:100%;min-width:360px;border-collapse:separate;border-spacing:0;table-layout:fixed; }
+  .planilha-horas th { text-align:center;padding:3px 2px;position:sticky;top:0;z-index:2;font-size:10.5px; }
+  .planilha-horas th:first-child { width:50px; }
+  .planilha-horas tbody th { left:0;z-index:1;font-size:10px;line-height:1;padding:0 4px;border-right:1px solid var(--line);white-space:nowrap; }
+  .planilha-horas td { height:12px;padding:0;font-size:10px;border-right:1px solid var(--line-soft);border-bottom:1px solid var(--line-soft); }
+  .planilha-horas tfoot td { font-size:11px;padding:3px 2px; }
   .planilha-horas td.b-T { background:var(--slot-work);box-shadow:inset 0 0 0 1px var(--slot-work-b); }
   .planilha-horas td.b-A { background:var(--slot-lunch);box-shadow:inset 0 0 0 1px var(--slot-lunch-b); }
   .planilha-horas td.b-E { background:var(--slot-study);box-shadow:inset 0 0 0 1px var(--slot-study-b); }
@@ -259,3 +270,40 @@ dialog[data-rh-visual].rh-plano-estudo { width:min(700px,calc(100vw - 24px)); }
 [data-rh-visual] .cred30-table td .sub{display:block;margin-top:4px}
 [data-rh-visual] .cred30-footer{justify-content:flex-end;background:#f1f7f1;border-top:1px solid #dce6de}
 @media(max-width:650px){[data-rh-visual] .cred30-grid{grid-template-columns:1fr}[data-rh-visual] .cred30-span2{grid-column:auto}[data-rh-visual] .cred30-panel-head,[data-rh-visual] .cred30-body,[data-rh-visual] .cred30-tools,[data-rh-visual] .cred30-footer{padding:14px}[data-rh-visual] .cred30-list{grid-template-columns:1fr;padding:0 14px 14px}}
+/* RH › Créditos de horas compacto (15/12/2026): abas, menu suspenso de funcionários e campos em uma faixa. */
+[data-rh-visual] .cred-painel{background:var(--surface);border:1px solid var(--line);border-radius:var(--r-lg);overflow:hidden;margin-bottom:18px}
+[data-rh-visual] .cred-contexto{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:8px 18px;background:var(--blue-bg);color:var(--blue);font-size:12.5px;font-weight:600}
+[data-rh-visual] .cred-bloco{padding:14px 18px;border-bottom:1px solid var(--line-soft)}
+[data-rh-visual] .cred-cab{display:flex;align-items:center;justify-content:space-between;gap:10px 16px;flex-wrap:wrap}
+[data-rh-visual] .cred-cab h2{margin:0;font-size:15px;font-weight:700;display:flex;align-items:center;gap:8px}
+[data-rh-visual] .cred-cab+.cred-campos,[data-rh-visual] .cred-cab+.cred-tabela,[data-rh-visual] .cred-cab+.cred-vazio{margin-top:12px}
+[data-rh-visual] .cred-escolha{display:flex;gap:6px;align-items:center;flex-wrap:wrap;flex:1 1 420px;justify-content:flex-end}
+[data-rh-visual] .cred-escolha select{flex:1 1 260px;max-width:420px;min-height:34px;padding:5px 10px;border:1px solid var(--leaf);border-radius:var(--r-sm);background:var(--surface);color:var(--ink);font:550 13px var(--font)}
+[data-rh-visual] .cred-vazio{margin:0;padding:10px 12px;border:1px dashed var(--line);border-radius:var(--r-md);color:var(--muted);font-size:12.5px;text-align:center}
+[data-rh-visual] .cred-tabela{overflow:auto;max-width:100%;border:1px solid var(--line);border-radius:var(--r-md)}
+[data-rh-visual] .cred-sel,[data-rh-visual] .cred-hist{width:100%;min-width:0;border-collapse:collapse}
+[data-rh-visual] .cred-sel th,[data-rh-visual] .cred-sel td,[data-rh-visual] .cred-hist th,[data-rh-visual] .cred-hist td{padding:6px 10px;font-size:12.5px;vertical-align:middle}
+[data-rh-visual] .cred-sel tbody tr:last-child td,[data-rh-visual] .cred-hist tbody tr:last-child td{border-bottom:0}
+[data-rh-visual] .cred-sel td .sub{display:inline;margin-left:8px;font-size:11.5px}
+[data-rh-visual] .cred-sel .cred-acao{width:36px;text-align:right;padding:2px 6px}
+[data-rh-visual] .cred-sel .cred-control{min-height:30px;padding:4px 8px;font-size:12.5px}
+[data-rh-visual] .cred-tirar{width:28px;height:28px;border:0;border-radius:6px;background:transparent;color:var(--muted);font-size:18px;line-height:1}
+[data-rh-visual] .cred-tirar:hover{background:var(--red-bg);color:var(--red)}
+[data-rh-visual] .cred-campos{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px 12px}
+[data-rh-visual] .cred-campos .largo{grid-column:span 3}
+[data-rh-visual] .cred-campo{display:grid;gap:4px;align-content:start;min-width:0;font-size:12px;font-weight:600;color:var(--muted)}
+[data-rh-visual] .cred-campo>span:first-child{display:flex;align-items:center;justify-content:space-between;gap:6px;min-height:22px}
+[data-rh-visual] .cred-campo>span:first-child select{min-height:22px;padding:0 4px;border:1px solid var(--line);border-radius:6px;background:var(--surface-2);font-size:11.5px;color:var(--ink)}
+[data-rh-visual] .cred-control{width:100%;min-width:0;min-height:36px;padding:6px 10px;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--surface);color:var(--ink);font:450 13px var(--font);box-sizing:border-box}
+[data-rh-visual] textarea.cred-control{height:36px;resize:vertical;line-height:1.4}
+[data-rh-visual] input[type=file].cred-control{padding:5px 8px;font-size:12px}
+[data-rh-visual] .cred-campo small{font-weight:450;overflow-wrap:anywhere}
+[data-rh-visual] .cred-qtd{display:flex;gap:4px}
+[data-rh-visual] .cred-qtd .btn.small{min-height:36px;padding:0 8px}
+[data-rh-visual] .cred-rodape{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap;padding:10px 18px;background:var(--surface-2)}
+[data-rh-visual] .cred-rodape [data-credito-msg]{margin:0 auto 0 0;font-size:12.5px;color:var(--ink)}
+[data-rh-visual] .cred-filtro{display:flex;align-items:end;gap:14px;flex-wrap:wrap;padding:12px 18px;border-bottom:1px solid var(--line-soft)}
+[data-rh-visual] .cred-filtro .cred-campo{width:180px}
+[data-rh-visual] .cred-painel>.cred-tabela{border:0;border-radius:0}
+@media(max-width:860px){[data-rh-visual] .cred-campos{grid-template-columns:repeat(2,minmax(0,1fr))}[data-rh-visual] .cred-campos .largo{grid-column:1/-1}[data-rh-visual] .cred-escolha{justify-content:flex-start}}
+@media(max-width:520px){[data-rh-visual] .cred-campos{grid-template-columns:1fr}[data-rh-visual] .cred-bloco,[data-rh-visual] .cred-rodape,[data-rh-visual] .cred-filtro{padding:12px 14px}}

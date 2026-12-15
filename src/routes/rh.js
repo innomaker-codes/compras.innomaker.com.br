@@ -504,26 +504,54 @@ rotasRH.post('/rh/funcionarios/:id/jornadas', exigirRH, mutacao(async ({ q, user
 
 // ---------------- Banco de horas e ponto ----------------
 
+// Virada da planilha antiga (15/12/2026, docs/rh.md): antes da data vale o saldo que o RH fechou na planilha,
+// em duas partes: os créditos avulsos dela (rh_creditos com origem_global 'google-rh:Creditos:…', que somam
+// mesmo com data anterior) e o banco acumulado (crédito inicial). Os outros lançamentos com competência anterior
+// não somam de novo e só aparecem como histórico. Sem a data, nada muda.
+export const CHAVE_VIRADA_BANCO = 'rh_banco_virada';
+const CREDITO_DA_PLANILHA = 'google-rh:Creditos:%';
+export async function viradaDoBanco(db) {
+  const v = (await db.query('select valor from configuracoes where chave = $1', [CHAVE_VIRADA_BANCO])).rows[0]?.valor;
+  return typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null;
+}
+const dataBr = (iso) => iso.split('-').reverse().join('/');
+
 export async function dadosDoBanco(db, f, de, ate) {
   // Previsto: a Planilha de Horas vigente (sem ela, a jornada antiga).
   const jornadas = await jornadasDaPessoa(db, f.usuario_id);
-  if(f.registra_ponto===false)return{dias:[],periodo:{previsto:0,trabalhado:0,creditado:0,abono:0,saldo:0},saldo:0,creditos:0,futuros:0,inicio_banco:null,creditos_lista:[],jornadas,ate:ate<hojeISO()?ate:hojeISO(),sem_banco:true};
+  if(f.registra_ponto===false)return{dias:[],periodo:{previsto:0,trabalhado:0,creditado:0,abono:0,saldo:0},saldo:0,creditos:0,futuros:0,inicio_banco:null,creditos_lista:[],historico_lista:[],virada:null,saldo_planilha_min:null,jornadas,ate:ate<hojeISO()?ate:hojeISO(),sem_banco:true};
   // Batidas do PontoFácil, por dia (sem vínculo com o PontoFácil, o banco fica sem marcações).
   const ponto = await marcacoesDoPonto(db, f.ponto_id);
-  const inicioBanco = primeiraBatidaDoBanco(ponto, f.readmitido_em);
+  const virada = await viradaDoBanco(db);
+  const primeira = primeiraBatidaDoBanco(ponto, f.readmitido_em);
+  const inicioBanco = primeira && virada && primeira < virada ? virada : primeira;
   const pedidos = (await db.query(
     `select tipo, inicio::text as inicio, fim::text as fim, horas, estado,periodos from rh_pedidos where usuario_id = $1 and estado = 'APROVADO'`, [f.usuario_id],
   )).rows;
   const creditos = (await db.query(
-    `select c.id, c.data::text as data, coalesce(c.minutos,round(c.horas*60))::numeric/60 as horas, c.tipo, c.motivo, u.nome as criado_por_nome
+    `select c.id, c.data::text as data, coalesce(c.minutos,round(c.horas*60))::numeric/60 as horas, c.tipo, c.motivo, u.nome as criado_por_nome,
+            coalesce(c.origem_global like $4, false) as planilha
        from rh_creditos c left join usuarios u on u.id = c.criado_por
-      where c.usuario_id = $1 and ($2::date is null or c.data >= $2) order by c.data, c.id`, [f.usuario_id, f.readmitido_em || null],
+      where c.usuario_id = $1 and ($2::date is null or c.data >= $2)
+        and ($3::date is null or coalesce(c.competencia, c.data) >= $3 or c.origem_global like $4)
+      order by c.data, c.id`, [f.usuario_id, f.readmitido_em || null, virada, CREDITO_DA_PLANILHA],
   )).rows;
+  const historico = virada ? (await db.query(
+    `select c.data::text as data, coalesce(c.minutos, round(c.horas*60))::int as minutos, coalesce(nullif(c.motivo, ''), c.categoria, c.tipo) as motivo
+       from rh_creditos c where c.usuario_id = $1 and ($2::date is null or c.data >= $2) and coalesce(c.competencia, c.data) < $3
+        and coalesce(c.origem_global, '') not like $4 order by c.data, c.id`,
+    [f.usuario_id, f.readmitido_em || null, virada, CREDITO_DA_PLANILHA],
+  )).rows : [];
+  const abreNaVirada = Boolean(virada && inicioBanco === virada);
   // Saldo de abertura é um lançamento explícito: continua disponível sem batidas.
   // Sua data de referência não antecipa a apuração dos dias de trabalho.
   if (Number(f.credito_inicial_min)) {
-    creditos.unshift({ id: 0, data: inicioBanco || f.readmitido_em || f.banco_inicio || f.admissao || hojeISO(), horas: Number(f.credito_inicial_min) / 60, tipo: 'INICIAL', motivo: 'Crédito inicial (saldo de abertura)', criado_por_nome: 'RH' });
+    creditos.unshift({ id: 0, data: inicioBanco || f.readmitido_em || f.banco_inicio || f.admissao || hojeISO(), horas: Number(f.credito_inicial_min) / 60, tipo: 'INICIAL',
+      motivo: abreNaVirada ? `Banco acumulado na planilha antiga até ${dataBr(somarDias(virada, -1))}` : 'Crédito inicial (saldo de abertura)', criado_por_nome: 'RH' });
   }
+  // Saldo da planilha antiga = banco acumulado + créditos avulsos: o número que o RH conhece da planilha.
+  const daPlanilha = creditos.filter((c) => c.planilha);
+  const saldoPlanilha = abreNaVirada ? Number(f.credito_inicial_min || 0) + daPlanilha.reduce((s, c) => s + Math.round(Number(c.horas) * 60), 0) : null;
   const deFeriados = [inicioBanco, de].filter(Boolean).sort()[0];
   const feriados = new Set(await datasDeFeriado(db, deFeriados, ate));
   const eventos = eventosDaPessoa(await eventosNoPeriodo(db, deFeriados, ate), f.usuario_id);
@@ -532,7 +560,11 @@ export async function dadosDoBanco(db, f, de, ate) {
   });
   // Créditos e débitos com data futura (folga aprovada que ainda vai acontecer) já ocupam o saldo livre.
   const futuros = creditos.filter((c) => c.data > banco.ate).reduce((s, c) => s + Math.round(Number(c.horas) * 60), 0);
-  return { ...banco, futuros, inicio_banco: inicioBanco, creditos_lista: creditos.filter((c) => c.data >= de && c.data <= ate), jornadas };
+  // Os créditos avulsos da planilha aparecem junto com o crédito inicial, no período que contém o início do banco.
+  const comInicio = inicioBanco && inicioBanco >= de && inicioBanco <= ate;
+  return { ...banco, futuros, inicio_banco: inicioBanco, virada, saldo_planilha_min: saldoPlanilha,
+    creditos_lista: creditos.filter((c) => (c.data >= de && c.data <= ate) || (c.planilha && comInicio)),
+    historico_lista: historico.filter((c) => c.data >= de && c.data <= ate), jornadas };
 }
 
 function periodoDe(req) {

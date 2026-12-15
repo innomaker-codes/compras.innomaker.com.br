@@ -4,10 +4,10 @@
 //  - Nacionais: Lei 662/1949 e alterações, Lei 6.802/1980 (Aparecida), Lei 14.759/2023 (Consciência Negra).
 //  - "Internacionais": não há lista oficial; são as datas mundiais que já são feriado aqui.
 //  - Estado do Rio de Janeiro: São Jorge, 23/04 (Lei Estadual 5.198/2008).
-//  - São Gonçalo: aniversário da cidade, 22/09 (emancipação em 1890).
+//  - Município: Niterói, São João Batista, 24/06 (15/12/2026: o calendário da Innomaker é o de Niterói; os
+//    feriados de São Gonçalo, 10/01 e 22/09, saíram e ficam desligados nos anos já preenchidos).
 //  - Sem confirmação na pesquisa (entram marcados "conferir" e contando como feriado, para o ADM decidir):
-//    Carnaval e Corpus Christi (ponto facultativo por decreto a cada ano) e São Gonçalo do Amarante, 10/01
-//    (só aparece no calendário dos bancos).
+//    Carnaval e Corpus Christi (ponto facultativo por decreto a cada ano).
 
 // Domingo de Páscoa (algoritmo de Meeus/Jones/Butcher, calendário gregoriano).
 export function pascoa(ano) {
@@ -54,10 +54,7 @@ export function feriadosDoAno(ano) {
     f('carnaval-segunda', iso(deslocar(p, -48)), 'Carnaval (segunda-feira)', 'ESTADUAL', { conferir: true, observacao: CONFERIR_FACULTATIVO }),
     f('carnaval-terca', iso(deslocar(p, -47)), 'Carnaval (terça-feira)', 'ESTADUAL', { conferir: true, observacao: CONFERIR_FACULTATIVO }),
     f('corpus-christi', iso(deslocar(p, 60)), 'Corpus Christi', 'ESTADUAL', { conferir: true, observacao: CONFERIR_FACULTATIVO }),
-    f('aniversario-sao-goncalo', fixo(ano, 9, 22), 'Aniversário de São Gonçalo', 'MUNICIPAL', { observacao: 'São Gonçalo (emancipação em 1890).' }),
-    f('sao-goncalo-amarante', fixo(ano, 1, 10), 'São Gonçalo do Amarante (padroeiro)', 'MUNICIPAL', {
-      conferir: true, observacao: 'Aparece no calendário dos bancos (Febraban); confira a lei municipal de São Gonçalo.',
-    }),
+    f('sao-joao-batista', fixo(ano, 6, 24), 'São João Batista (padroeiro de Niterói)', 'MUNICIPAL', { observacao: 'Niterói.' }),
   ];
   // Consciência Negra é feriado nacional desde 2024 (Lei 14.759/2023).
   if (ano >= 2024) lista.push(f('consciencia-negra', fixo(ano, 11, 20), 'Dia Nacional de Zumbi e da Consciência Negra', 'NACIONAL'));
