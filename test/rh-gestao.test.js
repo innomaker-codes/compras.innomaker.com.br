@@ -61,3 +61,16 @@ test('Painel usa a grade, abonos e lançamentos; PDF tem uma página por funcion
   assert.ok(textos.at(-1).includes('RESUMO GERAL'));assert.ok(textos.at(-1).includes(r.nome));assert.ok(!textos.join(' ').includes('09:00'));
   fs.mkdirSync('data/rh-relatorio-modelo',{recursive:true});fs.writeFileSync('data/rh-relatorio-modelo/validacao-relatorio.pdf',bytes);
 });
+
+test('Plano preserva o PDF com nome completo e só entra na fila Google ao salvar a grade',async()=>{
+  const p=await pessoa(),nome='Pessoa com nome completo para o plano';
+  await db.query('insert into rh_fichas(usuario_id,dados) values($1,$2)',[p.id,JSON.stringify({nome_completo:nome})]);
+  const conteudo=Buffer.from('%PDF-1.4\nplano de estudo de conferencia');
+  const doc=ok(await chamar(RH,'POST','/api/documentos/plano-estudo',{usuario_id:p.id,tipo:'OUTRO',nome:'original.pdf',nome_plano:'Plano 2027.1',conteudo:conteudo.toString('base64')}),201);
+  assert.equal(doc.nome,`Plano 2027.1 _ ${nome}.pdf`);
+  assert.equal((await db.query("select id from rh_google_fila where tipo='PLANO_ESTUDO' and documento_id=$1",[doc.id])).rows.length,0);
+  ok(await chamar(RH,'POST',`/api/rh/planilhas/${p.id}`,{periodo:'2027.1',vigencia:'2027-01-01',blocos:{'1-09:00':'T','1-09:30':'T'},plano:[],documento_id:doc.id}),201);
+  assert.equal((await db.query("select estado from rh_google_fila where tipo='PLANO_ESTUDO' and documento_id=$1",[doc.id])).rows[0].estado,'PENDENTE');
+  const d=(await db.query('select caminho from documentos where id=$1',[doc.id])).rows[0];
+  assert.deepEqual(fs.readFileSync(`${process.env.ANEXOS_DIR}/${d.caminho}`),conteudo);
+});

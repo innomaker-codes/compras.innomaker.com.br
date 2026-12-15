@@ -14,7 +14,7 @@ import {
   filtrosReembolso, leituraReembolso, abrirReembolso, decidirReembolso, meusReembolsos, SIT_REEMBOLSO,
 } from './financeiro.js';
 import { solicitarManutencao, minhasManutencoes } from './manutencao.js';
-import { feriasEFolgas, solicitarFeriasFolga } from './rh.js';
+import { feriasEFolgas, solicitarFeriasFolga, meusAjustesPonto } from './rh.js';
 
 const ETAPA = {
   AGUARDANDO_NECESSIDADE: 'Necessidade', AGUARDANDO_DIRETOR_NECESSIDADE: 'Necessidade',
@@ -1063,20 +1063,22 @@ export const minhas = {
   titulo: 'Minhas solicitações',
   entidades: ['pedido', 'reembolso', 'pagamento', 'manutencao', 'rh_pedido'],
   async montar(el, params) {
-    // Abas: Compras (pedidos), Reembolsos, Manutenção e Férias e folgas (decisão de 09/12/2026: manutenção e
-    // pedidos ao RH também são solicitações). Os endereços antigos (Minhas › Manutenção, Meu RH › Pedidos) levam para cá.
-    const TIPOS = ['compras', 'reembolsos', 'manutencao', 'ferias'];
+    // Abas: Compras (pedidos), Reembolsos, Manutenção, Férias e folgas (decisão de 09/12/2026: manutenção e
+    // pedidos ao RH também são solicitações) e Ajustes de ponto (15/12/2026, saiu do Banco de Horas).
+    // Os endereços antigos (Minhas › Manutenção, Meu RH › Pedidos) levam para cá.
+    const TIPOS = ['compras', 'reembolsos', 'manutencao', 'ferias', 'ponto'];
     let tipo = params?.get('id') ? 'reembolsos' : TIPOS.includes(params?.get('tipo')) ? params.get('tipo') : 'compras';
     let dados = [];
     let f = 'andamento';
     let telaRee = null;
     let telaMan = null;
     let telaFer = null;
+    let telaPonto = null;
     const filtros = await criarFiltros({ busca: 'Pedido ou centro de custo', extras: [
       { nome: 'situacao', rotulo: 'Situação', opcoes: Object.entries(GRUPOS_PEDIDO), todos: 'Todas' },
     ] });
     el.innerHTML = h`${cabecalho('Minhas solicitações', 'Seus pedidos de compra e seus reembolsos, com a situação de cada um.',
-      h`<button class="btn" data-acao="fluxo">Fluxo de compra</button>${estado.papeis?.pede_reembolso ? h`<a class="btn" href="#/reembolso">Solicitar reembolso</a>` : ''}<button class="btn" data-acao="manutencao">Solicitar manutenção</button><button class="btn" data-acao="ferias">Solicitar férias ou folga</button><button class="btn btn-principal" data-acao="solicitar">Solicitar compra</button>`)}<div data-tipo></div><div data-compras><div class="segmentos" data-abas></div><div data-filtros></div><div data-corpo></div></div><div data-reembolsos hidden></div><div data-manutencao hidden></div><div data-ferias hidden></div>`.toString();
+      h`<button class="btn" data-acao="fluxo">Fluxo de compra</button>${estado.papeis?.pede_reembolso ? h`<a class="btn" href="#/reembolso">Solicitar reembolso</a>` : ''}<button class="btn" data-acao="manutencao">Solicitar manutenção</button><button class="btn" data-acao="ferias">Solicitar férias ou folga</button><button class="btn btn-principal" data-acao="solicitar">Solicitar compra</button>`)}<div data-tipo></div><div data-compras><div class="segmentos" data-abas></div><div data-filtros></div><div data-corpo></div></div><div data-reembolsos hidden></div><div data-manutencao hidden></div><div data-ferias hidden></div><div data-ponto hidden></div>`.toString();
     const concluido = (p) => p.cancelado || (p.itens && (p.entregues === p.itens || (p.estados || []).every((e) => ['RECUSADO', 'CANCELADO'].includes(e))));
     // Rascunho salvo: pedido que ainda tem itens não enviados.
     const rascunho = (p) => !p.cancelado && (p.estados || []).includes('RASCUNHO');
@@ -1085,11 +1087,12 @@ export const minhas = {
     };
     const desenharTipo = () => {
       el.querySelector('[data-tipo]').innerHTML = abas([['compras', 'Compras'], ['reembolsos', 'Reembolsos', estado.pendencias?.meus_reembolsos],
-        ['manutencao', 'Manutenção', estado.pendencias?.om_atendo], ['ferias', 'Férias e folgas']], tipo).toString();
+        ['manutencao', 'Manutenção', estado.pendencias?.om_atendo], ['ferias', 'Férias e folgas'], ['ponto', 'Ajustes de ponto']], tipo).toString();
       el.querySelector('[data-compras]').hidden = tipo !== 'compras';
       el.querySelector('[data-reembolsos]').hidden = tipo !== 'reembolsos';
       el.querySelector('[data-manutencao]').hidden = tipo !== 'manutencao';
       el.querySelector('[data-ferias]').hidden = tipo !== 'ferias';
+      el.querySelector('[data-ponto]').hidden = tipo !== 'ponto';
     };
     const segmento = (id, rotulo, n) => h`<button type="button" class="segmento" data-acao="filtro" data-id="${id}" aria-pressed="${String(f === id)}">${rotulo}${n ? h` <span class="cont">${n}</span>` : ''}</button>`;
     const desenhar = () => {
@@ -1122,6 +1125,7 @@ export const minhas = {
       if (tipo === 'reembolsos' && !telaRee) telaRee = await meusReembolsos.montar(el.querySelector('[data-reembolsos]'), params, { semCabecalho: true });
       if (tipo === 'manutencao' && !telaMan) telaMan = await minhasManutencoes.montar(el.querySelector('[data-manutencao]'), params, { embutida: true });
       if (tipo === 'ferias' && !telaFer) telaFer = await feriasEFolgas(el.querySelector('[data-ferias]'));
+      if (tipo === 'ponto' && !telaPonto) telaPonto = await meusAjustesPonto(el.querySelector('[data-ponto]'));
     };
     aoClicar(el.querySelector('[data-tipo]'), { aba: async (a) => { tipo = a; await abrirTipo(); } });
     aoClicar(el.querySelector('[data-compras]'), { filtro: (a) => { f = a; desenhar(); } });
@@ -1132,7 +1136,7 @@ export const minhas = {
     filtros.montar(el.querySelector('[data-filtros]'), desenhar);
     await carregar();
     await abrirTipo();
-    return { recarregar: async () => { await carregar(); await telaRee?.recarregar(); await telaMan?.recarregar?.(); await telaFer?.recarregar?.(); } };
+    return { recarregar: async () => { await carregar(); await telaRee?.recarregar(); await telaMan?.recarregar?.(); await telaFer?.recarregar?.(); await telaPonto?.recarregar?.(); } };
   },
 };
 

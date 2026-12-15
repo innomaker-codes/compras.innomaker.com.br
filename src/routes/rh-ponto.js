@@ -88,7 +88,7 @@ rotasRHPonto.post('/rh/ajustes-ponto/:id/decidir',mutacao(async(ctx,req)=>{
   }
   const estado=aprovar?'APLICADO':'RECUSADO';
   await q.query('update rh_ajustes_ponto set estado=$2,decidido_por=$3,decidido_em=now(),motivo_recusa=$4,erro_integracao=\'\',comprovacao_integracao=null,atualizado_em=now(),versao=versao+1 where id=$1',[a.id,estado,user.id,motivo]);
-  await notificar([a.usuario_id,a.criado_por],{titulo:`Ajuste de ponto: ${aprovar?'aprovado e registrado':'recusado'}`,texto:aprovar?'Todas as batidas do conjunto foram confirmadas no PontoFácil.':motivo,link:'banco-horas'});
+  await notificar([a.usuario_id,a.criado_por],{titulo:`Ajuste de ponto: ${aprovar?'aprovado e registrado':'recusado'}`,texto:aprovar?'Todas as batidas do conjunto foram confirmadas no PontoFácil.':motivo,link:'minhas?tipo=ponto'});
   await auditar('rh_ajuste_ponto',a.id,aprovar?'APROVAR':'RECUSAR',{estado:a.estado},{estado},motivo);avisar('rh',a.usuario_id);
   return {corpo:{estado}};
 }));

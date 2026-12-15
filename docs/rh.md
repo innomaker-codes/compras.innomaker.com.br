@@ -83,12 +83,15 @@ cadastrado. A antiga configuração "quem aprova a folha" saiu.
 - RH/Admin registram diretamente apenas para outras pessoas. No próprio ponto, seguem o pedido
   pendente. Entrada e saída complementares podem ser informadas em um único conjunto, com motivo,
   comprovante opcional e prévia antes/depois. A aprovação confere novamente as batidas e os avisos.
+- Os pedidos de ajuste da pessoa ficam em Solicitações › Ajustes de ponto (15/12/2026), não mais no
+  Banco de Horas. O aviso da decisão leva para lá.
 - Dias passados exigem pares completos. É possível completar uma batida existente, corrigir várias
   batidas ou excluir o par no mesmo pedido. Duplicatas, futuro (inclusive hora de hoje), sequência
   inválida, sobreposição e correções que deixem pares incompletos impedem o envio. Outro pedido
   pendente para um dos dias também impede o envio, para não aplicar conjuntos conflitantes.
-- O banco mostra funcionário, data, problema e ação de correção para entradas sem saída, saídas sem
-  entrada, sequência incorreta e dias previstos sem batidas. Jornada de hoje pode permanecer aberta;
+- Na tabela do banco, a coluna Observação de cada dia mostra os problemas do ponto (15/12/2026: não há
+  mais o quadro separado de conferência): entradas sem saída, saídas sem entrada, sequência incorreta e
+  dias previstos sem batidas. Jornada de hoje pode permanecer aberta;
   feriados e ausências aprovadas com abono integral não geram aviso de dia sem batidas. A regra
   respeita a primeira batida do vínculo atual. Trabalhar fora do horário previsto não gera aviso nem
   pede conferência (15/12/2026). Jornadas acima de 12 horas exigem conferência e justificativa, mas

@@ -3,7 +3,7 @@ import { dataISO } from '../lib/http.js';
 import { validarReferenciaRh } from '../lib/rh-config-legado.js';
 const normal = s=>String(s||'').normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().trim();
 const mat=s=>String(s||'').trim().replace(/^0+/,'');
-const objetos=fonte=>{const [h,...rows]=fonte.values;return rows.map((r,i)=>({...Object.fromEntries(h.map((k,j)=>[k,r[j]??''])),_linha:i+2}));};
+const objetos=fonte=>{const [h,...rows]=fonte.values;return rows.map((r,i)=>({...Object.fromEntries(h.map((k,j)=>[k,r[j]??''])),_linha:i+2})).filter(r=>Object.entries(r).some(([k,v])=>k!=='_linha'&&v!==''&&v!==null));};
 const data=s=>dataISO(/^\d{2}\/\d{2}\/\d{4}$/.test(s)?s.split('/').reverse().join('-'):String(s).slice(0,10),'Data da origem');
 const numero=s=>{if(!/^\d+(?:[.,]\d+)?$/.test(String(s)))throw Error('Quantidade inválida');return Number(String(s).replace(',','.'));};
 const link=s=>/^https?:\/\/\S+$/i.test(String(s))?String(s):null;

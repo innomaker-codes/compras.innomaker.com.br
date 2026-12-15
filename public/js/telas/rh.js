@@ -79,14 +79,13 @@ async function telaBanco(el, { usuarioId = null, pessoas = null, cabecalhoPropri
         ${[['Variação no período', duracaoBanco(d.periodo.saldo)], ['Previsto', duracaoBanco(resumo.previsto)], ['Trabalhado', duracaoBanco(resumo.trabalhado)], ['Abono automático', duracaoBanco(resumo.abono)]].map(([r, v]) => h`<div><small>${r}</small><strong>${v}</strong></div>`)}</div>
       <p class="bank-meta">Crédito inicial: ${duracaoBanco(d.credito_inicial_min || 0)} · ${d.inicio_banco ? `Apuração desde ${dataBR(d.inicio_banco)}` : 'Aguardando a primeira batida para iniciar a apuração'} · Saldo calculado automaticamente</p>
       ${avisoPonto(d)}
-      ${altera&&d.dias.some(dia=>dia.avisos?.length)?h`<section class="panel"><div class="panel-body"><h2>Conferência do ponto</h2>${d.dias.filter(dia=>dia.avisos?.length).map(dia=>h`${avisosPontoHtml(dia.avisos)}${pede?h`<button type="button" class="btn btn-pequeno" data-acao="pedirAjuste" data-id="${dia.data}">Conferir e corrigir ${dataBR(dia.data)}</button>`:''}`)}</div></section>`:''}
       ${d.creditos_lista.length ? h`<p class="sub">Créditos e débitos no período: ${d.creditos_lista.map((c) => `${dataBR(c.data)} ${duracaoBanco(Math.round(Number(c.horas)*60),true)} (${c.motivo || c.tipo})`).join(' · ')}</p>` : ''}
       </div><div class="bank-period-nav">
         ${modo !== 'todos' ? h`<button type="button" class="btn btn-pequeno" data-acao="navegarBanco" data-id="-1" aria-label="${modo === 'semanal' ? 'Semana anterior' : 'Mês anterior'}">‹</button>` : ''}
         ${modo === 'mensal' ? h`<label><span class="sr-only">Mês</span><input type="month" data-mes value="${mes}"></label>` : modo === 'semanal' ? h`<strong>${dataBR(seg)} a ${dataBR(somar(seg,6))}</strong><label class="bank-pick-date"><span class="sr-only">Ir para a semana de</span><input aria-label="Ir para a semana de" type="date" data-referencia value="${referencia}"></label>` : h`<strong>Todo o histórico</strong>`}
         ${modo !== 'todos' ? h`<button type="button" class="btn btn-pequeno" data-acao="navegarBanco" data-id="1" aria-label="${modo === 'semanal' ? 'Próxima semana' : 'Próximo mês'}">›</button>` : ''}
       </div>${tabelaDiasBanco(linhas,{hoje:hojeISO(),abertos,pede,direto:d.papeis.registra_direto,modo})}</section>
-      ${d.ajustes.length ? h`<section class="bloco"><h2>Pedidos de ajuste do ponto no mês</h2>${tabelaAjustes(d.ajustes.map((a) => ({ ...a, pode_cancelar: a.estado === 'PENDENTE' && !a.conferir_integracao && (pede || altera) })))}</section>` : ''}`.toString();
+`.toString();
     el.querySelector('[data-pessoa-banco]').addEventListener('change', async ev=>{ usuarioId=ev.target.value;abertos.clear();abertos.add(hojeISO());await carregar(); });
     el.querySelector('[data-mes]')?.addEventListener('change', async (ev) => { if (ev.target.value) { mes = ev.target.value; referencia=`${mes}-01`; await carregar(); } });
     el.querySelector('[data-referencia]')?.addEventListener('change', async (ev) => { if (ev.target.value) { referencia = ev.target.value; mes=referencia.slice(0,7); await carregar(); } });
@@ -302,6 +301,18 @@ export async function feriasEFolgas(el) {
     },
     ...acoesPedidos(() => carregar()),
   });
+  await carregar();
+  return { recarregar: carregar };
+}
+
+// Solicitações › Ajustes de ponto (15/12/2026): os pedidos de ajuste do ponto da pessoa, que saíram do Banco de Horas.
+export async function meusAjustesPonto(el) {
+  visualRh(el);
+  const carregar = async () => {
+    const lista = await api('/api/rh/ajustes-ponto?escopo=meus');
+    el.innerHTML = h`${cabecalhoRh('Ajustes de ponto', 'Seus pedidos de ajuste do ponto e a situação de cada um.')}${tabelaAjustes(lista, { mostraPessoa: lista.some((a) => a.usuario_id !== estado.usuario.id) })}`.toString();
+  };
+  clicar(el, acoesAjustes(() => carregar()));
   await carregar();
   return { recarregar: carregar };
 }

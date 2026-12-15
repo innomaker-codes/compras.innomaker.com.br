@@ -29,7 +29,12 @@ export async function processarGoogleRh(db,{cliente=null,limite=10}={}){
           await db.query('update documentos set drive_id=$2,drive_url=$3 where id=$1',[d.id,resultado.id,resultado.url]);
         }
         await db.query("update rh_google_fila set estado='ENVIADO',erro='',resultado=$2,atualizado_em=now() where id=$1",[job.id,JSON.stringify(resultado)]);enviados++;
-      }catch(e){await db.query("update rh_google_fila set estado='ERRO',erro=$2,atualizado_em=now() where id=$1",[job.id,e.message.slice(0,450)]);erros++;}
+      }catch(e){
+        const mensagem=e.code||! /^(O |A |As |Não |Cadastre |Configure |Mais )/.test(e.message||'')
+          ?'Não foi possível concluir o envio. Confira o cadastro, o documento e a conexão do Google antes de repetir.'
+          :e.message;
+        await db.query("update rh_google_fila set estado='ERRO',erro=$2,atualizado_em=now() where id=$1",[job.id,mensagem.slice(0,450)]);erros++;
+      }
     }
     return{configurado:true,enviados,erros};
   }finally{processando=false;}

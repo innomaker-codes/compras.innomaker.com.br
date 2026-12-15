@@ -507,6 +507,20 @@ test('Banco de Horas expande o dia sem recarregar e mantém funcionário e perí
   assert.equal(botao['aria-expanded'],String(inicialmenteAberto));
 });
 
+test('Pedidos de ajuste do ponto ficam em Solicitações › Ajustes de ponto, não no Banco de Horas', async () => {
+  limparCache();
+  estado.usuario=(await (await fetch('/api/me')).json()).usuario;
+  const banco=new Saida();
+  await PAGINAS['banco-horas'].montar(banco,new URLSearchParams());
+  assert.doesNotMatch(banco.innerHTML,/Pedidos de ajuste do ponto|Conferência do ponto/);
+  const el=new Saida();
+  await PAGINAS.minhas.montar(el,new URLSearchParams('tipo=ponto'));
+  assert.match(el.querySelector('[data-tipo]').innerHTML,/data-id="ponto"[^>]*aria-selected="true"|aria-selected="true"[^>]*data-id="ponto"|data-id="ponto"[^>]*aria-pressed="true"/);
+  assert.equal(el.querySelector('[data-ponto]').hidden,false);
+  assert.match(el.querySelector('[data-ponto]').innerHTML,/Ajustes de ponto/);
+  assert.match(el.querySelector('[data-ponto]').innerHTML,/Nenhum pedido de ajuste/);
+});
+
 test('Plano de estudo exibe os campos e seleções iniciais do modelo',async()=>{
   const {corpoPlanoEstudo}=await import('../public/js/telas/plano-estudo-dialogo.js');
   const html=corpoPlanoEstudo().toString();
