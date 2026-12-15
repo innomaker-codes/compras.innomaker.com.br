@@ -7,7 +7,8 @@
 //  - Custo de HH (R$): só quem vê os números do projeto (veNumeros: Gerente, Diretor, substituto, Financeiro, ADM).
 import { erro, hojeISO } from './http.js';
 import { pode } from './auth.js';
-import { editaLista, acessaProjeto, cuidaDoCentro, veNumeros, projetoOu404 } from './regras.js';
+import { editaLista, acessaProjeto, cuidaDoCentro, veNumeros, centroOu404, naEquipe } from './regras.js';
+import { temVoucher } from './voucher.js';
 import { agendar } from './cronograma.js';
 import { datasDeFeriado } from './feriados.js';
 import { diasAplicados, ausenciasDoProjeto, decideAusencia } from './ausencias.js';
@@ -15,13 +16,17 @@ import { diasAplicados, ausenciasDoProjeto, decideAusencia } from './ausencias.j
 export const SITUACOES_TAREFA = ['A_FAZER', 'FAZENDO', 'FEITO'];
 export const DIAS_PADRAO = [1, 2, 3, 4, 5];
 
-export const veCronograma = (user, c) => Boolean(pode(user, 'engenharia') || acessaProjeto(user, c) || cuidaDoCentro(user, c.id));
+// A equipe do projeto (ou do departamento com voucher) também vê; projeto desativado, só quem cuida.
+export const veCronograma = (user, c) => Boolean(pode(user, 'engenharia') || acessaProjeto(user, c) || cuidaDoCentro(user, c.id)
+  || (c.ativo !== false && naEquipe(user, c)));
+// Aba Disponibilidade do projeto: quem cuida do centro (Gerente, Diretor, substituto), o RH e o ADM.
+export const veDisponibilidadeDoCentro = (user, c) => Boolean(user.adm || pode(user, 'rh') || cuidaDoCentro(user, c.id));
 export const editaCronograma = (user, c) => c.ativo !== false && Boolean(editaLista(user, c) || pode(user, 'engenharia'));
 export const atualizaTarefa = (user, c, t) => editaCronograma(user, c) || (c.ativo !== false && t.responsavel_id === user.id);
 
 export function exigirVerCronograma(user, c) {
   if (!veCronograma(user, c)) {
-    throw erro(403, `Você não está no grupo do projeto ${c.nome}. O cronograma fica para o grupo do projeto, o Gerente, o Diretor e a Engenharia.`);
+    throw erro(403, `Você não está na equipe de ${c.nome}. O cronograma fica para a equipe, o Gerente, o Diretor e a Engenharia.`);
   }
 }
 export function exigirEditarCronograma(user, c) {
@@ -30,8 +35,13 @@ export function exigirEditarCronograma(user, c) {
   if (!editaCronograma(user, c)) throw erro(403, 'Só o Gerente, o Diretor do projeto e a Engenharia alteram o cronograma. Você atualiza o andamento das suas tarefas.');
 }
 
+// O cronograma existe para os projetos e, desde 15/12/2026, para os departamentos com voucher (aparecem em
+// Engenharia › Projetos como um projeto, sem Lista de compras).
 export async function projetoEng(q, centroId) {
-  return projetoOu404(q, centroId);
+  const c = await centroOu404(q, centroId);
+  if (c.tipo === 'PROJETO') return c;
+  if (c.departamento && await temVoucher(q, c.id)) return { ...c, departamento_voucher: true };
+  throw erro(400, 'O cronograma existe para os projetos e para os departamentos com voucher.');
 }
 
 export async function configProjeto(q, centroId) {
@@ -192,7 +202,7 @@ export async function carregarCronograma(q, user, c) {
   }));
   const peso = folhas.reduce((s, t) => s + Math.max(1, t.duracao), 0);
   return {
-    projeto: { id: c.id, nome: c.nome, codigo: c.codigo, ativo: c.ativo, gerente_id: c.gerente_id, diretor_id: c.diretor_id },
+    projeto: { id: c.id, nome: c.nome, codigo: c.codigo, ativo: c.ativo, gerente_id: c.gerente_id, diretor_id: c.diretor_id, departamento_voucher: Boolean(c.departamento_voucher) },
     config: { ...cfg, dias_semana: cfg.dias_semana?.length ? cfg.dias_semana : DIAS_PADRAO },
     tarefas: lista,
     dependencias,
@@ -213,6 +223,7 @@ export async function carregarCronograma(q, user, c) {
     papeis: {
       edita: editaCronograma(user, c),
       ve_custo: ve,
+      ve_disponibilidade: veDisponibilidadeDoCentro(user, c),
       usuario_id: user.id,
     },
   };

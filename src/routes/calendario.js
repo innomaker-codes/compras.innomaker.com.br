@@ -9,6 +9,7 @@ import { valorEmpresaSql } from '../lib/despesas.js';
 import { papelManutencao, ABERTAS_SQL } from '../lib/manutencao.js';
 import { eventosManutencao } from './manutencao.js';
 import { TIPO_AUSENCIA } from '../lib/ausencias.js';
+import { mudaPrazoAvulsa } from '../lib/tarefas.js';
 
 export const rotasCalendario = Router();
 const NOME_PEDIDO = { FERIAS: 'Férias', FOLGA: 'Folga', ATESTADO: 'Atestado', PROVA: 'Dia de prova' };
@@ -49,13 +50,24 @@ export async function camadasDe(db, user) {
 const DIA_SP = (col) => `(${col} at time zone 'America/Sao_Paulo')::date`;
 const iso = (d) => (d instanceof Date ? d.toISOString().slice(0, 10) : String(d).slice(0, 10));
 
+// Período: o mês (?mes=2026-12) ou, desde 15/12/2026, um intervalo (?de=…&ate=…, até 62 dias) para as visões
+// de semana e de dia do calendário de Tarefas.
+const DIA_RE = /^\d{4}-\d{2}-\d{2}$/;
+function periodoDe(q) {
+  const de = String(q.de || '');
+  const ate = String(q.ate || '');
+  if (DIA_RE.test(de) && DIA_RE.test(ate) && de <= ate && (Date.parse(ate) - Date.parse(de)) / 86400000 <= 62) {
+    return { mes: de.slice(0, 7), ini: de, fim: ate };
+  }
+  const mes = /^\d{4}-\d{2}$/.test(String(q.mes || '')) ? q.mes : hojeISO().slice(0, 7);
+  const [a, m] = mes.split('-').map(Number);
+  return { mes, ini: `${mes}-01`, fim: new Date(Date.UTC(a, m, 0)).toISOString().slice(0, 10) };
+}
+
 rotasCalendario.get('/calendario/geral', async (req, res) => {
   const db = await obterBanco();
   const u = req.user;
-  const mes = /^\d{4}-\d{2}$/.test(String(req.query.mes || '')) ? req.query.mes : hojeISO().slice(0, 7);
-  const [a, m] = mes.split('-').map(Number);
-  const ini = `${mes}-01`;
-  const fim = new Date(Date.UTC(a, m, 0)).toISOString().slice(0, 10);
+  const { mes, ini, fim } = periodoDe(req.query);
   const hoje = hojeISO();
   const camadas = await camadasDe(db, u);
   const eventos = [];
@@ -79,6 +91,21 @@ rotasCalendario.get('/calendario/geral', async (req, res) => {
     `select m.id, m.codigo, m.data_prevista, m.tecnico_id, e.nome from manutencoes m join estoque_itens e on e.id = m.estoque_id
       where (m.solicitante_id = $1 or m.tecnico_id = $1) and m.estado in ${ABERTAS_SQL} and m.data_prevista between $2 and $3`, [u.id, ini, fim])).rows) {
     add('MINHAS', { data: r.data_prevista, tipo: 'MINHA_OM', titulo: `${r.codigo} ${r.nome}`, sub: r.tecnico_id === u.id ? 'OM que atendo' : 'OM que pedi', link: `om?id=${r.id}`, atrasado: iso(r.data_prevista) < hoje });
+  }
+
+  // ---- Minhas tarefas avulsas e pessoais em aberto (15/12/2026), no prazo: as que recebi e as que passei.
+  //      Arrasta (muda o prazo) quem passou a tarefa (e o ADM) e o dono da pessoal.
+  for (const r of (await db.query(
+    `select x.id, x.titulo, x.prazo::text as prazo, x.situacao, x.versao, x.pessoal, x.criado_por, x.responsavel_id,
+            r.nome as responsavel_nome, k.nome as criado_por_nome
+       from tarefas x left join usuarios r on r.id = x.responsavel_id left join usuarios k on k.id = x.criado_por
+      where x.prazo between $2 and $3 and x.situacao in ('A_FAZER', 'FAZENDO')
+        and (x.responsavel_id = $1 or (x.criado_por = $1 and not x.pessoal))`, [u.id, ini, fim])).rows) {
+    add('MINHAS', {
+      data: r.prazo, tipo: r.pessoal ? 'TAREFA_PESSOAL' : 'TAREFA', titulo: r.titulo, link: `tarefas?ver=avulsa-${r.id}`,
+      sub: r.pessoal ? 'Tarefa pessoal' : r.responsavel_id === u.id ? `Tarefa de ${r.criado_por_nome}` : `Tarefa com ${r.responsavel_nome}`,
+      tarefa: `avulsa-${r.id}`, versao: r.versao, arrasta: mudaPrazoAvulsa(u, r), atrasado: r.prazo < hoje,
+    });
   }
 
   // ---- Minhas férias, folgas e atestados aprovados.
@@ -141,16 +168,19 @@ rotasCalendario.get('/calendario/geral', async (req, res) => {
     }
   }
 
-  // ---- Engenharia: fim das tarefas e marcos dos cronogramas.
+  // ---- Engenharia: tarefas dos cronogramas do início ao fim (15/12/2026; antes, só o dia do fim) e marcos.
+  //      Não arrastam: a data é do Gerente, no Cronograma. data = fim (como antes); inicio = início da faixa.
   if (camadas.includes('ENGENHARIA')) {
     const todas = pode(u, 'engenharia');
     for (const r of (await db.query(
-      `select t.id, t.nome, t.fim, t.marco, t.situacao, t.critica, t.centro_id, c.nome as projeto, r.nome as responsavel
+      `select t.id, t.nome, t.inicio::text as inicio, t.fim::text as fim, t.marco, t.situacao, t.critica, t.centro_id, t.responsavel_id, c.nome as projeto, r.nome as responsavel
          from eng_tarefas t join centros_custo c on c.id = t.centro_id left join usuarios r on r.id = t.responsavel_id
-        where not t.resumo and t.fim between $1 and $2 and ($3 or t.responsavel_id = $4 or t.centro_id = any($5::int[]))`,
+        where not t.resumo and t.fim is not null and coalesce(t.inicio, t.fim) <= $2 and t.fim >= $1
+          and ($3 or t.responsavel_id = $4 or t.centro_id = any($5::int[]))`,
       [ini, fim, todas, u.id, u.cuida || []])).rows) {
       add('ENGENHARIA', {
-        data: r.fim, tipo: r.marco ? 'MARCO' : 'TAREFA', titulo: `${r.marco ? 'Marco: ' : ''}${r.nome}`, link: `cronograma?id=${r.centro_id}&tarefa=${r.id}`,
+        data: r.fim, inicio: r.inicio && r.inicio < r.fim ? r.inicio : null, tarefa: r.responsavel_id ? `eng-${r.id}` : null,
+        tipo: r.marco ? 'MARCO' : 'TAREFA', titulo: `${r.marco ? 'Marco: ' : ''}${r.nome}`, link: `cronograma?id=${r.centro_id}&tarefa=${r.id}`,
         sub: `${r.projeto}${r.responsavel ? ` · ${r.responsavel}` : ''}${r.critica ? ' · caminho crítico' : ''}`,
         atrasado: r.situacao !== 'FEITO' && iso(r.fim) < hoje, finalizado: r.situacao === 'FEITO',
       });

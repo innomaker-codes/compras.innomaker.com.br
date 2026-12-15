@@ -6,7 +6,7 @@ import { mutacao, atualizarComVersao } from '../lib/mutacao.js';
 import { erro, texto, textoLongo, id, idOpcional, bool, dataISO, versao, hojeISO } from '../lib/http.js';
 import { projetoEng, veCronograma, editaCronograma, recalcular } from '../lib/engenharia.js';
 import {
-  criaTarefa, conferentesEng, confereEng, veAvulsa, confereAvulsa, camposConferencia, linkTarefa, avisarConclusao,
+  criaTarefa, conferentesEng, confereEng, veAvulsa, confereAvulsa, mudaPrazoAvulsa, camposConferencia, linkTarefa, avisarConclusao,
 } from '../lib/tarefas.js';
 
 export const rotasTarefas = Router();
@@ -38,6 +38,9 @@ async function carregar(q, user, tipo, tid, travar = false) {
       edita: editaCronograma(user, c),
       anda: c.ativo !== false && (responsavel || editaCronograma(user, c)),
       conversa: true,
+      // Checklist: quem recebeu e quem edita o cronograma, com o projeto ativo.
+      itens: c.ativo !== false && (responsavel || editaCronograma(user, c)),
+      prazo: false,
       conferentes: conferentesEng(c, t),
       contexto: `Projeto ${c.nome}`,
       nome: t.nome,
@@ -49,12 +52,15 @@ async function carregar(q, user, tipo, tid, travar = false) {
   const responsavel = t.responsavel_id === user.id;
   const confere = confereAvulsa(user, t);
   const aberta = !['FEITO', 'CANCELADA'].includes(t.situacao);
+  const edita = aberta && (t.criado_por === user.id || Boolean(user.adm));
   return {
-    tipo, t, c: null, responsavel, confere,
-    edita: aberta && (t.criado_por === user.id || Boolean(user.adm)),
+    tipo, t, c: null, responsavel, confere, edita,
     anda: t.situacao !== 'CANCELADA' && (responsavel || confere),
-    conversa: t.situacao !== 'CANCELADA',
-    conferentes: [t.criado_por],
+    // Pessoal: só a dona vê; não tem conversa.
+    conversa: t.situacao !== 'CANCELADA' && !t.pessoal,
+    itens: t.situacao !== 'CANCELADA' && (responsavel || confere || edita),
+    prazo: mudaPrazoAvulsa(user, t),
+    conferentes: t.pessoal ? [] : [t.criado_por],
     contexto: '',
     nome: t.titulo,
   };
@@ -88,7 +94,7 @@ const FILTROS = {
   conferir: [`t.conferencia = 'PENDENTE' and t.responsavel_id <> $1 and ${DESIGNADO_ENG}`,
     `x.conferencia = 'PENDENTE' and x.criado_por = $1`],
   passei: [`t.criado_por = $1 and t.responsavel_id is not null and t.responsavel_id <> $1 and (t.situacao <> 'FEITO' or t.conferencia = 'PENDENTE')`,
-    `x.criado_por = $1 and x.situacao not in ('CANCELADA') and (x.situacao <> 'FEITO' or x.conferencia = 'PENDENTE')`],
+    `x.criado_por = $1 and not x.pessoal and x.situacao not in ('CANCELADA') and (x.situacao <> 'FEITO' or x.conferencia = 'PENDENTE')`],
   concluidas: [`(t.responsavel_id = $1 or t.criado_por = $1) and t.situacao = 'FEITO' and coalesce(t.conferencia, '') <> 'PENDENTE'`,
     `(x.responsavel_id = $1 or x.criado_por = $1) and (x.situacao = 'CANCELADA' or (x.situacao = 'FEITO' and coalesce(x.conferencia, '') <> 'PENDENTE'))`],
 };
@@ -100,7 +106,10 @@ function listaSql(escopo) {
            t.criado_por, k.nome as criado_por_nome, coalesce(t.prazo, t.fim)::text as prazo, t.inicio::text as inicio, t.situacao, t.progresso,
            t.conferencia, t.concluida_em, t.versao, c.ativo as ativo,
            (select count(*)::int from eng_comentarios m where m.tarefa_id = t.id) as mensagens,
-           (select max(m.criado_em) from eng_comentarios m where m.tarefa_id = t.id and m.usuario_id <> $1) as ultima_mensagem
+           (select max(m.criado_em) from eng_comentarios m where m.tarefa_id = t.id and m.usuario_id <> $1) as ultima_mensagem,
+           false as pessoal,
+           (select count(*)::int from tarefa_itens i where i.eng_tarefa_id = t.id) as itens_total,
+           (select count(*)::int from tarefa_itens i where i.eng_tarefa_id = t.id and i.feito) as itens_feitos
       from eng_tarefas t join centros_custo c on c.id = t.centro_id
       left join usuarios r on r.id = t.responsavel_id left join usuarios k on k.id = t.criado_por
      where not t.resumo and ${eng}
@@ -108,7 +117,10 @@ function listaSql(escopo) {
     select 'avulsa', x.id, x.titulo, c.nome, x.centro_id, x.responsavel_id, r.nome, x.criado_por, k.nome, x.prazo::text, null, x.situacao,
            case when x.situacao = 'FEITO' then 100 else 0 end, x.conferencia, x.concluida_em, x.versao, true,
            (select count(*)::int from tarefa_mensagens m where m.tarefa_id = x.id),
-           (select max(m.criado_em) from tarefa_mensagens m where m.tarefa_id = x.id and m.usuario_id <> $1)
+           (select max(m.criado_em) from tarefa_mensagens m where m.tarefa_id = x.id and m.usuario_id <> $1),
+           x.pessoal,
+           (select count(*)::int from tarefa_itens i where i.tarefa_id = x.id),
+           (select count(*)::int from tarefa_itens i where i.tarefa_id = x.id and i.feito)
       from tarefas x left join centros_custo c on c.id = x.centro_id
       left join usuarios r on r.id = x.responsavel_id left join usuarios k on k.id = x.criado_por
      where ${avulsa}
@@ -121,7 +133,8 @@ rotasTarefas.get('/tarefas', async (req, res) => {
   const hoje = hojeISO();
   const itens = (await db.query(listaSql(escopo), [req.user.id])).rows.map((x) => ({ ...x, atrasada: atrasadaSe(x, hoje) }));
   const contar = async (e) => Number((await db.query(`select count(*)::int as n from (${listaSql(e)}) w`, [req.user.id])).rows[0].n);
-  res.json({ escopo, itens, contagens: { comigo: await contar('comigo'), conferir: await contar('conferir') }, pode_criar: criaTarefa(req.user) });
+  // pode_criar: passa tarefa para outra pessoa. Tarefa pessoal (para si) qualquer pessoa cria.
+  res.json({ escopo, itens, contagens: { comigo: await contar('comigo'), conferir: await contar('conferir') }, pode_criar: criaTarefa(req.user), hoje });
 });
 
 // ---------------- Detalhe ----------------
@@ -152,49 +165,59 @@ rotasTarefas.get('/tarefas/:tipo/:id', async (req, res) => {
     anotacoes: anotacoes.map((a) => ({ ...a, minha: a.usuario_id === req.user.id })),
     ve_anotacoes: Boolean(veAnotacoes),
     mensagens: (await mensagensDe(db, tipo, t.id)).map((m) => ({ ...m, minha: m.usuario_id === req.user.id })),
-    papeis: { responsavel: x.responsavel, confere: x.confere, edita: x.edita, anda: x.anda, conversa: x.conversa, usuario_id: req.user.id },
+    pessoal: Boolean(t.pessoal),
+    itens: (await db.query(`select id, texto, feito, ordem from tarefa_itens where ${tipo === 'eng' ? 'eng_tarefa_id' : 'tarefa_id'} = $1 order by ordem, id`, [t.id])).rows,
+    papeis: {
+      responsavel: x.responsavel, confere: x.confere, edita: x.edita, anda: x.anda, conversa: x.conversa, itens: x.itens, prazo: x.prazo,
+      usuario_id: req.user.id,
+    },
   });
 });
 
 // ---------------- Avulsa: criar, editar, cancelar ----------------
+// Sem "Para quem" (ou para si mesmo): tarefa pessoal.
 async function lerAvulsa(q, b, user) {
   const d = {
     titulo: texto(b.titulo, 'O que fazer', { max: 200, obrigatorio: true }),
     descricao: textoLongo(b.descricao, 'Detalhes', { max: 4000 }),
-    responsavel_id: id(b.responsavel_id, 'Para quem'),
+    responsavel_id: idOpcional(b.responsavel_id, 'Para quem') || user.id,
     prazo: dataISO(b.prazo, 'Prazo', { obrigatorio: false }),
     centro_id: idOpcional(b.centro_id, 'Área ou projeto'),
   };
-  if (d.responsavel_id === user.id) throw erro(400, 'Escolha outra pessoa: quem cria a tarefa é quem confere. Para lembrar de algo seu, use as anotações.');
+  d.pessoal = d.responsavel_id === user.id;
   const u = (await q.query('select ativo from usuarios where id = $1', [d.responsavel_id])).rows[0];
   if (!u?.ativo) throw erro(400, 'Escolha uma pessoa ativa.');
   if (d.centro_id && !(await q.query('select 1 from centros_custo where id = $1', [d.centro_id])).rows[0]) throw erro(400, 'Área ou projeto não encontrado.');
   return d;
 }
+const SO_GESTOR = 'Quem passa tarefa para outra pessoa é quem é Gerente, Gestor ou Diretor de alguma área ou projeto, e o ADM. Para você mesmo, deixe "Para quem" em branco.';
 
 rotasTarefas.post('/tarefas', mutacao(async ({ q, user, auditar, avisar, notificar }, req) => {
-  if (!criaTarefa(user)) throw erro(403, 'Quem passa tarefa avulsa é quem é Gerente, Gestor ou Diretor de alguma área ou projeto, e o ADM.');
   const d = await lerAvulsa(q, req.body, user);
+  if (!d.pessoal && !criaTarefa(user)) throw erro(403, SO_GESTOR);
   const t = (await q.query(
-    `insert into tarefas (titulo, descricao, centro_id, responsavel_id, criado_por, prazo) values ($1, $2, $3, $4, $5, $6) returning id`,
-    [d.titulo, d.descricao, d.centro_id, d.responsavel_id, user.id, d.prazo],
+    `insert into tarefas (titulo, descricao, centro_id, responsavel_id, criado_por, prazo, pessoal) values ($1, $2, $3, $4, $5, $6, $7) returning id`,
+    [d.titulo, d.descricao, d.centro_id, d.responsavel_id, user.id, d.prazo, d.pessoal],
   )).rows[0];
-  await notificar([d.responsavel_id], {
-    titulo: `Nova tarefa de ${user.nome}: ${d.titulo}`, texto: d.prazo ? `Prazo: ${br(d.prazo)}.` : '', link: linkTarefa('avulsa', t.id),
-  });
+  if (!d.pessoal) {
+    await notificar([d.responsavel_id], {
+      titulo: `Nova tarefa de ${user.nome}: ${d.titulo}`, texto: d.prazo ? `Prazo: ${br(d.prazo)}.` : '', link: linkTarefa('avulsa', t.id),
+    });
+  }
   await auditar('tarefa', t.id, 'CRIAR', null, d);
   avisar('tarefa', t.id);
-  return { status: 201, corpo: { id: t.id } };
+  return { status: 201, corpo: { id: t.id, pessoal: d.pessoal } };
 }));
 
 rotasTarefas.put('/tarefas/avulsa/:id', mutacao(async ({ q, user, auditar, avisar, notificar }, req) => {
   const x = await carregar(q, user, 'avulsa', id(req.params.id), true);
   if (!x.edita) throw erro(403, 'Só quem passou a tarefa (ou o ADM) altera, e só enquanto ela está aberta.');
   const d = await lerAvulsa(q, req.body, { id: x.t.criado_por });
+  if (!d.pessoal && x.t.pessoal && !criaTarefa(user)) throw erro(403, SO_GESTOR);
   const novo = await atualizarComVersao(q, 'tarefas', x.t.id, versao(req.body.versao), d);
   if (novo.responsavel_id !== x.t.responsavel_id) {
-    await notificar([novo.responsavel_id], { titulo: `Nova tarefa de ${user.nome}: ${novo.titulo}`, texto: novo.prazo ? `Prazo: ${br(novo.prazo)}.` : '', link: linkTarefa('avulsa', novo.id) });
-    await notificar([x.t.responsavel_id], { titulo: `A tarefa ${x.t.titulo} passou para outra pessoa`, texto: '', link: 'tarefas', email: false });
+    if (!novo.pessoal) await notificar([novo.responsavel_id], { titulo: `Nova tarefa de ${user.nome}: ${novo.titulo}`, texto: novo.prazo ? `Prazo: ${br(novo.prazo)}.` : '', link: linkTarefa('avulsa', novo.id) });
+    if (!x.t.pessoal) await notificar([x.t.responsavel_id], { titulo: `A tarefa ${x.t.titulo} passou para outra pessoa`, texto: '', link: 'tarefas', email: false });
   }
   await auditar('tarefa', x.t.id, 'ALTERAR', x.t, d);
   avisar('tarefa', x.t.id);
@@ -204,11 +227,26 @@ rotasTarefas.put('/tarefas/avulsa/:id', mutacao(async ({ q, user, auditar, avisa
 rotasTarefas.post('/tarefas/avulsa/:id/cancelar', mutacao(async ({ q, user, auditar, avisar, notificar }, req) => {
   const x = await carregar(q, user, 'avulsa', id(req.params.id), true);
   if (!x.edita) throw erro(403, 'Só quem passou a tarefa (ou o ADM) cancela, e só enquanto ela está aberta.');
-  const m = texto(req.body.motivo, 'Motivo', { max: 300, obrigatorio: true });
+  // Pessoal: cancelar não pede motivo (ninguém mais é avisado).
+  const m = texto(req.body.motivo, 'Motivo', { max: 300, obrigatorio: !x.t.pessoal });
   await atualizarComVersao(q, 'tarefas', x.t.id, versao(req.body.versao), { situacao: 'CANCELADA', conferencia: null, motivo: m });
-  await notificar([x.t.responsavel_id], { titulo: `Tarefa cancelada: ${x.t.titulo}`, texto: `Motivo: ${m}`, link: linkTarefa('avulsa', x.t.id), email: false });
+  if (!x.t.pessoal) await notificar([x.t.responsavel_id], { titulo: `Tarefa cancelada: ${x.t.titulo}`, texto: `Motivo: ${m}`, link: linkTarefa('avulsa', x.t.id), email: false });
   await auditar('tarefa', x.t.id, 'CANCELAR', { situacao: x.t.situacao }, { situacao: 'CANCELADA' }, m);
   avisar('tarefa', x.t.id);
+}));
+
+// Prazo pelo calendário (arrastar): quem passou a avulsa (e o ADM) e o dono da pessoal.
+rotasTarefas.post('/tarefas/avulsa/:id/prazo', mutacao(async ({ q, user, auditar, avisar, notificar }, req) => {
+  const x = await carregar(q, user, 'avulsa', id(req.params.id), true);
+  if (!x.prazo) throw erro(403, 'Só quem passou a tarefa (ou o ADM) muda o prazo, e só enquanto ela está aberta.');
+  const prazo = dataISO(req.body.prazo, 'Prazo', { obrigatorio: true });
+  await atualizarComVersao(q, 'tarefas', x.t.id, versao(req.body.versao), { prazo });
+  if (!x.t.pessoal && x.t.responsavel_id !== user.id) {
+    await notificar([x.t.responsavel_id], { titulo: `Novo prazo: ${x.t.titulo}`, texto: `${user.nome} mudou o prazo para ${br(prazo)}.`, link: linkTarefa('avulsa', x.t.id), email: false });
+  }
+  await auditar('tarefa', x.t.id, 'PRAZO', { prazo: x.t.prazo }, { prazo });
+  avisar('tarefa', x.t.id);
+  return { corpo: { prazo } };
 }));
 
 // ---------------- Andamento: começar e concluir ----------------
@@ -230,7 +268,10 @@ rotasTarefas.post('/tarefas/:tipo/:id/andamento', mutacao(async ({ q, user, audi
   };
   await atualizarComVersao(q, tipo === 'eng' ? 'eng_tarefas' : 'tarefas', t.id, versao(req.body.versao), campos);
   if (tipo === 'eng') await recalcular(q, t.centro_id);
-  if (acao === 'concluir') {
+  if (acao === 'concluir' && t.pessoal) {
+    // Pessoal: sem conversa; o comentário vira anotação.
+    if (comentario) await q.query('insert into tarefa_anotacoes (tarefa_id, usuario_id, texto) values ($1, $2, $3)', [t.id, user.id, comentario]);
+  } else if (acao === 'concluir') {
     await gravarMensagem(q, tipo, t.id, user.id, comentario ? `Concluí a tarefa. ${comentario}` : 'Concluí a tarefa.');
     if (campos.conferencia === 'PENDENTE') {
       await avisarConclusao(q, notificar, { ids: x.conferentes.filter((u) => u !== user.id), tipo, id: t.id, nome: x.nome, pessoa: user.nome, contexto: x.contexto });
@@ -294,7 +335,7 @@ rotasTarefas.delete('/tarefas/anotacoes/:id', mutacao(async ({ q, user, avisar }
 rotasTarefas.post('/tarefas/:tipo/:id/mensagens', mutacao(async ({ q, user, avisar, notificar }, req) => {
   const tipo = tipoDe(req);
   const x = await carregar(q, user, tipo, id(req.params.id));
-  if (!x.conversa) throw erro(400, 'A tarefa foi cancelada: a conversa ficou só para consulta.');
+  if (!x.conversa) throw erro(400, x.t.pessoal ? 'Tarefa pessoal não tem conversa: use as anotações.' : 'A tarefa foi cancelada: a conversa ficou só para consulta.');
   const txt = textoLongo(req.body.texto, 'Mensagem', { max: 4000, obrigatorio: true });
   await gravarMensagem(q, tipo, x.t.id, user.id, txt);
   // Quem recebeu escreve: avisa quem confere. Os outros escrevem: avisa quem recebeu.
@@ -305,4 +346,63 @@ rotasTarefas.post('/tarefas/:tipo/:id/mensagens', mutacao(async ({ q, user, avis
   avisar('tarefa', x.t.id);
   if (tipo === 'eng') avisar('cronograma', x.t.centro_id);
   return { status: 201 };
+}));
+
+// ---------------- Checklist (15/12/2026) ----------------
+// Quem recebeu, quem passou ou confere (no cronograma, quem edita) marca, inclui, tira e reordena os itens.
+const COLUNA = { eng: 'eng_tarefa_id', avulsa: 'tarefa_id' };
+
+async function itemOu404(q, user, itemId) {
+  const i = (await q.query('select * from tarefa_itens where id = $1', [itemId])).rows[0];
+  if (!i) throw erro(404, 'Item não encontrado.');
+  const tipo = i.eng_tarefa_id ? 'eng' : 'avulsa';
+  const x = await carregar(q, user, tipo, i.eng_tarefa_id || i.tarefa_id);
+  if (!x.itens) throw erro(403, 'Só quem está com a tarefa ou quem a passou mexe no checklist.');
+  return { i, tipo, x };
+}
+
+rotasTarefas.post('/tarefas/:tipo/:id/itens', mutacao(async ({ q, user, avisar }, req) => {
+  const tipo = tipoDe(req);
+  const x = await carregar(q, user, tipo, id(req.params.id));
+  if (!x.itens) throw erro(403, 'Só quem está com a tarefa ou quem a passou mexe no checklist.');
+  const txt = texto(req.body.texto, 'Item', { max: 300, obrigatorio: true });
+  const coluna = COLUNA[tipo];
+  const n = (await q.query(`select count(*)::int as n, coalesce(max(ordem), 0) as m from tarefa_itens where ${coluna} = $1`, [x.t.id])).rows[0];
+  if (n.n >= 100) throw erro(400, 'O checklist já tem 100 itens.');
+  const r = (await q.query(`insert into tarefa_itens (${coluna}, texto, ordem, criado_por) values ($1, $2, $3, $4) returning id`, [x.t.id, txt, n.m + 1, user.id])).rows[0];
+  avisar('tarefa', x.t.id);
+  return { status: 201, corpo: { id: r.id } };
+}));
+
+rotasTarefas.put('/tarefas/itens/:id', mutacao(async ({ q, user, avisar }, req) => {
+  const { i, x } = await itemOu404(q, user, id(req.params.id));
+  const campos = {};
+  if (req.body.texto !== undefined) campos.texto = texto(req.body.texto, 'Item', { max: 300, obrigatorio: true });
+  if (req.body.feito !== undefined) {
+    campos.feito = bool(req.body.feito);
+    campos.feito_por = campos.feito ? user.id : null;
+    campos.feito_em = campos.feito ? new Date() : null;
+  }
+  const chaves = Object.keys(campos);
+  if (!chaves.length) return { corpo: { id: i.id } };
+  await q.query(`update tarefa_itens set ${chaves.map((k, n) => `${k} = $${n + 2}`).join(', ')} where id = $1`, [i.id, ...chaves.map((k) => campos[k])]);
+  avisar('tarefa', x.t.id);
+  return { corpo: { id: i.id } };
+}));
+
+rotasTarefas.delete('/tarefas/itens/:id', mutacao(async ({ q, user, avisar }, req) => {
+  const { i, x } = await itemOu404(q, user, id(req.params.id));
+  await q.query('delete from tarefa_itens where id = $1', [i.id]);
+  avisar('tarefa', x.t.id);
+}));
+
+rotasTarefas.put('/tarefas/:tipo/:id/itens/ordem', mutacao(async ({ q, user, avisar }, req) => {
+  const tipo = tipoDe(req);
+  const x = await carregar(q, user, tipo, id(req.params.id));
+  if (!x.itens) throw erro(403, 'Só quem está com a tarefa ou quem a passou mexe no checklist.');
+  const ids = (Array.isArray(req.body.ids) ? req.body.ids : []).map(Number).filter(Number.isInteger);
+  const atuais = (await q.query(`select id from tarefa_itens where ${COLUNA[tipo]} = $1`, [x.t.id])).rows.map((r) => r.id);
+  if (ids.length !== atuais.length || !atuais.every((a) => ids.includes(a))) throw erro(400, 'O checklist mudou. A tela foi atualizada.');
+  for (const [n, item] of ids.entries()) await q.query('update tarefa_itens set ordem = $2 where id = $1', [item, n + 1]);
+  avisar('tarefa', x.t.id);
 }));

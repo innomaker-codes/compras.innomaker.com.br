@@ -119,7 +119,10 @@ rotasPainel.get('/painel', async (req, res) => {
   const papeis = (await db.query(
     `select bool_or(pode_aprovar_por(gerente_id, $1) or pode_aprovar_por(diretor_id, $1)) as aprova,
             bool_or(tipo = 'PROJETO' and (gerente_id = $1 or diretor_id = $1)) as edita_lista,
-            bool_or(tipo = 'PROJETO' and (gerente_id = $1 or diretor_id = $1)) as pede_reembolso
+            bool_or(tipo = 'PROJETO' and (gerente_id = $1 or diretor_id = $1)) as pede_reembolso,
+            -- Disponibilidade (15/12/2026): quem cuida de projeto ou de departamento com voucher.
+            bool_or((tipo = 'PROJETO' or (departamento and exists (select 1 from vouchers vv where vv.centro_id = centros_custo.id)))
+              and (pode_aprovar_por(gerente_id, $1) or pode_aprovar_por(diretor_id, $1))) as disponibilidade
        from centros_custo where ativo`, [u.id],
   )).rows[0];
   // Manutenção: OMs esperando a triagem (gestor), as que a pessoa atende (técnico) e as que pediu ainda abertas.
@@ -138,6 +141,7 @@ rotasPainel.get('/painel', async (req, res) => {
     ultimo_aviso: ultimo,
     papeis: {
       aprova: Boolean(papeis.aprova), edita_lista: Boolean(papeis.edita_lista), pede_reembolso: Boolean(papeis.pede_reembolso) || u.adm,
+      disponibilidade: Boolean(papeis.disponibilidade),
       // Paga, anula e estorna em Contas a pagar e Reembolsos (perfil Administrador ou Financeiro).
       fin_grava: await gravaNoFinanceiro(u),
       manutencao: { gestor: man.gestor, tecnico: man.tecnico, diretor: man.diretor, gestao: man.gestao, ve_tudo: man.ve_tudo },

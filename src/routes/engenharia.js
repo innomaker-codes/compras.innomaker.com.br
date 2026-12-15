@@ -22,6 +22,7 @@ import { exportarMspdi, importarMspdi } from '../lib/msproject.js';
 import { ausenciasDoProjeto, diasDoPedido, decideAusencia } from '../lib/ausencias.js';
 import { camposConferencia, conferentesEng, avisarConclusao, linkTarefa as linkNaAba } from '../lib/tarefas.js';
 import { feriadosEmDia, semearFeriados } from '../lib/feriados.js';
+import { TEM_VOUCHER_SQL } from '../lib/voucher.js';
 
 export const rotasEngenharia = Router();
 
@@ -90,13 +91,14 @@ async function avisarResponsavel(notificar, c, t, user, titulo) {
 
 // ---------------- Projetos ----------------
 
-// Cronogramas: os projetos que a pessoa vê, com o resumo do andamento.
+// Cronogramas: os projetos que a pessoa vê, com o resumo do andamento. Os departamentos com voucher entram
+// como projeto (15/12/2026): Gerente, Diretor, substituto, a equipe, a Engenharia e o ADM.
 rotasEngenharia.get('/eng/projetos', async (req, res) => {
   const db = await obterBanco();
   const centros = (await db.query(
-    `select c.*, g.nome as gerente_nome, d.nome as diretor_nome
+    `select c.*, g.nome as gerente_nome, d.nome as diretor_nome, (c.tipo <> 'PROJETO') as departamento_voucher
        from centros_custo c left join usuarios g on g.id = c.gerente_id left join usuarios d on d.id = c.diretor_id
-      where c.tipo = 'PROJETO' order by c.ativo desc, c.nome`,
+      where c.tipo = 'PROJETO' or (c.departamento and ${TEM_VOUCHER_SQL('c.id')}) order by c.ativo desc, c.nome`,
   )).rows.filter((c) => veCronograma(req.user, c));
   const resumo = new Map((await db.query(
     `select centro_id, count(*) filter (where not resumo)::int as tarefas,
@@ -109,7 +111,7 @@ rotasEngenharia.get('/eng/projetos', async (req, res) => {
   )).rows.map((r) => [r.centro_id, r]));
   res.json(centros.map((c) => ({
     id: c.id, nome: c.nome, codigo: c.codigo, ativo: c.ativo, gerente_nome: c.gerente_nome, diretor_nome: c.diretor_nome,
-    edita: editaCronograma(req.user, c),
+    departamento_voucher: c.departamento_voucher, edita: editaCronograma(req.user, c),
     ...(resumo.get(c.id) || { tarefas: 0, feitas: 0, atrasadas: 0, inicio: null, fim: null, base_fim: null, progresso: 0 }),
   })));
 });

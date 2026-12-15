@@ -9,6 +9,10 @@
 import { editaCronograma } from './engenharia.js';
 import { idsComArea } from './auth.js';
 
+//  - Pessoal (15/12/2026): qualquer pessoa cria uma tarefa para si. Só ela vê (nem o ADM), sem conferência e
+//    sem conversa. A tarefa que outra pessoa passou continua com conferência de quem passou.
+//  - Prazo no calendário (15/12/2026): arrasta quem passou a avulsa (e o ADM) e o dono da pessoal; a do
+//    cronograma não arrasta (a data é do Gerente, no Cronograma).
 export const criaTarefa = (user) => Boolean(user.adm || (user.cuida || []).length);
 
 // Tarefa do cronograma: quem é avisado para conferir.
@@ -21,15 +25,19 @@ export function conferentesEng(c, t) {
 }
 export const confereEng = (user, c, t) => Boolean(t.responsavel_id && user.id !== t.responsavel_id && editaCronograma(user, c));
 
-// Tarefa avulsa.
-export const veAvulsa = (user, t) => Boolean(user.adm || [t.responsavel_id, t.criado_por].includes(user.id));
-export const confereAvulsa = (user, t) => user.id !== t.responsavel_id && (user.id === t.criado_por || Boolean(user.adm));
+// Tarefa avulsa (passada a alguém ou pessoal).
+export const veAvulsa = (user, t) => (t.pessoal ? t.criado_por === user.id : Boolean(user.adm || [t.responsavel_id, t.criado_por].includes(user.id)));
+export const confereAvulsa = (user, t) => !t.pessoal && user.id !== t.responsavel_id && (user.id === t.criado_por || Boolean(user.adm));
+export const mudaPrazoAvulsa = (user, t) => !['FEITO', 'CANCELADA'].includes(t.situacao)
+  && (t.pessoal ? t.criado_por === user.id : (t.criado_por === user.id || Boolean(user.adm)));
 
 // Campos de conferência quando a situação muda. porResponsavel: quem mudou é quem recebeu a tarefa
 // (concluir pede conferência); outra pessoa que pode conferir e marca Feito já deixa conferida.
 export function camposConferencia(antes, novaSituacao, { porResponsavel, usuarioId }) {
   if (novaSituacao === 'FEITO' && antes.situacao !== 'FEITO') {
     if (!antes.responsavel_id) return {};
+    // Pessoal: não tem conferência; concluir já fecha.
+    if (antes.pessoal) return { conferencia: null, concluida_em: new Date(), conferida_por: null, conferida_em: null };
     return porResponsavel
       ? { conferencia: 'PENDENTE', concluida_em: new Date(), conferida_por: null, conferida_em: null }
       : { conferencia: 'CONFERIDA', concluida_em: new Date(), conferida_por: usuarioId, conferida_em: new Date() };

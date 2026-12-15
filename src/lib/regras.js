@@ -55,20 +55,26 @@ export function podePedirNoCentro(_user, c) {
 }
 
 // Pedir itens da lista prevista do projeto: quem está no grupo do Authelia "Projeto_<nome do projeto>"
-// (ou no grupo informado no cadastro), além do Gerente, Diretor e ADM.
+// (ou no grupo informado no cadastro) ou na equipe do projeto, além do Gerente, Diretor e ADM.
 // Maiúsculas, acentos e espaços no nome do grupo não importam.
-const normalizarGrupo = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '')
+export const normalizarGrupo = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '')
   .toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 export const grupoDoProjeto = (c) => c.grupo_acesso || `Projeto_${c.nome}`;
+export const noGrupoDoProjeto = (grupos, c) => {
+  const alvo = normalizarGrupo(grupoDoProjeto(c));
+  return (grupos || []).some((g) => normalizarGrupo(g) === alvo);
+};
+// Equipe do projeto (15/12/2026): o Gerente ou o Diretor inclui a pessoa sem precisar do grupo do login.
+// user.equipe = centros em que a pessoa está na equipe (vem do login, a cada requisição).
+export const naEquipe = (user, c) => (user.equipe || []).includes(Number(c.id));
 export function podeUsarListaPrevista(user, c) {
   if (c.tipo !== 'PROJETO') return false;
   if (editaLista(user, c)) return true;
-  const alvo = normalizarGrupo(grupoDoProjeto(c));
-  return (user.grupos || []).some((g) => normalizarGrupo(g) === alvo);
+  return naEquipe(user, c) || noGrupoDoProjeto(user.grupos, c);
 }
 
 // Quem vê o projeto em Minhas › Serviços: o ADM (todos), o Gerente e o Diretor do
-// projeto e quem está no grupo do projeto no login da Innomaker. Os números ficam para veProjeto.
+// projeto e quem está na equipe ou no grupo do projeto no login da Innomaker. Os números ficam para veProjeto.
 // Projeto desativado: só o ADM, o Gerente e o Diretor continuam vendo; o grupo do projeto deixa de ver.
 export const acessaProjeto = (user, c) => (c.ativo === false ? editaLista(user, c) : podeUsarListaPrevista(user, c));
 // Cuida do centro: Gerente, Diretor ou substituto de um deles hoje (lista vinda do login), ou ADM.
@@ -77,7 +83,7 @@ export const cuidaDoCentro = (user, centroId) => Boolean(user.adm || (user.cuida
 export function exigirAcessoProjeto(user, c) {
   if (!acessaProjeto(user, c) && !cuidaDoCentro(user, c.id)) {
     if (c.ativo === false) throw erro(403, `O projeto ${c.nome} foi desativado: só o ADM, o Gerente e o Diretor do projeto continuam vendo.`);
-    throw erro(403, `Você não está no grupo do projeto ${c.nome} no login da Innomaker. Peça ao administrador para incluir você.`);
+    throw erro(403, `Você não está na equipe do projeto ${c.nome}. Peça ao Gerente ou ao Diretor do projeto para incluir você.`);
   }
 }
 

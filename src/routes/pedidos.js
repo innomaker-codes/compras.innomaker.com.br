@@ -313,7 +313,7 @@ rotasPedidos.get('/solicitacao/centros/:id/lista', async (req, res) => {
   const db = await obterBanco();
   const c = await centroOu404(db, id(req.params.id));
   if (!podeUsarListaPrevista(req.user, c)) {
-    throw erro(403, `A lista prevista de ${c.nome} é pedida por quem está no grupo do projeto no login da Innomaker, pelo Gerente, Diretor ou ADM.`);
+    throw erro(403, `A lista prevista de ${c.nome} é pedida pela equipe do projeto (ou pelo grupo do projeto no login), pelo Gerente, Diretor ou ADM.`);
   }
   const r = await db.query(
     `select m.id, m.codigo, m.nome, m.descricao, m.categoria, m.quantidade, m.unidade, m.lista, m.link, m.prioridade, m.preco, m.frete
@@ -337,7 +337,7 @@ async function lerLinhas(q, user, centro, body) {
     // Itens da lista do projeto: a lista prevista para o grupo do projeto; os não previstos já
     // cadastrados só para Gerente, Diretor e ADM.
     if (!podeUsarListaPrevista(user, centro)) {
-      throw erro(403, 'Itens da lista prevista são pedidos por quem está no grupo do projeto no login da Innomaker, pelo Gerente, Diretor ou ADM.');
+      throw erro(403, 'Itens da lista prevista são pedidos pela equipe do projeto (ou pelo grupo do projeto no login), pelo Gerente, Diretor ou ADM.');
     }
     if (mats.length > 200) throw erro(400, 'Materiais demais num pedido só.');
     const vistos = new Set();

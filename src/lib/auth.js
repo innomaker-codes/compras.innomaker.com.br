@@ -243,7 +243,8 @@ export async function carregarUsuario(ident) {
 
 // O antigo grupo de teste não concede acesso ao Financeiro oficial.
 // cuida: centros de custo de que a pessoa cuida (Gerente, Diretor ou substituto de um deles).
-export function publico(u, cuida = []) {
+// equipe: centros em cuja equipe a pessoa foi incluída (Engenharia › Projetos › Funcionários, 15/12/2026).
+export function publico(u, cuida = [], equipe = []) {
   const permissoes = permissoesEfetivas(u);
   return {
     id: u.id,
@@ -256,7 +257,13 @@ export function publico(u, cuida = []) {
     ativo: u.ativo,
     cuida: cuida.map((c) => c.id),
     aprova: cuida.some((c) => c.ativo),
+    equipe,
   };
+}
+
+export async function centrosDaEquipe(usuarioId) {
+  const db = await obterBanco();
+  return (await db.query('select centro_id from centro_equipe where usuario_id = $1', [usuarioId])).rows.map((r) => r.centro_id);
 }
 
 // Centros de custo de que a pessoa cuida: é o Gerente (ou Gestor) ou o Diretor, ou substitui hoje
@@ -291,7 +298,7 @@ export async function autenticar(req, _res, next) {
   if (!u.ativo) throw erro(403, 'Seu acesso ao sistema está desativado. Fale com o administrador.');
   // Todo mundo precisa do grupo funcionarios; os demais grupos vão liberando as outras áreas.
   if (!temFuncionarios(u.grupos)) throw erro(403, MSG_SEM_GRUPO(), { semGrupo: true });
-  req.user = publico(u, await centrosQueCuida(u.id));
+  req.user = publico(u, await centrosQueCuida(u.id), await centrosDaEquipe(u.id));
   // Daqui em diante, toda consulta ao banco roda com a identidade da pessoa (RLS).
   comoUsuario({ usuarioId: u.id, areas: req.user.permissoes }, next);
 }

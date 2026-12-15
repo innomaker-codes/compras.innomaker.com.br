@@ -17,6 +17,7 @@ import { jornadaNaData, intervalosPrevistos, minutosDe, horaDe, somarDias, diaDa
 import { jornadasDe, eventosNoPeriodo, eventosDaPessoa } from '../lib/rh-jornadas.js';
 import { datasDeFeriado } from '../lib/feriados.js';
 import {enfileirarPlanoRh} from '../lib/rh-cadastro.js';
+import { equipesDe, CENTROS_COM_EQUIPE_SQL } from '../lib/equipe.js';
 
 export const rotasRHCentral = Router();
 
@@ -407,11 +408,20 @@ rotasRHCentral.post('/rh/planilhas/:id', mutacao(async ({ q, user, auditar, avis
 
 // ---------------- Disponibilidade (Engenharia) ----------------
 
-async function veDisponibilidade(q, user) {
-  if (user.adm || ehRH(user)) return true;
-  return Boolean((await q.query(
-    `select 1 from centros_custo where ativo and (pode_aprovar_por(gerente_id, $1) or pode_aprovar_por(diretor_id, $1)) limit 1`, [user.id],
-  )).rows[0]);
+// Quem a pessoa vê (15/12/2026): o RH e o ADM, todos; o Gerente, o Diretor e o substituto de projeto ou de
+// departamento com voucher, só as equipes desses centros (Engenharia › Projetos › Funcionários).
+// centroId (aba Disponibilidade do projeto): só a equipe daquele centro, para quem cuida dele, o RH e o ADM.
+async function escopoDisponibilidade(q, user, centroId) {
+  const todos = Boolean(user.adm || ehRH(user));
+  const centros = (await q.query(
+    `select c.id, c.nome, c.tipo, c.grupo_acesso from centros_custo c
+      where c.ativo and ${CENTROS_COM_EQUIPE_SQL} and ($1::int is null or c.id = $1) and ($2 or c.id = any($3::int[]))
+      order by c.nome`, [centroId, todos, user.cuida || []],
+  )).rows;
+  if (centroId && !centros.length) throw erro(403, 'A Disponibilidade do projeto é para quem cuida dele (Gerente, Diretor ou substituto), o RH e o ADM.');
+  if (!todos && !centros.length) throw erro(403, 'A Disponibilidade é para os Gerentes e Diretores de projetos e de departamentos com voucher, o RH e o ADM.');
+  const equipes = await equipesDe(q, centros);
+  return { todos: todos && !centroId, centros, equipes };
 }
 
 // Segunda-feira da semana da data.
@@ -419,7 +429,9 @@ const segundaDe = (iso) => somarDias(iso, -((diaDaSemana(iso) + 6) % 7));
 
 rotasRHCentral.get('/rh/disponibilidade', async (req, res) => {
   const db = await obterBanco();
-  if (!(await veDisponibilidade(db, req.user))) throw erro(403, 'A Disponibilidade é para os Gerentes e Diretores dos centros, o RH e o ADM.');
+  const centroId = /^\d+$/.test(String(req.query.centro || '')) ? Number(req.query.centro) : null;
+  const escopo = await escopoDisponibilidade(db, req.user, centroId);
+  const daEquipe = new Set([...escopo.equipes.values()].flat().map((m) => m.usuario_id));
   const base = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.semana || '')) ? req.query.semana : hojeISO();
   const seg = segundaDe(base);
   const dias = [0, 1, 2, 3, 4, 5, 6].map((n) => somarDias(seg, n));
@@ -429,7 +441,7 @@ rotasRHCentral.get('/rh/disponibilidade', async (req, res) => {
        from rh_funcionarios f join usuarios u on u.id = f.usuario_id
       where u.ativo and (f.desligamento is null or f.desligamento >= $1) and (f.admissao is null or f.admissao <= $2)
       order by u.nome`, [seg, fim],
-  )).rows;
+  )).rows.filter((p) => escopo.todos || daEquipe.has(p.id));
   const ids = pessoas.map((p) => p.id);
   const jornadas = await jornadasDe(db, ids);
   const feriados = new Set(await datasDeFeriado(db, seg, fim));
@@ -467,12 +479,24 @@ rotasRHCentral.get('/rh/disponibilidade', async (req, res) => {
       }
     }
   }
+  // Projeto de cada pessoa: a equipe do centro (15/12/2026) e as tarefas abertas no cronograma. Quem não é do
+  // RH nem ADM só filtra pelos centros de que cuida.
+  const doEscopo = new Set(escopo.centros.map((c) => c.id));
+  const ligacoes = [
+    ...[...escopo.equipes.entries()].flatMap(([cid, membros]) => membros.map((m) => ({ usuario_id: m.usuario_id, id: cid }))),
+    ...projetos.filter((x) => escopo.todos || doEscopo.has(x.id)),
+  ];
   const porPessoa = new Map();
-  for (const x of projetos) { if (!porPessoa.has(x.usuario_id)) porPessoa.set(x.usuario_id, []); porPessoa.get(x.usuario_id).push(x.id); }
-  const listaProjetos = [...new Map(projetos.map((x) => [x.id, { id: x.id, nome: x.nome }])).values()].sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+  for (const x of ligacoes) {
+    if (!porPessoa.has(x.usuario_id)) porPessoa.set(x.usuario_id, new Set());
+    porPessoa.get(x.usuario_id).add(x.id);
+  }
+  const nomesCentros = new Map([...escopo.centros.map((c) => [c.id, c.nome]), ...projetos.map((x) => [x.id, x.nome])]);
+  const listaProjetos = [...new Set(ligacoes.map((x) => x.id))].map((cid) => ({ id: cid, nome: nomesCentros.get(cid) }))
+    .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
   res.json({
-    semana: seg, dias, blocos,
-    pessoas: pessoas.map((p) => ({ id: p.id, nome: p.nome, departamento: p.departamento, setor: p.setor, cargo: p.cargo, projetos: porPessoa.get(p.id) || [] })),
+    semana: seg, dias, blocos, centro: centroId ? { id: centroId, nome: nomesCentros.get(centroId) } : null,
+    pessoas: pessoas.map((p) => ({ id: p.id, nome: p.nome, departamento: p.departamento, setor: p.setor, cargo: p.cargo, projetos: [...(porPessoa.get(p.id) || [])] })),
     projetos: listaProjetos,
     departamentos: [...new Set(pessoas.map((p) => p.departamento).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'pt-BR')),
   });
