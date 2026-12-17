@@ -66,6 +66,19 @@ test('Sem batidas não acumula dívida de jornada e mantém créditos e ajustes 
   await batidas(p,dia(1));banco=await chamar(p.email,'/api/rh/banco?todos=1');assert.equal(banco.inicio_banco,dia(1));assert.equal(banco.saldo,150);
 });
 
+test('Saldo atual independe de semana, mês, total ou intervalo passado',async()=>{
+  const p=await pessoa();
+  await db.query('update rh_funcionarios set credito_inicial_min=120 where usuario_id=$1',[p.uid]);
+  await db.query("insert into rh_creditos(usuario_id,data,horas,tipo,motivo) values($1,$2,0.5,'AJUSTE','Movimento recente')",[p.uid,dia(1)]);
+  const consultas=[`de=${dia(6)}&ate=${hojeISO()}`,`mes=${hojeISO().slice(0,7)}`,'todos=1',`de=${dia(30)}&ate=${dia(20)}`];
+  const saldos=[];
+  for(const consulta of consultas){
+    const banco=await chamar(p.email,'/api/rh/banco?'+consulta);
+    assert.equal(banco.saldo_atual,150);assert.equal(banco.saldo_atual_em,hojeISO());saldos.push(banco.saldo);
+  }
+  assert.notEqual(saldos[3],saldos[0],'o intervalo antigo realmente possui um acumulado diferente; o cartão atual continua fixo');
+});
+
 test('Readmissão inicia na primeira batida do novo vínculo e não recupera saldo anterior',async()=>{
   const p=await pessoa();await batidas(p,dia(20));
   await db.query('update rh_funcionarios set readmitido_em=$2,banco_inicio=$2,admissao=$2 where usuario_id=$1',[p.uid,dia(5)]);

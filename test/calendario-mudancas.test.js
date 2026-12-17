@@ -53,6 +53,33 @@ const decidir = (email, id, aprovar, motivo) => chamar(email, 'POST', `/api/cale
 const ano = Number(hojeISO().slice(0, 4)) + 1;
 const feriadosDoAno = async () => ok(await chamar(FUNC, 'GET', `/api/feriados?ano=${ano}`)).feriados;
 
+test('Evento único: somente RH/ADM, Feriado pelo tipo, período/local/retorno e publicação após aprovação',async()=>{
+ const tipos=ok(await chamar(ADM,'GET','/api/rh/tipos-evento'));
+ const feriado=tipos.find(t=>t.feriado),reuniao=tipos.find(t=>t.nome==='Reunião'),coletivas=tipos.find(t=>t.nome==='Férias coletivas'),evento=tipos.find(t=>t.nome==='Evento');
+ const dia=`${ano}-10-20`,baseEvento={entidade:'EVENTO',acao:'CRIAR',dados:{tipo_id:feriado.id,titulo:'Feriado pelo formulário único',data:dia}};
+ for(const perfil of [FUNC,GERENTE,DIRETORA])assert.equal((await pedir(perfil,baseEvento)).status,403);
+ assert.equal(ok(await chamar(GERENTE,'GET',`/api/calendario/geral?de=${dia}&ate=${dia}`)).edita,false);
+ const p=ok(await pedir(RH,baseEvento),201);
+ const lerPedido=async id=>(await (await obterBanco()).query('select entidade,dados from calendario_mudancas where id=$1',[id])).rows[0];
+ assert.equal((await lerPedido(p.id)).entidade,'FERIADO');
+ assert.ok(!(await feriadosDoAno()).some(f=>f.nome===baseEvento.dados.titulo));
+ ok(await decidir(ADM,p.id,true));assert.ok((await feriadosDoAno()).some(f=>f.nome===baseEvento.dados.titulo));
+ const reuniaoDados={tipo_id:reuniao.id,titulo:'Reunião com local',data:dia,hora_inicio:'09:00',hora_fim:'10:00',local:'Sala 2'};
+ assert.equal((await pedir(RH,{entidade:'EVENTO',acao:'CRIAR',dados:{...reuniaoDados,hora_fim:'08:00'}})).status,400);
+ const pr=ok(await pedir(RH,{entidade:'EVENTO',acao:'CRIAR',dados:reuniaoDados}),201);ok(await decidir(ADM,pr.id,true));
+ const cal=ok(await chamar(ADM,'GET',`/api/calendario/geral?de=${dia}&ate=${dia}`));
+ assert.equal(cal.eventos.find(x=>x.evento?.titulo===reuniaoDados.titulo).evento.local,'Sala 2');
+ const dados={tipo_id:coletivas.id,titulo:'Coletivas com retorno',inicio_periodo:`${ano}-10-21`,termino_periodo:`${ano}-10-25`,retorno:`${ano}-10-26`};
+ assert.equal((await pedir(RH,{entidade:'EVENTO',acao:'CRIAR',dados:{...dados,data:dia}})).status,400);
+ assert.equal((await pedir(RH,{entidade:'EVENTO',acao:'CRIAR',dados:{...dados,retorno:`${ano}-10-24`}})).status,400);
+ const pc=ok(await pedir(RH,{entidade:'EVENTO',acao:'CRIAR',dados}),201);ok(await decidir(ADM,pc.id,true));
+ const gravado=(await (await obterBanco()).query('select local,retorno::text from rh_eventos where titulo=$1',[dados.titulo])).rows[0];assert.equal(gravado.retorno,dados.retorno);
+ assert.equal((await pedir(RH,{entidade:'EVENTO',acao:'CRIAR',dados:{tipo_id:feriado.id,titulo:'Feriado com local inválido',data:dia,local:'Sala'}})).status,400);
+ const pf=ok(await pedir(RH,{entidade:'EVENTO',acao:'CRIAR',dados:{tipo_id:evento.id,titulo:'Evento de vários dias',inicio_periodo:`${ano}-11-01`,termino_periodo:`${ano}-11-03`,local:'Feira'}}),201);
+ assert.equal((await lerPedido(pf.id)).dados.data_fim,`${ano}-11-03`);
+ ok(await decidir(ADM,pf.id,false,'Somente teste do formulário'));
+});
+
 test('Calendário: aniversários anuais da ficha, virada do ano e 29/02, sem expor a ficha', async () => {
   const db = await obterBanco();
   const criar = async (nome, nascimento, { ativo = true, excluido = false, desligamento = null } = {}) => {
@@ -87,7 +114,7 @@ test('Calendário: aniversários anuais da ficha, virada do ano e 29/02, sem exp
 test('Sem Diretoria cadastrada, o ADM aprova; quem pediu não aprova; recusar pede motivo e avisa quem pediu', async () => {
   const p = ok(await pedir(RH, { entidade: 'FERIADO', acao: 'CRIAR', dados: { data: `${ano}-11-22`, nome: 'Aniversário de Niterói', abrangencia: 'MUNICIPAL' } }), 201);
   assert.equal(p.aprovador_nome, null);
-  assert.equal(p.resumo, `Novo feriado: Aniversário de Niterói (22/11/${ano})`);
+  assert.equal(p.resumo, `Novo evento: Aniversário de Niterói (22/11/${ano})`);
   // Nada muda até a aprovação.
   assert.ok(!(await feriadosDoAno()).some((f) => f.nome === 'Aniversário de Niterói'));
   assert.equal(ok(await chamar(ADM, 'GET', '/api/painel')).pendencias.calendario_aprovar, 1);

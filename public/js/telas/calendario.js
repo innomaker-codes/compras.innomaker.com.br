@@ -14,7 +14,7 @@
 // pedido que o Diretor da Diretoria aprova (até lá, nada muda). ADM › Feriados e a aba Eventos saíram.
 import { api, h, avisar } from '../ui.js';
 import { montarAgenda } from './agenda.js';
-import { abrirItem, formEvento, formFeriado, faixaPendentes, cancelarPedido } from './calendario-edicao.js';
+import { abrirItem, formEvento, faixaPendentes, cancelarPedido } from './calendario-edicao.js';
 
 const CHAVE = 'calendario-camadas-ocultas';
 const CHAVE_VISAO = 'calendario-visao';
@@ -70,12 +70,12 @@ export const calendarioGeral = {
       desenharCamadas();
       ec?.setOption('events', dados.eventos.filter((ev) => !ocultas.has(ev.camada)).map(paraCalendario));
     };
-    // ADM e RH: Novo evento, Novo feriado e os pedidos que ainda esperam a aprovação.
+    // Apenas ADM e RH: uma entrada única para todos os tipos de evento.
     const desenharEdicao = async () => {
       if (!dados.edita) { caixaEdicao.hidden = true; return; }
       const m = await api('/api/calendario/mudancas');
       caixaEdicao.hidden = false;
-      caixaEdicao.innerHTML = h`<div class="cal-edicao-botoes"><button type="button" class="btn" data-cal="novoFeriado">Novo feriado</button><button type="button" class="btn" data-cal="novoEvento">Novo evento</button></div>${faixaPendentes(m.mudancas)}`.toString();
+      caixaEdicao.innerHTML = h`<div class="cal-edicao-botoes"><button type="button" class="btn btn-principal" data-cal="novoEvento">Novo evento</button></div>${faixaPendentes(m.mudancas)}`.toString();
     };
     const carregar = async () => {
       if (!periodo) return;
@@ -92,7 +92,7 @@ export const calendarioGeral = {
       if (!b) return;
       try {
         const acao = b.dataset.cal;
-        const r = acao === 'novoFeriado' ? await formFeriado() : acao === 'novoEvento' ? await formEvento() : acao === 'cancelar' ? await cancelarPedido(b.dataset.id) : null;
+        const r = acao === 'novoEvento' ? await formEvento() : acao === 'cancelar' ? await cancelarPedido(b.dataset.id) : null;
         if (r) await desenharEdicao();
       } catch (e) { avisar(e.message, 'erro'); }
     });

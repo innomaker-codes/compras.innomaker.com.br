@@ -246,13 +246,13 @@ rotasCalendario.get('/calendario/geral', async (req, res) => {
     const todos = u.adm || pode(u, 'rh');
     for (const r of (await db.query(
       `select e.id, e.titulo, e.data::text as data, e.data_fim::text as data_fim, to_char(e.hora_inicio, 'HH24:MI') as hora_inicio,
-              to_char(e.hora_fim, 'HH24:MI') as hora_fim, e.descricao, e.tipo_id, e.usuario_id, e.versao, t.nome as tipo, t.icone, t.cor, t.abona, t.dobra, p.nome as pessoa
+              to_char(e.hora_fim, 'HH24:MI') as hora_fim, e.descricao,e.local,e.retorno::text as retorno, e.tipo_id, e.usuario_id, e.versao, t.nome as tipo, t.icone, t.cor, t.abona, t.dobra, p.nome as pessoa
          from rh_eventos e join rh_tipos_evento t on t.id = e.tipo_id left join usuarios p on p.id = e.usuario_id
         where e.ativo and e.data <= $2 and e.data_fim >= $1 and ($3 or e.usuario_id is null or e.usuario_id = $4)`, [ini, fim, todos, u.id])).rows) {
       for (let d = r.data < ini ? ini : r.data; d <= r.data_fim && d <= fim; d = new Date(Date.parse(`${d}T00:00:00Z`) + 86400000).toISOString().slice(0, 10)) {
         add('EVENTOS', {
           data: d, tipo: 'EVENTO', titulo: `${r.icone} ${r.titulo}`, cor: r.cor,
-          evento: edita ? { id: r.id, titulo: r.titulo, tipo_id: r.tipo_id, usuario_id: r.usuario_id, data: r.data, data_fim: r.data_fim, hora_inicio: r.hora_inicio, hora_fim: r.hora_fim, descricao: r.descricao, versao: r.versao } : null,
+          evento: edita ? { id: r.id, titulo: r.titulo, tipo_id: r.tipo_id, usuario_id: r.usuario_id, data: r.data, data_fim: r.data_fim, hora_inicio: r.hora_inicio, hora_fim: r.hora_fim, descricao: r.descricao,local:r.local,retorno:r.retorno, versao: r.versao } : null,
           hora_inicio: r.hora_inicio || null, hora_fim: r.hora_fim || null,
           sub: [r.tipo, r.hora_inicio ? `${r.hora_inicio}–${r.hora_fim}` : '', r.pessoa ? `só ${r.pessoa}` : '', r.abona ? 'abona horas' : '', r.dobra ? 'horas em dobro' : ''].filter(Boolean).join(' · '),
         });

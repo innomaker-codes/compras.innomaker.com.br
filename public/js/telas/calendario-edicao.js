@@ -1,3 +1,4 @@
+import {formEvento} from './calendario-evento-form.js';
 // Feriados e eventos editados no Calendário (17/12/2026). O ADM e o RH pedem (novo, editar, excluir); nada muda
 // até o Diretor da Diretoria aprovar (Aprovações › Calendário). Quem pediu não aprova: o pedido do próprio
 // Diretor (ou sem Diretor na Diretoria) vai para o ADM.
@@ -12,8 +13,9 @@ const pedir = (corpo, opId) => api('/api/calendario/mudancas', { metodo: 'POST',
 // ---------------- Formulários ----------------
 
 export async function formFeriado(f = null, dataInicial = '') {
+  if(!f)return formEvento(null,dataInicial);
   const r = await formulario({
-    titulo: f ? `Editar feriado: ${f.nome}` : 'Novo feriado',
+    titulo: `Editar feriado: ${f.nome}`,
     campos: [
       { nome: 'data', rotulo: 'Data', tipo: 'data', obrigatorio: true, desabilitado: Boolean(f?.padrao) },
       { nome: 'nome', rotulo: 'Nome', obrigatorio: true, max: 120 },
@@ -30,46 +32,7 @@ export async function formFeriado(f = null, dataInicial = '') {
   return r;
 }
 
-export async function formEvento(e = null, dataInicial = '') {
-  const tipos = await api('/api/rh/tipos-evento');
-  const ativos = tipos.filter((t) => t.ativo || (e && t.id === e.tipo_id));
-  if (!ativos.length) { avisar('Nenhum tipo de evento ativo. Cadastre ou ative um em ADM › Configurações › Estrutura organizacional.', 'erro'); return null; }
-  const pessoas = await opcoesPessoas();
-  const r = await formulario({
-    titulo: e ? `Editar evento: ${e.titulo}` : 'Novo evento',
-    largo: true,
-    campos: [
-      { nome: 'titulo', rotulo: 'Título', obrigatorio: true, max: 140, largo: true },
-      { nome: 'tipo_id', rotulo: 'Tipo', tipo: 'select', obrigatorio: true,
-        opcoes: ativos.map((t) => ({ valor: t.id, rotulo: `${t.icone} ${t.nome}${t.abona ? ' · abona horas' : ''}${t.dobra ? ' · horas em dobro' : ''}` })) },
-      { nome: 'usuario_id', rotulo: 'Só para uma pessoa', tipo: 'select', vazio: 'Todos os funcionários', opcoes: pessoas },
-      { nome: 'data', rotulo: 'Data', tipo: 'data', obrigatorio: true },
-      { nome: 'data_fim', rotulo: 'Data final', tipo: 'data' },
-      { nome: 'hora_inicio', rotulo: 'Início', tipo: 'hora' },
-      { nome: 'hora_fim', rotulo: 'Término', tipo: 'hora' },
-      { nome: 'descricao', rotulo: 'Descrição', tipo: 'textarea', max: 1000 },
-    ],
-    valores: e || { data: dataInicial || hojeISO() },
-    aoMontar: (_dlg, form) => {
-      const mostrar = (nome, sim) => { form.elements[nome].closest('.campo').hidden = !sim; };
-      const atualizar = () => {
-        const modo = tipos.find((x) => String(x.id) === form.elements.tipo_id.value)?.modo || 'DIA';
-        mostrar('data_fim', modo === 'PERIODO');
-        mostrar('hora_inicio', modo === 'HORAS');
-        mostrar('hora_fim', modo === 'HORAS');
-        form.elements.data.closest('.campo').querySelector('span').textContent = modo === 'PERIODO' ? 'Data inicial *' : 'Data *';
-      };
-      form.elements.tipo_id.addEventListener('change', atualizar);
-      atualizar();
-    },
-    botao: 'Pedir aprovação',
-    aoEnviar: (d, opId) => pedir(e
-      ? { entidade: 'EVENTO', acao: 'ALTERAR', alvo_id: e.id, versao: e.versao, dados: d }
-      : { entidade: 'EVENTO', acao: 'CRIAR', dados: d }, opId),
-  });
-  if (r) avisar(aguardando(r));
-  return r;
-}
+export {formEvento} from './calendario-evento-form.js';
 
 export async function excluirItem(entidade, alvo) {
   const nome = entidade === 'FERIADO' ? alvo.nome : alvo.titulo;
@@ -93,6 +56,7 @@ export function abrirItem(ev, aoMudar) {
     largo: false,
     corpo: h`<p><strong>${periodo(alvo)}</strong>${ev.sub ? h`<span class="sub">${ev.sub}</span>` : ''}</p>
       ${(feriado?.observacao || evento?.descricao) ? h`<p>${feriado?.observacao || evento?.descricao}</p>` : ''}
+      ${evento?.local?h`<p>Local: ${evento.local}</p>`:''}${evento?.retorno?h`<p>Retorno: ${dataBR(evento.retorno)}</p>`:''}
       <div class="acoes"><button type="button" class="btn btn-perigo" data-cal-item="excluir">Excluir</button><button type="button" class="btn btn-principal" data-cal-item="editar">Editar</button></div>`,
   });
   dlg.addEventListener('click', async (e) => {
@@ -112,7 +76,7 @@ export function abrirItem(ev, aoMudar) {
 const CAMPOS = {
   FERIADO: [['data', 'Data', dataBR], ['nome', 'Nome'], ['abrangencia', 'Abrangência', (v) => ABRANGENCIA[v] || v], ['observacao', 'Observação']],
   EVENTO: [['titulo', 'Título'], ['tipo_nome', 'Tipo'], ['pessoa_nome', 'Para', (v) => v || 'Todos os funcionários'], ['data', 'Data', dataBR],
-    ['data_fim', 'Data final', dataBR], ['hora_inicio', 'Início'], ['hora_fim', 'Término'], ['descricao', 'Descrição']],
+    ['data_fim', 'Data final', dataBR], ['hora_inicio', 'Início'], ['hora_fim', 'Término'], ['local','Local ou link'], ['retorno','Retorno',dataBR], ['descricao', 'Descrição']],
 };
 
 export function oQueMuda(m) {

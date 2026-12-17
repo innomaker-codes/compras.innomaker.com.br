@@ -147,9 +147,11 @@ cadastrado. A antiga configuração "quem aprova a folha" saiu.
 
 - Funcionários fica no menu RH; Banco de Horas fica em Minhas, visível para todos. Cada funcionário
   consulta o próprio banco; gestores consultam o de todos; RH e ADM consultam e editam o de todos.
-  A tela abre na semana atual, com seletor de funcionário, filtros Semanal/Mensal/Todos, busca e
-  navegação entre períodos. Cada data expande suas batidas em uma tabela de detalhes; o estado
-  aberto/fechado é mantido ao filtrar ou atualizar. Exportar registros (CSV), Ajuste no banco e Atualizar
+  A tela abre na semana atual, com seletor de funcionário e modos Semanal/Mensal/Todos.
+  O cartão Saldo atual usa o acumulado até hoje (`saldo_atual`), independentemente do intervalo.
+  Só os totais e a variação do período mudam. A tabela diária, as batidas expandidas, a navegação
+  inferior e os blocos de crédito inicial/histórico antigo foram retirados da exibição.
+  Os dados continuam disponíveis nas exportações e relatórios. Exportar registros (CSV), Ajuste no banco e Atualizar
   batidas ficam no início da tela, conforme o perfil. Há um único botão principal de inclusão.
   RH/ADM gravam diretamente para outras pessoas. O próprio ponto sempre exige aprovação de outro
   gerente/diretor do RH, sem exceção para Admin.

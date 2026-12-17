@@ -32,12 +32,12 @@ export function lerFeriado(b, atual = null) {
   return {
     // A data dos feriados padrão vem da lei (ou da Páscoa): não muda. Para trocar, exclua e inclua outro.
     data: atual?.chave ? String(atual.data).slice(0, 10) : dataISO(b.data, 'Data'),
-    nome: texto(b.nome, 'Nome', { max: 120, obrigatorio: true }),
+    nome: texto(b.nome, 'Nome', { max: 250, obrigatorio: true }),
     abrangencia: opcao(b.abrangencia || 'EMPRESA', ABRANGENCIAS, 'Abrangência'),
     internacional: bool(b.internacional),
     conferir: bool(b.conferir),
     conta: b.conta === undefined ? true : bool(b.conta),
-    observacao: texto(b.observacao, 'Observação', { max: 300 }),
+    observacao: textoLongo(b.observacao, 'Observação', { max: 3000 }),
   };
 }
 
@@ -49,15 +49,18 @@ export const feriadoComo = (f) => Object.fromEntries(CAMPOS_FERIADO.map((k) => [
 export async function lerEvento(q, b) {
   const tipo = (await q.query('select * from rh_tipos_evento where id = $1', [id(b.tipo_id, 'Tipo')])).rows[0];
   if (!tipo) throw erro(400, 'Escolha o tipo do evento.');
-  const data = dataISO(b.data, tipo.modo === 'PERIODO' ? 'Data inicial' : 'Data');
+  if(b.data && b.inicio_periodo)throw erro(400,'Preencha data única OU período, nunca os dois.');
+  const data = dataISO(b.inicio_periodo || b.data, tipo.modo === 'PERIODO' ? 'Data inicial' : 'Data');
+  if(['DIA','HORAS'].includes(tipo.modo)&&(b.inicio_periodo||b.termino_periodo||b.data_fim&&b.data_fim!==data))throw erro(400,'Este tipo usa uma data única.');
+  if(['DIA','PERIODO'].includes(tipo.modo)&&(b.hora_inicio||b.hora_fim))throw erro(400,'Este tipo não permite horários.');
   let dataFim = data;
   let horaInicio = null;
   let horaFim = null;
-  if (tipo.modo === 'PERIODO') {
-    dataFim = dataISO(b.data_fim, 'Data final');
+  if (tipo.modo === 'PERIODO' || tipo.modo === 'FLEXIVEL' && (b.inicio_periodo || b.data_fim || b.termino_periodo)) {
+    dataFim = dataISO(b.termino_periodo || b.data_fim, 'Data final');
     if (dataFim < data) throw erro(400, 'A data final precisa ser igual ou depois da inicial.');
   }
-  if (tipo.modo === 'HORAS') {
+  if (tipo.modo === 'HORAS' || tipo.modo === 'FLEXIVEL' && (b.hora_inicio || b.hora_fim)) {
     const ini = minutosDe(b.hora_inicio);
     const fim = minutosDe(b.hora_fim);
     if (ini == null) throw erro(400, 'Preencha o início (HH:MM).');
@@ -67,6 +70,12 @@ export async function lerEvento(q, b) {
     horaFim = horaDe(fim);
   }
   const usuarioId = idOpcional(b.usuario_id, 'Funcionário vinculado');
+  const local=texto(b.local,'Local ou link da reunião',{max:250});
+  const retorno=dataISO(b.retorno,'Data de retorno',{obrigatorio:false});
+  if(local && !tipo.permite_local)throw erro(400,'O tipo escolhido não permite local.');
+  if(retorno && !tipo.permite_retorno)throw erro(400,'O tipo escolhido não permite data de retorno.');
+  if(retorno && retorno<=dataFim)throw erro(400,'O retorno deve ser depois do término do período.');
+  if(tipo.feriado && (usuarioId || b.hora_inicio || b.hora_fim || dataFim!==data))throw erro(400,'Feriado usa uma data única e vale para todos, sem horários.');
   let pessoa = null;
   if (usuarioId) {
     pessoa = (await q.query('select nome from usuarios where id = $1', [usuarioId])).rows[0]?.nome;
@@ -74,8 +83,8 @@ export async function lerEvento(q, b) {
   }
   return {
     tipo,
-    titulo: texto(b.titulo, 'Título', { max: 140, obrigatorio: true }),
-    descricao: textoLongo(b.descricao, 'Descrição', { max: 1000 }),
+    titulo: texto(b.titulo, 'Título', { max: 250, obrigatorio: true }),
+    descricao: textoLongo(b.descricao, 'Descrição', { max: 3000 }), local,retorno,
     usuario_id: usuarioId, pessoa_nome: pessoa, data, data_fim: dataFim, hora_inicio: horaInicio, hora_fim: horaFim,
   };
 }
@@ -83,13 +92,13 @@ export async function lerEvento(q, b) {
 // O que fica guardado no pedido (e aparece para quem aprova).
 export const eventoComo = (d) => ({
   titulo: d.titulo, tipo_id: d.tipo.id, tipo_nome: d.tipo.nome, usuario_id: d.usuario_id, pessoa_nome: d.pessoa_nome || null,
-  data: d.data, data_fim: d.data_fim, hora_inicio: d.hora_inicio, hora_fim: d.hora_fim, descricao: d.descricao,
+  data: d.data, data_fim: d.data_fim, hora_inicio: d.hora_inicio, hora_fim: d.hora_fim, descricao: d.descricao, local:d.local,retorno:d.retorno,
 });
 
 export async function eventoAtualComo(q, e) {
   const r = (await q.query(
     `select e.titulo, e.tipo_id, t.nome as tipo_nome, e.usuario_id, u.nome as pessoa_nome, e.data::text as data, e.data_fim::text as data_fim,
-            to_char(e.hora_inicio, 'HH24:MI') as hora_inicio, to_char(e.hora_fim, 'HH24:MI') as hora_fim, e.descricao
+            to_char(e.hora_inicio, 'HH24:MI') as hora_inicio, to_char(e.hora_fim, 'HH24:MI') as hora_fim, e.descricao,e.local,e.retorno::text as retorno
        from rh_eventos e join rh_tipos_evento t on t.id = e.tipo_id left join usuarios u on u.id = e.usuario_id where e.id = $1`, [e.id],
   )).rows[0];
   return r;
@@ -99,8 +108,13 @@ export async function eventoAtualComo(q, e) {
 
 // Lê e confere um pedido. Devolve o que gravar em calendario_mudancas (sem tocar no feriado ou no evento).
 export async function montarPedido(q, b) {
-  const entidade = opcao(b.entidade, ['FERIADO', 'EVENTO'], 'O que muda');
+  let entidade = opcao(b.entidade, ['FERIADO', 'EVENTO'], 'O que muda');
   const acao = opcao(b.acao, ['CRIAR', 'ALTERAR', 'EXCLUIR'], 'Mudança');
+  if(entidade==='EVENTO' && acao==='CRIAR'){
+    const d=await lerEvento(q,b.dados||{});
+    if(!d.tipo.ativo)throw erro(400,'Este tipo de evento está desativado.');
+    if(d.tipo.feriado){entidade='FERIADO';b={...b,dados:{data:d.data,nome:d.titulo,abrangencia:'EMPRESA',conta:true,observacao:d.descricao}};}
+  }
   const nome = NOME_ENTIDADE[entidade];
   let alvo = null;
   if (acao !== 'CRIAR') {
@@ -135,7 +149,7 @@ export async function montarPedido(q, b) {
   if (acao === 'ALTERAR' && Object.keys(dados).every((k) => String(dados[k] ?? '') === String(antes[k] ?? ''))) {
     throw erro(400, 'Nada mudou.');
   }
-  const verbo = { CRIAR: entidade === 'FERIADO' ? 'Novo feriado' : 'Novo evento', ALTERAR: `Alterar ${nome}`, EXCLUIR: `Excluir ${nome}` }[acao];
+  const verbo = { CRIAR: 'Novo evento', ALTERAR: `Alterar ${nome}`, EXCLUIR: `Excluir ${nome}` }[acao];
   return { entidade, acao, alvo, dados, antes, resumo: `${verbo}: ${titulo} (${quando})` };
 }
 
@@ -196,17 +210,17 @@ export async function aplicarPedido(q, m, user, auditar) {
   if (!d.tipo.ativo && d.tipo.id !== alvo?.tipo_id) throw erro(409, `O tipo "${d.tipo.nome}" foi desativado depois do pedido. Recuse e peça de novo.`);
   if (m.acao === 'CRIAR') {
     const novo = (await q.query(
-      `insert into rh_eventos (titulo, tipo_id, usuario_id, data, data_fim, hora_inicio, hora_fim, descricao, criado_por)
-       values ($1, $2, $3, $4, $5, $6, $7, $8, $9) returning id`,
-      [d.titulo, d.tipo.id, d.usuario_id, d.data, d.data_fim, d.hora_inicio, d.hora_fim, d.descricao, m.solicitado_por],
+      `insert into rh_eventos (titulo, tipo_id, usuario_id, data, data_fim, hora_inicio, hora_fim, descricao, criado_por,local,retorno)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9,$10,$11) returning id`,
+      [d.titulo, d.tipo.id, d.usuario_id, d.data, d.data_fim, d.hora_inicio, d.hora_fim, d.descricao, m.solicitado_por,d.local,d.retorno],
     )).rows[0];
     await auditar('rh_evento', novo.id, 'Evento cadastrado', null, eventoComo(d), motivo);
     return { entidade: 'rh_evento', id: novo.id };
   }
   await q.query(
     `update rh_eventos set titulo = $2, tipo_id = $3, usuario_id = $4, data = $5, data_fim = $6, hora_inicio = $7, hora_fim = $8, descricao = $9,
-            atualizado_em = now(), versao = versao + 1 where id = $1`,
-    [alvo.id, d.titulo, d.tipo.id, d.usuario_id, d.data, d.data_fim, d.hora_inicio, d.hora_fim, d.descricao],
+            local=$10,retorno=$11, atualizado_em = now(), versao = versao + 1 where id = $1`,
+    [alvo.id, d.titulo, d.tipo.id, d.usuario_id, d.data, d.data_fim, d.hora_inicio, d.hora_fim, d.descricao,d.local,d.retorno],
   );
   await auditar('rh_evento', alvo.id, 'Evento alterado', m.antes, eventoComo(d), motivo);
   return { entidade: 'rh_evento', id: alvo.id };

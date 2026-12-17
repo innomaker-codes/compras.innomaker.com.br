@@ -90,7 +90,7 @@ const SECOES = [
     'Veja por Mês, Semana ou Lista. As suas tarefas (as que recebeu, as que passou e as pessoais) entram em Minhas datas no dia do prazo; as do cronograma aparecem do início ao fim. Clique numa tarefa para abri-la; clique num dia para criar uma tarefa com esse prazo.',
     'Arraste a tarefa para outro dia para mudar o prazo: quem passou a tarefa (e o ADM) muda a avulsa, e a pessoa é avisada; a dona muda a pessoal. As do cronograma não se arrastam (a data é do Gerente, no Cronograma).',
     'Agenda (ao lado de Lista): feriados, eventos da empresa e aniversários, mês a mês, do mês atual em diante. Tem o período letivo, as férias coletivas com o dia de retorno, pesquisa, categorias e o botão para levar cada data ao Google Agenda.',
-    'O ADM e o RH criam, editam e excluem feriados e eventos aqui: Novo feriado, Novo evento, ou clique num feriado ou evento. Tudo vira pedido e só muda depois que o Diretor da Diretoria aprovar (o pedido do próprio Diretor vai para o ADM). Enquanto espera, o pedido aparece no alto do Calendário, com Cancelar.',
+    'Somente o ADM e o RH veem Novo evento. O pop-up usa o cadastro Tipos de eventos para definir data única, período, horários, local e retorno. Feriado é um tipo dentro desse mesmo formulário. Tudo vira pedido e só muda depois que o Diretor da Diretoria aprovar (o pedido do próprio Diretor vai para o ADM). Enquanto espera, o pedido aparece no alto do Calendário, com Cancelar.',
   ]],
   ['tarefas', 'Minhas', 'Tarefas', 'tarefas', 'Todos (passam tarefa: Gerentes, Gestores, Diretores e ADM)', [
     'Tarefas fica no alto do menu, junto do Banco de Horas, com três abas: Quadro, Calendário e Planilha de Horas. O Quadro reúne as tarefas dos cronogramas dos projetos, as tarefas avulsas (fora de projeto) e as inspeções que esperam você.',
@@ -188,7 +188,7 @@ const SECOES = [
   ]],
   // ---------------- RH ----------------
   ['meu-rh', 'RH', 'Banco de Horas', 'meu-rh', 'Todos', [
-    'Banco de Horas (no alto do menu): o seu ponto do mês, dia a dia, com o previsto (da sua Planilha de Horas), o trabalhado, os abonos e o saldo. As batidas vêm do relógio de ponto (PontoFácil) e se atualizam sozinhas a cada poucos minutos; ninguém lança ponto à mão no sistema.',
+    'Banco de Horas: o Saldo atual é o acumulado até hoje e permanece igual nos modos Semanal, Mensal e Todos. Esses modos mudam apenas a variação, o previsto, o trabalhado e os abonos do período. Os detalhes diários, batidas e histórico antigo foram retirados dessa tela; os registros continuam disponíveis na exportação e nos relatórios. As batidas vêm do PontoFácil; inclusões e correções seguem as permissões e aprovações do RH.',
     'Eventos da empresa aparecem no dia: os que abonam (recesso, Carnaval, férias coletivas…) tiram as horas previstas; os de horas em dobro contam o trabalhado em dobro. Sábado, domingo e feriado valem 2x para todos os vínculos, sem acumular multiplicadores.',
     'Ponto errado ou faltando? No dia, use ⋯ › Pedir ajuste do ponto: incluir uma batida que faltou, corrigir a hora ou o tipo de uma batida, ou tirar uma batida a mais. Explique o motivo e, se tiver, anexe o comprovante. O RH decide; aprovado, a correção vai para o PontoFácil (com o seu motivo) e o saldo se atualiza. Os seus pedidos e a situação de cada um ficam em Solicitações › Ajustes de ponto.',
     'Férias, folgas, atestados e dias de prova são pedidos em Minhas › Solicitações › Férias e folgas.',

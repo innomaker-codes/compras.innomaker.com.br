@@ -635,6 +635,10 @@ rotasRH.get('/rh/banco', async (req, res) => {
     if (p.ate < p.de || Date.parse(p.ate) - Date.parse(p.de) > 366 * 86400000) throw erro(400, 'Escolha um período de até um ano.');
   }
   const banco = await dadosDoBanco(db, f, p.de, p.ate);
+  // O saldo atual tem referência fixa em hoje. O intervalo selecionado afeta
+  // somente a variação e os totais do período, inclusive quando se consulta o passado.
+  const hojeSaldo = hojeISO();
+  const acumuladoAtual = await dadosDoBanco(db, f, hojeSaldo, hojeSaldo);
   const agoraPonto=emBrasilia(new Date().toISOString());
   for(const dia of banco.dias)dia.avisos=conferirDiaPonto({data:dia.data,marcacoes:dia.marcacoes,hoje:hojeISO(),agora:agoraPonto.hora,
     jornada:jornadaNaData(banco.jornadas,dia.data),previsto:dia.previsto,abono:dia.abono,inicioBanco:banco.inicio_banco}).map(a=>({...a,funcionario:f.nome}));
@@ -645,6 +649,8 @@ rotasRH.get('/rh/banco', async (req, res) => {
     funcionario: { usuario_id: f.usuario_id, nome: f.nome, cargo: f.cargo, vinculo: f.vinculo, admissao: f.admissao, ponto_id: f.ponto_id },
     credito_inicial_min: Number(f.credito_inicial_min || 0),
     ...banco,
+    saldo_atual: acumuladoAtual.saldo,
+    saldo_atual_em: hojeSaldo,
     ajustes,
     ponto: { ligado: st.ligado, vinculado: Boolean(f.ponto_id), atualizado_em: st.em || null, erro: st.erro || null },
     papeis: { altera: ehRH(req.user),registra_direto:f.registra_ponto&&ehRH(req.user)&&f.usuario_id!==req.user.id, pede_ajuste: f.registra_ponto&&f.usuario_id === req.user.id && Boolean(f.ponto_id),

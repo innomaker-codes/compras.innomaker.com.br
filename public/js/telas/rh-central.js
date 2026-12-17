@@ -13,7 +13,7 @@ import { pedir, clicar } from './engenharia.js';
 import { svgQr } from '../qr.js';
 import { visualRh, cabecalhoRh } from '../rh-visual.js';
 
-const MODO = { DIA: 'Só o dia inteiro', PERIODO: 'Período (datas, sem horas)', HORAS: 'Dia e horas' };
+const MODO = { DIA: 'Só o dia inteiro', PERIODO: 'Período (datas, sem horas)', HORAS: 'Dia e horas', FLEXIVEL:'Data única ou período, com horários opcionais' };
 const CORES = [['#4caf50', 'Verde (padrão)'], ['#22c55e', 'Verde-claro'], ['#64748b', 'Cinza'], ['#dc2626', 'Vermelho'], ['#f59e0b', 'Laranja'],
   ['#2563eb', 'Azul'], ['#8b5cf6', 'Roxo'], ['#0ea5e9', 'Azul-claro'], ['#14b8a6', 'Verde-água']];
 const ICONES = ['📌', '🎉', '🎓', '🏖️', '🎭', '🛑', '👥', '🛠️', '🎂', '📅', '✈️', '🏥', '📚', '⭐'];
@@ -109,7 +109,10 @@ export async function estruturaAdm(el) {
       { nome: 'modo', rotulo: 'Como as datas serão preenchidas?', tipo: 'select', vazio: false, largo: true, opcoes: Object.entries(MODO).map(([valor, rotulo]) => ({ valor, rotulo })) },
       { tipo: 'html', html: h`<strong>Regras no banco de horas</strong>` },
       { nome: 'abona', rotulo: 'Abona as horas previstas no período do evento', tipo: 'checkbox', largo: true },
-      { nome: 'dobra', rotulo: 'Horas trabalhadas no evento contam em dobro (exceto estagiários)', tipo: 'checkbox', largo: true },
+      { nome: 'dobra', rotulo: 'Horas trabalhadas no evento contam em dobro', tipo: 'checkbox', largo: true },
+      { nome:'permite_local',rotulo:'Permite local ou link de reunião',tipo:'checkbox',largo:true },
+      { nome:'permite_retorno',rotulo:'Permite retorno após o período',tipo:'checkbox',largo:true },
+      { nome:'feriado',rotulo:'Publicar como feriado (data única, para todos)',tipo:'checkbox',largo:true },
       { nome: 'ativo', rotulo: 'Tipo ativo (disponível para novos eventos)', tipo: 'checkbox', largo: true },
       { tipo: 'html', html: h`<strong>Aparência no calendário</strong>` },
       { nome: 'cor', rotulo: 'Cor', tipo: 'select', vazio: false, opcoes: cores.map(([valor, rotulo]) => ({ valor, rotulo })) },

@@ -357,6 +357,14 @@ th[aria-sort="ascending"],th[aria-sort="descending"] { background:var(--verde-cl
 input[type="checkbox"] { accent-color: var(--verde-forte); min-width: 16px; min-height: 16px; }
 .abas { overflow-x: auto; }
 .aprovacoes-seletor { display: none; }
+.cal-evento-dialogo .campos { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.cal-evento-dialogo .campo { min-width: 0; }
+.cal-evento-dialogo :is(input,select,textarea) { min-width: 0; max-width: 100%; }
+.cal-evento-dialogo [data-tipo-info] { white-space: normal; overflow-wrap: anywhere; }
+@media (max-width: 640px) {
+  .cal-evento-dialogo .campos { grid-template-columns: minmax(0, 1fr); }
+  .cal-evento-dialogo .dlg-rodape { flex-wrap: wrap; }
+}
 .filtros-aprovacoes { margin-bottom: 12px; }
 .filtros-aprovacoes > summary { cursor: pointer; padding: 9px 0; font-weight: 600; }
 .filtros-aprovacoes [data-filtros-ativos] { color: var(--verde); }

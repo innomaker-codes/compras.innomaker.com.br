@@ -125,6 +125,7 @@ rotasRHCentral.get('/rh/tipos-evento', async (req, res) => {
 });
 
 function lerTipo(b) {
+  if(bool(b.feriado)&&(b.modo!=='DIA'||bool(b.permite_local)||bool(b.permite_retorno)))throw erro(400,'Tipo feriado deve usar dia inteiro, sem local ou retorno.');
   const cor = String(b.cor || '#4caf50').trim();
   if (!/^#[0-9a-fA-F]{6}$/.test(cor)) throw erro(400, 'Escolha uma cor válida (ex.: #4caf50).');
   const icone = String(b.icone || '📌').trim();
@@ -133,7 +134,8 @@ function lerTipo(b) {
     nome: texto(b.nome, 'Nome do tipo', { max: 100, obrigatorio: true }),
     organizador: texto(b.organizador, 'Quem organiza', { max: 100, obrigatorio: true }),
     descricao: textoLongo(b.descricao, 'Breve descrição', { max: 500 }),
-    modo: opcao(b.modo || 'DIA', ['DIA', 'PERIODO', 'HORAS'], 'Como as datas são preenchidas'),
+    modo: opcao(b.modo || 'DIA', ['DIA', 'PERIODO', 'HORAS', 'FLEXIVEL'], 'Como as datas são preenchidas'),
+    permite_local: bool(b.permite_local), permite_retorno: bool(b.permite_retorno), feriado: bool(b.feriado),
     abona: bool(b.abona),
     dobra: bool(b.dobra),
     ativo: b.ativo === undefined ? true : bool(b.ativo),
@@ -147,9 +149,9 @@ rotasRHCentral.post('/rh/tipos-evento', exigir('adm'), mutacao(async ({ q, user,
   let novo;
   try {
     novo = (await q.query(
-      `insert into rh_tipos_evento (nome, organizador, descricao, modo, abona, dobra, ativo, cor, icone, criado_por)
-       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) returning *`,
-      [d.nome, d.organizador, d.descricao, d.modo, d.abona, d.dobra, d.ativo, d.cor, d.icone, user.id],
+      `insert into rh_tipos_evento (nome, organizador, descricao, modo, abona, dobra, ativo, cor, icone, criado_por, permite_local, permite_retorno, feriado)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) returning *`,
+      [d.nome, d.organizador, d.descricao, d.modo, d.abona, d.dobra, d.ativo, d.cor, d.icone, user.id, d.permite_local, d.permite_retorno, d.feriado],
     )).rows[0];
   } catch (e) {
     if (e.code === '23505') throw erro(409, 'Já existe um tipo com esse nome.');
@@ -163,13 +165,13 @@ rotasRHCentral.post('/rh/tipos-evento', exigir('adm'), mutacao(async ({ q, user,
 rotasRHCentral.put('/rh/tipos-evento/:id', exigir('adm'), mutacao(async ({ q, auditar, avisar }, req) => {
   const atual = (await q.query('select * from rh_tipos_evento where id = $1', [id(req.params.id)])).rows[0];
   if (!atual) throw erro(404, 'Tipo de evento não encontrado.');
-  const d = lerTipo({ ativo: atual.ativo, ...req.body });
+  const d = lerTipo({ ...atual, ...req.body });
   let novo;
   try {
     novo = (await q.query(
       `update rh_tipos_evento set nome = $3, organizador = $4, descricao = $5, modo = $6, abona = $7, dobra = $8, ativo = $9, cor = $10, icone = $11,
-              atualizado_em = now(), versao = versao + 1 where id = $1 and versao = $2 returning *`,
-      [atual.id, versao(req.body.versao), d.nome, d.organizador, d.descricao, d.modo, d.abona, d.dobra, d.ativo, d.cor, d.icone],
+              permite_local=$12, permite_retorno=$13, feriado=$14, atualizado_em = now(), versao = versao + 1 where id = $1 and versao = $2 returning *`,
+      [atual.id, versao(req.body.versao), d.nome, d.organizador, d.descricao, d.modo, d.abona, d.dobra, d.ativo, d.cor, d.icone, d.permite_local, d.permite_retorno, d.feriado],
     )).rows[0];
   } catch (e) {
     if (e.code === '23505') throw erro(409, 'Já existe um tipo com esse nome.');
@@ -200,7 +202,7 @@ rotasRHCentral.get('/rh/eventos', async (req, res) => {
   const ate = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.ate || '')) ? req.query.ate : '9999-12-31';
   const lista = (await db.query(
     `select e.id, e.titulo, e.usuario_id, u.nome as pessoa_nome, e.data::text as data, e.data_fim::text as data_fim,
-            to_char(e.hora_inicio, 'HH24:MI') as hora_inicio, to_char(e.hora_fim, 'HH24:MI') as hora_fim, e.descricao, e.versao,
+            to_char(e.hora_inicio, 'HH24:MI') as hora_inicio, to_char(e.hora_fim, 'HH24:MI') as hora_fim, e.descricao,e.local,e.retorno::text as retorno, e.versao,
             e.criado_em, c.nome as criado_por_nome,
             t.id as tipo_id, t.nome as tipo_nome, t.modo, t.abona, t.dobra, t.cor, t.icone, t.organizador
        from rh_eventos e join rh_tipos_evento t on t.id = e.tipo_id

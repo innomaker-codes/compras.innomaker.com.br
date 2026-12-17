@@ -505,7 +505,7 @@ test('Cronograma: aviso das ausências, dias riscados no Gantt e selo da confer�
   }
 });
 
-test('Banco de Horas expande o dia sem recarregar e mantém funcionário e período nos filtros', async () => {
+test('Banco de Horas mantém funcionário e modos sem histórico antigo, tabela diária ou batidas', async () => {
   limparCache();
   estado.usuario=(await (await fetch('/api/me')).json()).usuario;
   const el=new Saida();
@@ -513,22 +513,12 @@ test('Banco de Horas expande o dia sem recarregar e mantém funcionário e perí
   assert.match(el.innerHTML,/data-pessoa-banco/);
   assert.match(el.innerHTML,/data-id="semanal" aria-pressed="true"/);
   assert.equal((el.innerHTML.match(/<h1>/g)||[]).length,1);
-  assert.match(el.innerHTML,/class="bank-day-detail"/);
+  assert.doesNotMatch(el.innerHTML,/bank-day-detail|bank-days|bank-period-nav|data-creditos-legados|Crédito inicial:|Apuração desde|Saldo calculado automaticamente|Nenhuma batida neste dia/);
   const topo=el.innerHTML.slice(0,el.innerHTML.indexOf('<section class="panel bank-panel"'));
   for(const acao of ['csvBanco','ajuste','sincronizarBanco']) assert.match(topo,new RegExp(`data-acao="${acao}"`));
   for(const acao of ['csvBanco','ajuste','sincronizarBanco']) assert.equal((el.innerHTML.match(new RegExp(`data-acao="${acao}"`,'g'))||[]).length,1);
   assert.doesNotMatch(el.innerHTML,/Novo registro de ponto|Batidas do PontoFácil, atualizadas|As inclusões e correções de batidas são enviadas/);
-  const data=/data-acao="expandirDia" data-id="([^"]+)"/.exec(el.innerHTML)[1];
-  const botao={dataset:{acao:'expandirDia',id:data},setAttribute(k,v){this[k]=v;}};
-  const detalhe=el.querySelector(`#batidas-${data}`);
-  detalhe.hidden=true;
-  for(const fn of el.eventos.get('click'))fn({target:{closest:()=>botao},preventDefault(){}});
-  // Hoje inicia aberto; o primeiro clique o fecha. Os demais dias iniciam fechados.
-  const inicialmenteAberto=el.innerHTML.includes(`data-id="${data}" aria-expanded="true"`);
-  assert.equal(detalhe.hidden,inicialmenteAberto);
-  for(const fn of el.eventos.get('click'))fn({target:{closest:()=>botao},preventDefault(){}});
-  assert.equal(detalhe.hidden,!inicialmenteAberto);
-  assert.equal(botao['aria-expanded'],String(inicialmenteAberto));
+  assert.match(el.innerHTML,/Saldo atual/);
 });
 
 test('Pedidos de ajuste do ponto ficam em Solicitações › Ajustes de ponto, não no Banco de Horas', async () => {
