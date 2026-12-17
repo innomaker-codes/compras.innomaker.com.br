@@ -818,14 +818,14 @@ async function abrirSubstitutos() {
 
 export const aprovacoes = {
   titulo: 'Aprovações',
-  entidades: ['pedido', 'fechamento', 'reembolso', 'fin', 'eng_horas', 'rh_pedido', 'rh_folha'],
+  entidades: ['pedido', 'fechamento', 'reembolso', 'fin', 'eng_horas', 'rh_pedido', 'rh_folha', 'calendario_mudanca'],
   async montar(el, params) {
     // Central única: compras, reembolsos, horas nos projetos, folgas e férias, folha do mês e, para o
     // Financeiro, alçadas de pagamentos. As abas de fora (horas, RH, folha, pagamentos) montam a tela delas aqui dentro.
     const vePagamentos = pode('financeiro');
-    const EMBUTIDAS = ['pagamentos', 'horas', 'rh', 'folha'];
+    const EMBUTIDAS = ['pagamentos', 'horas', 'rh', 'folha', 'calendario'];
     const pedido = params?.get('tipo');
-    let tipo = pedido === 'pagamentos' ? (vePagamentos ? 'pagamentos' : 'compras') : ['reembolsos', 'horas', 'rh', 'folha'].includes(pedido) ? pedido : 'compras';
+    let tipo = pedido === 'pagamentos' ? (vePagamentos ? 'pagamentos' : 'compras') : ['reembolsos', 'horas', 'rh', 'folha', 'calendario'].includes(pedido) ? pedido : 'compras';
     let visaoPagamentos = null;
     let geracao = 0;
     let modo = 'pendentes';
@@ -879,6 +879,8 @@ export const aprovacoes = {
         ['horas', 'Horas', estado.pendencias?.horas_aprovar || 0],
         ['rh', 'Folgas e férias', estado.pendencias?.rh_aprovar || 0],
         ...(estado.pendencias?.folha_aprovar ? [['folha', 'Folha do mês', estado.pendencias.folha_aprovar]] : tipo === 'folha' ? [['folha', 'Folha do mês']] : []),
+        // Calendário (17/12/2026): feriados e eventos pedidos pelo ADM ou pelo RH, para o Diretor da Diretoria.
+        ...(estado.pendencias?.calendario_aprovar ? [['calendario', 'Calendário', estado.pendencias.calendario_aprovar]] : tipo === 'calendario' ? [['calendario', 'Calendário']] : []),
         ...(vePagamentos ? [['pagamentos', 'Pagamentos']] : []),
       ], tipo).toString();
       const embutida = EMBUTIDAS.includes(tipo);
@@ -900,6 +902,9 @@ export const aprovacoes = {
         } else if (tipo === 'rh') {
           const { aprovarPedidosRh } = await import('./rh.js');
           handle = await aprovarPedidosRh(alvo);
+        } else if (tipo === 'calendario') {
+          const { aprovarCalendario } = await import('./calendario-edicao.js');
+          handle = await aprovarCalendario(alvo);
         } else {
           const { aprovarFolha } = await import('./rh.js');
           handle = await aprovarFolha(alvo);

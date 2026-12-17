@@ -29,7 +29,7 @@ let servidor;
 before(async () => {
   await semear();
   const db = await obterBanco();
-  await db.query(`update usuarios set grupos = array_append(grupos, 'RH') where email = $1`, [RH]);
+  await db.query(`update usuarios set grupos = array_append(grupos, 'Grupo_RH') where email = $1`, [RH]);
   ({ server: servidor } = await criarServidor());
   await new Promise((r) => servidor.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${servidor.address().port}`;
@@ -103,7 +103,7 @@ test('Gestor e Diretor iguais no departamento: a pessoa aprova uma vez só', asy
 test('Ficha sem centro continua com as aprovações de antes; tirar o departamento limpa Gestor e Diretor', async () => {
   const db = await obterBanco();
   const gerenteId = await idDe(GERENTE);
-  const uid = (await db.query("insert into usuarios (email, nome, grupos) values ('ficha-antiga@innomaker.test', 'Ficha Antiga', '{funcionarios}') returning id")).rows[0].id;
+  const uid = (await db.query("insert into usuarios (email, nome, grupos) values ('ficha-antiga@innomaker.test', 'Ficha Antiga', '{Grupo_Funcionarios}') returning id")).rows[0].id;
   await db.query("insert into rh_funcionarios (usuario_id, departamento, gestor_id) values ($1, 'Setor antigo', $2)", [uid, gerenteId]);
   ok(await salvar(uid, { centro_id: '' }));
   let f = (await ficha(uid)).funcionario;

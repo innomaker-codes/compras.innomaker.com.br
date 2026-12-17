@@ -11,9 +11,8 @@
 // Teste (AUTH_MODE=dev): a pessoa é escolhida num seletor na tela (cookie "dev_email");
 // os grupos do Authelia são simulados pelo campo "grupos" de cada pessoa.
 //
-// Áreas de cada pessoa = áreas dos grupos do Authelia + áreas extras dadas em ADM > Acessos
-// + Consulta para quem é Gerente ou Diretor de algum centro de custo ativo.
-// Sem o grupo "funcionarios", a pessoa não entra.
+// Áreas vêm dos grupos do login; gerentes, diretores e substitutos de centros ativos também recebem Consulta.
+// Sem o grupo "Grupo_Funcionarios", a pessoa não entra.
 import crypto from 'node:crypto';
 import { config, modoDev, modoAuthelia } from '../config.js';
 import { obterBanco, comoUsuario } from '../db/index.js';
@@ -25,7 +24,7 @@ export const AREAS = [
   { id: 'minhas', nome: 'Minhas solicitações' },
   { id: 'suprimentos', nome: 'Suprimentos' },
   { id: 'estoque', nome: 'Estoque' },
-  { id: 'manutencao', nome: 'Manutenção (técnico)' },
+  { id: 'manutencao', nome: 'Gestão de manutenção' },
   { id: 'engenharia', nome: 'Engenharia' },
   { id: 'rh', nome: 'RH' },
   { id: 'financeiro', nome: 'Financeiro' },
@@ -42,38 +41,39 @@ export function areasDosGrupos() {
   dar(g.funcionarios, ['solicitacao', 'minhas']);
   dar(g.admin, ['adm']);
   dar(g.financeiro, ['financeiro', 'consulta']);
-  dar(g.suprimentos, ['suprimentos', 'consulta']);
+  dar(g.suprimentos, ['suprimentos', 'estoque', 'consulta']);
+  dar(g.consulta, ['consulta']);
   dar(g.manutencao, ['manutencao']);
   dar(g.engenharia, ['engenharia']);
   dar(g.rh, ['rh']);
   return mapa;
 }
 export const GRUPOS_CONHECIDOS = () => Object.keys(areasDosGrupos());
-// Áreas que todo funcionário já tem pelo grupo obrigatório: não são oferecidas nem guardadas como extra.
+// Áreas que todo funcionário já tem pelo grupo obrigatório.
 export const AREAS_DE_TODOS = ['solicitacao', 'minhas'];
 // Grupos do Authelia na ordem em que aparecem em ADM › Acessos (a tabela sai do mesmo mapa de areasDosGrupos).
-export const GRUPOS_EM_ORDEM = ['funcionarios', 'admin', 'financeiro', 'suprimentos', 'manutencao', 'engenharia', 'rh'];
+export const GRUPOS_EM_ORDEM = ['funcionarios', 'admin', 'financeiro', 'suprimentos', 'consulta', 'manutencao', 'engenharia', 'rh'];
 
 const normalGrupos = (grupos) => (grupos || []).map((x) => String(x).trim().toLowerCase());
 export const temFuncionarios = (grupos) => normalGrupos(grupos).includes(config.grupos.funcionarios.toLowerCase());
 
-// Áreas efetivas da pessoa, na ordem das áreas (dos grupos do login e das extras dadas pelo ADM).
-// Ser Gerente, Diretor ou substituto não dá área: dá os centros de que a pessoa cuida (ver centrosQueCuida).
-export function permissoesEfetivas(u) {
+// O campo legado permissoes não concede áreas. Consulta também é liberada pelo papel de gestão.
+export const CONSULTA_POR_GESTAO_SQL = (uid) => `exists (select 1 from centros_custo c where c.ativo
+  and (pode_aprovar_por(c.gerente_id, ${uid}) or pode_aprovar_por(c.diretor_id, ${uid})))`;
+
+export function permissoesEfetivas(u, consultaPorGestao = false) {
   const mapa = areasDosGrupos();
-  const set = new Set(u.permissoes || []);
+  const set = new Set();
   for (const g of normalGrupos(u.grupos)) (mapa[g] || []).forEach((a) => set.add(a));
+  if (consultaPorGestao) set.add('consulta');
   return IDS_AREAS.filter((a) => set.has(a));
 }
 
-// Pessoas ativas com uma área (pelos grupos ou extra). Usada para avisos.
+// Pessoas ativas com uma área pelos grupos do login. Usada para avisos.
 export async function idsComArea(q, area) {
-  const r = await q.query('select id, grupos, permissoes from usuarios where ativo');
-  return r.rows.filter((u) => permissoesEfetivas(u).includes(area)).map((u) => u.id);
+  const r = await q.query(`select u.id, u.grupos, ${area === 'consulta' ? CONSULTA_POR_GESTAO_SQL('u.id') : 'false'} as consulta_por_gestao from usuarios u where u.ativo`);
+  return r.rows.filter((u) => permissoesEfetivas(u, u.consulta_por_gestao).includes(area)).map((u) => u.id);
 }
-
-// No primeiro acesso: só as áreas extras (o resto vem dos grupos). ADMIN_EMAILS recebe ADM como extra.
-const PADRAO = [];
 
 // Cabeçalhos HTTP chegam como latin1; o Authelia envia UTF-8 (nomes com acento).
 function lerCabecalho(v) {
@@ -205,22 +205,20 @@ export async function identificar(headers) {
   };
 }
 
-// Encontra a pessoa no banco; no primeiro acesso cria com Solicitação + Minhas solicitações.
+// Encontra a pessoa no banco; os grupos do login definem suas áreas desde o primeiro acesso.
 export async function carregarUsuario(ident) {
   const db = await obterBanco();
   let u = (await db.query('select * from usuarios where lower(email) = $1', [ident.email])).rows[0];
-  const ehAdmInicial = config.emailsAdm.includes(ident.email);
   if (!u) {
-    const perms = ehAdmInicial ? [...PADRAO, 'adm'] : PADRAO;
     const nome = ident.nome || ident.email.split('@')[0];
-    // No teste, quem entra pela primeira vez recebe o grupo funcionarios simulado.
+    // No teste, quem entra pela primeira vez recebe o grupo Grupo_Funcionarios simulado.
     if (modoDev && !ident.grupos.length) ident.grupos = [config.grupos.funcionarios];
     u = (await db.query(
       `insert into usuarios (email, nome, permissoes, grupos, primeiro_acesso, ultimo_acesso)
        values ($1, $2, $3, $4, now(), now())
        on conflict ((lower(email))) do update set ultimo_acesso = now()
        returning *`,
-      [ident.email, nome, perms, ident.grupos],
+      [ident.email, nome, [], ident.grupos],
     )).rows[0];
     // Todo login é funcionário: a ficha nasce em branco para o RH preencher. Nunca impede o login.
     await garantirFuncionarios(db, u.id).catch((e) => console.error('[rh] ficha do novo login:', e.message));
@@ -245,13 +243,13 @@ export async function carregarUsuario(ident) {
 // cuida: centros de custo de que a pessoa cuida (Gerente, Diretor ou substituto de um deles).
 // equipe: centros em cuja equipe a pessoa foi incluída (Engenharia › Projetos › Funcionários, 15/12/2026).
 export function publico(u, cuida = [], equipe = []) {
-  const permissoes = permissoesEfetivas(u);
+  const permissoes = permissoesEfetivas(u, cuida.some((c) => c.ativo));
   return {
     id: u.id,
     email: u.email,
     nome: u.nome,
     permissoes,
-    extras: u.permissoes,
+    extras: [],
     grupos: u.grupos || [],
     adm: permissoes.includes('adm'),
     ativo: u.ativo,
@@ -296,7 +294,7 @@ export async function autenticar(req, _res, next) {
   }
   const u = await carregarUsuario(ident);
   if (!u.ativo) throw erro(403, 'Seu acesso ao sistema está desativado. Fale com o administrador.');
-  // Todo mundo precisa do grupo funcionarios; os demais grupos vão liberando as outras áreas.
+  // Todo mundo precisa do grupo Grupo_Funcionarios; os demais grupos vão liberando as outras áreas.
   if (!temFuncionarios(u.grupos)) throw erro(403, MSG_SEM_GRUPO(), { semGrupo: true });
   req.user = publico(u, await centrosQueCuida(u.id), await centrosDaEquipe(u.id));
   // Daqui em diante, toda consulta ao banco roda com a identidade da pessoa (RLS).

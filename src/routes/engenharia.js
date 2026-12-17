@@ -1,5 +1,5 @@
 // Engenharia (docs/engenharia.md): cronograma e tarefas de cada projeto, MS Project, horas (HH),
-// aprovação das horas e o calendário de feriados (ADM › Feriados).
+// aprovação das horas e a consulta dos feriados (editados no Calendário, com aprovação da Diretoria).
 //  - Vê o cronograma: a área Engenharia, o grupo do projeto, o Gerente, o Diretor, o substituto e o ADM.
 //  - Edita (tarefas, ligações, dias de trabalho, linha de base, MS Project): Gerente, Diretor, Engenharia e ADM.
 //  - O responsável pela tarefa atualiza o andamento, comenta e liga compras.
@@ -14,19 +14,18 @@ import { exigir } from '../lib/auth.js';
 import { veNumeros } from '../lib/regras.js';
 import {
   veCronograma, editaCronograma, atualizaTarefa, exigirVerCronograma, exigirEditarCronograma, projetoEng, configProjeto,
-  garantirConfig, situacaoPeloProgresso, recalcular, recalcularTodos, carregarCronograma, atrasada, avisoCompra, simularAusencia,
+  garantirConfig, situacaoPeloProgresso, recalcular, carregarCronograma, atrasada, avisoCompra, simularAusencia,
   COMPRAS_DA_TAREFA_SQL, SITUACOES_TAREFA, DIAS_PADRAO,
 } from '../lib/engenharia.js';
 import { DECIDE_HORAS_SQL, aprovadorHoras, CUSTO_HORA_SQL } from '../lib/engenharia-hh.js';
 import { exportarMspdi, importarMspdi } from '../lib/msproject.js';
 import { ausenciasDoProjeto, diasDoPedido, decideAusencia } from '../lib/ausencias.js';
 import { camposConferencia, conferentesEng, avisarConclusao, linkTarefa as linkNaAba } from '../lib/tarefas.js';
-import { feriadosEmDia, semearFeriados } from '../lib/feriados.js';
+import { feriadosEmDia } from '../lib/feriados.js';
 import { TEM_VOUCHER_SQL } from '../lib/voucher.js';
 
 export const rotasEngenharia = Router();
 
-const ABRANGENCIAS = ['NACIONAL', 'ESTADUAL', 'MUNICIPAL', 'EMPRESA'];
 const linkTarefa = (centroId, tarefaId) => `cronograma?id=${centroId}&tarefa=${tarefaId}`;
 
 // Datas como texto AAAA-MM-DD (o banco devolveria Date, que muda de dia conforme o fuso).
@@ -123,7 +122,7 @@ rotasEngenharia.get('/eng/projetos/:id', async (req, res) => {
   res.json(await carregarCronograma(db, req.user, c));
 });
 
-// Dias de trabalho e início do projeto. Os feriados vêm do calendário (ADM › Feriados).
+// Dias de trabalho e início do projeto. Os feriados vêm do Calendário (Tarefas › Calendário).
 rotasEngenharia.put('/eng/projetos/:id/config', mutacao(async ({ q, user, auditar, avisar }, req) => {
   const c = await projetoEng(q, id(req.params.id));
   exigirEditarCronograma(user, c);
@@ -481,7 +480,7 @@ rotasEngenharia.post('/eng/projetos/:id/msproject', mutacao(async ({ q, user, au
     [c.id, inicio, lido.projeto.diasSemana?.length ? lido.projeto.diasSemana : DIAS_PADRAO],
   );
   if (lido.projeto.feriados.length) {
-    avisos.push(`O arquivo tem ${lido.projeto.feriados.length} folga(s) no calendário. No sistema os feriados vêm de ADM › Feriados; confira se faltou alguma.`);
+    avisos.push(`O arquivo tem ${lido.projeto.feriados.length} folga(s) no calendário. No sistema os feriados vêm do Calendário (Tarefas › Calendário); confira se faltou alguma.`);
   }
   const pessoas = (await q.query('select id, nome from usuarios where ativo')).rows;
   const acharPessoa = (nome) => {
@@ -687,7 +686,7 @@ rotasEngenharia.post('/eng/horas/decidir', mutacao(async ({ q, user, auditar, av
   return { corpo: { decididas: ids.length } };
 }));
 
-// ---------------- Feriados (ADM › Feriados) ----------------
+// ---------------- Feriados (consulta; a edição é no Calendário) ----------------
 
 rotasEngenharia.get('/feriados', async (req, res) => {
   const db = await obterBanco();
@@ -700,49 +699,6 @@ rotasEngenharia.get('/feriados', async (req, res) => {
   res.json({ ano, feriados: r });
 });
 
-function lerFeriado(b) {
-  return {
-    nome: texto(b.nome, 'Nome', { max: 120, obrigatorio: true }),
-    abrangencia: opcao(b.abrangencia || 'EMPRESA', ABRANGENCIAS, 'Abrangência'),
-    internacional: bool(b.internacional),
-    conferir: bool(b.conferir),
-    conta: b.conta === undefined ? true : bool(b.conta),
-    observacao: texto(b.observacao, 'Observação', { max: 300 }),
-  };
-}
+// Criar, alterar e excluir feriados: só por pedido no Calendário, com aprovação do Diretor da Diretoria
+// (src/routes/calendario-mudancas.js, 17/12/2026). Os padrões (nacionais, RJ e Niterói) entram sozinhos (feriadosEmDia).
 
-rotasEngenharia.post('/feriados', exigir('adm'), mutacao(async ({ q, user, auditar, avisar }, req) => {
-  const d = { data: dataISO(req.body.data, 'Data'), ...lerFeriado(req.body) };
-  const f = (await q.query(
-    `insert into feriados (data, nome, abrangencia, internacional, conferir, conta, observacao, criado_por)
-     values ($1, $2, $3, $4, $5, $6, $7, $8) returning id`,
-    [d.data, d.nome, d.abrangencia, d.internacional, d.conferir, d.conta, d.observacao, user.id],
-  )).rows[0];
-  const erros = await recalcularTodos(q);
-  await auditar('feriado', f.id, 'CRIAR', null, d);
-  avisar('feriado', f.id);
-  return { status: 201, corpo: { id: f.id, erros } };
-}));
-
-rotasEngenharia.put('/feriados/:id', exigir('adm'), mutacao(async ({ q, user, auditar, avisar }, req) => {
-  const antes = (await q.query('select * from feriados where id = $1', [id(req.params.id)])).rows[0];
-  if (!antes) throw erro(404, 'Feriado não encontrado.');
-  const d = lerFeriado(req.body);
-  // A data dos feriados padrão vem da lei (ou da Páscoa): não muda. Para trocar, desligue e inclua outro.
-  if (!antes.chave) d.data = dataISO(req.body.data, 'Data');
-  const novo = await atualizarComVersao(q, 'feriados', antes.id, versao(req.body.versao), d);
-  const erros = await recalcularTodos(q);
-  await auditar('feriado', antes.id, 'ALTERAR', antes, novo);
-  avisar('feriado', antes.id);
-  return { corpo: { id: antes.id, erros } };
-}));
-
-// Preenche os feriados padrão de um ano (nacionais, estado do RJ e São Gonçalo).
-rotasEngenharia.post('/feriados/padroes', exigir('adm'), mutacao(async ({ q, user, auditar, avisar }, req) => {
-  const ano = inteiro(req.body.ano, 'Ano', { min: 2000, max: 2100 });
-  const novos = await semearFeriados(q, [ano], user.id);
-  if (novos) await recalcularTodos(q);
-  await auditar('feriado', 0, 'PADROES', null, { ano, novos });
-  avisar('feriado', 0);
-  return { corpo: { novos } };
-}));

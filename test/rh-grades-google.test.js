@@ -48,7 +48,7 @@ test('Validação recusa matrícula duplicada, fonte falsa, dias fora da vigênc
 test('Importa sem duplicar, mantém totais antigos e usuários; falta de vínculo não grava nenhuma grade',async()=>{
   await migrar({silencioso:true});const db=await obterBanco();
   try{
-    const uid=(await db.query("insert into usuarios(email,nome,grupos,permissoes) values('grade@teste.test','Pessoa Teste','{funcionarios}','{consulta}') returning id")).rows[0].id;
+    const uid=(await db.query("insert into usuarios(email,nome,grupos,permissoes) values('grade@teste.test','Pessoa Teste','{Grupo_Funcionarios}','{consulta}') returning id")).rows[0].id;
     await db.query("insert into rh_funcionarios(usuario_id,matricula) values($1,'1')",[uid]);
     const antiga=(await db.query("insert into rh_planilhas(usuario_id,periodo,vigencia,minutos_dia,rotulo) values($1,'2026.2','2026-08-03',$2,'Histórico diário') returning id",[uid,JSON.stringify(minutos)])).rows[0].id;
     const p=pacote(),faltante={...p.grades[0],matricula:'002'};

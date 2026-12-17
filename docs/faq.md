@@ -17,7 +17,7 @@ O ADM cuida de todos os assuntos.
 | Empréstimos LAVA | Estoque e Suprimentos                                    |
 | Reembolso        | Financeiro                                               |
 | Financeiro       | Financeiro                                               |
-| Manutenção       | gestor de manutenção e técnicos (grupo Compras_Manutencao) |
+| Manutenção       | gestão de manutenção (grupo Grupo_Manutencao recebido no login) |
 | Geral            | ADM                                                      |
 
 - As perguntas de manutenção que já existiam viraram o assunto Manutenção.

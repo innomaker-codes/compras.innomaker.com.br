@@ -34,5 +34,5 @@ export async function notificar(q, usuarioIds, { titulo: tituloOriginal, texto =
   return pessoas.map((p) => p.id);
 }
 
-// Pessoas com a área (pelos grupos do Authelia ou como extra).
+// Pessoas com a área pelos grupos do Authelia.
 export { idsComArea } from './auth.js';

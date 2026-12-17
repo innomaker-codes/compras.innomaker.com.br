@@ -154,32 +154,31 @@ test('reembolso: o botão é só de quem pode pedir; o substituto abre o reembol
   assert.equal((await chamar(P.sol, 'GET', `/api/reembolsos/${r.id}`)).status, 403);
 });
 
-test('cada um vê os seus: aprovador não ganha Consulta e vê só os centros de que cuida', async () => {
+test('Gerente recebe Consulta geral de pedidos e compras, com aprovações e gestão restritas aos seus centros', async () => {
   const adm = await idDe(P.adm);
   const alheio = ok(await chamar(P.adm, 'POST', '/api/centros', { tipo: 'AREA', nome: 'Diretoria Alheia', gerente_id: adm, diretor_id: adm }), 201);
   const manut = await centroManutencao();
   const pedAlheio = ok(await chamar(P.sol, 'POST', '/api/pedidos', { centro_id: alheio.id, itens: [{ ...item, nome: 'Item de centro alheio' }] }), 201);
   const pedMeu = ok(await chamar(P.sol, 'POST', '/api/pedidos', { centro_id: manut.id, itens: [{ ...item, nome: 'Item do centro do Gerente' }] }), 201);
 
-  // O Gerente não tem a área Consulta.
-  assert.ok(!ok(await chamar(P.gerente, 'GET', '/api/me')).usuario?.permissoes?.includes('consulta'));
-  // Pedido: abre o do centro dele, não o alheio. Lista e busca seguem a mesma regra.
+  assert.ok(ok(await chamar(P.gerente, 'GET', '/api/me')).usuario?.permissoes?.includes('consulta'));
   ok(await chamar(P.gerente, 'GET', `/api/pedidos/${pedMeu.id}`));
-  assert.equal((await chamar(P.gerente, 'GET', `/api/pedidos/${pedAlheio.id}`)).status, 403);
+  ok(await chamar(P.gerente, 'GET', `/api/pedidos/${pedAlheio.id}`));
   const lista = ok(await chamar(P.gerente, 'GET', '/api/pedidos?escopo=todos'));
-  assert.ok(lista.some((p) => p.id === pedMeu.id) && !lista.some((p) => p.id === pedAlheio.id));
+  assert.ok(lista.some((p) => p.id === pedMeu.id) && lista.some((p) => p.id === pedAlheio.id));
   const busca = ok(await chamar(P.gerente, 'GET', `/api/busca?q=${encodeURIComponent(pedAlheio.codigo)}`));
-  assert.ok(!busca.some((x) => x.link === `pedido?id=${pedAlheio.id}`));
-  // Consulta: o Gerente vê só os itens dos centros dele; quem não cuida de nada não abre.
+  assert.ok(busca.some((x) => x.link === `pedido?id=${pedAlheio.id}`));
+  // Consulta geral para quem gerencia ou dirige; funcionário sem vínculo não abre.
   const itens = ok(await chamar(P.gerente, 'GET', '/api/consulta/itens'));
-  assert.ok(itens.some((x) => x.id === pedMeu.itens[0].id) && !itens.some((x) => x.id === pedAlheio.itens[0].id));
+  assert.ok(itens.some((x) => x.id === pedMeu.itens[0].id) && itens.some((x) => x.id === pedAlheio.itens[0].id));
   assert.equal((await chamar(P.sol, 'GET', '/api/consulta/itens')).status, 403);
-  // Lista de compras e cotações (telas de Suprimentos) não abrem para o Gerente.
-  assert.equal((await chamar(P.gerente, 'GET', '/api/compras')).status, 403);
-  // Calendário: camada Compras só dos centros dele.
+  // Consulta permite ler compras; a operação de comprar continua com Suprimentos.
+  ok(await chamar(P.gerente, 'GET', '/api/compras'));
+  assert.equal((await chamar(P.gerente, 'GET', '/api/comprar')).status, 403);
+  // A camada de compras acompanha a Consulta geral.
   const cal = ok(await chamar(P.gerente, 'GET', '/api/calendario/geral?mes=2030-02'));
   const titulos = cal.eventos.filter((e) => e.camada === 'COMPRAS').map((e) => e.titulo);
-  assert.ok(titulos.includes('Item do centro do Gerente') && !titulos.includes('Item de centro alheio'));
+  assert.ok(titulos.includes('Item do centro do Gerente') && titulos.includes('Item de centro alheio'));
   // Suprimentos e Financeiro veem todos.
   ok(await chamar(P.sup, 'GET', `/api/pedidos/${pedAlheio.id}`));
   ok(await chamar(P.fin, 'GET', `/api/pedidos/${pedAlheio.id}`));
@@ -196,17 +195,20 @@ test('cada um vê os seus: aprovador não ganha Consulta e vê só os centros de
 test('substituto vê os pedidos e os números dos centros do titular enquanto substitui', async () => {
   const manut = await centroManutencao();
   const ped = ok(await chamar(P.sol, 'POST', '/api/pedidos', { centro_id: manut.id, itens: [{ ...item, nome: 'Visto pelo substituto' }] }), 201);
-  assert.equal((await chamar(P.est, 'GET', `/api/dashboard/projetos/${manut.id}`)).status, 403);
+  assert.equal((await chamar(P.sol, 'GET', `/api/dashboard/projetos/${manut.id}`)).status, 403);
+  assert.ok(!ok(await chamar(P.sol, 'GET', '/api/me')).usuario.permissoes.includes('consulta'));
   const hoje = new Date().toISOString().slice(0, 10);
-  const d = ok(await chamar(P.gerente, 'POST', '/api/substitutos', { substituto_id: await idDe(P.est), inicio: hoje, fim: '2030-12-31', motivo: 'Férias' }), 201);
+  const d = ok(await chamar(P.gerente, 'POST', '/api/substitutos', { substituto_id: await idDe(P.sol), inicio: hoje, fim: '2030-12-31', motivo: 'Férias' }), 201);
   try {
-    ok(await chamar(P.est, 'GET', `/api/pedidos/${ped.id}`));
-    ok(await chamar(P.est, 'GET', `/api/dashboard/projetos/${manut.id}`));
-    assert.equal(ok(await chamar(P.est, 'GET', '/api/painel')).papeis.aprova, true);
+    ok(await chamar(P.sol, 'GET', `/api/pedidos/${ped.id}`));
+    ok(await chamar(P.sol, 'GET', `/api/dashboard/projetos/${manut.id}`));
+    assert.equal(ok(await chamar(P.sol, 'GET', '/api/painel')).papeis.aprova, true);
+    assert.ok(ok(await chamar(P.sol, 'GET', '/api/me')).usuario.permissoes.includes('consulta'));
   } finally {
     ok(await chamar(P.gerente, 'POST', `/api/substitutos/${d.id}/encerrar`, {}));
   }
-  assert.equal((await chamar(P.est, 'GET', `/api/dashboard/projetos/${manut.id}`)).status, 403);
+  assert.equal((await chamar(P.sol, 'GET', `/api/dashboard/projetos/${manut.id}`)).status, 403);
+  assert.ok(!ok(await chamar(P.sol, 'GET', '/api/me')).usuario.permissoes.includes('consulta'));
 });
 
 test('perfis Aprovador e Só leitura do Financeiro olham, mas não pagam, não anulam e não mexem em voucher', async () => {
@@ -237,21 +239,27 @@ test('perfis Aprovador e Só leitura do Financeiro olham, mas não pagam, não a
   assert.equal(ok(await chamar(P.fin, 'GET', '/api/painel')).papeis.fin_grava, true);
 });
 
-test('ADM › Acessos: a tabela de grupos traz todos os grupos do login; Solicitação e Minhas não são extras', async () => {
+test('ADM › Acessos: grupos do login são consultados e permissões extras são recusadas', async () => {
   const g = ok(await chamar(P.adm, 'GET', '/api/usuarios/grupos'));
   const porGrupo = Object.fromEntries(g.grupos.map((x) => [x.grupo, x.areas]));
-  assert.deepEqual(porGrupo.Compras_Manutencao, ['manutencao']);
-  assert.ok(porGrupo.funcionarios.includes('solicitacao'));
+  assert.deepEqual(porGrupo.Grupo_Manutencao, ['manutencao']);
+  assert.ok(porGrupo.Grupo_Funcionarios.includes('solicitacao'));
   assert.ok(!g.grupos.some((x) => /teste/i.test(x.grupo)));
   assert.deepEqual(g.areasDeTodos, ['solicitacao', 'minhas']);
   const est = ok(await chamar(P.adm, 'GET', '/api/usuarios')).find((u) => u.email === P.est);
-  const salvo = ok(await chamar(P.adm, 'PUT', `/api/usuarios/${est.id}`, {
+  const recusado = await chamar(P.adm, 'PUT', `/api/usuarios/${est.id}`, {
     nome: est.nome, ativo: true, permissoes: ['solicitacao', 'minhas', 'estoque'], versao: est.versao, motivo: 'Teste das extras',
+  });
+  assert.equal(recusado.status, 400);
+  assert.match(recusado.corpo.erro, /grupos do login/);
+  const salvo = ok(await chamar(P.adm, 'PUT', `/api/usuarios/${est.id}`, {
+    nome: est.nome, ativo: true, versao: est.versao, motivo: 'Atualizar cadastro sem alterar grupos',
   }));
-  assert.deepEqual(salvo.permissoes, ['estoque']);
-  // Quem é Gerente não aparece com a área Consulta.
+  assert.deepEqual(salvo.grupos, est.grupos);
+  assert.deepEqual(salvo.permissoes, []);
+  // A listagem do ADM reflete a Consulta concedida pelo papel de Gerente.
   const ger = ok(await chamar(P.adm, 'GET', '/api/usuarios')).find((u) => u.email === P.gerente);
-  assert.ok(!ger.efetivas.includes('consulta'));
+  assert.ok(ger.efetivas.includes('consulta'));
 });
 
 test('Início: reembolsos a aprovar do Financeiro contam só os que ele aprova', async () => {

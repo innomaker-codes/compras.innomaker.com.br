@@ -7,19 +7,19 @@ import { migrar } from './migrate.js';
 import { proximo } from '../lib/codigos.js';
 import { criarItensEstoque } from '../lib/estoque.js';
 
-// Grupos simulados do Authelia. Todo mundo tem "funcionarios"; os demais liberam as áreas.
-const F = 'funcionarios';
+// Grupos simulados do Authelia. Todos têm Grupo_Funcionarios; os demais liberam as áreas.
+const F = 'Grupo_Funcionarios';
 
 const PESSOAS = [
   { email: 'rebecacarvalho.innomaker@gmail.com', nome: 'Rebeca Carvalho', grupos: [F, 'sac_admin'], permissoes: [] },
-  { email: 'gerente.teste@innomaker.test', nome: 'Gerente de Teste', grupos: [F], permissoes: [] },
+  { email: 'gerente.teste@innomaker.test', nome: 'Gerente de Teste', grupos: [F, 'Grupo_Manutencao'], permissoes: [] },
   { email: 'diretora.teste@innomaker.test', nome: 'Diretora de Teste', grupos: [F], permissoes: [] },
-  { email: 'suprimentos.teste@innomaker.test', nome: 'Suprimentos de Teste', grupos: [F, 'Compras_Suprimentos'], permissoes: [] },
-  { email: 'financeiro.teste@innomaker.test', nome: 'Financeiro de Teste', grupos: [F, 'Compras_Financeiro'], permissoes: [] },
-  { email: 'estoque.teste@innomaker.test', nome: 'Estoque de Teste', grupos: [F], permissoes: ['estoque'] },
+  { email: 'suprimentos.teste@innomaker.test', nome: 'Suprimentos de Teste', grupos: [F, 'Grupo_Suprimentos'], permissoes: [] },
+  { email: 'financeiro.teste@innomaker.test', nome: 'Financeiro de Teste', grupos: [F, 'Grupo_Financeiro'], permissoes: [] },
+  { email: 'estoque.teste@innomaker.test', nome: 'Estoque de Teste', grupos: [F, 'Grupo_Suprimentos'], permissoes: [] },
   { email: 'solicitante.teste@innomaker.test', nome: 'Solicitante de Teste', grupos: [F, 'Projeto_LAVA'], permissoes: [] },
-  // Técnico de manutenção (grupo Compras_Manutencao). O gestor de manutenção é o Gerente do centro Manutenção.
-  { email: 'tecnico.teste@innomaker.test', nome: 'Técnico de Manutenção', grupos: [F, 'Compras_Manutencao'], permissoes: [] },
+  // Técnico sem grupo especial: qualquer funcionário pode receber uma OM.
+  { email: 'tecnico.teste@innomaker.test', nome: 'Técnico de Manutenção', grupos: [F], permissoes: [] },
 ];
 
 // Nomes reais dos projetos (vindos do Inventário); NÚMEROS FICTÍCIOS, só para teste.

@@ -1,6 +1,6 @@
 // Administração: acessos das pessoas, configurações gerais, auditoria e histórico de registros.
 import { Router } from 'express';
-import { exigir, pode, IDS_AREAS, permissoesEfetivas, GRUPOS_CONHECIDOS, areasDosGrupos, AREAS_DE_TODOS, GRUPOS_EM_ORDEM } from '../lib/auth.js';
+import { exigir, pode, permissoesEfetivas, areasDosGrupos, AREAS_DE_TODOS, GRUPOS_EM_ORDEM, CONSULTA_POR_GESTAO_SQL } from '../lib/auth.js';
 import { modoDev, config } from '../config.js';
 import { mutacao, atualizarComVersao, buscarOu404 } from '../lib/mutacao.js';
 import { obterBanco } from '../db/index.js';
@@ -23,25 +23,24 @@ rotasUsuarios.get('/opcoes', async (_req, res) => {
 rotasUsuarios.get('/', exigir('adm'), async (_req, res) => {
   const db = await obterBanco();
   const r = await db.query(`
-    select u.*,
+    select u.*, ${CONSULTA_POR_GESTAO_SQL('u.id')} as consulta_por_gestao,
       (select string_agg(c.nome, ', ' order by c.tipo desc, c.nome) from centros_custo c
         where c.ativo and (c.gerente_id = u.id or c.diretor_id = u.id)) as aprova_em,
       b.banco, b.pix, fp.perfil as fin_perfil_salvo
     from usuarios u left join dados_bancarios b on b.usuario_id = u.id left join fin_cfg_perfis fp on fp.usuario_id = u.id
     where not u.excluido order by u.ativo desc, u.nome`);
-  // Áreas efetivas: grupos do Authelia + extras. Ser Gerente ou Diretor (aprova_em) não dá área:
-  // a pessoa vê os pedidos, as compras e os números dos centros de que cuida.
+  // Áreas efetivas: grupos do login e Consulta pelo papel de Gerente, Diretor ou substituto.
   // fin_perfil: o que a pessoa pode fazer no Financeiro (sem escolha: ADM = Administrador, demais = Financeiro).
   res.json(r.rows.map(({ fin_perfil_salvo: salvo, ...u }) => {
-    const efetivas = permissoesEfetivas(u);
+    const efetivas = permissoesEfetivas(u, u.consulta_por_gestao);
     const perfil = salvo === 'SOLICITANTE' ? 'CONSULTA' : salvo;
-    return { ...u, efetivas, extras: u.permissoes, fin_perfil: PERFIS.includes(perfil) ? perfil : perfilPadrao(efetivas.includes('adm')) };
+    return { ...u, efetivas, extras: [], fin_perfil: PERFIS.includes(perfil) ? perfil : perfilPadrao(efetivas.includes('adm')) };
   }));
 });
 
 // Grupos do Authelia que o sistema reconhece e o que cada um libera.
 rotasUsuarios.get('/grupos', exigir('adm'), (_req, res) => {
-  // A tabela sai do mesmo mapa usado no login, então nenhum grupo fica de fora.
+  // Os grupos de áreas saem do mesmo mapa usado no login.
   const mapa = areasDosGrupos();
   const grupos = GRUPOS_EM_ORDEM.map((chave) => config.grupos[chave]).filter(Boolean)
     .map((grupo) => ({ grupo, areas: mapa[grupo.toLowerCase()] || [], obrigatorio: grupo === config.grupos.funcionarios }));
@@ -52,11 +51,8 @@ rotasUsuarios.get('/grupos', exigir('adm'), (_req, res) => {
 });
 
 function lerPermissoes(lista) {
-  if (!Array.isArray(lista)) throw erro(400, 'Permissões inválidas.');
-  const set = new Set(lista);
-  for (const p of set) if (!IDS_AREAS.includes(p)) throw erro(400, `Permissão desconhecida: ${p}.`);
-  // Solicitação e Minhas solicitações todo funcionário já tem: não ficam como extra.
-  return IDS_AREAS.filter((a) => set.has(a) && !AREAS_DE_TODOS.includes(a));
+  if (!Array.isArray(lista) || lista.length) throw erro(400, 'As áreas de acesso vêm dos grupos do login. Não é permitido conceder permissões extras pelo ADM.');
+  return [];
 }
 
 // Pré-cadastro: permite escolher a pessoa como Gerente/Diretor antes do primeiro acesso dela.
@@ -78,20 +74,15 @@ rotasUsuarios.post('/', exigir('adm'), mutacao(async ({ q, auditar, avisar }, re
 rotasUsuarios.put('/:id', exigir('adm'), mutacao(async ({ q, auditar, avisar }, req) => {
   const usuarioId = id(req.params.id);
   const atual = await buscarOu404(q, 'usuarios', usuarioId);
-  const permissoes = lerPermissoes(req.body.permissoes);
+  const permissoes = lerPermissoes(req.body.permissoes ?? []);
   const ativo = bool(req.body.ativo);
   const nome = texto(req.body.nome ?? atual.nome, 'Nome', { max: 120, obrigatorio: true });
   const m = motivo(req.body.motivo);
 
-  // Grupos: vêm do Authelia. Só no modo de teste o ADM pode simulá-los aqui.
-  let { grupos } = atual;
-  if (modoDev && Array.isArray(req.body.grupos)) {
-    const conhecidos = GRUPOS_CONHECIDOS();
-    // Guarda com o nome como está no Authelia.
-    const original = Object.fromEntries(Object.values(config.grupos).map((g) => [g.toLowerCase(), g]));
-    grupos = [...new Set(req.body.grupos.map((g) => String(g).toLowerCase()))].filter((g) => conhecidos.includes(g)).map((g) => original[g]);
-  }
-  // ADM vem do grupo do Authelia ou de área extra; nunca fica sem nenhum administrador ativo.
+  // O ADM consulta os grupos sincronizados do login; não os altera.
+  if (req.body.grupos !== undefined) throw erro(400, 'Os grupos são recebidos do login e não podem ser alterados pelo ADM.');
+  const { grupos } = atual;
+  // ADM vem do grupo do Authelia; nunca fica sem nenhum administrador ativo.
   const eraAdm = atual.ativo && permissoesEfetivas(atual).includes('adm');
   const seraAdm = ativo && permissoesEfetivas({ grupos, permissoes }).includes('adm');
   if (eraAdm && !seraAdm) {
@@ -171,6 +162,8 @@ rotasUsuarios.delete('/:id', exigir('adm'), mutacao(async ({ q, user, auditar, a
   try {
     // A ficha em branco que o sistema cria sozinho (todo login é funcionário) não é histórico: sai junto.
     // Ficha que o RH já mexeu (ou com dados pessoais, salário, pedidos...) segura a exclusão como antes.
+    // A pasta do Google dessa ficha ainda não criada também sai; já criada, fica como histórico.
+    await q.query("delete from rh_google_fila where usuario_id = $1 and tipo = 'FUNCIONARIO' and estado in ('PENDENTE', 'ERRO')", [usuarioId]);
     await q.query('delete from rh_jornadas where usuario_id = $1 and criado_por is null and inicio = $2', [usuarioId, INICIO_PADRAO]);
     await q.query(
       `delete from rh_funcionarios f where f.usuario_id = $1 and f.criado_por is null and f.versao = 1

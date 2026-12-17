@@ -66,7 +66,7 @@ const FORA = 'suprimentos.teste@innomaker.test';
 before(async () => {
   await semear();
   const db = await obterBanco();
-  await db.query(`update usuarios set grupos = array_append(grupos, 'RH') where email = $1`, [RH]);
+  await db.query(`update usuarios set grupos = array_append(grupos, 'Grupo_RH') where email = $1`, [RH]);
   await db.query('update centros_custo set aprova_ponto_rh=false');
   await db.query(`insert into centros_custo(tipo,nome,departamento,aprova_ponto_rh,gerente_id,diretor_id)
     select 'AREA','RH responsável pelo ponto',true,true,r.id,a.id from usuarios r,usuarios a where r.email=$1 and a.email=$2`,[RH,ADM]);
@@ -160,18 +160,25 @@ test('Cronograma: dias de trabalho do Gerente (sábado entra) e feriado do calen
   let t = (await chamar(GERENTE, 'GET', `/api/eng/projetos/${lava.id}`)).corpo.tarefas.find((x) => x.id === tarefas.a);
   const fimComSabado = t.fim;
   assert.equal(semana(fimComSabado), 6);
-  // O ADM marca o sábado como folga da empresa: a tarefa passa para segunda.
-  const f = await chamar(ADM, 'POST', '/api/feriados', { data: fimComSabado, nome: 'Folga de teste', abrangencia: 'EMPRESA' });
-  assert.equal(f.status, 201, JSON.stringify(f.corpo));
+  // O RH pede o sábado como folga da empresa (Calendário, 17/12/2026). Até a aprovação nada muda; sem
+  // Diretoria cadastrada, o ADM aprova e a tarefa passa para segunda.
+  const pedido = await chamar(RH, 'POST', '/api/calendario/mudancas', { entidade: 'FERIADO', acao: 'CRIAR', dados: { data: fimComSabado, nome: 'Folga de teste', abrangencia: 'EMPRESA' } });
+  assert.equal(pedido.status, 201, JSON.stringify(pedido.corpo));
+  t = (await chamar(GERENTE, 'GET', `/api/eng/projetos/${lava.id}`)).corpo.tarefas.find((x) => x.id === tarefas.a);
+  assert.equal(t.fim, fimComSabado);
+  const f = await chamar(ADM, 'POST', `/api/calendario/mudancas/${pedido.corpo.id}/decidir`, { aprovar: true });
+  assert.equal(f.status, 200, JSON.stringify(f.corpo));
   t = (await chamar(GERENTE, 'GET', `/api/eng/projetos/${lava.id}`)).corpo.tarefas.find((x) => x.id === tarefas.a);
   assert.equal(t.fim, somar(fimComSabado, 2));
-  // Só o ADM mexe nos feriados; desligar ("não conta") devolve o dia.
-  assert.equal((await chamar(GERENTE, 'POST', '/api/feriados', { data: fimComSabado, nome: 'X' })).status, 403);
+  // Só o ADM e o RH pedem; excluir (aprovado) devolve o dia.
+  assert.equal((await chamar(GERENTE, 'POST', '/api/calendario/mudancas', { entidade: 'FERIADO', acao: 'CRIAR', dados: { data: fimComSabado, nome: 'X' } })).status, 403);
   const ano = fimComSabado.slice(0, 4);
   const lista = (await chamar(GERENTE, 'GET', `/api/feriados?ano=${ano}`)).corpo.feriados;
   assert.ok(lista.some((x) => x.nome.includes('Natal') && x.padrao));
-  const meu = lista.find((x) => x.id === f.corpo.id);
-  assert.equal((await chamar(ADM, 'PUT', `/api/feriados/${meu.id}`, { ...meu, conta: false })).status, 200);
+  const meu = lista.find((x) => x.id === f.corpo.alvo_id);
+  const ex = await chamar(RH, 'POST', '/api/calendario/mudancas', { entidade: 'FERIADO', acao: 'EXCLUIR', alvo_id: meu.id, versao: meu.versao });
+  assert.equal(ex.status, 201, JSON.stringify(ex.corpo));
+  assert.equal((await chamar(ADM, 'POST', `/api/calendario/mudancas/${ex.corpo.id}/decidir`, { aprovar: true })).status, 200);
   t = (await chamar(GERENTE, 'GET', `/api/eng/projetos/${lava.id}`)).corpo.tarefas.find((x) => x.id === tarefas.a);
   assert.equal(t.fim, fimComSabado);
   await chamar(GERENTE, 'PUT', `/api/eng/projetos/${lava.id}/config`, { inicio: cfg.inicio || hojeISO(), dias_semana: [1, 2, 3, 4, 5] });

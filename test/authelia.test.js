@@ -13,7 +13,7 @@ const autheliaFalso = http.createServer((req, res) => {
     // O Authelia envia UTF-8; o cabeçalho HTTP chega como latin1.
     res.setHeader('Remote-Name', Buffer.from('Conceição Lima', 'utf8').toString('latin1'));
     res.setHeader('Remote-Email', 'Conceicao@innomaker.com.br');
-    res.setHeader('Remote-Groups', 'funcionarios,Compras_Suprimentos');
+    res.setHeader('Remote-Groups', 'Grupo_Funcionarios,Grupo_Suprimentos');
     res.end(Buffer.from('ok'));
     return;
   }
@@ -64,7 +64,7 @@ test('com sessão do Authelia a pessoa entra com nome, e-mail e grupos', async (
   const { usuario } = await r.json();
   assert.equal(usuario.email, 'conceicao@innomaker.com.br');
   assert.equal(usuario.nome, 'Conceição Lima');
-  assert.deepEqual(usuario.permissoes, ['solicitacao', 'minhas', 'suprimentos', 'consulta']);
+  assert.deepEqual(usuario.permissoes, ['solicitacao', 'minhas', 'suprimentos', 'estoque', 'consulta']);
   const c = consultas.find((x) => x.url === '/api/authz/auth-request');
   assert.equal(c.original, 'https://compras.innomaker.com.br/');
 });
@@ -78,14 +78,14 @@ test('sem sessão responde 401 com o endereço de login do Authelia', async () =
 });
 
 test('cabeçalhos Remote-* enviados pelo navegador são ignorados', async () => {
-  const r = await me({ 'Remote-Email': 'rebeca@innomaker.com.br', 'Remote-Groups': 'funcionarios,sac_admin' });
+  const r = await me({ 'Remote-Email': 'rebeca@innomaker.com.br', 'Remote-Groups': 'Grupo_Funcionarios,sac_admin' });
   assert.equal(r.status, 401);
 });
 
 test('sem o grupo funcionarios não entra', async () => {
   const r = await me({ Cookie: 'authelia_session=semgrupo' });
   assert.equal(r.status, 403);
-  assert.match((await r.json()).erro, /funcionarios/);
+  assert.match((await r.json()).erro, /Grupo_Funcionarios/);
 });
 
 test('/sair encerra a sessão no Authelia e volta para o sistema', async () => {

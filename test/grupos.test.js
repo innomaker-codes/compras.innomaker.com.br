@@ -2,6 +2,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 
 process.env.AUTH_MODE = 'proxy';
 process.env.PGLITE_DIR = 'memory://';
@@ -35,76 +36,126 @@ async function chamar(email, grupos, metodo, url, dados) {
 }
 const areas = async (email, grupos) => (await chamar(email, grupos, 'GET', '/api/me')).corpo.usuario?.permissoes;
 
+test('migração dos nomes preserva sac_admin, grupos de projeto e não converte extras em grupos', async () => {
+  const db = await obterBanco();
+  const uid = (await db.query(`insert into usuarios (email, nome, grupos, permissoes)
+    values ('migracao-grupos@innomaker.test', 'Migração dos grupos', $1, '{estoque}') returning id`,
+    [['funcionarios', 'RH', 'Compras_Engenharia', 'Compras_Financeiro', 'Compras_Manutencao', 'Compras_Suprimentos', 'sac_admin', 'Projeto_LAVA']])).rows[0].id;
+  const sql = await readFile(new URL('../src/db/migrations/080_nomes_grupos.sql', import.meta.url), 'utf8');
+  await db.exec(sql);
+  const u = (await db.query('select grupos, permissoes from usuarios where id = $1', [uid])).rows[0];
+  assert.deepEqual(u.grupos, ['Grupo_Funcionarios', 'Grupo_RH', 'Grupo_Engenharia', 'Grupo_Financeiro', 'Grupo_Manutencao', 'Grupo_Suprimentos', 'sac_admin', 'Projeto_LAVA']);
+  assert.deepEqual(u.permissoes, ['estoque']);
+  await db.exec(sql);
+  assert.deepEqual((await db.query('select grupos from usuarios where id = $1', [uid])).rows[0].grupos, u.grupos);
+  await db.query('delete from usuarios where id = $1', [uid]);
+});
+
 test('sem o grupo funcionarios ninguém entra', async () => {
-  const r = await chamar('visitante@innomaker.com.br', 'Compras_Suprimentos', 'GET', '/api/me');
+  const r = await chamar('visitante@innomaker.com.br', 'Grupo_Suprimentos', 'GET', '/api/me');
   assert.equal(r.status, 403);
-  assert.match(r.corpo.erro, /funcionarios/);
+  assert.match(r.corpo.erro, /Grupo_Funcionarios/);
   assert.equal((await chamar('outro@innomaker.com.br', '', 'GET', '/api/me')).status, 403);
 });
 
 test('funcionarios libera Minhas; os demais grupos liberam suas áreas', async () => {
-  assert.deepEqual(await areas('ana@innomaker.com.br', 'funcionarios'), ['solicitacao', 'minhas']);
-  assert.deepEqual(await areas('bia@innomaker.com.br', 'funcionarios,Compras_Suprimentos'), ['solicitacao', 'minhas', 'suprimentos', 'consulta']);
-  assert.deepEqual(await areas('caio@innomaker.com.br', 'funcionarios, Compras_Financeiro'), ['solicitacao', 'minhas', 'financeiro', 'consulta']);
-  assert.deepEqual(await areas('rebeca@innomaker.com.br', 'funcionarios,sac_admin'), ['solicitacao', 'minhas', 'adm']);
-  assert.deepEqual(await areas('davi@innomaker.com.br', 'funcionarios,Compras_Manutencao'), ['solicitacao', 'minhas', 'manutencao']);
+  assert.deepEqual(await areas('ana@innomaker.com.br', 'Grupo_Funcionarios'), ['solicitacao', 'minhas']);
+  assert.deepEqual(await areas('bia@innomaker.com.br', 'Grupo_Funcionarios,Grupo_Suprimentos'), ['solicitacao', 'minhas', 'suprimentos', 'estoque', 'consulta']);
+  assert.deepEqual(await areas('caio@innomaker.com.br', 'Grupo_Funcionarios, Grupo_Financeiro'), ['solicitacao', 'minhas', 'financeiro', 'consulta']);
+  assert.deepEqual(await areas('rebeca@innomaker.com.br', 'Grupo_Funcionarios,sac_admin'), ['solicitacao', 'minhas', 'adm']);
+  assert.deepEqual(await areas('davi@innomaker.com.br', 'Grupo_Funcionarios,Grupo_Manutencao'), ['solicitacao', 'minhas', 'manutencao']);
+  assert.deepEqual(await areas('estoque-login@innomaker.com.br', 'Grupo_Funcionarios,Grupo_Estoque'), ['solicitacao', 'minhas']);
+  assert.deepEqual(await areas('consulta-login@innomaker.com.br', 'Grupo_Funcionarios,Grupo_Consulta'), ['solicitacao', 'minhas', 'consulta']);
+});
+
+test('permissões extras antigas e ADMIN_EMAILS não concedem áreas sem os grupos correspondentes', async () => {
+  const { config } = await import('../src/config.js');
+  const email = 'sem-atalho-admin@innomaker.com.br';
+  config.emailsAdm.push(email);
+  try {
+    assert.deepEqual(await areas(email, 'Grupo_Funcionarios'), ['solicitacao', 'minhas']);
+    const db = await obterBanco();
+    await db.query("update usuarios set permissoes = '{adm,rh,manutencao,financeiro,estoque}' where email = $1", [email]);
+    assert.deepEqual(await areas(email, 'Grupo_Funcionarios'), ['solicitacao', 'minhas']);
+    assert.equal((await chamar(email, 'Grupo_Funcionarios', 'GET', '/api/usuarios')).status, 403);
+  } finally {
+    config.emailsAdm.splice(config.emailsAdm.indexOf(email), 1);
+  }
 });
 
 test('trocar o grupo no Authelia muda o acesso no próximo acesso', async () => {
-  assert.ok((await areas('dani@innomaker.com.br', 'funcionarios,Compras_Financeiro')).includes('financeiro'));
-  const depois = await areas('dani@innomaker.com.br', 'funcionarios');
+  assert.ok((await areas('dani@innomaker.com.br', 'Grupo_Funcionarios,Grupo_Financeiro')).includes('financeiro'));
+  const depois = await areas('dani@innomaker.com.br', 'Grupo_Funcionarios');
   assert.ok(!depois.includes('financeiro'));
-  assert.equal((await chamar('dani@innomaker.com.br', 'funcionarios', 'GET', '/api/financeiro/compras')).status, 403);
+  assert.equal((await chamar('dani@innomaker.com.br', 'Grupo_Funcionarios', 'GET', '/api/financeiro/compras')).status, 403);
 });
 
-// Desde 08/12/2026: ser Gerente ou Diretor não dá a área Consulta; a pessoa abre a Consulta só com
-// os itens dos centros de que cuida.
-test('Gerente ou Diretor de um centro de custo não ganha a área Consulta, mas consulta os seus centros', async () => {
-  const adm = ['rebeca@innomaker.com.br', 'funcionarios,sac_admin'];
-  await areas('gil@innomaker.com.br', 'funcionarios');
-  await areas('helo@innomaker.com.br', 'funcionarios');
+test('Grupo_Manutencao concede gestão pelo login, sem vínculo com o centro; removê-lo revoga a gestão', async () => {
+  const email = 'gestao-pelo-login@innomaker.com.br';
+  const gestor = 'Grupo_Funcionarios,Grupo_Manutencao';
+  const r = await chamar(email, gestor, 'GET', '/api/manutencao/papel');
+  assert.equal(r.status, 200);
+  assert.equal(r.corpo.gestor, true);
+  assert.equal(r.corpo.gestao, true);
+  assert.equal((await chamar(email, gestor, 'GET', '/api/manutencao/planos')).status, 200);
+  const semGrupo = await chamar(email, 'Grupo_Funcionarios', 'GET', '/api/manutencao/papel');
+  assert.equal(semGrupo.corpo.tecnico, true);
+  assert.equal(semGrupo.corpo.gestor, false);
+  assert.equal(semGrupo.corpo.ve_tudo, false);
+  assert.equal((await chamar(email, 'Grupo_Funcionarios', 'GET', '/api/manutencao/planos')).status, 403);
+});
+
+test('Gerente e Diretor de qualquer centro ativo recebem Consulta; sem vínculo ativo o acesso é revogado', async () => {
+  const adm = ['rebeca@innomaker.com.br', 'Grupo_Funcionarios,sac_admin'];
+  await areas('gil@innomaker.com.br', 'Grupo_Funcionarios');
+  await areas('helo@innomaker.com.br', 'Grupo_Funcionarios');
   const pessoas = (await chamar(...adm, 'GET', '/api/usuarios/opcoes')).corpo;
   const gil = pessoas.find((p) => p.email === 'gil@innomaker.com.br');
   const helo = pessoas.find((p) => p.email === 'helo@innomaker.com.br');
-  assert.ok(!(await areas('gil@innomaker.com.br', 'funcionarios')).includes('consulta'));
+  assert.ok(!(await areas('gil@innomaker.com.br', 'Grupo_Funcionarios')).includes('consulta'));
   const r = await chamar(...adm, 'POST', '/api/centros', { tipo: 'AREA', nome: 'Oficina Naval', gerente_id: gil.id, diretor_id: helo.id });
   assert.equal(r.status, 201);
-  assert.ok(!(await areas('gil@innomaker.com.br', 'funcionarios')).includes('consulta'));
-  assert.ok(!(await areas('helo@innomaker.com.br', 'funcionarios')).includes('consulta'));
-  assert.equal((await chamar('gil@innomaker.com.br', 'funcionarios', 'GET', '/api/consulta/itens')).status, 200);
+  assert.ok((await areas('gil@innomaker.com.br', 'Grupo_Funcionarios')).includes('consulta'));
+  assert.ok((await areas('helo@innomaker.com.br', 'Grupo_Funcionarios')).includes('consulta'));
+  assert.equal((await chamar('gil@innomaker.com.br', 'Grupo_Funcionarios', 'GET', '/api/consulta/itens')).status, 200);
+  const db = await obterBanco();
+  await db.query('update centros_custo set ativo = false where id = $1', [r.corpo.id]);
+  assert.ok(!(await areas('gil@innomaker.com.br', 'Grupo_Funcionarios')).includes('consulta'));
+  assert.ok(!(await areas('helo@innomaker.com.br', 'Grupo_Funcionarios')).includes('consulta'));
+  assert.equal((await chamar('gil@innomaker.com.br', 'Grupo_Funcionarios', 'GET', '/api/consulta/itens')).status, 403);
 });
 
 test('ADM pelo grupo sac_admin; o último administrador não é desativado', async () => {
-  const adm = ['rebeca@innomaker.com.br', 'funcionarios,sac_admin'];
+  const adm = ['rebeca@innomaker.com.br', 'Grupo_Funcionarios,sac_admin'];
   const lista = (await chamar(...adm, 'GET', '/api/usuarios')).corpo;
   const rebeca = lista.find((u) => u.email === 'rebeca@innomaker.com.br');
-  assert.deepEqual(rebeca.grupos, ['funcionarios', 'sac_admin']);
+  assert.deepEqual(rebeca.grupos, ['Grupo_Funcionarios', 'sac_admin']);
   assert.ok(rebeca.efetivas.includes('adm'));
   const r = await chamar(...adm, 'PUT', `/api/usuarios/${rebeca.id}`, { permissoes: [], ativo: false, versao: rebeca.versao, motivo: 'teste do último administrador' });
   assert.equal(r.status, 400);
   // Quem não está no sac_admin não chega às telas de ADM.
-  assert.equal((await chamar('ana@innomaker.com.br', 'funcionarios', 'GET', '/api/usuarios')).status, 403);
+  assert.equal((await chamar('ana@innomaker.com.br', 'Grupo_Funcionarios', 'GET', '/api/usuarios')).status, 403);
   const db = await obterBanco();
   assert.ok(db);
 });
 
 test('números do projeto e histórico ficam só para quem pode ver o registro', async () => {
-  const adm = ['rebeca@innomaker.com.br', 'funcionarios,sac_admin'];
-  await areas('ivo@innomaker.com.br', 'funcionarios');
-  await areas('jade@innomaker.com.br', 'funcionarios');
+  const adm = ['rebeca@innomaker.com.br', 'Grupo_Funcionarios,sac_admin'];
+  await areas('ivo@innomaker.com.br', 'Grupo_Funcionarios');
+  await areas('jade@innomaker.com.br', 'Grupo_Funcionarios');
   const pessoas = (await chamar(...adm, 'GET', '/api/usuarios/opcoes')).corpo;
   const ivo = pessoas.find((p) => p.email === 'ivo@innomaker.com.br');
   const r = await chamar(...adm, 'POST', '/api/centros', { tipo: 'PROJETO', numero: 77, nome: 'Barco Solar', gerente_id: ivo.id, diretor_id: ivo.id });
   assert.equal(r.status, 201, JSON.stringify(r.corpo));
   const projeto = r.corpo.id;
   // Jade não cuida do projeto nem está no grupo dele: não vê o projeto em Serviços nem abre.
-  const jade = ['jade@innomaker.com.br', 'funcionarios'];
+  const jade = ['jade@innomaker.com.br', 'Grupo_Funcionarios'];
   assert.equal((await chamar(...jade, 'GET', `/api/projetos/${projeto}/resumo`)).status, 403);
   assert.equal((await chamar(...jade, 'GET', `/api/projetos/${projeto}`)).status, 403);
   assert.equal((await chamar(...jade, 'GET', `/api/projetos/${projeto}/materiais`)).status, 403);
   assert.ok(!(await chamar(...jade, 'GET', '/api/projetos')).corpo.some((p) => p.id === projeto));
   // Quem está no grupo do projeto vê tudo, menos os números, o resumo e a visão do cliente.
-  const kai = ['kai@innomaker.com.br', 'funcionarios,Projeto_Barco Solar'];
+  const kai = ['kai@innomaker.com.br', 'Grupo_Funcionarios,Projeto_Barco Solar'];
   assert.equal((await chamar(...kai, 'GET', `/api/projetos/${projeto}/materiais`)).status, 200);
   const det = (await chamar(...kai, 'GET', `/api/projetos/${projeto}`)).corpo;
   assert.equal(det.ve_numeros, false);
@@ -112,12 +163,12 @@ test('números do projeto e histórico ficam só para quem pode ver o registro',
   assert.equal((await chamar(...kai, 'GET', `/api/projetos/${projeto}/resumo`)).status, 403);
   assert.equal((await chamar(...kai, 'GET', '/api/projetos')).corpo.find((p) => p.id === projeto).realizado, null);
   // O Gerente do projeto vê tudo, inclusive os números; o ADM vê todos os projetos.
-  assert.equal((await chamar('ivo@innomaker.com.br', 'funcionarios', 'GET', `/api/projetos/${projeto}`)).corpo.ve_numeros, true);
+  assert.equal((await chamar('ivo@innomaker.com.br', 'Grupo_Funcionarios', 'GET', `/api/projetos/${projeto}`)).corpo.ve_numeros, true);
   assert.ok((await chamar(...adm, 'GET', '/api/projetos')).corpo.some((p) => p.id === projeto));
   assert.equal((await chamar(...jade, 'GET', '/api/historico/estoque/1')).status, 403);
   assert.equal((await chamar(...jade, 'GET', '/api/historico/item/1')).status, 403);
   // O Gerente do projeto vê.
-  assert.equal((await chamar('ivo@innomaker.com.br', 'funcionarios', 'GET', `/api/projetos/${projeto}/resumo`)).status, 200);
+  assert.equal((await chamar('ivo@innomaker.com.br', 'Grupo_Funcionarios', 'GET', `/api/projetos/${projeto}/resumo`)).status, 200);
   // Histórico de cadastro continua aberto, sem o e-mail de quem agiu.
   const h = await chamar(...jade, 'GET', `/api/historico/centro_custo/${projeto}`);
   assert.equal(h.status, 200);
@@ -125,9 +176,9 @@ test('números do projeto e histórico ficam só para quem pode ver o registro',
 });
 
 test('pedido livre em projeto: qualquer pessoa vê e pede em todos os projetos; entra como não previsto', async () => {
-  const adm = ['rebeca@innomaker.com.br', 'funcionarios,sac_admin'];
-  const lia = ['lia@innomaker.com.br', 'funcionarios,Projeto_Barco Solar'];
-  const caio = ['caio2@innomaker.com.br', 'funcionarios'];
+  const adm = ['rebeca@innomaker.com.br', 'Grupo_Funcionarios,sac_admin'];
+  const lia = ['lia@innomaker.com.br', 'Grupo_Funcionarios,Projeto_Barco Solar'];
+  const caio = ['caio2@innomaker.com.br', 'Grupo_Funcionarios'];
   await areas(...lia);
   await areas(...caio);
   const projeto = (await chamar(...adm, 'GET', '/api/projetos')).corpo.find((p) => p.nome === 'Barco Solar');
@@ -156,9 +207,9 @@ test('pedido livre em projeto: qualquer pessoa vê e pede em todos os projetos; 
 });
 
 test('lista prevista: só o grupo do projeto, quem cuida dele e o ADM; avulsos para todos', async () => {
-  const adm = ['rebeca@innomaker.com.br', 'funcionarios,sac_admin'];
-  const lia = ['lia@innomaker.com.br', 'funcionarios,Projeto_Barco Solar'];
-  const caio = ['caio2@innomaker.com.br', 'funcionarios'];
+  const adm = ['rebeca@innomaker.com.br', 'Grupo_Funcionarios,sac_admin'];
+  const lia = ['lia@innomaker.com.br', 'Grupo_Funcionarios,Projeto_Barco Solar'];
+  const caio = ['caio2@innomaker.com.br', 'Grupo_Funcionarios'];
   const projeto = (await chamar(...adm, 'GET', '/api/projetos')).corpo.find((p) => p.nome === 'Barco Solar');
   const mat = await chamar(...adm, 'POST', `/api/projetos/${projeto.id}/materiais`, {
     lista: 'PREVISTA', importacao: 'NAC', categoria: 'Elétrica', nome: 'Inversor 3kW', quantidade: 1, unidade: 'un', preco: 2500,

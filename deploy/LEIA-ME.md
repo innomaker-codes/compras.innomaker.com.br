@@ -173,7 +173,7 @@ Anote:
 usando o cookie de sessão. Não há middleware no Traefik e a configuração do Authelia **não muda**.
 No naboserver: rede `proxy`, entrada `https`, certresolver `cloudflare`.
 
-**Confira os grupos no lldap.** Os grupos `funcionarios`, `sac_admin`, `Compras_Financeiro` e `Compras_Suprimentos`
+**Confira os grupos no lldap.** Os grupos `Grupo_Funcionarios`, `sac_admin`, `Grupo_Financeiro` e `Grupo_Suprimentos`
 precisam existir, com as pessoas certas. Se tiverem outro nome, ajuste `GRUPO_*` no `.env.producao`.
 
 ## 2. Baixar o projeto (uma vez só)
@@ -213,12 +213,54 @@ Se faltar alguma coisa, o sistema não sobe e diz o que falta (veja o passo 6).
 
 ## 4. Liberar o endereço no DNS
 
-O Authelia **não muda**: o sistema confere o login sozinho e só deixa entrar quem está no grupo `funcionarios`.
+O Authelia **não muda**: o sistema confere o login sozinho e só deixa entrar quem está no grupo `Grupo_Funcionarios`.
 
-**DNS** (Cloudflare ou onde estiver o domínio): crie `gestao.innomaker.com.br` igual ao do vagas
-(mesmo IP ou mesmo Cloudflare Tunnel). Se o Pi-hole tiver uma linha para o vagas, crie outra igual.
-Mantenha o `compras.innomaker.com.br`: desde 15/12/2026 ele leva ao endereço novo (etiquetas com QR antigas).
+**DNS do escritório (Pi-hole): obrigatório.** Os computadores do escritório usam como DNS o Pi-hole
+do próprio servidor (`192.168.0.201`). Cada endereço do sistema precisa de uma linha no Pi-hole que aponte
+para `192.168.0.201`, como a do vagas. Sem essa linha, o DNS público manda o endereço para outro servidor
+(35.215.226.62), e o navegador mostra **"fechou a conexão"**. Isso aconteceu em 17/12/2026 com o gestao.
+
+**DNS público** (Cloudflare): `gestao.innomaker.com.br` igual ao do vagas.
+
+O `compras.innomaker.com.br` (endereço antigo) **não** tem linha no Pi-hole, por decisão de 17/12/2026.
+Dentro do escritório ele não abre, nem pelas etiquetas com QR impressas antes de 15/12/2026.
 `sistema.innomaker.com.br` é de outro sistema (ponto e RH em desenvolvimento): não use.
+
+### Conferir e adicionar endereços no Pi-hole
+
+Use o terminal do servidor. A página do Pi-hole (`dns.innomaker.com.br/admin`) responde 403
+a partir dos computadores do escritório.
+
+```bash
+# 1. Conferir: cada endereço deve responder 192.168.0.201
+for n in gestao vagas; do echo "$n: $(docker exec pihole dig +short $n.innomaker.com.br @127.0.0.1 | tr '\n' ' ')"; done
+```
+
+Se algum responder `innomaker.com.br. 35.215.226.62`, falta a linha dele no Pi-hole. Para adicionar,
+ponha entre os colchetes só os nomes que faltam, como `["gestao"]`:
+
+```bash
+# 2. Adicionar: guarda uma cópia da configuração, mantém as linhas atuais e acrescenta as que faltam
+docker exec pihole cat /etc/pihole/pihole.toml > ~/pihole.toml.backup
+NOVO=$(python3 - ~/pihole.toml.backup <<'EOF'
+import json, sys, tomllib
+h = tomllib.load(open(sys.argv[1], "rb"))["dns"]["hosts"]
+for n in ["gestao"]:
+    l = "192.168.0.201 " + n + ".innomaker.com.br"
+    if l not in h: h.append(l)
+print(json.dumps(h))
+EOF
+) && echo "$NOVO" && docker exec pihole pihole-FTL --config dns.hosts "$NOVO"
+```
+
+Depois, repita o passo 1. Se o endereço ainda não responder `192.168.0.201`, rode
+`docker exec pihole pihole reloaddns` e confira de novo.
+
+Nos computadores, a mudança vale em alguns minutos. Para valer na hora, abra o PowerShell
+**como administrador**, rode `ipconfig /flushdns` e depois feche e abra o navegador.
+
+Não troque os colchetes por parênteses quando houver um nome só, como em `("gestao")`: o Python lê a palavra
+letra por letra e cria linhas erradas.
 
 ## 5. Subir o sistema
 
@@ -248,7 +290,7 @@ O banco de produção começa **vazio**. Para preencher com o histórico da plan
 | Log: `Configuração de produção incompleta` | O log diz o que falta. Corrija o `.env.producao` e suba de novo (passo 5). |
 | `network ... not found` | `TRAEFIK_REDE` errada. Veja `docker network ls`. |
 | Site responde 404 | Traefik não achou o app: confira `TRAEFIK_REDE`, `TRAEFIK_ENTRYPOINT` e os logs do Traefik: `docker logs --tail=50 $(docker ps -q --filter "name=traefik" | head -1)` |
-| Entra no Authelia e o sistema diz "não está no grupo funcionarios" | Inclua a pessoa no grupo no lldap, ou confira se o middleware repassa `Remote-Groups`. |
+| Entra no Authelia e o sistema diz "não está no grupo Grupo_Funcionarios" | Inclua a pessoa no grupo no lldap, ou confira se o middleware repassa `Remote-Groups`. |
 | Fica voltando para o login do Authelia | Confira `AUTH_MODE=authelia` e `AUTHELIA_URL` no `.env.producao` e veja o log do app. |
 | "Não foi possível falar com o servidor de login" | O container não alcança `AUTHELIA_URL`. Veja o log do app e se `https://auth.innomaker.com.br` abre no servidor (`curl -sI https://auth.innomaker.com.br`). |
 | `port is already allocated` | Troque `PORTA_LOCAL` por outra porta livre. |

@@ -5,7 +5,7 @@ import {
   passaSituacao, opcoesPessoas, opcoesLista, limparCache, numeros, selo, confirmar, codigoPequeno,
 } from '../ui.js';
 import { PERFIS_TXT } from './fin-comum.js';
-import { eventosAdm, estruturaAdm } from './rh-central.js';
+import { estruturaAdm } from './rh-central.js';
 
 const ENTIDADES = {
   centro_custo: 'Centro de custo', fornecedor: 'Fornecedor', local: 'Local', lista: 'Lista', usuario: 'Acesso',
@@ -589,15 +589,13 @@ export const acessos = {
   async montar(el) {
     let dados = [];
     const f = { situacao: 'ativos', busca: '' };
-    const { grupos: GRUPOS, modoTeste, perfisFin, areasDeTodos = [] } = await api('/api/usuarios/grupos');
-    // Extras: só o que não vem para todos pelo grupo obrigatório (Solicitação e Minhas solicitações).
-    const opcoesAreas = estado.areas.filter((a) => !areasDeTodos.includes(a.id)).map((a) => ({ valor: a.id, rotulo: a.nome }));
+    const { grupos: GRUPOS, perfisFin } = await api('/api/usuarios/grupos');
     // Perfil no Financeiro: só faz sentido para quem entra lá (área Financeiro ou ADM).
     const usaFinanceiro = (u) => u.efetivas.includes('financeiro') || u.efetivas.includes('adm');
     const nomePerfilFin = (v) => perfisFin.find((p) => p.valor === v)?.rotulo || v;
     const areasDoGrupo = (g) => GRUPOS.find((x) => x.grupo.toLowerCase() === String(g).toLowerCase())?.areas || [];
     const topo = h`
-      ${cabecalho('Acessos', 'As áreas vêm dos grupos do Authelia. Todo mundo precisa do grupo funcionarios para entrar. Gerente, Diretor e o substituto deles veem os pedidos, as compras e os números só dos centros de que cuidam (não ganham área). Aqui dá para liberar áreas extras, como Estoque.',
+      ${cabecalho('Acessos', 'As áreas vêm dos grupos recebidos no login. Gerentes, diretores e substitutos de centros ativos também recebem Consulta automaticamente. Suprimentos inclui a gestão do estoque. Os grupos e as áreas são apenas consultados aqui.',
         h`<button class="btn btn-principal" data-acao="novo">Pré-cadastrar pessoa</button>`)}
       <section class="bloco"><h2>Grupos do Authelia</h2>${tabela({
         linhas: GRUPOS,
@@ -624,7 +622,7 @@ export const acessos = {
           { titulo: 'Grupos do Authelia', valor: (u) => (u.grupos?.length
             ? h`<div class="chips">${u.grupos.map((g) => h`<span class="selo ${areasDoGrupo(g).length ? 'info' : 'off'}">${g}</span>`)}</div>`
             : h`<span class="selo perigo">Sem grupo: não entra</span>`) },
-          { titulo: 'Áreas', valor: (u) => h`<div class="chips">${u.efetivas.map((p) => h`<span class="selo ${p === 'adm' ? 'alerta' : ''}" title="${u.extras.includes(p) ? 'Área extra, dada aqui' : 'Pelo grupo do Authelia'}">${nomeArea(p)}${u.extras.includes(p) ? ' (extra)' : ''}</span>`)}</div>` },
+          { titulo: 'Áreas', valor: (u) => h`<div class="chips">${u.efetivas.map((p) => h`<span class="selo ${p === 'adm' ? 'alerta' : ''}" title="${p === 'consulta' && u.consulta_por_gestao ? 'Também concedida pelo papel de Gerente, Diretor ou substituto' : 'Pelo grupo do login'}">${nomeArea(p)}</span>`)}</div>` },
           { titulo: 'Aprova em', valor: (u) => {
             if (!u.aprova_em) return '—';
             const itens = u.aprova_em.split(', ');
@@ -648,7 +646,7 @@ export const acessos = {
       const pessoas = centrosDela ? (await opcoesPessoas()).filter((p) => String(p.valor) !== String(u.id)) : [];
       return formulario({
         titulo: `Excluir ${u.nome}`,
-        descricao: `${u.email}. Se a pessoa não tem nenhum registro no sistema, o cadastro é apagado. Se tem (pedidos, aprovações, compras), ela sai desta lista e perde o acesso, mas o histórico continua mostrando o nome. Para impedir que entre de novo, tire-a também do grupo "funcionarios" no Authelia.`,
+        descricao: `${u.email}. Se a pessoa não tem nenhum registro no sistema, o cadastro é apagado. Se tem (pedidos, aprovações, compras), ela sai desta lista e perde o acesso, mas o histórico continua mostrando o nome. Para impedir que entre de novo, tire-a também do grupo "Grupo_Funcionarios" no Authelia.`,
         campos: centrosDela ? [
           { tipo: 'html', largo: true, html: h`<div class="efeitos"><strong>Esta pessoa aprova em:</strong> ${centrosDela}. Quem você escolher abaixo assume esses papéis, e as aprovações pendentes desses centros passam para ela.</div>` },
           { nome: 'substituto_id', rotulo: 'Quem assume no lugar', tipo: 'select', opcoes: pessoas, obrigatorio: true, largo: true },
@@ -669,9 +667,7 @@ export const acessos = {
         campos: [
           { nome: 'email', rotulo: 'E-mail', tipo: 'email', obrigatorio: true, max: 254 },
           { nome: 'nome', rotulo: 'Nome', obrigatorio: true, max: 120 },
-          { nome: 'permissoes', rotulo: 'Áreas extras (além dos grupos do Authelia)', tipo: 'checks', opcoes: opcoesAreas },
         ],
-        valores: { permissoes: [] },
         botao: 'Cadastrar',
         aoEnviar: async (d, opId) => { const r = await api('/api/usuarios', { metodo: 'POST', dados: d, opId }); avisar(`${r.nome} cadastrado.`); limparCache(); await carregar(); return r; },
       }),
@@ -682,16 +678,13 @@ export const acessos = {
           descricao: u.email,
           campos: [
             { nome: 'nome', rotulo: 'Nome', obrigatorio: true, max: 120, largo: true },
-            ...(modoTeste ? [{ nome: 'grupos', rotulo: 'Grupos do Authelia (simulação do modo de teste)', tipo: 'checks', opcoes: GRUPOS.map((g) => ({ valor: g.grupo.toLowerCase(), rotulo: g.grupo })), ajuda: 'No servidor, os grupos vêm do Authelia e não são editados aqui.' }] : []),
-            { nome: 'permissoes', rotulo: 'Áreas extras (além dos grupos do Authelia)', tipo: 'checks', opcoes: opcoesAreas,
-              ajuda: `Pelos grupos: ${(u.grupos || []).flatMap(areasDoGrupo).map(nomeArea).join(', ') || 'nenhuma'}. Marque só o que faltar, por exemplo Estoque.` },
             { nome: 'fin_perfil', rotulo: 'Perfil no Financeiro', tipo: 'select', vazio: false, opcoes: perfisFin, largo: true,
               ajuda: 'Permissões no Financeiro oficial. Somente o ADM pode alterar o perfil.' },
             { tipo: 'html', largo: true, html: h`<details class="campos-recolhidos"><summary>O que cada perfil pode</summary>
               <ul class="perfis-fin">${perfisFin.map((p) => h`<li><strong>${p.rotulo}:</strong> ${PERFIS_TXT[p.valor]}</li>`)}</ul></details>` },
             { nome: 'ativo', rotulo: 'Acesso ativo', tipo: 'checkbox', largo: true },
           ],
-          valores: { ...u, permissoes: u.extras, grupos: (u.grupos || []).map((g) => g.toLowerCase()) },
+          valores: { nome: u.nome, ativo: u.ativo, fin_perfil: u.fin_perfil },
           pedirMotivo: true,
           aoEnviar: async (d, opId) => { const r = await api(`/api/usuarios/${u.id}`, { metodo: 'PUT', dados: { ...d, versao: u.versao }, opId }); avisar('Acesso atualizado.'); limparCache(); await carregar(); return r; },
         });
@@ -714,23 +707,24 @@ export const acessos = {
 };
 
 // =====================================================================
-// Abas (09/12/2026): Regras gerais | Eventos | Estrutura organizacional (estas duas vieram da Central de RH antiga).
+// Abas (09/12/2026): Regras gerais | Estrutura organizacional (da Central de RH antiga). Os eventos saíram daqui em
+// 17/12/2026: são criados e editados no Calendário (Tarefas › Calendário), com aprovação da Diretoria.
 export const configuracoes = {
   titulo: 'Configurações',
   adm: true,
-  entidades: ['configuracao', 'rh_evento', 'rh_estrutura'],
+  entidades: ['configuracao', 'rh_estrutura'],
   async montar(el, params) {
-    let aba = ['regras', 'eventos', 'estrutura'].includes(params?.get('aba')) ? params.get('aba') : 'regras';
+    if (params?.get('aba') === 'eventos') { location.hash = '#/tarefas?aba=calendario'; return {}; }
+    let aba = ['regras', 'estrutura'].includes(params?.get('aba')) ? params.get('aba') : 'regras';
     let filho = null;
     const desenhar = async () => {
       el.innerHTML = h`${cabecalho('Configurações', {
         regras: 'Regras gerais do sistema. Toda alteração pede motivo e fica na auditoria.',
-        eventos: 'Eventos da empresa no calendário de todos e no banco de horas.',
         estrutura: 'Cargos, setores, departamentos e tipos de evento.',
       }[aba])}
-        ${abas([['regras', 'Regras gerais'], ['eventos', 'Eventos'], ['estrutura', 'Estrutura organizacional']], aba)}<div data-aba></div>`.toString();
+        ${abas([['regras', 'Regras gerais'], ['estrutura', 'Estrutura organizacional']], aba)}<div data-aba></div>`.toString();
       const alvo = el.querySelector('[data-aba]');
-      filho = await ({ regras: regrasGerais, eventos: eventosAdm, estrutura: estruturaAdm })[aba](alvo);
+      filho = await ({ regras: regrasGerais, estrutura: estruturaAdm })[aba](alvo);
     };
     aoClicar(el, { aba: async (a) => { if (a !== aba) { aba = a; await desenhar(); } } });
     await desenhar();

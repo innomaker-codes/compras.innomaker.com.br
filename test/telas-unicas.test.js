@@ -45,9 +45,9 @@ const ok = (r, status = 200) => { assert.equal(r.status, status, JSON.stringify(
 
 test('Calendário único: cada pessoa recebe só as camadas que são dela; o ADM, todas', async () => {
   const camadas = async (quem) => ok(await chamar(quem, 'GET', '/api/calendario/geral?mes=2030-01')).camadas.map((c) => c.id);
-  assert.deepEqual(await camadas(P.adm), ['MINHAS', 'COMPRAS', 'FINANCEIRO', 'LAVA', 'MANUTENCAO', 'ENGENHARIA', 'RH', 'EVENTOS', 'FERIADOS']);
+  assert.deepEqual(await camadas(P.adm), ['MINHAS', 'COMPRAS', 'FINANCEIRO', 'LAVA', 'MANUTENCAO', 'ENGENHARIA', 'RH', 'EVENTOS', 'ANIVERSARIOS', 'FERIADOS']);
   // Feriados, eventos da empresa e férias e folgas da equipe valem para todos (o RH vê as ausências na camada RH).
-  assert.deepEqual(await camadas(P.sol), ['MINHAS', 'EQUIPE', 'EVENTOS', 'FERIADOS']);
+  assert.deepEqual(await camadas(P.sol), ['MINHAS', 'EQUIPE', 'EVENTOS', 'ANIVERSARIOS', 'FERIADOS']);
   const sup = await camadas(P.sup);
   assert.ok(sup.includes('COMPRAS') && sup.includes('LAVA') && !sup.includes('FINANCEIRO') && !sup.includes('MANUTENCAO'));
   assert.ok((await camadas(P.fin)).includes('FINANCEIRO'));
@@ -65,7 +65,7 @@ test('Inspeções única: número de quem vê todas = todas as pendentes; dos ou
 
 test('grupo antigo de teste não libera acesso ao Financeiro oficial', async () => {
   const { publico } = await import('../src/lib/auth.js');
-  const u = { id: 99, email: 'x@innomaker.test', nome: 'X', permissoes: [], grupos: ['funcionarios', 'TesteFinanceiro'], ativo: true };
+  const u = { id: 99, email: 'x@innomaker.test', nome: 'X', permissoes: [], grupos: ['Grupo_Funcionarios', 'TesteFinanceiro'], ativo: true };
   const p = publico(u);
   assert.ok(!p.permissoes.includes('teste_financeiro'));
   assert.ok(!p.permissoes.includes('financeiro'));

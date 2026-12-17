@@ -20,8 +20,8 @@ o botão "Novos totais por dia" e sem as notas sobre a versão.
 
 | Assunto | Decisão |
 |---|---|
-| Quem cuida | Só o grupo RH vê e altera o RH de todos. O grupo do login (Authelia) se chama `RH`. |
-| Funcionário | Cada pessoa vê as próprias horas e o próprio banco de horas e pede folga e férias. Quem aprova e altera é o grupo RH. |
+| Quem cuida | Só o grupo Grupo_RH vê e altera o RH de todos. O grupo do login (Authelia) se chama `Grupo_RH`. |
+| Funcionário | Cada pessoa vê as próprias horas e o próprio banco de horas e pede folga e férias. Quem aprova e altera é o grupo Grupo_RH. |
 | Cadastro | O RH cadastra os funcionários e define o salário mensal de cada um. |
 | Folha do mês | No fim do mês, a folha (salários daquele mês) vai para o Diretor aprovar. Depois de aprovada, o Financeiro recebe em Contas a pagar. |
 | Valor da hora (HH) | O custo da hora de cada pessoa nos projetos sai do salário mensal cadastrado pelo RH. O Financeiro e o ADM não cadastram mais o valor da hora. |
@@ -30,7 +30,7 @@ o botão "Novos totais por dia" e sem as notas sobre a versão.
 
 - Valor da hora: salário mensal ÷ 220 (adotado). Aumento vale a partir da data dele e não muda o
   passado. O cálculo fica numa função do banco que não mostra o salário a quem não é do RH.
-- Central de RH (grupo RH): funcionários (vínculo, Gestor, Diretor, salário com data de início,
+- Central de RH (grupo Grupo_RH): funcionários (vínculo, Gestor, Diretor, salário com data de início,
   pessoa no PontoFácil, ficha completa), banco de horas de todos (ajustes no saldo com motivo), todos
   os pedidos, os ajustes de ponto e a folha do mês.
 - Banco de Horas (todos; era "Meu RH"): banco de horas do mês e as horas nos projetos. Os pedidos
@@ -63,7 +63,7 @@ O HTML do site antigo (`HTML.RH`, fora do repositório) foi trazido inteiro, men
 | Banco de Horas | Banco de Horas (era "Meu RH") | O previsto sai da planilha vigente em cada dia. Crédito inicial (saldo de abertura) na ficha. Eventos que abonam tiram o previsto; eventos de horas em dobro dobram o trabalhado (menos estagiário). |
 | Folga e Férias | Minhas › Solicitações › Férias e folgas | Nova solicitação reúne folga e férias em abas. Todos solicitam somente para si, inclusive RH e Admin; o servidor também bloqueia solicitar e enviar comprovante por outra pessoa. Folga tem datas individuais e blocos de 30 minutos; férias têm início e término de 15 dias. Motivo e observação são separados. Comprovante por arquivo (PDF/JPG/PNG/DOCX, até 10 MB) ou link; atestado e prova exigem um deles. Documento de férias: aguardando o modelo da Rebeca. |
 | Calendário | Tarefas › Calendário | Camadas novas para todos: Eventos da empresa e Férias e folgas da equipe (aprovadas; atestados e provas só com o RH). |
-| Eventos | ADM › Configurações › Eventos | O ADM cadastra direto, sem aprovação. Um evento vale para todos ou para uma pessoa. Feriados continuam em ADM › Feriados. |
+| Eventos e feriados | Tarefas › Calendário | Desde 17/12/2026: o ADM e o RH pedem (novo, editar, excluir) no próprio Calendário e só vale depois da aprovação do Diretor da Diretoria (Aprovações › Calendário; o pedido do Diretor vai para o ADM). Um evento vale para todos ou para uma pessoa. A visão Agenda mostra feriados, eventos e aniversários dos ativos (dia e mês, com a foto). |
 | Estrutura organizacional | ADM › Configurações › Estrutura organizacional | Cargos, Setores, Departamentos (listas da ficha; nome repetido sem diferença de acento é recusado; renomear atualiza os funcionários; em uso não se exclui) e Tipos de eventos (modo de datas, abono, dobra, cor, ícone; com eventos, desativa). |
 | Aprovações | Aprovações (já existia) | Folgas e férias, ajustes de ponto e a folha do mês. |
 | Disponibilidade | Engenharia › Disponibilidade | Gerentes e Diretores dos centros, RH e ADM. Mapa de calor da semana (quem está na jornada em cada meia hora), filtros por departamento, projeto ou pessoas, painel com os melhores horários, CSV e impressão. Jornada prevista não é agenda livre. |
@@ -239,5 +239,5 @@ cadastrado. A antiga configuração "quem aprova a folha" saiu.
   mão de obra do projeto, crédito na conta redutora da despesa de pessoal), sem mudar o salário
   nem o total da DRE.
 - Enquanto o porte do RH não chega, o Engenharia precisa do valor da hora para mostrar o custo de
-  HH. Esse cadastro provisório passa a ser do grupo RH, já no formato de salário mensal com data
+  HH. Esse cadastro provisório passa a ser do grupo Grupo_RH, já no formato de salário mensal com data
   de início.

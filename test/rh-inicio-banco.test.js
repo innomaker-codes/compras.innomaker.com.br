@@ -18,7 +18,7 @@ async function chamar(email,url,metodo='GET',dados){
 }
 async function pessoa(){
   const pontoId=990000+(++sequencia),email=`inicio-banco-${sequencia}@teste.test`;
-  const uid=(await db.query("insert into usuarios(email,nome,grupos) values($1,'Teste de início do banco','{funcionarios}') returning id",[email])).rows[0].id;
+  const uid=(await db.query("insert into usuarios(email,nome,grupos) values($1,'Teste de início do banco','{Grupo_Funcionarios}') returning id",[email])).rows[0].id;
   await db.query("insert into rh_ponto_pessoas(id,nome) values($1,'Teste de ponto')",[pontoId]);
   await db.query("insert into rh_funcionarios(usuario_id,ponto_id,vinculo,admissao,banco_inicio) values($1,$2,'ESTAGIO',$3,$3)",[uid,pontoId,dia(90)]);
   await db.query("insert into rh_jornadas(usuario_id,inicio,dias_semana,entrada,saida) values($1,$2,'{0,1,2,3,4,5,6}','09:00','10:00')",[uid,dia(90)]);

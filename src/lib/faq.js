@@ -13,7 +13,7 @@ export const ASSUNTOS = {
   GERAL: 'Geral',
 };
 
-// Áreas que cuidam de cada assunto. Manutenção: gestor e técnicos (grupo Compras_Manutencao). Geral: só ADM.
+// Áreas que cuidam de cada assunto. Manutenção: grupo de gestão. Geral: só ADM.
 const AREAS = {
   COMPRAS: ['suprimentos'],
   ESTOQUE: ['estoque', 'suprimentos'],
@@ -30,7 +30,7 @@ export const RESPONSAVEIS = {
   LAVA: 'Estoque e Suprimentos',
   REEMBOLSO: 'Financeiro',
   FINANCEIRO: 'Financeiro',
-  MANUTENCAO: 'gestor e técnicos de manutenção',
+  MANUTENCAO: 'gestão de manutenção',
   GERAL: 'ADM',
 };
 
@@ -39,7 +39,7 @@ export async function assuntosQueCuida(q, user) {
   if (user.adm) return Object.keys(ASSUNTOS);
   const lista = Object.keys(AREAS).filter((a) => AREAS[a].length && pode(user, ...AREAS[a]));
   const man = await papelManutencao(q, user);
-  if (man.gestor || man.tecnico) lista.push('MANUTENCAO');
+  if (man.gestor) lista.push('MANUTENCAO');
   return lista;
 }
 

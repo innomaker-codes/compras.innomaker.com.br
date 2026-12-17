@@ -22,7 +22,7 @@ let servidor;
 before(async () => {
   await semear();
   const db = await obterBanco();
-  await db.query(`insert into usuarios (email, nome, grupos) values ($1, 'Testador Config', array['funcionarios', 'Compras_Financeiro'])`, [P.tst]);
+  await db.query(`insert into usuarios (email, nome, grupos) values ($1, 'Testador Config', array['Grupo_Funcionarios', 'Grupo_Financeiro'])`, [P.tst]);
   ({ server: servidor } = await criarServidor());
   await new Promise((r) => servidor.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${servidor.address().port}`;

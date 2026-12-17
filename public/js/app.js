@@ -55,7 +55,7 @@ const MENU = [
   // Inventário: todos consultam (sem valores e sem alterar); Estoque e Suprimentos gerenciam.
   { rota: 'estoque', rotulo: 'Inventário', icone: 'arquivo' },
   { rota: 'emprestimos-lava', rotulo: 'Empréstimos LAVA', icone: 'pacote', ver: () => pode('solicitacao', 'estoque', 'suprimentos'), n: ['emprestimos_atrasados'], alerta: true },
-  // Manutenção: técnicos (grupo Compras_Manutencao) veem ativos e OMs; gestor, Diretor e ADM veem tudo.
+  // Manutenção: Grupo_Manutencao dá gestão; qualquer funcionário pode atender suas OMs.
   { grupo: 'Engenharia' },
   // Projetos (decisão de 09/12/2026): entra pelo nome do projeto e abre a Lista de compras e o Cronograma.
   // Os endereços antigos (Serviços, Cronogramas) levam para cá.
@@ -100,7 +100,6 @@ const MENU = [
   { rota: 'indicadores', rotulo: 'Indicadores', icone: 'barras', ver: () => estado.usuario.adm },
   { rota: 'acessos', rotulo: 'Acessos', icone: 'acesso', ver: () => estado.usuario.adm },
   { rota: 'centros', rotulo: 'Centros de custo', icone: 'pizza', ver: () => estado.usuario.adm, n: ['centros_pendentes'], alerta: true },
-  { rota: 'feriados', rotulo: 'Feriados', icone: 'calendario', ver: () => estado.usuario.adm },
   // Cadastros financeiros: só o ADM cadastra e altera.
   { rota: 'clientes', rotulo: 'Clientes', icone: 'pessoas', ver: () => estado.usuario.adm },
   { rota: 'importacoes', rotulo: 'Importações', icone: 'enviar', ver: () => estado.usuario.adm },

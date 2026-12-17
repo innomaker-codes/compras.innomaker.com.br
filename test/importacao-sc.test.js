@@ -59,7 +59,7 @@ test('novos pagamentos ainda exigem data/comprovante e a exceção legada não �
   assert.equal((await comoUsuario({usuarioId:fin,areas:['adm']},()=>db.query('select * from importacao_registros_sc'))).rows.length,1);
 });
 test('API mantém quitadas antigas fora de a pagar e protege os documentos do Drive',async()=>{
-  await db.query("update usuarios set grupos=case when email='adm@teste.invalid' then array['funcionarios','sac_admin'] when email='fin@teste.invalid' then array['funcionarios','Compras_Financeiro'] else array['funcionarios'] end where ativo");
+  await db.query("update usuarios set grupos=case when email='adm@teste.invalid' then array['Grupo_Funcionarios','sac_admin'] when email='fin@teste.invalid' then array['Grupo_Funcionarios','Grupo_Financeiro'] else array['Grupo_Funcionarios'] end where ativo");
   ({server}=await criarServidor());await new Promise(r=>server.listen(0,'127.0.0.1',r));base=`http://127.0.0.1:${server.address().port}`;
   const get=(url,email='fin@teste.invalid')=>fetch(base+url,{headers:{Cookie:`dev_email=${email}`},redirect:'manual'});
   let response=await get('/api/financeiro/compras');assert.equal(response.status,200);assert.equal((await response.json()).length,0);
@@ -69,7 +69,7 @@ test('API mantém quitadas antigas fora de a pagar e protege os documentos do Dr
   response=await get(`/api/importacoes-sc/${'a'.repeat(64)}/historico`,'adm@teste.invalid');assert.equal(response.status,200);assert.equal((await response.json())[0].dados.bankData,'Somente ADM');
   const document=(await db.query('select * from documentos')).rows[0];
   response=await get(`/api/documentos/${document.id}`);assert.equal(response.status,303);assert.equal(response.headers.get('location'),'https://drive.google.com/file/d/arquivo_teste/view');
-  const unknown=(await db.query("insert into usuarios(email,nome,grupos,permissoes) values('outro@teste.invalid','Outro',array['funcionarios'],array['solicitacao','minhas']) returning id")).rows[0];
+  const unknown=(await db.query("insert into usuarios(email,nome,grupos,permissoes) values('outro@teste.invalid','Outro',array['Grupo_Funcionarios'],array['solicitacao','minhas']) returning id")).rows[0];
   assert.ok(unknown.id);
   response=await get(`/api/documentos/${document.id}`,'outro@teste.invalid');assert.equal(response.status,404);
   const pg=(await db.query('select * from pagamentos')).rows[0];

@@ -1,6 +1,6 @@
 // Engenharia (docs/engenharia.md): cronogramas dos projetos no jeito do MS Project (Gantt com ligações,
 // caminho crítico e linha de base), as mesmas tarefas em quadro (a fazer, fazendo, feito) e em lista,
-// horas nos projetos (HH), aprovação das horas, feriados (ADM) e HH dos projetos (Financeiro).
+// horas nos projetos (HH), aprovação das horas e HH dos projetos (Financeiro).
 import {
   api, h, seguro, avisar, formulario, confirmar, painel, tabela, acoes, aoClicar, cabecalho, abas, numeros,
   dataBR, dataHora, moeda, num, hojeISO, mesISO, estado, opcoesPessoas, selecionados, abasProjeto,
@@ -369,7 +369,7 @@ export const cronograma = {
       andar: (alvo) => { const [tid, s] = alvo.split(':'); return andamento(tid, s); },
       config: async () => {
         await pedir(formulario, {
-          titulo: 'Dias de trabalho do projeto', descricao: 'Os feriados vêm do calendário de feriados (ADM › Feriados) e não mudam aqui.',
+          titulo: 'Dias de trabalho do projeto', descricao: 'Os feriados vêm do Calendário (Tarefas › Calendário) e não mudam aqui.',
           campos: [
             { nome: 'inicio', rotulo: 'Início do projeto', tipo: 'data', obrigatorio: true },
             { nome: 'dias_semana', rotulo: 'Dias de trabalho na semana', tipo: 'checks', opcoes: DIAS.map(([valor, rotulo]) => ({ valor, rotulo })) },
@@ -666,71 +666,6 @@ export async function aprovarHoras(el) {
   await carregar();
   return { recarregar: carregar };
 }
-
-// ---------------- ADM › Feriados ----------------
-
-const ABRANGENCIA = { NACIONAL: 'Nacional', ESTADUAL: 'Estadual (RJ)', MUNICIPAL: 'Municipal (São Gonçalo)', EMPRESA: 'Da empresa' };
-
-export const feriados = {
-  titulo: 'Feriados',
-  adm: true,
-  entidades: ['feriado'],
-  async montar(el) {
-    let ano = Number(hojeISO().slice(0, 4));
-    let lista = [];
-    const campos = (padrao) => [
-      { nome: 'data', rotulo: 'Data', tipo: 'data', obrigatorio: true, desabilitado: padrao, ajuda: padrao ? 'A data dos feriados padrão vem da lei; para trocar, desligue e inclua outro.' : '' },
-      { nome: 'nome', rotulo: 'Nome', obrigatorio: true },
-      { nome: 'abrangencia', rotulo: 'Abrangência', tipo: 'select', vazio: false, opcoes: Object.entries(ABRANGENCIA).map(([valor, rotulo]) => ({ valor, rotulo })) },
-      { nome: 'conta', rotulo: 'Conta como feriado (sem trabalho)', tipo: 'checkbox' },
-      { nome: 'internacional', rotulo: 'Data mundial (também feriado aqui)', tipo: 'checkbox' },
-      { nome: 'conferir', rotulo: 'Conferir (a lei não foi confirmada)', tipo: 'checkbox' },
-      { nome: 'observacao', rotulo: 'Observação', largo: true, max: 300 },
-    ];
-    const carregar = async () => {
-      lista = (await api(`/api/feriados?ano=${ano}`)).feriados;
-      el.innerHTML = h`${cabecalho('Feriados', 'O calendário de feriados usado nos cronogramas (dias sem trabalho) e no banco de horas do RH. Já vem com os feriados nacionais, os do estado do Rio de Janeiro e os de São Gonçalo.',
-        h`<button class="btn" data-acao="padroes">Preencher os padrões de ${ano}</button><button class="btn btn-principal" data-acao="novo">Incluir feriado</button>`)}
-        <div class="filtros"><button class="btn" data-acao="ano" data-id="${ano - 1}">← ${ano - 1}</button><strong>${ano}</strong><button class="btn" data-acao="ano" data-id="${ano + 1}">${ano + 1} →</button></div>
-        ${lista.some((f) => f.conferir && f.conta) ? h`<p class="nota alerta">Há datas marcadas "conferir": a pesquisa não confirmou a lei. Confira e desmarque (ou desligue a data).</p>` : ''}
-        ${tabela({
-          linhas: lista,
-          vazio: 'Nenhum feriado neste ano. Use "Preencher os padrões".',
-          classeLinha: (f) => (f.conta ? '' : 'off'),
-          colunas: [
-            { titulo: 'Data', ordem: (f) => f.data, valor: (f) => h`${dataBR(f.data)}<span class="sub">${['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'][new Date(`${f.data}T00:00:00Z`).getUTCDay()]}</span>` },
-            { titulo: 'Feriado', valor: (f) => h`<strong>${f.nome}</strong>${f.observacao ? h`<span class="sub">${f.observacao}</span>` : ''}` },
-            { titulo: 'Abrangência', valor: (f) => h`${ABRANGENCIA[f.abrangencia]}${f.internacional ? h` <span class="selo azul">Mundial</span>` : ''}` },
-            { titulo: 'Situação', valor: (f) => h`${f.conta ? h`<span class="selo">Conta</span>` : h`<span class="selo off">Não conta</span>`}${f.conferir ? h` <span class="selo ambar">Conferir</span>` : ''}` },
-            { titulo: '', valor: (f) => acoes([{ acao: 'editar', id: f.id, rotulo: 'Editar' }]) },
-          ],
-        })}`.toString();
-    };
-    clicar(el, {
-      ano: async (a) => { ano = Number(a); await carregar(); },
-      novo: async () => {
-        await pedir(formulario, { titulo: 'Incluir feriado', campos: campos(false), valores: { abrangencia: 'EMPRESA', conta: true },
-          aoEnviar: (dados, opId) => api('/api/feriados', { metodo: 'POST', dados, opId }) });
-        avisar('Feriado incluído. Os cronogramas foram recalculados.');
-        await carregar();
-      },
-      editar: async (fid) => {
-        const f = lista.find((x) => String(x.id) === String(fid));
-        await pedir(formulario, { titulo: `Editar: ${f.nome}`, campos: campos(f.padrao), valores: f,
-          aoEnviar: (dados, opId) => api(`/api/feriados/${fid}`, { metodo: 'PUT', dados: { ...f, ...dados, versao: f.versao }, opId }) });
-        avisar('Feriado salvo. Os cronogramas foram recalculados.');
-        await carregar();
-      },
-      padroes: async () => {
-        const r = await api('/api/feriados/padroes', { metodo: 'POST', dados: { ano } });
-        avisar(r.novos ? `${r.novos} feriados incluídos.` : 'Os feriados padrão deste ano já estavam no calendário.');
-        await carregar();
-      },
-    });
-    await carregar();
-    return { recarregar: carregar };
-  },
-};
 
 // ---------------- Financeiro › HH dos projetos ----------------
 

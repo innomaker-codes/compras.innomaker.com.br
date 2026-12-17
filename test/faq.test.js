@@ -106,10 +106,11 @@ test('não achei: a pergunta vai para quem cuida, a resposta volta para quem per
   assert.equal(r2.faq_id, null);
 });
 
-test('Manutenção: gestor e técnicos cuidam; perguntas sem ninguém responsável vão para o ADM', async () => {
+test('Manutenção: grupo de gestão cuida; perguntas sem ninguém responsável vão para o ADM', async () => {
   const tec = ok(await chamar(P.tec, 'GET', '/api/faq/papel')).cuida;
-  assert.ok(tec.includes('MANUTENCAO'));
-  ok(await chamar(P.tec, 'POST', '/api/faq', { assunto: 'MANUTENCAO', problema: 'Como peço manutenção?', solucao: 'Pelo QR do equipamento.' }), 201);
+  assert.ok(!tec.includes('MANUTENCAO'));
+  assert.equal((await chamar(P.tec, 'POST', '/api/faq', { assunto: 'MANUTENCAO', problema: 'x', solucao: 'y' })).status, 403);
+  ok(await chamar(P.gestor, 'POST', '/api/faq', { assunto: 'MANUTENCAO', problema: 'Como peço manutenção?', solucao: 'Pelo QR do equipamento.' }), 201);
   const pg = ok(await chamar(P.sol, 'POST', '/api/faq/perguntas', { assunto: 'GERAL', pergunta: 'Posso usar no celular?' }), 201);
   assert.ok(ok(await chamar(P.adm, 'GET', '/api/faq/perguntas?escopo=responder')).some((x) => x.id === pg.id));
   assert.ok((await pendencias(P.adm)).faq_perguntas >= 1);

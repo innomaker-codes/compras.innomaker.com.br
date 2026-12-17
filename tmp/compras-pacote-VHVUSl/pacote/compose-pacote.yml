@@ -1,0 +1,5 @@
+services:
+  app:
+    build:
+      context: "/c/Users/rebec/Music/compras-innomaker/tmp/compras-pacote-VHVUSl/pacote/codigo"
+      dockerfile: deploy/Dockerfile

@@ -26,12 +26,12 @@ const SECOES = [
     'Gerente (ou Gestor, nas áreas) do centro de custo: aprova a necessidade das compras, a cotação até a alçada e os reembolsos do centro. No projeto, cuida da lista de materiais.',
     'Diretor do centro de custo: aprova a lista prevista e a parte comercial das compras acima da alçada.',
     'Suprimentos: cota, compra, acompanha a entrega e cuida dos fornecedores.',
-    'Estoque: recebe, inspeciona, dá entrada e baixa, cuida das etiquetas, dos locais e do catálogo LAVA.',
+    'Estoque fica com Suprimentos: recebe, inspeciona, dá entrada e baixa, cuida das etiquetas, dos locais e do catálogo LAVA.',
     'Financeiro: paga as compras e os reembolsos e acompanha o gasto dos centros de custo.',
-    'Manutenção: o gestor é o Gerente do centro de custo Manutenção. Qualquer funcionário pode ser escolhido como técnico de uma OM; quem está no grupo de técnicos (Compras_Manutencao) vê também o menu Manutenção.',
-    'Consulta (área extra): vê só para ler os pedidos, as compras e o inventário.',
+    'Manutenção: o grupo Grupo_Manutencao recebido no login concede gestão, triagem, planos e indicadores. Qualquer funcionário pode ser escolhido como técnico de uma OM e atender por Minhas › Manutenção.',
+    'Consulta: gerentes, diretores e substitutos de centros ativos recebem automaticamente a consulta geral a pedidos e compras. O grupo Grupo_Consulta pode liberar esse acesso para outras pessoas.',
     'ADM: cadastros, acessos, configurações e importações.',
-    'Quem vê o quê: Suprimentos, Financeiro, Consulta e o ADM veem todos os pedidos e compras. Os números dos projetos (orçado, realizado, voucher, dashboard) são do Financeiro e do ADM. Gerente, Diretor e o substituto deles veem os pedidos, as compras e os números só dos centros de custo de que cuidam. Os demais veem o que pediram.',
+    'Quem vê o quê: Suprimentos, Financeiro, Consulta e o ADM veem todos os pedidos e compras. Gerentes, diretores e substitutos de centros ativos recebem Consulta; a gestão, as aprovações e os números financeiros de projetos continuam conforme os vínculos e as regras de cada projeto. Os demais veem o que pediram.',
     'O menu manda: cada pessoa vê no menu só as telas que pode abrir, e uma tela fora do menu dela não abre.',
     'Férias: em Aprovações › Substituto nas férias, cadastre quem aprova no seu lugar por um período. A decisão fica registrada como "substituto de".',
   ]],
@@ -63,8 +63,8 @@ const SECOES = [
     'Férias passam por RH, Gestor e Diretor; folga do banco, por RH e Gestor; atestado, pelo RH; prova, pelo Gestor. Você é avisado a cada passo. Férias aprovadas: a carta do RH chega por e-mail em PDF, com o convite que marca o período na sua agenda (o Gestor, o Diretor e a conta geral do RH recebem o convite). As horas da folga só são descontadas após a aprovação final; canceladas pelo RH, são devolvidas nas mesmas datas.',
   ]],
   ['aprovacoes', 'Minhas', 'Aprovações', 'aprovacoes', 'Gerentes, Gestores e Diretores', [
-    'Em Minhas › Aprovações, a aba Compras mostra os itens e as listas previstas que esperam você; a aba Reembolsos, os reembolsos; Horas, as horas lançadas nos seus projetos; Folgas e férias, os pedidos de RH de quem você é Gestor ou Diretor; e Folha do mês, a folha que o RH mandou para você aprovar.',
-    'Marque vários itens e decida de uma vez: aprovar, recusar ou pedir alteração. Recusa e alteração pedem motivo.',
+    'Em Minhas › Aprovações, a aba Compras mostra os itens e as listas previstas que esperam você; a aba Reembolsos, os reembolsos; Horas, as horas lançadas nos seus projetos; Folgas e férias, os pedidos de RH de quem você é Gestor ou Diretor; Folha do mês, a folha que o RH mandou para você aprovar; e Calendário, os feriados e eventos que o ADM ou o RH pediram (para o Diretor da Diretoria).',
+    'Marque vários itens e decida de uma vez: aprovar ou recusar. Recusar pede para onde o item volta (solicitante, Suprimentos ou encerrar) e a observação.',
     '"Já decidi" mostra o que você já aprovou ou recusou.',
     'Se você não decidir, o sistema manda lembretes depois de alguns dias úteis e, no fim, avisa quem pediu e o ADM.',
     'Quem pediu nunca aprova o próprio pedido: se quem pediu é o Gerente do centro, aprova o Diretor (sem o atalho da alçada); se é o Diretor (ou a mesma pessoa é Gerente e Diretor), aprova o ADM. O substituto também não aprova o que ele mesmo pediu.',
@@ -82,11 +82,13 @@ const SECOES = [
 
   ['calendario', 'Minhas', 'Calendário', 'tarefas?aba=calendario', 'Todos', [
     'O Calendário é uma aba de Tarefas. É um calendário só, em camadas: Minhas datas (para todos), Compras (Suprimentos e Consulta veem todas; Gerente, Diretor e substituto, as dos centros de que cuidam), Financeiro (vencimentos), Empréstimos LAVA (Estoque e Suprimentos) e Manutenção (gestão).',
-    'Para todos: Eventos da empresa (cadastrados pelo ADM, com a cor e o ícone do tipo), Férias e folgas da equipe (aprovadas; atestados e provas ficam só com o RH) e Feriados. O RH vê todas as ausências na camada RH.',
+    'Para todos: Eventos da empresa (com a cor e o ícone do tipo), Férias e folgas da equipe (aprovadas; atestados e provas ficam só com o RH) e Feriados. O RH vê todas as ausências na camada RH.',
     'Camada Engenharia: férias, folgas e atestados aprovados de quem tem tarefa nos projetos de que você cuida. Clique para abrir as ausências no cronograma do projeto.',
     'Ligue e desligue as camadas; a escolha fica guardada no navegador.',
     'Veja por Mês, Semana ou Lista. As suas tarefas (as que recebeu, as que passou e as pessoais) entram em Minhas datas no dia do prazo; as do cronograma aparecem do início ao fim. Clique numa tarefa para abri-la; clique num dia para criar uma tarefa com esse prazo.',
     'Arraste a tarefa para outro dia para mudar o prazo: quem passou a tarefa (e o ADM) muda a avulsa, e a pessoa é avisada; a dona muda a pessoal. As do cronograma não se arrastam (a data é do Gerente, no Cronograma).',
+    'Agenda (ao lado de Lista): feriados, eventos da empresa e aniversários, mês a mês, do mês atual em diante. Tem o período letivo, as férias coletivas com o dia de retorno, pesquisa, categorias e o botão para levar cada data ao Google Agenda.',
+    'O ADM e o RH criam, editam e excluem feriados e eventos aqui: Novo feriado, Novo evento, ou clique num feriado ou evento. Tudo vira pedido e só muda depois que o Diretor da Diretoria aprovar (o pedido do próprio Diretor vai para o ADM). Enquanto espera, o pedido aparece no alto do Calendário, com Cancelar.',
   ]],
   ['tarefas', 'Minhas', 'Tarefas', 'tarefas', 'Todos (passam tarefa: Gerentes, Gestores, Diretores e ADM)', [
     'Tarefas fica no alto do menu, junto do Banco de Horas, com três abas: Quadro, Calendário e Planilha de Horas. O Quadro reúne as tarefas dos cronogramas dos projetos, as tarefas avulsas (fora de projeto) e as inspeções que esperam você.',
@@ -152,7 +154,7 @@ const SECOES = [
     'Funcionários: a equipe do projeto. O Gerente e o Diretor do projeto (e o ADM) incluem e tiram pessoas, sem precisar do grupo do login. Quem está na equipe vê o projeto como o grupo do projeto: lista de compras, cronograma e as suas tarefas, sem os valores do projeto. Quem está no grupo do login aparece marcado e sai pelo login.',
     'Departamentos com voucher aparecem em Projetos como um projeto, com Cronograma, Funcionários e Disponibilidade. A equipe é só quem foi incluído.',
     'Gantt: cada tarefa é uma barra; o losango é um marco; a barra escura agrupa as tarefas de uma fase. As setas são as ligações (termina-inicia, inicia-inicia, termina-termina, inicia-termina, com atraso ou adiantamento em dias). Vermelho é o caminho crítico: se atrasar, o projeto atrasa. A faixa cinza embaixo da barra é a linha de base.',
-    'As datas se recalculam sozinhas pelos dias de trabalho do projeto (segunda a sexta, ou com sábado) e pelos feriados cadastrados pelo ADM.',
+    'As datas se recalculam sozinhas pelos dias de trabalho do projeto (segunda a sexta, ou com sábado) e pelos feriados do Calendário.',
     'Quadro: arraste o cartão entre A fazer, Fazendo e Feito. Lista: suba, desça, coloque uma tarefa dentro de uma fase ou tire dela.',
     'Clique numa tarefa para ver o detalhe: responsável, datas, andamento, ligações, comentários, compras ligadas (com aviso se a compra pode atrasar a tarefa) e horas lançadas.',
     'MS Project: exporte o cronograma em XML (abre no Project) ou importe um XML salvo no Project. A importação substitui as tarefas e só vale antes de haver horas lançadas.',
@@ -177,9 +179,10 @@ const SECOES = [
     'A aba Painel traz as pessoas consideradas, a maior disponibilidade, os blocos com alguém e os 8 melhores horários. Baixar CSV e Imprimir / PDF levam o que está na tela.',
     'O Gerente e o Diretor veem as equipes dos seus projetos e departamentos com voucher; o RH e o ADM, todos. Cada projeto também tem a aba Disponibilidade, só com a equipe dele.',
   ]],
-  ['feriados', 'Engenharia', 'Feriados', 'feriados', 'ADM', [
-    'O ADM mantém os feriados (nacionais, do estado, da cidade e da empresa). Eles valem para os cronogramas, o banco de horas e o calendário.',
-    'Os feriados padrão do ano entram sozinhos; os marcados "conferir" precisam ser confirmados.',
+  ['feriados', 'Minhas', 'Feriados e eventos', 'tarefas?aba=calendario', 'ADM e RH pedem; o Diretor da Diretoria aprova', [
+    'Feriados (nacionais, do RJ, de Niterói e da empresa) e eventos da empresa ficam no Calendário e valem para os cronogramas e o banco de horas. Os feriados padrão de cada ano entram sozinhos.',
+    'O ADM e o RH pedem a mudança no próprio Calendário; o Diretor do centro Diretoria aprova em Aprovações › Calendário. Quem pediu não aprova: o pedido do Diretor (ou sem Diretor na Diretoria) vai para o ADM. Recusar pede motivo.',
+    'Feriado padrão não muda de data; excluído, deixa de contar.',
   ]],
   // ---------------- RH ----------------
   ['meu-rh', 'RH', 'Banco de Horas', 'meu-rh', 'Todos', [
@@ -190,7 +193,7 @@ const SECOES = [
     'Horas nos projetos: lance aqui as horas trabalhadas nas tarefas dos projetos.',
   ]],
   ['central-rh', 'RH', 'Central de RH', 'rh', 'Grupo RH', [
-    'Só o grupo RH vê e altera esta tela. Funcionários: todo login do sistema já aparece como funcionário (quem ainda não entrou, o ADM pré-cadastra em ADM › Acessos). O RH completa a ficha: dados pessoais (CPF, RG, CNH, CTPS, nascimento, tipo sanguíneo), contato e endereço, formação, cargo, setor, departamento, vínculo, remuneração, PIX, observações e a foto.',
+    'Só o grupo Grupo_RH vê e altera esta tela. Funcionários: todo login do sistema já aparece como funcionário (quem ainda não entrou, o ADM pré-cadastra em ADM › Acessos). O RH completa a ficha: dados pessoais (CPF, RG, CNH, CTPS, nascimento, tipo sanguíneo), contato e endereço, formação, cargo, setor, departamento, vínculo, remuneração, PIX, observações e a foto.',
     'Desligamento: na ficha, informe a data e escolha o motivo (demitido pela empresa, pediu demissão, fim de contrato ou outro); a pessoa fica Inativa e o cadastro continua. Se ela voltar, use Readmitir no cartão dela: informe a nova data de admissão (e, se já tiver, a de efetivação). O período anterior e o seu comentário vão para as Observações do funcionário, e o banco de horas e os pontos de férias recomeçam. Se o login estiver desativado, o ADM é avisado para reativar.',
     'Ver ficha mostra tudo em seções; Editar ficha altera. Cargo e setor vêm da Estrutura organizacional (o ADM cadastra novos). Departamento é um dos centros de custo que o ADM marcou como departamento: o Gerente e o Diretor desse centro aprovam as folgas e as férias da pessoa.',
     'Remuneração: uma linha por fonte (nome e valor mensal), com Adicionar fonte; a soma é o salário bruto. A mudança vale a partir da data informada e as anteriores ficam no Histórico.',
@@ -281,14 +284,13 @@ const SECOES = [
     'Centros com histórico são desativados com motivo, nunca apagados.',
   ]],
   ['acessos', 'ADM', 'Acessos', 'acessos', 'ADM', [
-    'As áreas vêm dos grupos do login (Authelia). Todo mundo precisa do grupo funcionarios para entrar.',
-    'Aqui dá para liberar áreas extras para uma pessoa (ex.: Estoque, Manutenção, Consulta). Solicitação e Minhas solicitações todos já têm pelo grupo funcionarios.',
+    'As áreas vêm dos grupos do login (Authelia). Todo mundo precisa do grupo Grupo_Funcionarios para entrar.',
+    'As áreas são concedidas exclusivamente pelos grupos recebidos no login. O ADM consulta os grupos e as permissões; os vínculos de Gerente, Diretor e substituto continuam nos centros de custo.',
     'Ser Gerente, Diretor ou substituto não dá área nova: a pessoa vê os pedidos, as compras e os números dos centros de que cuida.',
     'Perfil no Financeiro: Administrador, Financeiro (operador), Aprovador ou Só leitura. Só Administrador e Financeiro pagam, anulam e estornam.',
   ]],
-  ['configuracoes', 'ADM', 'Configurações, eventos e estrutura', 'configuracoes', 'ADM', [
+  ['configuracoes', 'ADM', 'Configurações e estrutura', 'configuracoes', 'ADM', [
     'Regras gerais: lembretes de aprovação, alçadas, documentos obrigatórios, exceção de atraso no LAVA, e-mail da conta geral do RH (organiza os convites de férias)… Toda mudança pede motivo.',
-    'Eventos: o ADM cadastra direto (sem aprovação) reuniões, recesso, férias coletivas, feiras… com o tipo, a data (ou o período, ou o dia e as horas) e, se quiser, uma pessoa só. Aparecem no Calendário de todos; o tipo decide se abonam horas ou se as horas trabalhadas contam em dobro no banco. Feriados continuam em ADM › Feriados.',
     'Estrutura organizacional: Cargos e Setores (os menus da ficha do funcionário; renomear atualiza os funcionários; só exclui o que ninguém usa; os departamentos são os centros de custo marcados como departamento) e Tipos de eventos (quem organiza, como as datas são preenchidas, abono, horas em dobro, cor e ícone; tipo com eventos não se exclui, desativa).',
     'Categorias e unidades, locais de estoque e a fila de e-mails (com reenvio dos que falharam). Auditoria: tudo o que foi alterado, por quem, quando e por quê.',
   ]],

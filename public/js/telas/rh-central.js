@@ -2,12 +2,12 @@
 // e src/routes/rh.js.
 //  - ADM › Configurações › Estrutura organizacional: cargos, setores e tipos de evento. Os departamentos são os
 //    centros de custo marcados como departamento em ADM › Centros de custo (14/12/2026).
-//  - ADM › Configurações › Eventos: o ADM cadastra direto, sem aprovação; aparecem no Calendário de todos.
+//  - Eventos (17/12/2026): no Calendário, por pedido que o Diretor da Diretoria aprova (telas/calendario-edicao.js).
 //  - RH › Funcionários: ficha completa (como a antiga, sem o ponto), crachá, CSV e relatório mensal do banco.
 //    Cargo, setor e departamento são menus; a remuneração tem uma ou mais fontes (a soma é o salário bruto).
 import {
-  api, h, seguro, avisar, formulario, confirmar, painel, tabela, acoes, numeros, dataBR, dataHora, moeda, num, hojeISO,
-  normal, opcoesPessoas,
+  api, h, seguro, avisar, formulario, confirmar, painel, tabela, acoes, dataBR, dataHora, moeda, num, hojeISO,
+  normal,
 } from '../ui.js';
 import { pedir, clicar } from './engenharia.js';
 import { svgQr } from '../qr.js';
@@ -166,109 +166,6 @@ export async function estruturaAdm(el) {
       await pedir(confirmar, { titulo: `Excluir o tipo ${t.nome}?`, descricao: t.eventos ? 'Há eventos deste tipo: desative o tipo em vez de excluí-lo.' : '', perigo: true, botao: 'Excluir',
         aoEnviar: (_m, opId) => api(`/api/rh/tipos-evento/${t.id}`, { metodo: 'DELETE', opId, dados: {} }) });
       avisar('Tipo excluído.');
-      await carregar();
-    },
-  });
-  await carregar();
-  return { recarregar: carregar };
-}
-
-// =====================================================================
-// ADM › Configurações › Eventos
-export const periodoEvento = (e) => `${dataBR(e.data)}${e.data_fim && e.data_fim !== e.data ? ` a ${dataBR(e.data_fim)}` : ''}`;
-export const horarioEvento = (e) => (e.hora_inicio ? `${e.hora_inicio}–${e.hora_fim}` : 'Dia inteiro');
-
-export async function eventosAdm(el) {
-  visualRh(el);
-  const f = { busca: '', tipo: '', mes: '' };
-  let lista = [];
-  let tipos = [];
-  const desenhar = () => {
-    const hoje = hojeISO();
-    const b = normal(f.busca);
-    const linhas = lista.filter((e) => (!f.tipo || String(e.tipo_id) === f.tipo)
-      && (!f.mes || (e.data.slice(0, 7) <= f.mes && e.data_fim.slice(0, 7) >= f.mes))
-      && (!b || normal(`${e.titulo} ${e.tipo_nome} ${e.organizador} ${e.descricao} ${e.pessoa_nome || ''}`).includes(b)));
-    el.querySelector('[data-kpis]').innerHTML = numeros([
-      ['Eventos cadastrados', String(lista.length)],
-      ['Tipos ativos', String(tipos.filter((t) => t.ativo).length)],
-      ['Próximos eventos', String(lista.filter((e) => e.data_fim >= hoje).length)],
-    ]).toString();
-    el.querySelector('[data-lista]').innerHTML = tabela({
-      linhas,
-      vazio: 'Nenhum evento com esses filtros.',
-      colunas: [
-        { titulo: 'Evento', ordem: (e) => e.titulo, valor: (e) => h`<strong>${e.titulo}</strong>${e.descricao ? h`<span class="sub">${e.descricao}</span>` : ''}` },
-        { titulo: 'Tipo', valor: (e) => h`${chipTipo(e)}<span class="sub">${e.abona ? 'abona horas' : ''}${e.abona && e.dobra ? ' · ' : ''}${e.dobra ? 'horas em dobro' : ''}</span>` },
-        { titulo: 'Data / período', ordem: (e) => e.data, valor: (e) => periodoEvento(e) },
-        { titulo: 'Horário', valor: (e) => horarioEvento(e) },
-        { titulo: 'Organizado por', valor: (e) => e.organizador || '—' },
-        { titulo: 'Funcionário', valor: (e) => e.pessoa_nome || 'Todos' },
-        { titulo: '', valor: (e) => acoes([{ acao: 'editar', id: e.id, rotulo: 'Editar' }], [{ acao: 'excluir', id: e.id, rotulo: 'Excluir', perigo: true }]) },
-      ],
-    }).toString();
-    pintar(el);
-  };
-  el.innerHTML = h`${cabecalhoRh('Eventos', 'Lista e gerenciamento dos eventos da empresa.', h`<button class="btn primary" data-acao="novo">Novo evento</button>`)}
-    <div data-kpis></div>
-    <div class="filtros">
-      <label>Pesquisar evento<input type="search" data-filtro="busca" placeholder="Título, tipo, organizador ou pessoa"></label>
-      <label>Tipo<select data-filtro="tipo" data-tipos><option value="">Todos os tipos</option></select></label>
-      <label>Mês<input type="month" data-filtro="mes"></label>
-    </div>
-    <div data-lista></div>`.toString();
-  el.addEventListener('input', (ev) => { const c = ev.target.dataset.filtro; if (c) { f[c] = ev.target.value; desenhar(); } });
-  const carregar = async () => {
-    [lista, tipos] = await Promise.all([api('/api/rh/eventos'), api('/api/rh/tipos-evento')]);
-    const sel = el.querySelector('[data-tipos]');
-    sel.innerHTML = h`<option value="">Todos os tipos</option>${tipos.map((t) => h`<option value="${t.id}" ${String(t.id) === f.tipo ? seguro('selected') : ''}>${t.icone} ${t.nome}</option>`)}`.toString();
-    desenhar();
-  };
-  const formEvento = async (e = null) => {
-    const ativos = tipos.filter((t) => t.ativo || (e && t.id === e.tipo_id));
-    if (!ativos.length) { avisar('Nenhum tipo de evento ativo. Cadastre ou ative um tipo em Estrutura organizacional.', 'erro'); return null; }
-    const pessoas = await opcoesPessoas();
-    return formulario({
-      titulo: e ? 'Editar evento' : 'Novo evento',
-      largo: true,
-      campos: [
-        { nome: 'titulo', rotulo: 'Título', obrigatorio: true, max: 140, largo: true },
-        { nome: 'tipo_id', rotulo: 'Tipo', tipo: 'select', obrigatorio: true, opcoes: ativos.map((t) => ({ valor: t.id, rotulo: `${t.icone} ${t.nome}` })) },
-        { nome: 'usuario_id', rotulo: 'Funcionário vinculado (opcional)', tipo: 'select', vazio: 'Todos os funcionários', opcoes: pessoas },
-        { nome: 'data', rotulo: 'Data', tipo: 'data', obrigatorio: true },
-        { nome: 'data_fim', rotulo: 'Data final', tipo: 'data' },
-        { nome: 'hora_inicio', rotulo: 'Início', placeholder: 'HH:MM', max: 5 },
-        { nome: 'hora_fim', rotulo: 'Término', placeholder: 'HH:MM', max: 5 },
-        { nome: 'descricao', rotulo: 'Descrição', tipo: 'textarea', max: 1000 },
-        { tipo: 'html', html: h`<p class="sub" data-regras></p>` },
-      ],
-      valores: e || { data: hojeISO() },
-      aoMontar: (_dlg, form) => {
-        const mostrar = (nome, sim) => { form.elements[nome].closest('.campo').hidden = !sim; };
-        const atualizar = () => {
-          const t = tipos.find((x) => String(x.id) === form.elements.tipo_id.value);
-          const modo = t?.modo || 'DIA';
-          mostrar('data_fim', modo === 'PERIODO');
-          mostrar('hora_inicio', modo === 'HORAS');
-          mostrar('hora_fim', modo === 'HORAS');
-          form.elements.data.closest('.campo').querySelector('span').textContent = modo === 'PERIODO' ? 'Data inicial *' : 'Data *';
-          form.querySelector('[data-regras]').textContent = t ? `Modo: ${MODO[modo].toLowerCase()}. ${t.abona ? 'Abona horas no banco.' : 'Não abona horas.'}${t.dobra ? ' Horas trabalhadas contam em dobro.' : ''}` : '';
-        };
-        form.elements.tipo_id.addEventListener('change', atualizar);
-        atualizar();
-      },
-      botao: 'Salvar evento',
-      aoEnviar: (d, opId) => api(e ? `/api/rh/eventos/${e.id}` : '/api/rh/eventos', { metodo: e ? 'PUT' : 'POST', opId, dados: { ...d, ...(e ? { versao: e.versao } : {}) } }),
-    });
-  };
-  clicar(el, {
-    novo: async () => { if (await formEvento()) { avisar('Evento cadastrado. Já aparece no Calendário.'); await carregar(); } },
-    editar: async (eid) => { if (await formEvento(lista.find((x) => String(x.id) === eid))) { avisar('Evento salvo.'); await carregar(); } },
-    excluir: async (eid) => {
-      const e = lista.find((x) => String(x.id) === eid);
-      await pedir(confirmar, { titulo: 'Excluir evento?', descricao: `"${e.titulo}" será removido do calendário e do banco de horas.`, perigo: true, botao: 'Excluir',
-        aoEnviar: (_m, opId) => api(`/api/rh/eventos/${e.id}`, { metodo: 'DELETE', opId, dados: {} }) });
-      avisar('Evento excluído.');
       await carregar();
     },
   });

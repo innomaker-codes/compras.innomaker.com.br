@@ -1,10 +1,9 @@
 // Regras do módulo Manutenção (docs/manutencao.md).
-// Papéis: qualquer funcionário solicita; o técnico tem a área "manutencao"; o gestor é o Gerente do
-// centro de custo Manutenção (ou o substituto dele); o Diretor desse centro e o ADM veem tudo.
+// Qualquer funcionário pode atender uma OM; o grupo de login Grupo_Manutencao dá gestão.
 import { erro } from './http.js';
 import { idsComArea } from './auth.js';
 import { proximo, pad } from './codigos.js';
-import { podeAprovarPor, comSubstitutos, registrarDecisao, ehServico, SERVICO_SQL } from './regras.js';
+import { podeAprovarPor, registrarDecisao, ehServico, SERVICO_SQL } from './regras.js';
 
 export const TIPOS = {
   PREVENTIVA: 'Preventiva', CORRETIVA_EMERGENCIAL: 'Corretiva emergencial', CORRETIVA_PROGRAMADA: 'Corretiva programada',
@@ -52,7 +51,7 @@ export const BLOQUEIO_SQL = (e = 'e') => `(case
            order by f.codigo limit 1)
   end)`;
 
-// Centro de custo Manutenção (área). O Gerente dele é o gestor de manutenção.
+// Centro de custo usado nas compras de peças; os responsáveis aprovam as compras.
 export async function centroManutencao(q, { obrigatorio = true } = {}) {
   const c = (await q.query(
     `select * from centros_custo where tipo = 'AREA' and ativo
@@ -65,39 +64,37 @@ export async function centroManutencao(q, { obrigatorio = true } = {}) {
 // Papéis da pessoa no módulo.
 export async function papelManutencao(q, user) {
   const c = await centroManutencao(q, { obrigatorio: false });
-  const gestor = Boolean(user.adm || (c && c.gerente_id && await podeAprovarPor(q, c.gerente_id, user.id)));
+  const gestor = Boolean(user.adm || (user.permissoes || []).includes('manutencao'));
   // O substituto do Diretor (nas férias) tem o mesmo papel.
   const diretor = Boolean(c && c.diretor_id && await podeAprovarPor(q, c.diretor_id, user.id));
-  // Técnico = grupo Compras_Manutencao (ou área extra): vê o Painel de ativos, as OMs, o FAQ e o Manual.
-  // Qualquer funcionário pode receber uma OM na triagem; sem o grupo, atende por Minhas › Manutenção.
-  const tecnico = (user.permissoes || []).includes('manutencao');
-  // Gestão = gestor, Diretor e ADM: também Calendário, Planos preventivos e Indicadores.
-  const gestao = gestor || diretor || Boolean(user.adm);
-  return { gestor, diretor, tecnico, gestao, ve_tudo: gestao || tecnico, centro_id: c?.id || null };
+  // Ser técnico permite atender as OMs atribuídas; não concede consulta geral ou gestão.
+  const tecnico = true;
+  const gestao = gestor;
+  return { gestor, diretor, tecnico, gestao, ve_tudo: gestao, centro_id: c?.id || null };
 }
 
 export async function exigirGestor(q, user) {
   const p = await papelManutencao(q, user);
-  if (!p.gestor) throw erro(403, 'Só o gestor de manutenção (Gerente do centro Manutenção) ou o ADM faz isso.');
+  if (!p.gestor) throw erro(403, 'Só o grupo de gestão de manutenção ou o ADM faz isso.');
   return p;
 }
 
 export async function exigirGestao(q, user) {
   const p = await papelManutencao(q, user);
-  if (!p.gestao) throw erro(403, 'Esta tela é do gestor e do Diretor de manutenção.');
+  if (!p.gestao) throw erro(403, 'Esta tela é da gestão de manutenção.');
   return p;
 }
 
 export async function exigirVeTudo(q, user) {
   const p = await papelManutencao(q, user);
-  if (!p.ve_tudo) throw erro(403, 'Esta tela é do gestor, dos técnicos e do Diretor de manutenção.');
+  if (!p.ve_tudo) throw erro(403, 'Esta tela é da gestão de manutenção.');
   return p;
 }
 
-// Gestor(es) a avisar: o Gerente do centro Manutenção e quem o substitui.
+// A triagem e os avisos operacionais vão para quem tem o grupo de gestão no login.
 export async function idsGestores(q) {
-  const c = await centroManutencao(q, { obrigatorio: false });
-  return c?.gerente_id ? comSubstitutos(q, [c.gerente_id]) : idsComArea(q, 'adm');
+  const ids = await idsComArea(q, 'manutencao');
+  return ids.length ? ids : idsComArea(q, 'adm');
 }
 
 export async function equipamentoOu404(q, estoqueId, { paraAtualizar = false } = {}) {

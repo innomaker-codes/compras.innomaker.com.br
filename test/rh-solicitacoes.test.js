@@ -27,7 +27,7 @@ const periodos=[{data:'2030-01-07',blocos:['08:00','08:30']},{data:'2030-01-09',
 const corpo=(extra={})=>({formato:'DETALHADO',tipo:'FOLGA',motivo:'Compromisso pessoal',observacao:'Retorno no próximo horário.',periodos,...extra});
 before(async()=>{
   await semear();db=await obterBanco();
-  await db.query("update usuarios set grupos=array_append(grupos,'RH') where email=$1",[R]);
+  await db.query("update usuarios set grupos=array_append(grupos, 'Grupo_RH') where email=$1",[R]);
   ({server:servidor}=await criarServidor());await new Promise(r=>servidor.listen(0,'127.0.0.1',r));base=`http://127.0.0.1:${servidor.address().port}`;
   uid=ok(await chamar(F,'GET','/api/me')).usuario.id;rid=ok(await chamar(R,'GET','/api/me')).usuario.id;gid=ok(await chamar(G,'GET','/api/me')).usuario.id;
   await chamar(F,'GET','/api/rh/eu');

@@ -23,7 +23,7 @@ const ok=(r,status=200)=>{assert.equal(r.status,status,JSON.stringify(r.corpo));
 const conferir=async dados=>ok(await chamar(F,'POST','/api/rh/pedidos/conferir',dados));
 before(async()=>{
   await semear();db=await obterBanco();
-  await db.query("update usuarios set grupos=array_append(grupos,'RH') where email=$1",[R]);
+  await db.query("update usuarios set grupos=array_append(grupos, 'Grupo_RH') where email=$1",[R]);
   ({server:servidor}=await criarServidor());await new Promise(r=>servidor.listen(0,'127.0.0.1',r));base=`http://127.0.0.1:${servidor.address().port}`;
   uid=ok(await chamar(F,'GET','/api/me')).usuario.id;
   await chamar(F,'GET','/api/rh/eu');

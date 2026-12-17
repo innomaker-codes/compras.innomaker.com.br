@@ -21,7 +21,7 @@ before(async () => {
   await migrar({ silencioso: true });
   db = await obterBanco();
   const criar = async (email) => (await db.query(
-    `insert into usuarios (email, nome, grupos) values ($1, $1, '{funcionarios}') returning id`, [email],
+    `insert into usuarios (email, nome, grupos) values ($1, $1, '{Grupo_Funcionarios}') returning id`, [email],
   )).rows[0].id;
   ana = await criar('ana@innomaker.com.br');
   bia = await criar('bia@innomaker.com.br');

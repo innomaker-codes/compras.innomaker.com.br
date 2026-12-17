@@ -121,13 +121,13 @@ export const PAGINAS = {
   'manutencao-indicadores': manutencao.manutencaoIndicadores, 
   // FAQ e manual da manutenção viraram o FAQ e o Manual do site inteiro; os endereços antigos continuam abrindo.
   'manutencao-faq': faq, 'manutencao-manual': manual,
-  // Engenharia: cronogramas (Gantt, quadro, lista), feriados (ADM) e HH dos projetos (Financeiro).
+  // Engenharia: cronogramas (Gantt, quadro, lista) e HH dos projetos (Financeiro). Feriados (17/12/2026): no Calendário.
   // Cronogramas saiu do menu: a lista é Engenharia › Projetos (cada projeto tem a aba Cronograma).
-  cronogramas: leva('projetos'), cronograma: eng.cronograma, feriados: eng.feriados,
+  cronogramas: leva('projetos'), cronograma: eng.cronograma, feriados: leva('tarefas', 'aba=calendario'),
   // Tarefas: as do cronograma e as avulsas de cada pessoa. "Minhas tarefas" (antigo) leva para cá.
   tarefas, 'minhas-tarefas': leva('tarefas'),
   'fin-hh': { ...eng.finHH, menu: 'fin-hh', ver: veFinanceiro },
-  // RH: a Central de RH (grupo RH) e o Meu RH de cada pessoa; as horas nos projetos ficam no Meu RH.
+  // RH: a Central de RH (grupo Grupo_RH) e o Meu RH de cada pessoa; as horas nos projetos ficam no Meu RH.
   funcionarios: { ...rh.rh, menu: 'funcionarios', ver: () => pode('rh') },
   'planilha-horarios': {
     titulo: 'Planilha de horários', menu: 'planilha-horarios', ver: () => pode('rh'), entidades: ['rh'],

@@ -95,7 +95,7 @@ async function exigirVerPessoa(q, user, usuarioId) {
   if (usuarioId !== user.id && !(await veBancoDaEquipe(q, user))) throw erro(403, 'Você pode consultar somente o seu banco de horas.');
 }
 function exigirAlterarPessoa(user) {
-  if (!ehRH(user)) throw erro(403, 'Só o grupo RH altera o RH.');
+  if (!ehRH(user)) throw erro(403, 'Só o grupo Grupo_RH altera o RH.');
 }
 
 // Pessoa do PontoFácil escolhida no cadastro: precisa existir na cópia e não estar ligada a outro funcionário.
@@ -770,7 +770,7 @@ async function publicarPedidoAprovado(ctx,p){
 rotasRH.get('/rh/pedidos', async (req, res) => {
   const db = await obterBanco();
   const escopo = ['meus', 'aprovar', 'todos'].includes(req.query.escopo) ? req.query.escopo : 'meus';
-  if (escopo === 'todos' && !ehRH(req.user)) throw erro(403, 'A lista de todos os pedidos fica para o grupo RH.');
+  if (escopo === 'todos' && !ehRH(req.user)) throw erro(403, 'A lista de todos os pedidos fica para o grupo Grupo_RH.');
   const onde = { meus: 'p.usuario_id = $1', aprovar: `p.estado like 'PENDENTE%' and ${DECIDE_PEDIDO_SQL}`, todos: 'true' }[escopo];
   const params = escopo === 'aprovar' ? [req.user.id, ehRH(req.user), req.user.adm] : escopo === 'meus' ? [req.user.id] : [];
   const r = (await db.query(`${PEDIDO_SQL} where ${onde} order by p.criado_em desc limit 500`, params)).rows;

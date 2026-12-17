@@ -25,17 +25,18 @@ export const config = {
   emailPadraoDev: (env.DEV_EMAIL || '').toLowerCase(),
   // Grupos do Authelia (lldap) que liberam as áreas. Os nomes podem ser trocados no .env.
   grupos: {
-    funcionarios: env.GRUPO_FUNCIONARIOS || 'funcionarios',
+    funcionarios: env.GRUPO_FUNCIONARIOS || 'Grupo_Funcionarios',
     admin: env.GRUPO_ADMIN || 'sac_admin',
-    financeiro: env.GRUPO_FINANCEIRO || 'Compras_Financeiro',
-    suprimentos: env.GRUPO_SUPRIMENTOS || 'Compras_Suprimentos',
-    // Técnicos de manutenção: veem o menu Manutenção (Painel de ativos, OMs, FAQ e Manual).
-    // Qualquer funcionário pode receber uma OM; o gestor é o Gerente do centro de custo Manutenção.
-    manutencao: env.GRUPO_MANUTENCAO || 'Compras_Manutencao',
+    financeiro: env.GRUPO_FINANCEIRO || 'Grupo_Financeiro',
+    suprimentos: env.GRUPO_SUPRIMENTOS || 'Grupo_Suprimentos',
+    consulta: env.GRUPO_CONSULTA || 'Grupo_Consulta',
+    // Gestão de manutenção: triagem, planos, ativos e indicadores.
+    // Qualquer funcionário pode receber e atender uma OM, sem este grupo.
+    manutencao: env.GRUPO_MANUTENCAO || 'Grupo_Manutencao',
     // Engenharia: edita o cronograma e as tarefas de todos os projetos (o Gerente e o Diretor editam os seus).
-    engenharia: env.GRUPO_ENGENHARIA || 'Compras_Engenharia',
+    engenharia: env.GRUPO_ENGENHARIA || 'Grupo_Engenharia',
     // RH: vê e altera o RH de todos (funcionários, salário, ponto, banco de horas, pedidos e folha).
-    rh: env.GRUPO_RH || 'RH',
+    rh: env.GRUPO_RH || 'Grupo_RH',
   },
   // Endereço público do site, usado nos links dos e-mails.
   urlBase: (env.URL_BASE || `http://localhost:${env.PORT || 3000}`).replace(/\/+$/, ''),

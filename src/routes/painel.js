@@ -22,6 +22,7 @@ import { DECIDE_HORAS_SQL } from '../lib/engenharia-hh.js';
 import { DECIDE_PEDIDO_SQL, DECIDE_FOLHA_SQL } from './rh.js';
 import { ausenciasPendentes } from '../lib/ausencias.js';
 import { mudancasQueAguardam } from '../lib/compra-quantidade.js';
+import { DECIDE_CALENDARIO_SQL } from '../lib/calendario-edicao.js';
 
 export const rotasPainel = Router();
 
@@ -65,7 +66,9 @@ rotasPainel.get('/painel', async (req, res) => {
     // Ajustes de ponto pedidos no Meu RH: o RH decide (o próprio, só o ADM).
     + await n(`select count(*)::int as n from rh_ajustes_ponto a where ${DECIDE_AJUSTE_PONTO_SQL()}`, [u.id]);
   p.folha_aprovar = await n(`select count(*)::int as n from rh_folhas fo where ${DECIDE_FOLHA_SQL}`, [u.id, u.adm]);
-  p.aprovacoes += p.horas_aprovar + p.rh_aprovar + p.folha_aprovar;
+  // Calendário: feriados e eventos pedidos pelo ADM ou pelo RH, para o Diretor da Diretoria (ou o ADM).
+  p.calendario_aprovar = await n(`select count(*)::int as n from calendario_mudancas m where ${DECIDE_CALENDARIO_SQL}`, [u.id, u.adm]);
+  p.aprovacoes += p.horas_aprovar + p.rh_aprovar + p.folha_aprovar + p.calendario_aprovar;
   // Tarefas (aba Tarefas): as que recebi em aberto, as atrasadas e as que esperam a minha conferência.
   p.tarefas_atrasadas = await n(`select count(*)::int as n from eng_tarefas where responsavel_id = $1 and not resumo and situacao <> 'FEITO' and coalesce(prazo, fim) < $2`, [u.id, hojeISO()])
     + await n(`select count(*)::int as n from tarefas where responsavel_id = $1 and situacao in ('A_FAZER', 'FAZENDO') and prazo < $2`, [u.id, hojeISO()]);
@@ -244,8 +247,8 @@ async function consultaItens(db, query, user) {
   return r.rows;
 }
 
-// Quem abre a Consulta: Suprimentos, Consulta, Financeiro e quem cuida de algum centro de custo.
-export const abreConsulta = (user) => pode(user, 'consulta', 'suprimentos', 'financeiro') || (user.cuida || []).length > 0;
+// Consulta inclui o acesso automático de gerentes, diretores e substitutos de centros ativos.
+export const abreConsulta = (user) => pode(user, 'consulta', 'suprimentos', 'financeiro');
 rotasPainel.get('/consulta/itens', async (req, res) => {
   if (!abreConsulta(req.user)) throw erro(403, 'Você não tem permissão para esta ação.');
   const db = await obterBanco();

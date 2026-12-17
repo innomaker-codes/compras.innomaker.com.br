@@ -8,13 +8,11 @@ QR). Começa do zero, sem importar a planilha antiga.
 - **Técnico da OM:** qualquer funcionário pode ser escolhido na triagem. Atende por Minhas ›
   Manutenção › Que atendo: registra o serviço, dá baixa de peças do estoque, pede peças, finaliza
   e pode transformar a OM em FAQ.
-- **Grupo de técnicos:** grupo `Compras_Manutencao` do login (área `manutencao`). Vê também o menu
-  Manutenção: Painel de ativos e Ordens de manutenção. Cuida (com o gestor) do assunto Manutenção
-  do FAQ do site.
-- **Gestor de manutenção:** o Gerente do centro de custo "Manutenção" (e os substitutos dele).
+- **Gestor de manutenção:** grupo `Grupo_Manutencao` recebido do login (área `manutencao`).
   Faz a triagem e distribui as OMs, cria planos preventivos, cuida do assunto Manutenção do FAQ, vê o painel e os
-  indicadores. Aprova as compras de peças (é o Gerente do centro).
-- **Diretor do centro Manutenção:** vê tudo; faz a aprovação comercial das compras de peças.
+  indicadores. O grupo vem do Authelia/lldap, sem configuração pelo ADM do sistema.
+- **Gerente e Diretor do centro Manutenção:** aprovam as compras de peças conforme o fluxo de compras.
+  Esse vínculo não concede gestão operacional de manutenção; para isso é necessário o grupo do login.
 - **ADM:** tudo.
 
 ## Equipamentos (pai e filhos)
@@ -76,9 +74,9 @@ QR). Começa do zero, sem importar a planilha antiga.
 ## Telas
 - **Minhas › Manutenção:** minhas solicitações, OMs que atendo, "Solicitar manutenção", atalhos
   para o FAQ (assunto Manutenção) e para o Manual.
-- **Menu Manutenção (grupo de técnicos, gestor, diretor, ADM):** Painel de ativos (pais com
+- **Menu Manutenção (grupo de gestão `Grupo_Manutencao` e ADM):** Painel de ativos (pais com
   filhos e situação), OMs.
-- **Só gestor, diretor e ADM:** Calendário das manutenções (preventivas e OMs por dia/semana/mês),
+- **Gestão de manutenção e ADM:** Calendário das manutenções (preventivas e OMs por dia/semana/mês),
   Planos preventivos, Indicadores (disponibilidade, MTTR, MTBF, lead time, preventiva × corretiva,
   custo por equipamento, itens que mais falham, divisão pelos três caminhos com tempo e custo de
   cada um, gasto com terceiros; Excel e PDF).
@@ -113,7 +111,7 @@ QR). Começa do zero, sem importar a planilha antiga.
 1. Deploy normal: as migrações `032`, `033`, `035` (caminhos da OM e serviço prestado) e `036` (FAQ do site) rodam
    sozinhas ao subir o servidor. OMs que já estavam em andamento precisam do diagnóstico antes de
    registrar serviço ou finalizar.
-2. No login (lldap/Authelia), criar o grupo `Compras_Manutencao` e colocar nele quem deve ver o
+2. No login (lldap/Authelia), criar o grupo `Grupo_Manutencao` e colocar nele quem deve ver o
    menu Manutenção (padrão; outro nome com `GRUPO_MANUTENCAO` no `.env`). Não precisa estar no
    grupo para ser escolhido como técnico de uma OM.
 3. Em Centros de custo, conferir que a área **Manutenção** existe e está ativa, com o Gerente

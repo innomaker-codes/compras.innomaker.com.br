@@ -1,5 +1,5 @@
 // Módulo Manutenção (docs/manutencao.md): solicitação por qualquer funcionário, triagem do gestor
-// (Gerente do centro Manutenção), técnico, registros, peças (estoque e compra), finalização,
+// (grupo Grupo_Manutencao do login), técnico, registros, peças (estoque e compra), finalização,
 // pai e componentes, bloqueio de empréstimo LAVA, preventivas automáticas, calendário,
 // indicadores e FAQ. Roda num banco em memória.
 import { test, before, after } from 'node:test';
@@ -53,13 +53,14 @@ async function chamar(email, metodo, url, dados) {
 const ok = (r, status = 200) => { assert.equal(r.status, status, JSON.stringify(r.corpo)); return r.corpo; };
 const om = async (quem = P.gestor) => ok(await chamar(quem, 'GET', `/api/manutencao/oms/${ctx.om.id}`));
 
-test('papéis: gestor é o Gerente do centro Manutenção; técnico vem do grupo Compras_Manutencao; funcionário só solicita', async () => {
+test('papéis: gestão vem do grupo do login; qualquer funcionário pode atender como técnico', async () => {
   const g = ok(await chamar(P.gestor, 'GET', '/api/manutencao/papel'));
   assert.equal(g.gestor, true);
   assert.ok(g.tecnicos.some((t) => t.nome === 'Técnico de Manutenção'));
   const t = ok(await chamar(P.tec, 'GET', '/api/manutencao/papel'));
-  assert.equal(t.tecnico, true); assert.equal(t.gestor, false); assert.equal(t.ve_tudo, true);
+  assert.equal(t.tecnico, true); assert.equal(t.gestor, false); assert.equal(t.ve_tudo, false);
   const s = ok(await chamar(P.sol, 'GET', '/api/manutencao/papel'));
+  assert.equal(s.tecnico, true);
   assert.equal(s.ve_tudo, false);
   assert.equal((await chamar(P.sol, 'GET', '/api/manutencao/oms?escopo=todas')).status, 403);
   assert.equal((await chamar(P.sol, 'GET', '/api/manutencao/planos')).status, 403);
@@ -353,7 +354,8 @@ test('calendário, planos e indicadores só para a gestão; exportação para a 
   assert.equal((await chamar(P.tec, 'GET', '/api/manutencao/indicadores')).status, 403);
   const cal = ok(await chamar(P.gestor, 'GET', `/api/manutencao/calendario?mes=${hoje}`));
   assert.ok(Array.isArray(cal.eventos));
-  const ind = ok(await chamar(P.diretora, 'GET', '/api/manutencao/indicadores'));
+  assert.equal((await chamar(P.diretora, 'GET', '/api/manutencao/indicadores')).status, 403, 'ser Diretor do centro não concede gestão');
+  const ind = ok(await chamar(P.gestor, 'GET', '/api/manutencao/indicadores'));
   assert.ok(ind.oms >= 2);
   assert.ok(ind.custo > 0);
   assert.ok(ind.equipamentos >= 3);
@@ -366,8 +368,9 @@ test('calendário, planos e indicadores só para a gestão; exportação para a 
   assert.equal(csv.status, 200);
   assert.match(await csv.text(), /OM-0001/);
   assert.equal((await chamar(P.sol, 'GET', '/api/manutencao/indicadores')).status, 403);
-  // Painel de ativos: OM mais urgente, preventiva e LAVA de cada equipamento; técnico vê, funcionário não.
-  const painel = ok(await chamar(P.tec, 'GET', '/api/manutencao/painel-ativos'));
+  // Painel de ativos: consulta geral da gestão; técnico atende somente suas OMs.
+  assert.equal((await chamar(P.tec, 'GET', '/api/manutencao/painel-ativos')).status, 403);
+  const painel = ok(await chamar(P.gestor, 'GET', '/api/manutencao/painel-ativos'));
   const drone = painel.find((x) => x.id === ctx.drone.id);
   assert.ok(['EM_DIA', 'VENCE', 'ATRASADA', 'SEM'].includes(drone.preventiva_status));
   assert.equal(typeof drone.lava_em_posse, 'number');
@@ -377,11 +380,11 @@ test('calendário, planos e indicadores só para a gestão; exportação para a 
   assert.ok(ok(await chamar(P.gestor, 'GET', '/api/busca?q=OM-0001')).some((x) => x.tipo === 'Manutenção'));
 });
 
-test('grupo Compras_Manutencao dá o menu de técnico; funcionário comum não', async () => {
+test('grupo Grupo_Manutencao dá gestão; funcionário comum mantém o atendimento das próprias OMs', async () => {
   const { config } = await import('../src/config.js');
   const { permissoesEfetivas } = await import('../src/lib/auth.js');
-  assert.equal(config.grupos.manutencao, 'Compras_Manutencao');
-  assert.deepEqual(permissoesEfetivas({ grupos: [config.grupos.funcionarios, 'compras_manutencao'], permissoes: [] }), ['solicitacao', 'minhas', 'manutencao']);
+  assert.equal(config.grupos.manutencao, 'Grupo_Manutencao');
+  assert.deepEqual(permissoesEfetivas({ grupos: [config.grupos.funcionarios, 'grupo_manutencao'], permissoes: [] }), ['solicitacao', 'minhas', 'manutencao']);
   assert.deepEqual(permissoesEfetivas({ grupos: [config.grupos.funcionarios], permissoes: [] }), ['solicitacao', 'minhas']);
 });
 

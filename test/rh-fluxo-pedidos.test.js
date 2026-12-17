@@ -16,7 +16,7 @@ before(async()=>{
   await semear();db=await obterBanco();
   for(const [k,rh]of [['func',false],['rh',true],['gestor',false],['diretor',false],['outro',false]]){
     const email=`fluxo-${k}@teste.test`,nome=`Pessoa ${k}`;
-    const id=(await db.query('insert into usuarios(nome,email,grupos) values($1,$2,$3) returning id',[nome,email,rh?['funcionarios','RH']:['funcionarios']])).rows[0].id;
+    const id=(await db.query('insert into usuarios(nome,email,grupos) values($1,$2,$3) returning id',[nome,email,rh?['Grupo_Funcionarios','Grupo_RH']:['Grupo_Funcionarios']])).rows[0].id;
     await db.query("insert into rh_funcionarios(usuario_id,efetivacao,admissao,banco_inicio,credito_inicial_min) values($1,'2020-01-01','2020-01-01','2020-01-01',6000)",[id]);
     await db.query("insert into rh_jornadas(usuario_id,inicio,dias_semana,entrada,intervalo_inicio,intervalo_fim,saida) values($1,'2020-01-01','{1,2,3,4,5}','08:00','12:00','13:00','16:00')",[id]);pessoas[k]={id,email,nome};
   }

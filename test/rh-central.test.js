@@ -28,7 +28,7 @@ let servidor;
 before(async () => {
   await semear();
   const db = await obterBanco();
-  await db.query(`update usuarios set grupos = array_append(grupos, 'RH') where email = $1`, [RH]);
+  await db.query(`update usuarios set grupos = array_append(grupos, 'Grupo_RH') where email = $1`, [RH]);
   ({ server: servidor } = await criarServidor());
   await new Promise((r) => servidor.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${servidor.address().port}`;
@@ -53,7 +53,7 @@ test('Banco em Minhas: funcionário vê o próprio, gestor vê todos, RH e ADM e
   const db = await obterBanco();
   const usuarioId = await idDe(FUNC);
   const rhId = await idDe(RH);
-  const outroId = (await db.query("insert into usuarios(email,nome,grupos) values('banco-outra-area@innomaker.test','Pessoa de outra área','{funcionarios}') returning id")).rows[0].id;
+  const outroId = (await db.query("insert into usuarios(email,nome,grupos) values('banco-outra-area@innomaker.test','Pessoa de outra área','{Grupo_Funcionarios}') returning id")).rows[0].id;
   await db.query('insert into rh_funcionarios(usuario_id,departamento) values($1,\'Outra área\')',[outroId]);
   const minhas = ok(await chamar(FUNC, 'GET', '/api/rh/banco/pessoas'));
   assert.equal(minhas.ve_todos,false);
@@ -82,7 +82,7 @@ test('Banco em Minhas: funcionário vê o próprio, gestor vê todos, RH e ADM e
 test('Férias usam a efetivação, acumulam pontos e reservam cada ponto em um único pedido', async () => {
   const db = await obterBanco();
   const email = 'ferias-acumuladas@innomaker.test';
-  const uid = (await db.query("insert into usuarios (email, nome, grupos) values ($1, 'Pessoa Férias', '{funcionarios}') returning id", [email])).rows[0].id;
+  const uid = (await db.query("insert into usuarios (email, nome, grupos) values ($1, 'Pessoa Férias', '{Grupo_Funcionarios}') returning id", [email])).rows[0].id;
   await db.query("insert into rh_funcionarios (usuario_id, admissao, efetivacao) values ($1, '2020-01-01', '2029-01-10')", [uid]);
   // Matrícula antiga não antecipa a aquisição desde a efetivação recente.
   assert.equal((await chamar(email, 'POST', '/api/rh/pedidos', { tipo:'FERIAS', inicio:'2030-01-09' })).status, 400);
@@ -161,7 +161,13 @@ test('Estrutura organizacional e tipos de evento: só o ADM altera; renomear atu
   ok(await chamar(ADM, 'POST', '/api/rh/tipos-evento', { nome: 'Feira', organizador: 'Comercial', modo: 'PERIODO', dobra: true, ativo: true, cor: '#2563eb', icone: '🎪' }), 201);
 });
 
-test('Eventos: o ADM cadastra direto; aparecem no Calendário de quem é deles; abonam ou dobram no banco de horas', async () => {
+// Feriados e eventos mudam por pedido no Calendário (17/12/2026): o RH pede e, sem Diretoria cadastrada, o ADM aprova.
+async function aprovado(corpo) {
+  const p = ok(await chamar(RH, 'POST', '/api/calendario/mudancas', corpo), 201);
+  return ok(await chamar(ADM, 'POST', `/api/calendario/mudancas/${p.id}/decidir`, { aprovar: true }));
+}
+
+test('Eventos: pedidos no Calendário valem depois da aprovação; aparecem no Calendário de quem é deles; abonam ou dobram no banco de horas', async () => {
   const db = await obterBanco();
   const funcId = await idDe(FUNC);
   const gerenteId = await idDe(GERENTE);
@@ -169,10 +175,14 @@ test('Eventos: o ADM cadastra direto; aparecem no Calendário de quem é deles; 
   const tipos = ok(await chamar(ADM, 'GET', '/api/rh/tipos-evento'));
   const recesso = tipos.find((t) => t.nome === 'Recesso');
   const reuniao = tipos.find((t) => t.nome === 'Reunião');
-  assert.equal((await chamar(FUNC, 'POST', '/api/rh/eventos', { titulo: 'Festa', tipo_id: recesso.id, data: '2026-11-04' })).status, 403);
-  assert.equal((await chamar(ADM, 'POST', '/api/rh/eventos', { titulo: 'Sem fim', tipo_id: recesso.id, data: '2026-11-04', data_fim: '2026-11-01' })).status, 400);
-  const ev = ok(await chamar(ADM, 'POST', '/api/rh/eventos', { titulo: 'Recesso de teste', tipo_id: recesso.id, data: '2026-11-04', data_fim: '2026-11-04' }), 201);
-  ok(await chamar(ADM, 'POST', '/api/rh/eventos', { titulo: 'Reunião do Gerente', tipo_id: reuniao.id, usuario_id: gerenteId, data: '2026-11-05', hora_inicio: '09:00', hora_fim: '10:00' }), 201);
+  const pedirEvento = (email, dados) => chamar(email, 'POST', '/api/calendario/mudancas', { entidade: 'EVENTO', acao: 'CRIAR', dados });
+  assert.equal((await pedirEvento(FUNC, { titulo: 'Festa', tipo_id: recesso.id, data: '2026-11-04' })).status, 403);
+  assert.equal((await pedirEvento(RH, { titulo: 'Sem fim', tipo_id: recesso.id, data: '2026-11-04', data_fim: '2026-11-01' })).status, 400);
+  assert.equal((await chamar(ADM, 'POST', '/api/rh/eventos', { titulo: 'Direto', tipo_id: recesso.id, data: '2026-11-04', data_fim: '2026-11-04' })).status, 404, 'sem atalho');
+  const p = ok(await pedirEvento(RH, { titulo: 'Recesso de teste', tipo_id: recesso.id, data: '2026-11-04', data_fim: '2026-11-04' }), 201);
+  assert.equal(diaDe(ok(await chamar(FUNC, 'GET', '/api/rh/banco?mes=2026-11')), '2026-11-04').abono, 0, 'só depois da aprovação');
+  const ev = { id: ok(await chamar(ADM, 'POST', `/api/calendario/mudancas/${p.id}/decidir`, { aprovar: true })).alvo_id };
+  await aprovado({ entidade: 'EVENTO', acao: 'CRIAR', dados: { titulo: 'Reunião do Gerente', tipo_id: reuniao.id, usuario_id: gerenteId, data: '2026-11-05', hora_inicio: '09:00', hora_fim: '10:00' } });
   // Banco de horas: o recesso abona o dia inteiro previsto; o outro dia segue normal.
   const banco = ok(await chamar(FUNC, 'GET', '/api/rh/banco?mes=2026-11'));
   const d4 = diaDe(banco, '2026-11-04');
@@ -185,8 +195,8 @@ test('Eventos: o ADM cadastra direto; aparecem no Calendário de quem é deles; 
   const doFunc = await cal(FUNC);
   assert.ok(doFunc.some((t) => t.includes('Recesso de teste')) && !doFunc.some((t) => t.includes('Reunião do Gerente')), JSON.stringify(doFunc));
   assert.ok((await cal(GERENTE)).some((t) => t.includes('Reunião do Gerente')));
-  // Excluir tira do calendário e do banco.
-  ok(await chamar(ADM, 'DELETE', `/api/rh/eventos/${ev.id}`));
+  // Excluir (aprovado) tira do calendário e do banco.
+  await aprovado({ entidade: 'EVENTO', acao: 'EXCLUIR', alvo_id: ev.id });
   assert.ok(!(await cal(FUNC)).some((t) => t.includes('Recesso de teste')));
   assert.equal(diaDe(ok(await chamar(FUNC, 'GET', '/api/rh/banco?mes=2026-11')), '2026-11-04').abono, 0);
   // Tipo com eventos não se exclui (desativa).
@@ -253,7 +263,7 @@ test('Centro de custo que não recebe compras some da solicitação e recusa ped
 
 test('RH gerencia totais por dia com fim de vigência; histórico importado permanece preservado', async () => {
   const db=await obterBanco();
-  const uid=(await db.query("insert into usuarios(email,nome,grupos) values('horario-api@innomaker.test','Pessoa Horário','{funcionarios}') returning id")).rows[0].id;
+  const uid=(await db.query("insert into usuarios(email,nome,grupos) values('horario-api@innomaker.test','Pessoa Horário','{Grupo_Funcionarios}') returning id")).rows[0].id;
   await db.query("insert into rh_funcionarios(usuario_id,banco_inicio) values($1,'2026-04-27')",[uid]);
   const dados={periodo:'2026.1',vigencia:'2026-04-27',vigencia_fim:'2026-08-02',blocos:{},minutos_dia:{0:0,1:240,2:240,3:240,4:240,5:240,6:0}};
   assert.equal((await chamar(FUNC,'POST',`/api/rh/planilhas/${uid}`,dados)).status,403);

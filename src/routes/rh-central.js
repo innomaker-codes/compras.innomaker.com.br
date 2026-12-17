@@ -210,71 +210,8 @@ rotasRHCentral.get('/rh/eventos', async (req, res) => {
   res.json(lista);
 });
 
-async function lerEvento(q, b) {
-  const tipo = (await q.query('select * from rh_tipos_evento where id = $1', [id(b.tipo_id, 'Tipo')])).rows[0];
-  if (!tipo) throw erro(400, 'Escolha o tipo do evento.');
-  const data = dataISO(b.data, tipo.modo === 'PERIODO' ? 'Data inicial' : 'Data');
-  let dataFim = data;
-  let horaInicio = null;
-  let horaFim = null;
-  if (tipo.modo === 'PERIODO') {
-    dataFim = dataISO(b.data_fim, 'Data final');
-    if (dataFim < data) throw erro(400, 'A data final precisa ser igual ou depois da inicial.');
-  }
-  if (tipo.modo === 'HORAS') {
-    const ini = minutosDe(b.hora_inicio);
-    const fim = minutosDe(b.hora_fim);
-    if (ini == null) throw erro(400, 'Preencha o início (HH:MM).');
-    if (fim == null) throw erro(400, 'Preencha o término (HH:MM).');
-    if (fim <= ini) throw erro(400, 'O término precisa ser depois do início.');
-    horaInicio = horaDe(ini);
-    horaFim = horaDe(fim);
-  }
-  const usuarioId = idOpcional(b.usuario_id, 'Funcionário vinculado');
-  if (usuarioId && !(await q.query('select 1 from usuarios where id = $1', [usuarioId])).rows[0]) throw erro(400, 'Funcionário não encontrado.');
-  return {
-    tipo,
-    titulo: texto(b.titulo, 'Título', { max: 140, obrigatorio: true }),
-    descricao: textoLongo(b.descricao, 'Descrição', { max: 1000 }),
-    usuario_id: usuarioId, data, data_fim: dataFim, hora_inicio: horaInicio, hora_fim: horaFim,
-  };
-}
-
-rotasRHCentral.post('/rh/eventos', exigir('adm'), mutacao(async ({ q, user, auditar, avisar }, req) => {
-  const d = await lerEvento(q, req.body);
-  if (!d.tipo.ativo) throw erro(400, 'Este tipo de evento está desativado. Ative em Estrutura organizacional › Tipos de eventos.');
-  const novo = (await q.query(
-    `insert into rh_eventos (titulo, tipo_id, usuario_id, data, data_fim, hora_inicio, hora_fim, descricao, criado_por)
-     values ($1, $2, $3, $4, $5, $6, $7, $8, $9) returning id`,
-    [d.titulo, d.tipo.id, d.usuario_id, d.data, d.data_fim, d.hora_inicio, d.hora_fim, d.descricao, user.id],
-  )).rows[0];
-  await auditar('rh_evento', novo.id, 'Evento cadastrado', null, { ...d, tipo: d.tipo.nome });
-  avisar('rh_evento', novo.id);
-  return { status: 201, corpo: novo };
-}));
-
-rotasRHCentral.put('/rh/eventos/:id', exigir('adm'), mutacao(async ({ q, auditar, avisar }, req) => {
-  const atual = (await q.query('select * from rh_eventos where id = $1 and ativo', [id(req.params.id)])).rows[0];
-  if (!atual) throw erro(404, 'Evento não encontrado.');
-  const d = await lerEvento(q, req.body);
-  if (!d.tipo.ativo && d.tipo.id !== atual.tipo_id) throw erro(400, 'Este tipo de evento está desativado. Escolha outro tipo.');
-  const novo = (await q.query(
-    `update rh_eventos set titulo = $3, tipo_id = $4, usuario_id = $5, data = $6, data_fim = $7, hora_inicio = $8, hora_fim = $9, descricao = $10,
-            atualizado_em = now(), versao = versao + 1 where id = $1 and versao = $2 returning id`,
-    [atual.id, versao(req.body.versao), d.titulo, d.tipo.id, d.usuario_id, d.data, d.data_fim, d.hora_inicio, d.hora_fim, d.descricao],
-  )).rows[0];
-  if (!novo) throw erro(409, 'Outra pessoa alterou este evento. A tela foi atualizada.');
-  await auditar('rh_evento', atual.id, 'Evento alterado', atual, { ...d, tipo: d.tipo.nome });
-  avisar('rh_evento', atual.id);
-}));
-
-rotasRHCentral.delete('/rh/eventos/:id', exigir('adm'), mutacao(async ({ q, auditar, avisar }, req) => {
-  const atual = (await q.query('select * from rh_eventos where id = $1 and ativo', [id(req.params.id)])).rows[0];
-  if (!atual) throw erro(404, 'Evento não encontrado.');
-  await q.query('update rh_eventos set ativo = false, atualizado_em = now(), versao = versao + 1 where id = $1', [atual.id]);
-  await auditar('rh_evento', atual.id, 'Evento excluído', { titulo: atual.titulo }, null);
-  avisar('rh_evento', atual.id);
-}));
+// Criar, alterar e excluir eventos: só por pedido no Calendário, com aprovação do Diretor da Diretoria
+// (src/routes/calendario-mudancas.js, 17/12/2026).
 
 // ---------------- Planilha de Horas ----------------
 

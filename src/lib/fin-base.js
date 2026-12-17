@@ -1,5 +1,5 @@
 // Financeiro: peças comuns a todos os módulos /fin (docs/financeiro-erp.md).
-// - Acesso: área financeiro (grupo Compras_Financeiro) e ADM. Dentro dele, o perfil de cada pessoa
+// - Acesso: área financeiro (grupo Grupo_Financeiro) e ADM. Dentro dele, o perfil de cada pessoa
 //   (ADM › Acessos) diz o que ela pode gravar: Administrador, Financeiro, Aprovador ou Só leitura.
 // - Configuração (fin_cfg), datas de bloqueio, alçadas e aprovações (com ganchos por entidade).
 // - Arquivos enviados ao Financeiro (fin_arquivos).

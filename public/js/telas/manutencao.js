@@ -888,10 +888,10 @@ export const manutencaoIndicadores = {
 export const GUIAS_MANUTENCAO = [
   ['quem', 'Quem faz o quê', [
     'Qualquer funcionário solicita manutenção e acompanha em Minhas › Manutenção.',
-    'O gestor de manutenção é o Gerente do centro de custo Manutenção (ou o substituto dele): faz a triagem, escolhe o técnico, cria os planos preventivos e aprova as compras de peças.',
+    'O grupo Grupo_Manutencao recebido no login dá gestão de manutenção: faz a triagem, escolhe o técnico e cria os planos preventivos.',
     'Qualquer funcionário pode ser escolhido como técnico de uma OM: atende por Minhas › Manutenção › Que atendo (inicia o serviço, registra o que fez, usa peças do estoque, pede peças para compra, finaliza e pode transformar a OM em FAQ).',
-    'Quem está no grupo de técnicos (Compras_Manutencao) vê também, no menu Manutenção, o Painel de ativos e as Ordens de manutenção, e cuida (com o gestor) do assunto Manutenção do FAQ. Calendário, Planos preventivos e Indicadores são do gestor, do Diretor e do ADM.',
-    'O Diretor do centro Manutenção vê todas as telas e faz a aprovação comercial das compras de peças, como em qualquer compra.',
+    'A gestão de manutenção e o ADM veem o Painel de ativos, todas as OMs, Calendário, Planos preventivos e Indicadores, e cuidam do assunto Manutenção do FAQ.',
+    'O Gerente e o Diretor do centro Manutenção aprovam as compras de peças conforme o fluxo de compras. Esse vínculo não concede gestão operacional de manutenção.',
   ]],
   ['equipamentos', 'Equipamentos, principal e componentes', [
     'Todo equipamento está no Inventário, marcado como "passível de manutenção". Cada unidade tem o seu QR.',

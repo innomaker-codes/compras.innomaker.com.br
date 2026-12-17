@@ -13,10 +13,10 @@ async function chamar(email,metodo,url,dados,opId=crypto.randomUUID()){
   return {status:r.status,corpo:r.headers.get('content-type')?.includes('application/pdf')?Buffer.from(await r.arrayBuffer()):await r.json()};
 }
 const ok=(r,s=200)=>{assert.equal(r.status,s,Buffer.isBuffer(r.corpo)?'PDF':JSON.stringify(r.corpo));return r.corpo;};
-async function pessoa(registra=true){const n=++numero,email=`gestao-${n}@teste.test`,id=(await db.query("insert into usuarios(email,nome,grupos) values($1,$2,'{funcionarios}') returning id",[email,`Pessoa de conferência ${n}`])).rows[0].id;
+async function pessoa(registra=true){const n=++numero,email=`gestao-${n}@teste.test`,id=(await db.query("insert into usuarios(email,nome,grupos) values($1,$2,'{Grupo_Funcionarios}') returning id",[email,`Pessoa de conferência ${n}`])).rows[0].id;
   await db.query("insert into rh_funcionarios(usuario_id,registra_ponto,vinculo,admissao,efetivacao,ponto_id) values($1,$2,'ESTAGIO','2026-01-01','2020-01-01',$3)",[id,registra,99000+n]);
   await db.query("insert into rh_jornadas(usuario_id,inicio,dias_semana,entrada,saida) values($1,'2020-01-01','{0,1,2,3,4,5,6}','09:00','10:00')",[id]);return{id,email,ponto:99000+n};}
-before(async()=>{await semear();db=await obterBanco();await db.query("update usuarios set grupos=array_append(grupos,'RH') where email=$1",[RH]);({server}=await criarServidor());await new Promise(r=>server.listen(0,'127.0.0.1',r));base=`http://127.0.0.1:${server.address().port}`;});
+before(async()=>{await semear();db=await obterBanco();await db.query("update usuarios set grupos=array_append(grupos, 'Grupo_RH') where email=$1",[RH]);({server}=await criarServidor());await new Promise(r=>server.listen(0,'127.0.0.1',r));base=`http://127.0.0.1:${server.address().port}`;});
 after(async()=>{if(server){server.closeAllConnections();await new Promise(r=>server.close(r));}if(db)await db.fechar();});
 
 test('Matrícula automática segue o maior número, permite edição e impede equivalência duplicada com zeros',async()=>{
@@ -91,7 +91,7 @@ test('Fechamento oficial não repete créditos antigos; reserva folga e inclui m
   const {importarSaldosOficiaisRh}=await import('../src/db/importar-rh-saldos-oficiais.js');
   const p=await pessoa(),f=(await db.query('select f.matricula,u.nome from rh_funcionarios f join usuarios u on u.id=f.usuario_id where f.usuario_id=$1',[p.id])).rows[0];
   const gestor=(await db.query('select id from usuarios where email=$1',[RH])).rows[0].id;
-  await db.query("update rh_funcionarios set credito_inicial_min=3000 where usuario_id=$1",[p.id]);
+  await db.query("update rh_funcionarios set credito_inicial_min=3000,gestor_id=$2 where usuario_id=$1",[p.id,gestor]);
   await db.query("update rh_jornadas set dias_semana='{1,2,3,4,5}',entrada='08:00',intervalo_inicio='12:00',intervalo_fim='13:00',saida='16:00' where usuario_id=$1",[p.id]);
   await db.query("insert into rh_creditos(usuario_id,data,horas,tipo,motivo,origem_global) values($1,'2026-12-10',50,'AJUSTE','Crédito já contido no fechamento','google-rh:Creditos:teste-fechado')",[p.id]);
   const fechamento={versao:1,data:'2026-12-15',virada:'2026-12-16',saldos:[{matricula:f.matricula,nome:f.nome,saldo:'30:39'},{matricula:'99999',nome:'Histórico sem cadastro',saldo:'57:33'}]};

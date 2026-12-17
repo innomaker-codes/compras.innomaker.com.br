@@ -13,7 +13,7 @@ no alto e Manual e FAQ no pé.
 Caixa e bancos, Planejamento, DRE e relatórios, Ajustes, Centros de custo) abre para quem tem a área
 Financeiro. A área vem de três jeitos:
 
-- grupo **Compras_Financeiro** do login;
+- grupo **Grupo_Financeiro** do login;
 - **ADM** (grupo sac_admin);
 - área extra dada em **ADM › Acessos**.
 
@@ -40,7 +40,7 @@ Cadastro de clientes e fornecedores e a decisão sobre vouchers ficam só com o 
 - A aba Pagamentos de Aprovações: só quem tem a área Financeiro.
 
 Ponto de atenção: o perfil **Aprovador / Diretoria** só vale para quem também tem a área
-Financeiro. Um Diretor fora do grupo Compras_Financeiro não vê a fila de pagamentos para aprovar.
+Financeiro. Um Diretor fora do grupo Grupo_Financeiro não vê a fila de pagamentos para aprovar.
 
 Os nomes de cada pessoa, com áreas e perfil, ficam em ADM › Acessos.
 

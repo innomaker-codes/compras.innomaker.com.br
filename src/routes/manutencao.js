@@ -320,7 +320,7 @@ rotasManutencao.get('/manutencao/oms/:id', async (req, res) => {
       finalizar: exec && EXECUCAO.includes(om.estado) && Boolean(om.caminho),
       cancelar: aberta && (papel.gestor || (om.solicitante_id === req.user.id && om.estado === 'EM_ANALISE')),
       anexar: aberta,
-      faq: om.estado === 'FINALIZADA' && (papel.gestor || papel.tecnico || om.tecnico_id === req.user.id),
+      faq: om.estado === 'FINALIZADA' && (papel.gestor || om.tecnico_id === req.user.id),
     },
   });
 });

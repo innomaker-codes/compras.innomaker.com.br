@@ -1,5 +1,5 @@
 // RH (docs/rh.md): a Central de RH trazida do "Sistema Innomaker".
-//  - RH (só o grupo RH): funcionários, salário, jornada, ponto e banco de horas de cada pessoa, pedidos,
+//  - RH (só o grupo Grupo_RH): funcionários, salário, jornada, ponto e banco de horas de cada pessoa, pedidos,
 //    folha do mês e ajustes. O próprio ponto sempre exige aprovação do gerente/diretor do RH.
 //  - Meu RH (cada pessoa): o próprio banco de horas (com "Pedir ajuste do ponto"), os pedidos (férias,
 //    folga, atestado, prova) e as horas lançadas nos projetos.
@@ -330,7 +330,7 @@ export async function meusAjustesPonto(el) {
   return { recarregar: carregar };
 }
 
-// ---------------- RH (grupo RH) ----------------
+// ---------------- RH (grupo Grupo_RH) ----------------
 
 export const rh = {
   titulo: 'Funcionários',

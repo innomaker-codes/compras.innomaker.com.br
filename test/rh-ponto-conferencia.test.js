@@ -42,7 +42,7 @@ async function chamar(email,metodo,url,dados,opId=crypto.randomUUID()){
 }
 const ok=(r,s=200)=>{assert.equal(r.status,s,JSON.stringify(r.corpo));return r.corpo;};
 async function pessoa(role='normal'){
-  const n=++numero,email=`ponto-conferencia-${n}@teste.test`,grupos=role==='RH'?['funcionarios','RH']:['funcionarios'],perms=role==='Admin'?['adm']:[];
+  const n=++numero,email=`ponto-conferencia-${n}@teste.test`,grupos=role==='RH'?['Grupo_Funcionarios','Grupo_RH']:['Grupo_Funcionarios'],perms=role==='Admin'?['adm']:[];
   const id=(await db.query('insert into usuarios(email,nome,grupos,permissoes) values($1,$2,$3,$4) returning id',[email,`Pessoa ${n}`,grupos,perms])).rows[0].id,pontoId=700000+n;
   await db.query('insert into rh_funcionarios(usuario_id,ponto_id) values($1,$2)',[id,pontoId]);
   await db.query("insert into rh_jornadas(usuario_id,inicio,dias_semana,entrada,saida) values($1,'2020-01-01','{0,1,2,3,4,5,6}','09:00','18:00')",[id]);

@@ -58,8 +58,8 @@ before(async () => {
   await migrar({ silencioso: true });
   db = await obterBanco();
   await importarSC(db, pacote());
-  await db.query("update usuarios set grupos = array['funcionarios'] where email = 'adm@teste.invalid'");
-  await db.query("update usuarios set grupos = array['funcionarios', 'Compras_Financeiro'] where email = 'fin@teste.invalid'");
+  await db.query("update usuarios set grupos = array['Grupo_Funcionarios'] where email = 'adm@teste.invalid'");
+  await db.query("update usuarios set grupos = array['Grupo_Funcionarios', 'Grupo_Financeiro'] where email = 'fin@teste.invalid'");
   // No servidor, a migração 018 rodou depois da carga: traz os itens legados para a lista.
   const sql = fs.readFileSync(new URL('../src/db/migrations/018_nao_prevista_livre.sql', import.meta.url), 'utf8');
   await db.tx((q) => q.exec(sql.slice(sql.indexOf('create temp table nao_prev_novos'))));

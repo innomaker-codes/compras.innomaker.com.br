@@ -10,10 +10,14 @@ import { papelManutencao, ABERTAS_SQL } from '../lib/manutencao.js';
 import { eventosManutencao } from './manutencao.js';
 import { TIPO_AUSENCIA } from '../lib/ausencias.js';
 import { mudaPrazoAvulsa } from '../lib/tarefas.js';
+import { podeProporCalendario } from '../lib/calendario-edicao.js';
+import { aniversariantes } from '../lib/aniversarios.js';
 
 export const rotasCalendario = Router();
 const NOME_PEDIDO = { FERIAS: 'Férias', FOLGA: 'Folga', ATESTADO: 'Atestado', PROVA: 'Dia de prova' };
 const ocorrenciasPedido=(p,de,ate)=>p.periodos?.length ? p.periodos.filter(d=>d.data>=de&&d.data<=ate).map(d=>({...p,dia:d.data,inicio:d.data,fim:d.data,horas:d.blocos.length/2})) : [p];
+
+export const NOME_ABRANGENCIA = { NACIONAL: 'Feriado nacional', ESTADUAL: 'Feriado estadual (RJ)', MUNICIPAL: 'Feriado municipal (Niterói)', EMPRESA: 'Folga da empresa' };
 
 export const CAMADAS = {
   MINHAS: 'Minhas datas',
@@ -25,6 +29,7 @@ export const CAMADAS = {
   RH: 'RH',
   EVENTOS: 'Eventos da empresa',
   EQUIPE: 'Férias e folgas',
+  ANIVERSARIOS: 'Aniversariantes',
   FERIADOS: 'Feriados',
 };
 
@@ -39,11 +44,11 @@ export async function camadasDe(db, user) {
   // Engenharia: a área Engenharia vê as tarefas de todos os projetos; os outros, as suas e as dos centros de que cuidam.
   if (pode(user, 'engenharia') || (user.cuida || []).length
     || (await db.query('select 1 from eng_tarefas where responsavel_id = $1 limit 1', [user.id])).rows.length) lista.push('ENGENHARIA');
-  // Eventos (ADM › Configurações › Eventos) e férias e folgas da equipe: para todos, como na Central de RH antiga.
+  // Eventos da empresa (editados no Calendário) e férias e folgas da equipe: para todos, como na Central de RH antiga.
   // Quem é do RH já vê todas as ausências na camada RH (com os atestados).
   if (pode(user, 'rh')) lista.push('RH');
   else lista.push('EQUIPE');
-  lista.push('EVENTOS', 'FERIADOS');
+  lista.push('EVENTOS', 'ANIVERSARIOS', 'FERIADOS');
   return lista;
 }
 
@@ -72,6 +77,17 @@ rotasCalendario.get('/calendario/geral', async (req, res) => {
   const camadas = await camadasDe(db, u);
   const eventos = [];
   const add = (camada, e) => eventos.push({ camada, ...e, data: iso(e.data) });
+
+  // Recorrência anual pela data de nascimento da ficha do RH, inclusive na virada do ano.
+  for (const pessoa of await aniversariantes()) {
+    for (let ano = Number(ini.slice(0, 4)); ano <= Number(fim.slice(0, 4)); ano++) {
+      const data = `${ano}-${pessoa.dia}`;
+      if (data < ini || data > fim) continue;
+      // 29/02 aparece apenas nos anos bissextos, sem transferir para outra data.
+      if (new Date(`${data}T00:00:00Z`).toISOString().slice(0, 10) !== data) continue;
+      add('ANIVERSARIOS', { data, tipo: 'ANIVERSARIO', titulo: `🎂 ${pessoa.nome}`, sub: 'Aniversário' });
+    }
+  }
 
   // ---- Minhas datas: meus pedidos (data desejada), meus empréstimos LAVA (devolução), minhas OMs.
   for (const r of (await db.query(
@@ -224,16 +240,19 @@ rotasCalendario.get('/calendario/geral', async (req, res) => {
   }
 
   // ---- Eventos da empresa: os de todos e os ligados à pessoa (o RH e o ADM veem todos). Um por dia do período.
+  //      O ADM e o RH pedem mudanças clicando no evento (evento_id); só valem com a aprovação da Diretoria.
+  const edita = podeProporCalendario(u);
   if (camadas.includes('EVENTOS')) {
     const todos = u.adm || pode(u, 'rh');
     for (const r of (await db.query(
       `select e.id, e.titulo, e.data::text as data, e.data_fim::text as data_fim, to_char(e.hora_inicio, 'HH24:MI') as hora_inicio,
-              to_char(e.hora_fim, 'HH24:MI') as hora_fim, e.descricao, t.nome as tipo, t.icone, t.cor, t.abona, t.dobra, p.nome as pessoa
+              to_char(e.hora_fim, 'HH24:MI') as hora_fim, e.descricao, e.tipo_id, e.usuario_id, e.versao, t.nome as tipo, t.icone, t.cor, t.abona, t.dobra, p.nome as pessoa
          from rh_eventos e join rh_tipos_evento t on t.id = e.tipo_id left join usuarios p on p.id = e.usuario_id
         where e.ativo and e.data <= $2 and e.data_fim >= $1 and ($3 or e.usuario_id is null or e.usuario_id = $4)`, [ini, fim, todos, u.id])).rows) {
       for (let d = r.data < ini ? ini : r.data; d <= r.data_fim && d <= fim; d = new Date(Date.parse(`${d}T00:00:00Z`) + 86400000).toISOString().slice(0, 10)) {
         add('EVENTOS', {
-          data: d, tipo: 'EVENTO', titulo: `${r.icone} ${r.titulo}`, cor: r.cor, link: 'tarefas?aba=calendario',
+          data: d, tipo: 'EVENTO', titulo: `${r.icone} ${r.titulo}`, cor: r.cor,
+          evento: edita ? { id: r.id, titulo: r.titulo, tipo_id: r.tipo_id, usuario_id: r.usuario_id, data: r.data, data_fim: r.data_fim, hora_inicio: r.hora_inicio, hora_fim: r.hora_fim, descricao: r.descricao, versao: r.versao } : null,
           hora_inicio: r.hora_inicio || null, hora_fim: r.hora_fim || null,
           sub: [r.tipo, r.hora_inicio ? `${r.hora_inicio}–${r.hora_fim}` : '', r.pessoa ? `só ${r.pessoa}` : '', r.abona ? 'abona horas' : '', r.dobra ? 'horas em dobro' : ''].filter(Boolean).join(' · '),
         });
@@ -251,11 +270,13 @@ rotasCalendario.get('/calendario/geral', async (req, res) => {
     }
   }
 
-  // ---- Feriados do calendário (ADM › Feriados).
-  for (const r of (await db.query('select data, nome, abrangencia from feriados where conta and data between $1 and $2', [ini, fim])).rows) {
-    add('FERIADOS', { data: r.data, tipo: 'FERIADO', titulo: r.nome, sub: { NACIONAL: 'Feriado nacional', ESTADUAL: 'Feriado estadual (RJ)', MUNICIPAL: 'Feriado municipal (São Gonçalo)', EMPRESA: 'Folga da empresa' }[r.abrangencia] });
+  // ---- Feriados (editados no próprio Calendário, com aprovação da Diretoria).
+  for (const r of (await db.query(
+    `select id, data::text as data, nome, abrangencia, internacional, conferir, conta, observacao, (chave is not null) as padrao, versao
+       from feriados where conta and data between $1 and $2`, [ini, fim])).rows) {
+    add('FERIADOS', { data: r.data, tipo: 'FERIADO', titulo: r.nome, sub: NOME_ABRANGENCIA[r.abrangencia], feriado: edita ? r : null });
   }
 
   eventos.sort((x, y) => x.data.localeCompare(y.data) || camadas.indexOf(x.camada) - camadas.indexOf(y.camada));
-  res.json({ mes, camadas: camadas.map((id) => ({ id, rotulo: CAMADAS[id] })), eventos });
+  res.json({ mes, camadas: camadas.map((id) => ({ id, rotulo: CAMADAS[id] })), eventos, edita });
 });

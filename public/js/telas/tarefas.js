@@ -619,7 +619,7 @@ const ABAS = [['quadro', 'Quadro'], ['calendario', 'Calendário'], ['planilha', 
 
 export const tarefas = {
   titulo: 'Tarefas',
-  entidades: ['tarefa', 'cronograma', 'inspecao', 'compra', 'rh', 'rh_evento', 'rh_pedido'],
+  entidades: ['tarefa', 'cronograma', 'inspecao', 'compra', 'rh', 'rh_evento', 'rh_pedido', 'usuario', 'feriado', 'calendario_mudanca'],
   async montar(el, params) {
     let aba = ABAS.some(([a]) => a === params?.get('aba')) ? params.get('aba') : 'quadro';
     let filho = null;
