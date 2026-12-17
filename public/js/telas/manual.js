@@ -189,7 +189,7 @@ const SECOES = [
   // ---------------- RH ----------------
   ['meu-rh', 'RH', 'Banco de Horas', 'meu-rh', 'Todos', [
     'Banco de Horas (no alto do menu): o seu ponto do mês, dia a dia, com o previsto (da sua Planilha de Horas), o trabalhado, os abonos e o saldo. As batidas vêm do relógio de ponto (PontoFácil) e se atualizam sozinhas a cada poucos minutos; ninguém lança ponto à mão no sistema.',
-    'Eventos da empresa aparecem no dia: os que abonam (recesso, Carnaval, férias coletivas…) tiram as horas previstas; os de horas em dobro (trabalho em evento) contam o trabalhado em dobro (menos para estagiários). Sábado e domingo também contam em dobro.',
+    'Eventos da empresa aparecem no dia: os que abonam (recesso, Carnaval, férias coletivas…) tiram as horas previstas; os de horas em dobro contam o trabalhado em dobro. Sábado, domingo e feriado valem 2x para todos os vínculos, sem acumular multiplicadores.',
     'Ponto errado ou faltando? No dia, use ⋯ › Pedir ajuste do ponto: incluir uma batida que faltou, corrigir a hora ou o tipo de uma batida, ou tirar uma batida a mais. Explique o motivo e, se tiver, anexe o comprovante. O RH decide; aprovado, a correção vai para o PontoFácil (com o seu motivo) e o saldo se atualiza. Os seus pedidos e a situação de cada um ficam em Solicitações › Ajustes de ponto.',
     'Férias, folgas, atestados e dias de prova são pedidos em Minhas › Solicitações › Férias e folgas.',
     'Horas nos projetos: lance aqui as horas trabalhadas nas tarefas dos projetos.',

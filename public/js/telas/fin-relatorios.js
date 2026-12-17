@@ -56,8 +56,9 @@ export const finRazao = {
         ${abas([['balancete', 'Balancete'], ['razao', 'Lançamentos']], aba)}
         ${aba === 'balancete' ? tabela({ linhas: bal.contas, vazio: 'Nada lançado no período.', colunas: [
           { titulo: 'Conta', valor: (k) => h`<span class="fin-nivel-${nivelConta(k.codigo)} ${k.analitica ? '' : 'forte'}">${k.codigo} ${k.nome}</span>` },
+          { titulo: 'Saldo anterior', classe: 'num', valor: (k) => moedaOuTraco(k.saldo_anterior) },
           { titulo: 'Débito', classe: 'num', valor: (k) => moedaOuTraco(k.debito) }, { titulo: 'Crédito', classe: 'num', valor: (k) => moedaOuTraco(k.credito) },
-          { titulo: 'Saldo', classe: 'num', valor: (k) => moedaOuTraco(k.saldo) },
+          { titulo: 'Saldo final', classe: 'num', valor: (k) => moedaOuTraco(k.saldo) },
         ] }) : tabela({ linhas: razao, vazio: 'Nada lançado no período.', colunas: [
           { titulo: 'Data', valor: (l) => dataBR(l.data) },
           { titulo: 'Histórico', valor: (l) => h`${l.historico}<span class="sub">${l.evento}${l.estorno_de ? ' · estorno' : ''}</span>` },

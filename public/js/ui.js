@@ -52,6 +52,12 @@ export async function api(url, { metodo = 'GET', dados, opId } = {}) {
     // Proteção contra vai e volta: se já foi mandado ao login há menos de 1 minuto e voltou sem
     // sessão, mostra o erro em vez de redirecionar de novo.
     if (r.status === 401 && corpo?.loginUrl) {
+      if (estado.usuario) {
+        renovarSessao(corpo.loginUrl);
+        const e = new Error('Sua sessão venceu. Entre novamente na outra aba e volte para salvar. O formulário continua preenchido.');
+        e.status = 401;
+        throw e;
+      }
       let ultima = 0;
       try { ultima = Number(sessionStorage.getItem('ida_login') || 0); } catch { /* sem armazenamento */ }
       if (Date.now() - ultima > 60 * 1000) {
@@ -68,6 +74,31 @@ export async function api(url, { metodo = 'GET', dados, opId } = {}) {
     throw e;
   }
   return corpo;
+}
+
+let renovacao = null;
+function renovarSessao(loginUrl) {
+  if (renovacao) return;
+  const usuarioId = estado.usuario.id;
+  const dlg = abrirDialogo({
+    titulo: 'Entre novamente para continuar',
+    descricao: 'Sua sessão venceu. Seus campos e anexos continuam nesta aba. Faça login na outra aba, volte e confirme abaixo. Depois, envie o formulário novamente.',
+    corpo: h`<p data-sessao-erro role="status"></p>`,
+    rodape: h`<a class="btn btn-principal" href="${loginComVolta(loginUrl, location.hash)}" target="_blank" rel="noopener">Entrar novamente</a><button class="btn" type="button" data-sessao-continuar>Já entrei, continuar</button>`,
+  });
+  renovacao = dlg;
+  dlg.addEventListener('close', () => { renovacao = null; });
+  dlg.querySelector('[data-sessao-continuar]').addEventListener('click', async () => {
+    const mensagem = dlg.querySelector('[data-sessao-erro]');
+    try {
+      const me = await api('/api/me');
+      if (me.usuario.id !== usuarioId) {
+        mensagem.textContent = 'Entre com o mesmo usuário que começou este formulário para continuar.';
+        return;
+      }
+      dlg.close();
+    } catch (e) { mensagem.textContent = e.message; }
+  });
 }
 
 // O login volta para a tela que estava aberta (ex.: a ficha do item lida pelo QR no celular sem login).

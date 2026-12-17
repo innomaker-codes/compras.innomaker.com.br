@@ -1,12 +1,12 @@
 // Banco de horas do RH (docs/rh.md). As regras vêm da Central de RH do "Sistema Innomaker":
-//  - trabalhado: cada ENTRADA com a SAÍDA seguinte (o almoço é marcado, não descontado sozinho);
+//  - trabalhado: cada ENTRADA com a SAÍDA seguinte, excluindo apenas a sobreposição com o almoço previsto;
 //  - previsto: a Planilha de Horas vigente no dia (blocos de 30 min marcados como Trabalho) ou, sem
 //    planilha, a jornada vigente (entrada a saída, menos o intervalo), nos dias de trabalho dela;
 //  - eventos (ADM › Configurações): o tipo do evento abona as horas previstas e/ou faz as horas
 //    trabalhadas contarem em dobro; vale para a pessoa do evento ou para todos;
 //  - abono: feriado do calendário (dia inteiro) e pedidos aprovados (férias e atestado: dia inteiro;
 //    folga e prova: as horas pedidas). O abono nunca passa do previsto do dia;
-//  - hora em dobro: trabalho no sábado, no domingo ou no feriado (estagiário não tem dobra);
+//  - hora em dobro: trabalho no sábado, no domingo ou no feriado, para todos os vínculos;
 //  - saldo do dia = trabalhado (com dobra) + abono − previsto; saldo do banco = soma dos dias desde o
 //    início do banco + créditos e débitos (folga aprovada, ajuste do RH).
 // Sem os erros que a auditoria achou lá: cada dia conta uma vez só, dia que ainda não chegou não vira
@@ -67,6 +67,10 @@ export const diaFechado = (marcacoes = []) => marcacoes.length > 0 && marcacoes[
 // Jornada vigente na data: a de maior início que não passa da data. Empate: vale a que vem depois na
 // lista (as versões da Planilha de Horas vêm depois das jornadas antigas, em ordem de gravação).
 export function jornadaNaData(jornadas = [], iso) {
+  // Uma planilha substitui os horários anteriores. Vencida, não ressuscita a jornada antiga.
+  const planilha = jornadas.filter((j) => j.planilha && j.inicio <= iso)
+    .reduce((atual, j) => !atual || j.inicio >= atual.inicio ? j : atual, null);
+  if (planilha) return !planilha.fim || iso <= planilha.fim ? planilha : null;
   let atual = null;
   for (const j of jornadas) if (j.inicio <= iso && (!j.fim || iso <= j.fim) && (!atual || j.inicio >= atual.inicio)) atual = j;
   return atual;
@@ -133,13 +137,38 @@ export function limiteProva(vinculo, jornada) {
 export function calcularDia({ data, jornada, marcacoes = [], feriado = false, abonoPedidos = 0, estagiario = false, eventos = [] }) {
   const intervalos = intervalosPrevistos(jornada, data);
   const previsto = minutosPrevistos(jornada, data);
-  const trabalhado = minutosTrabalhados(marcacoes);
+  const trabalhado = minutosLiquidos(marcacoes, jornada, data);
   const fds = [0, 6].includes(diaDaSemana(data));
   const ev = efeitoEventos(eventos, data, intervalos, previsto);
-  const dobra = !estagiario && (fds || feriado || ev.dobra);
+  const dobra = fds || feriado || ev.dobra;
   const creditado = dobra ? trabalhado * 2 : trabalhado;
   const abono = Math.min(previsto, (feriado ? previsto : 0) + abonoPedidos + ev.abono);
   return { previsto, trabalhado, creditado, abono, dobra, saldo: creditado + abono - previsto };
+}
+
+// Não desconta duas vezes o almoço já registrado nas saídas/entradas e não inventa
+// um intervalo para planilhas com somente totais diários. Horas extras fora da grade contam.
+export function minutosLiquidos(marcacoes, jornada, data) {
+  const dia = diaDaSemana(data);
+  let almocos = [];
+  if (jornada?.blocos) {
+    almocos = Object.entries(jornada.blocos).filter(([k, v]) => v === 'A' && k.startsWith(`${dia}-`))
+      .map(([k]) => minutosDe(k.slice(2))).filter((m) => m != null).map((m) => [m, m + 30]);
+  } else if (jornada && (jornada.dias_semana || []).map(Number).includes(dia)) {
+    const a = minutosDe(jornada.intervalo_inicio), b = minutosDe(jornada.intervalo_fim);
+    if (a != null && b > a) almocos = [[a, b]];
+  }
+  let aberta = null, desconto = 0;
+  for (const m of marcacoes) {
+    const min = minutosDe(m.hora);
+    if (min == null) continue;
+    if (m.tipo === 'ENTRADA' && aberta == null) aberta = min;
+    else if (m.tipo === 'SAIDA' && aberta != null) {
+      desconto += sobreposicao(almocos, aberta, min < aberta ? min + 1440 : min);
+      aberta = null;
+    }
+  }
+  return minutosTrabalhados(marcacoes) - desconto;
 }
 
 // Abono de cada dia vindo dos pedidos aprovados. Dia inteiro = previsto do dia (fica no teto do dia).

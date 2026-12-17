@@ -1,0 +1,14 @@
+process.env.AUTH_MODE='dev';process.env.DB_DRIVER='pglite';process.env.PGLITE_DIR='memory://';
+process.env.ADMIN_EMAILS='rebecacarvalho.innomaker@gmail.com';process.env.ROTINAS='off';process.env.ANEXOS_DIR='./tmp/anexos-correcoes';
+const {semear}=await import('../src/db/seed.js');
+const {criarServidor}=await import('../src/server.js');
+await semear();const {server}=await criarServidor();await new Promise(r=>server.listen(3092,'127.0.0.1',r));
+const centros=await fetch('http://127.0.0.1:3092/api/centros',{headers:{Cookie:'dev_email=rebecacarvalho.innomaker@gmail.com'}}).then(r=>r.json());
+const r=await fetch('http://127.0.0.1:3092/api/pedidos',{method:'POST',headers:{Cookie:'dev_email=solicitante.teste@innomaker.test','Content-Type':'application/json','X-Request-Id':crypto.randomUUID()},body:JSON.stringify({centro_id:centros.find(c=>c.nome==='Manutenção').id,itens:[{nome:'Material para teste no celular',categoria:'Consumíveis',unidade:'un',quantidade:2,descricao:'Teste isolado',prioridade:'MEDIA',data_desejada:'2030-02-01'}]})});
+const {obterBanco}=await import('../src/db/index.js');const db=await obterBanco();
+const pessoa=(await db.query('select id from usuarios where email=$1',['gerente.teste@innomaker.test'])).rows[0].id;
+await db.query("insert into rh_funcionarios(usuario_id,matricula,efetivacao,departamento) values($1,'997','2020-01-01','Engenharia') on conflict(usuario_id) do nothing",[pessoa]);
+const blocos={};for(let dia=1;dia<=5;dia++)for(let m=480;m<1140;m+=30)blocos[`${dia}-${String(Math.floor(m/60)).padStart(2,'0')}:${m%60?'30':'00'}`]=m<720?'T':m<780?'A':m<900?'T':'E';
+await db.query("insert into rh_planilhas(usuario_id,periodo,vigencia,blocos) values($1,'2026.2','2026-07-01',$2)",[pessoa,JSON.stringify(blocos)]);
+await db.query("insert into rh_pedidos(usuario_id,tipo,inicio,fim,estado,origem_legada,observacao,historico) values($1,'FERIAS','2027-01-25','2027-02-08','PENDENTE_GESTOR','google-rh:ferias:FER-20261211125127-2355','Solicitação original FER-20261211125127-2355; RH aprovou na origem.',$2)",[pessoa,JSON.stringify([{quem:'Importação do histórico',quando:'2026-12-11T12:54:27-03:00',acao:'Solicitação original FER-20261211125127-2355; aguardando gestor.'}])]);
+console.log('Preview isolado 3092. Pedido de teste:',r.status);

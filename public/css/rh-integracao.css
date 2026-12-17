@@ -132,6 +132,10 @@
   .planilha-lado .kpi { padding:12px 16px; }
   .planilha-lado .kpi strong { font-size:22px;letter-spacing:-.5px; }
   .planilha-lado .bloco { margin:0; }
+  .planilha-cabecalho { align-items:center;gap:10px 18px; }
+  .planilha-resumo { display:flex;flex-wrap:wrap;align-items:center;gap:5px 14px;font-size:12px;color:var(--muted); }
+  .planilha-resumo span { white-space:nowrap; }
+  .planilha-resumo strong { font-size:13px;color:var(--ink);margin-left:3px; }
   @media(max-width:900px) { .planilha-layout { grid-template-columns:1fr; } }
   .planilha-horas { width:100%;min-width:360px;border-collapse:separate;border-spacing:0;table-layout:fixed; }
   .planilha-horas th { text-align:center;padding:3px 2px;position:sticky;top:0;z-index:2;font-size:10.5px; }

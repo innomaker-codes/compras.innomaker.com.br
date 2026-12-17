@@ -143,6 +143,9 @@ rotasCompras.post('/compras', exigir('suprimentos'), mutacao(async ({ q, user, a
   };
   const valorPrincipal = d.valor_total;
   d.valor_total = Math.round((valorPrincipal + despesas.reduce((s, x) => s + x.valor, 0)) * 100) / 100;
+  if (d.valor_total > valorAprovado + 0.009) {
+    throw erro(409, `O total da compra (${fmt(d.valor_total)}), incluindo despesas, ultrapassa o aprovado (${fmt(valorAprovado)}). Atualize a cotação e obtenha nova aprovação antes de registrar a compra.`);
+  }
   const comprovanteId = idOpcional(req.body.comprovante_id, 'Comprovante');
   const co = (await q.query(
     `insert into compras (item_id, cotacao_id, fornecedor_id, fornecedor_nome, quem_paga, funcionario_id, quantidade, valor_total,
@@ -160,14 +163,6 @@ rotasCompras.post('/compras', exigir('suprimentos'), mutacao(async ({ q, user, a
     rotulo: `${pedido.codigo} ${it.nome}`, fornecedor: cot.fornecedor_nome, valor: d.valor_total, quem_paga: quemPaga,
   });
 
-  // Aumento de valor avisa Gerente e Diretor.
-  if (d.valor_total > valorAprovado + 0.009) {
-    await notificar([centro.gerente_id, centro.diretor_id], {
-      titulo: `${pedido.codigo}: compra acima do valor aprovado`,
-      texto: `${it.nome}: aprovado ${fmt(valorAprovado)}, comprado por ${fmt(d.valor_total)}.`,
-      link: `pedido?id=${pedido.id}`,
-    });
-  }
   // Atraso: previsão depois da data desejada.
   // Cada item tem a sua data desejada; a do pedido (a mais próxima) só vale para itens antigos sem data.
   const desejada = it.data_desejada || pedido.data_desejada;
@@ -723,6 +718,9 @@ rotasCompras.post('/compras/:id/despesas', exigir('suprimentos'), mutacao(async 
   if (co.situacao === 'CANCELADO') throw erro(400, 'Compra cancelada.');
   if (req.body.versao != null && co.versao !== versao(req.body.versao)) throw erro(409, 'Outra pessoa alterou esta compra. A tela foi atualizada.');
   const [x] = await lerDespesas(q, [req.body], user.id);
+  if (Number(co.valor_aprovado) > 0 && Number(co.valor_total) + x.valor > Number(co.valor_aprovado) + 0.009) {
+    throw erro(409, 'Esta despesa faria o total ultrapassar o valor aprovado. Regularize a compra com nova aprovação antes de incluir a despesa.');
+  }
   if (x.quem_paga === 'EMPRESA' && co.pago_legado) {
     throw erro(400, 'Compra paga no histórico antigo: a Empresa não tem como pagar uma despesa nova por ela. Lance a despesa como paga por funcionário ou numa compra nova.');
   }

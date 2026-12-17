@@ -39,17 +39,19 @@ test('Primeira batida ignora dias vazios e o vínculo anterior, sem depender da 
 
 test('Saldo, Todos, relatório e prévia de folga começam na primeira batida, mantendo faltas posteriores',async()=>{
   const p=await pessoa();await batidas(p,dia(4));await batidas(p,dia(2),'10:30');
+  const adicional=(data,minutos)=>[0,6].includes(new Date(data+'T00:00:00Z').getUTCDay())?minutos:0;
+  const saldo=-90+adicional(dia(4),60)+adicional(dia(2),90);
   const banco=await chamar(p.email,`/api/rh/banco?de=${dia(8)}&ate=${hojeISO()}`);
-  assert.equal(banco.inicio_banco,dia(4));assert.equal(banco.saldo,-90);
+  assert.equal(banco.inicio_banco,dia(4));assert.equal(banco.saldo,saldo);
   assert.equal(banco.dias.find(d=>d.data===dia(5)).conta,false);
   assert.equal(banco.dias.find(d=>d.data===dia(5)).saldo,null);
   assert.equal(banco.dias.find(d=>d.data===dia(3)).saldo,-60);
-  assert.equal(banco.dias.find(d=>d.data===dia(2)).saldo,30);
-  const todos=await chamar(p.email,'/api/rh/banco?todos=1');assert.equal(todos.dias[0].data,dia(4));assert.equal(todos.saldo,-90);
-  assert.equal((await chamar(p.email,'/api/rh/eu')).saldo,-90);
-  const previa=await chamar(p.email,'/api/rh/pedidos/conferir','POST',{});assert.equal(previa.folga.saldo_minutos,-90);
+  assert.equal(banco.dias.find(d=>d.data===dia(2)).saldo,30+adicional(dia(2),90));
+  const todos=await chamar(p.email,'/api/rh/banco?todos=1');assert.equal(todos.dias[0].data,dia(4));assert.equal(todos.saldo,saldo);
+  assert.equal((await chamar(p.email,'/api/rh/eu')).saldo,saldo);
+  const previa=await chamar(p.email,'/api/rh/pedidos/conferir','POST',{});assert.equal(previa.folga.saldo_minutos,saldo);
   const relatorio=await chamar(ADM,`/api/rh/relatorio-mensal?mes=${hojeISO().slice(0,7)}`);
-  const pessoaRelatorio=relatorio.pessoas.find(f=>f.usuario_id===p.uid);assert.equal(pessoaRelatorio.saldo,-90);assert.equal(pessoaRelatorio.inicio_banco,dia(4));
+  const pessoaRelatorio=relatorio.pessoas.find(f=>f.usuario_id===p.uid);assert.equal(pessoaRelatorio.saldo,saldo);assert.equal(pessoaRelatorio.inicio_banco,dia(4));
   // Uma referência de cadastro posterior também não substitui a primeira batida.
   await db.query('update rh_funcionarios set banco_inicio=$2 where usuario_id=$1',[p.uid,dia(1)]);
   assert.equal((await chamar(p.email,'/api/rh/banco?todos=1')).inicio_banco,dia(4));

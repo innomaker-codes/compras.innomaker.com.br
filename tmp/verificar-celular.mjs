@@ -1,0 +1,36 @@
+import {chromium} from 'file:///C:/Users/rebec/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright/index.mjs';
+const browser=await chromium.launch({executablePath:'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',headless:true});
+const context=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
+await context.addCookies([{name:'dev_email',value:'gerente.teste@innomaker.test',domain:'127.0.0.1',path:'/'}]);
+const page=await context.newPage();const erros=[];page.on('pageerror',e=>erros.push(e.message));
+await page.goto('http://127.0.0.1:3092/#/aprovacoes');
+await page.getByText('Material para teste no celular',{exact:true}).waitFor();
+const seletor=page.locator('[data-tipo-aprovacao]');
+const filtro=page.locator('[data-painel-filtros]');
+console.log(JSON.stringify({seletorVisivel:await seletor.isVisible(),filtrosAbertos:await filtro.evaluate(e=>e.open),primeiroItem:await page.getByText('Material para teste no celular',{exact:true}).boundingBox(),erros}));
+await page.screenshot({path:'tmp/aprovacoes-celular.png',fullPage:true});
+await seletor.selectOption('rh');await page.getByText('Material para teste no celular',{exact:true}).waitFor({state:'hidden'});
+await seletor.selectOption('compras');await page.getByText('Material para teste no celular',{exact:true}).waitFor();
+// Verifica preservação do diálogo original no 401, sem gravar no banco.
+await page.getByRole('button',{name:'Aprovar',exact:true}).first().click();
+await page.locator('dialog textarea').first().fill('Comentário mantido após vencer a sessão');
+await page.route('**/api/itens/decisoes',route=>route.fulfill({status:401,contentType:'application/json',body:JSON.stringify({loginUrl:'http://127.0.0.1:3092/entrar?rd=http%3A%2F%2F127.0.0.1%3A3092%2F'})}));
+await page.locator('dialog button[type="submit"]').click();
+await page.getByRole('heading',{name:'Entre novamente para continuar'}).waitFor();
+console.log(JSON.stringify({mesmaPagina:page.url().includes('#/aprovacoes'),textoPreservado:await page.locator('dialog textarea').inputValue(),loginEmOutraAba:await page.getByRole('link',{name:'Entrar novamente',exact:true}).getAttribute('target')}));
+await page.screenshot({path:'tmp/sessao-celular.png',fullPage:true});
+await page.getByRole('button',{name:'Já entrei, continuar'}).click();
+await page.getByRole('heading',{name:'Entre novamente para continuar'}).waitFor({state:'hidden'});
+if(await page.locator('dialog textarea').inputValue()!=='Comentário mantido após vencer a sessão')throw Error('Perdeu comentário ao retornar');
+await page.unroute('**/api/itens/decisoes');
+await page.locator('dialog button[type="submit"]').click();
+await page.locator('dialog').waitFor({state:'hidden'});
+// Rede perdida: o pedido é criado fora do navegador, enquanto o celular está sem rede.
+await context.setOffline(true);
+const centros=await fetch('http://127.0.0.1:3092/api/centros',{headers:{Cookie:'dev_email=rebecacarvalho.innomaker@gmail.com'}}).then(r=>r.json());
+const nome='Pedido criado durante bloqueio '+Date.now();
+await fetch('http://127.0.0.1:3092/api/pedidos',{method:'POST',headers:{Cookie:'dev_email=solicitante.teste@innomaker.test','Content-Type':'application/json','X-Request-Id':crypto.randomUUID()},body:JSON.stringify({centro_id:centros.find(c=>c.nome==='Manutenção').id,itens:[{nome,categoria:'Consumíveis',unidade:'un',quantidade:1,descricao:'Teste de retomada',prioridade:'MEDIA',data_desejada:'2030-02-01'}]})});
+await context.setOffline(false);
+await page.getByText(nome,{exact:true}).waitFor();
+console.log(JSON.stringify({sessaoRenovadaSemPerda:true,retomadaDeRedeAtualizou:true,erros}));
+await browser.close();

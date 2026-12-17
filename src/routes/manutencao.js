@@ -185,7 +185,7 @@ const SELECT_OM = `
 const CUSTO_SQL = (m = 'm') => `(
   coalesce((select sum(co.valor_total) from compras co join pedido_itens i on i.id = co.item_id join pedidos pd on pd.id = i.pedido_id
              where pd.manutencao_id = ${m}.id and co.situacao <> 'CANCELADO'), 0)
-  + coalesce((select sum(mv.quantidade * ei.unitario) from estoque_movimentos mv join estoque_itens ei on ei.id = mv.item_id
+  + coalesce((select sum(mv.quantidade * mv.unitario_custo) from estoque_movimentos mv join estoque_itens ei on ei.id = mv.item_id
              where mv.manutencao_id = ${m}.id and mv.tipo = 'BAIXA'
                and not exists (select 1 from estoque_movimentos x where x.estorno_de = mv.id)), 0))`;
 
@@ -281,7 +281,7 @@ rotasManutencao.get('/manutencao/oms/:id', async (req, res) => {
                 left join compras co on co.item_id = i.id and co.situacao <> 'CANCELADO'
                 left join fornecedores f on f.id = co.fornecedor_id
                where p.manutencao_id = $1 order by p.id, i.seq`, [om.id]),
-    db.query(`select mv.*, e.codigo, e.nome, e.unidade, e.unitario, u.nome as usuario_nome,
+    db.query(`select mv.*, e.codigo, e.nome, e.unidade, mv.unitario_custo as unitario, u.nome as usuario_nome,
                      exists (select 1 from estoque_movimentos x where x.estorno_de = mv.id) as estornado
                 from estoque_movimentos mv join estoque_itens e on e.id = mv.item_id left join usuarios u on u.id = mv.usuario_id
                where mv.manutencao_id = $1 and mv.tipo = 'BAIXA' order by mv.id`, [om.id]),

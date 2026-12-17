@@ -102,6 +102,9 @@ rotasFinanceiro.post('/compras/:id/pagamentos', gravaFinanceiro(), mutacao(async
   if (co.alteracao_quantidade) {
     throw erro(400, 'Suprimentos mudou a quantidade desta compra e a mudança espera aprovação do Gerente ou do Diretor. Registre o pagamento depois da decisão.');
   }
+  if (Number(co.valor_aprovado) > 0 && Number(co.valor_total) > Number(co.valor_aprovado) + 0.009) {
+    throw erro(409, 'Compra acima do valor aprovado: Suprimentos deve regularizar o valor e obter nova aprovação antes do pagamento.');
+  }
   const forma = opcao(req.body.forma || (FORMAS.includes(co.forma_pagamento) ? co.forma_pagamento : 'PIX'), FORMAS, 'Forma de pagamento');
   const valor = decimal(req.body.valor, 'Valor pago', { min: 0.01 });
   const data = dataISO(req.body.data || hojeISO(), 'Data do pagamento');

@@ -93,12 +93,13 @@ rotasFinConfig.get('/fin/aprovacoes', async (req, res) => {
   const db = await obterBanco();
   const status = req.query.status ? opcao(req.query.status, ['PENDENTE', 'APROVADO', 'RECUSADO'], 'Situação') : null;
   res.json((await db.query(`select a.*, s.nome as solicitado_por_nome, d.nome as decidido_por_nome,
+      (a.solicitado_por is distinct from $2 and t.criado_por is distinct from $2) as pode_decidir,
       t.codigo as titulo_codigo, t.vencimento as titulo_vencimento,
       (select coalesce(json_agg(distinct r.projeto_id), '[]'::json) from fin_titulo_rateios r
         where r.titulo_id = t.id and r.projeto_id is not null) as projetos
     from fin_aprovacoes a left join usuarios s on s.id = a.solicitado_por left join usuarios d on d.id = a.decidido_por
     left join fin_titulos t on a.entidade = 'fin_titulos' and t.id = a.entidade_id
-    where ($1::text is null or a.status = $1) order by (a.status = 'PENDENTE') desc, a.criado_em desc limit 500`, [status])).rows);
+    where ($1::text is null or a.status = $1) order by (a.status = 'PENDENTE') desc, a.criado_em desc limit 500`, [status, req.user.id])).rows);
 });
 
 // Aprovar ou recusar. Financeiro (operador) não aprova: separação de funções.
@@ -107,6 +108,11 @@ rotasFinConfig.post('/fin/aprovacoes/:id/decidir', exigirPerfil('APROVADOR', 'AD
   const a = (await q.query('select * from fin_aprovacoes where id = $1 for update', [id(req.params.id)])).rows[0];
   if (!a) throw erro(404, 'Aprovação não encontrada.');
   if (a.status !== 'PENDENTE') throw erro(409, `Esta aprovação já foi ${a.status === 'APROVADO' ? 'aprovada' : 'recusada'}.`);
+  if (a.solicitado_por === user.id) throw erro(403, 'Quem solicitou não pode decidir a própria aprovação, mesmo com perfil Administrador. Outro aprovador deve decidir.');
+  if (a.entidade === 'fin_titulos') {
+    const titulo = (await q.query('select criado_por from fin_titulos where id = $1', [a.entidade_id])).rows[0];
+    if (titulo?.criado_por === user.id) throw erro(403, 'Quem criou a conta não pode aprová-la. Outro aprovador deve decidir.');
+  }
   const decisao = opcao(req.body.decisao, ['APROVAR', 'RECUSAR'], 'Decisão');
   const just = textoLongo(req.body.justificativa, 'Justificativa', { max: 1000 });
   if (decisao === 'RECUSAR' && !just.trim()) throw erro(400, 'Para recusar, escreva a justificativa.');

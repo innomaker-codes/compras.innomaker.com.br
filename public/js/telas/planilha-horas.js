@@ -59,11 +59,7 @@ export async function planilhaHoras(el, params, { titulo = 'Planilha de Horas' }
         return h`<td data-k="${dd}-${hh}" class="${v ? `b-${v}` : ''}" title="${NOME_DIA[dd]} ${hh}${v ? ` · ${PINCEIS.find(([p]) => p === v)[1]}` : ''}"></td>`;
       })}</tr>`)}</tbody>
       <tfoot><tr><th scope="row">Trabalho</th>${ORDEM_DIAS.map((dd) => h`<td>${t.dia[dd] ? hm(t.dia[dd]) : '—'}</td>`)}</tr></tfoot></table>`.toString();
-    el.querySelector('[data-totais]').innerHTML = numeros([
-      ['Trabalho na semana', hm(t.total.T), 'conta no previsto do banco de horas'],
-      ['Aula', hm(t.total.E), 'não conta como trabalho'],
-      ['Almoço', hm(t.total.A)],
-    ]).toString();
+    el.querySelector('[data-totais]').innerHTML = h`<span title="Trabalho previsto na semana">Trabalho <strong>${hm(t.total.T)}</strong></span><span title="Aula não conta como trabalho">Aula <strong>${hm(t.total.E)}</strong></span><span title="Almoço não conta como trabalho">Almoço <strong>${hm(t.total.A)}</strong></span>`.toString();
     el.querySelector('[data-plano]').innerHTML = (plano.length || documento) ? h`<section class="bloco"><h2>Plano de estudo</h2>
       ${plano.length ? h`<ul class="lista-simples">${plano.map((l) => h`<li>${l}</li>`)}</ul>` : ''}
       ${documento ? h`<p><a href="/api/documentos/${documento.id}" target="_blank" rel="noopener">📄 ${documento.nome || 'PDF do plano de estudo'}</a></p>` : ''}</section>` : '';
@@ -85,8 +81,9 @@ export async function planilhaHoras(el, params, { titulo = 'Planilha de Horas' }
   const desenhar = () => {
     const p = pessoas.find((x) => String(x.usuario_id) === String(pessoa));
     el.innerHTML = h`${cabecalhoRh(titulo, 'Horários previstos de cada funcionário, com vigências e histórico de alterações.')}
-      <div class="filtros">
+      <div class="filtros planilha-cabecalho">
         ${pessoas.length > 1 ? h`<label>Pessoa<select data-pessoa>${pessoas.map((x) => h`<option value="${x.usuario_id}" ${String(x.usuario_id) === String(pessoa) ? 'selected' : ''}>${x.nome}${x.departamento ? ` · ${x.departamento}` : ''}</option>`)}</select></label>` : h`<strong>${p.nome}</strong>`}
+        <div class="planilha-resumo" data-totais aria-label="Resumo semanal"></div>
         <span class="espaco"></span>
         ${d.edita ? h`<button class="btn" data-acao="nova">Nova grade por horário</button><button class="btn" data-acao="plano">Adicionar plano de estudo</button><button class="btn btn-principal" data-acao="salvar">Salvar horário</button>` : ''}
         <button class="btn" data-acao="csv">Exportar horário (CSV)</button>
@@ -95,7 +92,7 @@ export async function planilhaHoras(el, params, { titulo = 'Planilha de Horas' }
       <p class="sub" data-situacao></p>
       <div class="planilha-layout${minutosDia ? ' por-dia' : ''}">
         <div class="planilha-caixa" data-grade></div>
-        <div class="planilha-lado"><div data-totais></div><div data-plano></div></div>
+        <div class="planilha-lado"><div data-plano></div></div>
       </div>
       <section class="bloco"><h2>Histórico de versões</h2>${tabela({
         linhas: d.versoes,

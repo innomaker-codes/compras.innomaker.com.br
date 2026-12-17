@@ -4,6 +4,7 @@ import { estado, api, h, seguro, esc, avisar, nomeArea, pode, dataHora, limparCa
 import { PAGINAS } from './paginas.js';
 import { tocar, somLigado, ligarSom } from './som.js';
 import { iniciarOrdenacaoDeTabelas } from './ordenacao-tabelas.js';
+import { instalarRetomada, temEdicaoPendente } from './retomada.js';
 
 iniciarOrdenacaoDeTabelas();
 
@@ -327,7 +328,7 @@ async function navegar() {
 
 function recarregarSePossivel() {
   if (!paginaAtual?.recarregar) return;
-  if (estado.dialogosAbertos > 0) {
+  if (estado.dialogosAbertos > 0 || temEdicaoPendente(document.getElementById('conteudo'))) {
     recarregarPendente = true;
     return;
   }
@@ -340,7 +341,12 @@ function conectarTempoReal() {
   const sinal = document.getElementById('conexao');
   const socket = window.io({ transports: ['websocket', 'polling'] });
   let tRec;
-  socket.on('connect', () => { sinal.classList.add('ok'); sinal.title = 'Atualização em tempo real ligada'; });
+  let conectou = false;
+  socket.on('connect', () => {
+    sinal.classList.add('ok'); sinal.title = 'Atualização em tempo real ligada';
+    if (conectou) { limparCache(); atualizarPendenciasLogo(); recarregarSePossivel(); }
+    conectou = true;
+  });
   socket.on('disconnect', () => { sinal.classList.remove('ok'); sinal.title = 'Reconectando…'; });
   socket.on('mudou', (ev) => {
     limparCache();
@@ -491,6 +497,11 @@ async function iniciar() {
   window.addEventListener('hashchange', navegar);
   await navegar();
   conectarTempoReal();
+  instalarRetomada({ janela: window, documento: document, atualizar: async () => {
+    limparCache();
+    await atualizarPendencias();
+    recarregarSePossivel();
+  } });
 }
 
 iniciar();

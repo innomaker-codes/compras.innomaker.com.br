@@ -31,7 +31,7 @@ export async function painelMensalRh(q,mes,{dadosBanco,hoje=hojeISO()}={}){
       extra_trabalhado_min:Math.max(0,b.periodo.trabalhado-b.periodo.previsto)};
     pessoas.push(p);
   }
-  const comBanco=pessoas.filter(p=>p.registra_ponto),totais={previsto:0,trabalhado:0,creditado:0,abono:0,resultado:0,lancamentos_min:0,saldo_mensal:0};
+  const comBanco=pessoas.filter(p=>p.registra_ponto),totais={previsto:0,trabalhado:0,creditado:0,abono:0,resultado:0,lancamentos_min:0,saldo_mensal:0,saldo_atual:0};
   for(const p of comBanco)for(const k of Object.keys(totais))totais[k]+=p[k];
   return {...periodo,apurado_ate:periodo.ate<hoje?periodo.ate:hoje,previa:periodo.ate>=hoje,pessoas,totais,
     indicadores:{funcionarios:pessoas.length,com_banco:comBanco.length,sem_banco:pessoas.length-comBanco.length,com_alerta:comBanco.filter(p=>p.avisos.length).length,acima_previsto:comBanco.filter(p=>p.extra_trabalhado_min>0).length},

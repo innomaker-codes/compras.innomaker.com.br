@@ -797,13 +797,14 @@ rotasFin.post('/fin/recorrencias/gerar', mutacao(async (ctx, req) => {
 rotasFin.get('/fin/razao', async (req, res) => {
   const db = await obterBanco();
   const valores = [dataISO(req.query.de || '1900-01-01', 'De'), dataISO(req.query.ate || '2999-12-31', 'Até')];
+  if (valores[0] > valores[1]) throw erro(400, 'A data inicial deve ser anterior ou igual à final.');
   let filtro = '';
   if (req.query.conta_id) { valores.push(id(req.query.conta_id, 'Conta')); filtro = `and l.conta_id = $${valores.length}`; }
   res.json((await db.query(`select l.*, h.data, h.evento, h.historico, h.chave, h.estorno_de, k.codigo, k.nome as conta_nome,
       a.nome as area_nome, p.nome as projeto_nome
     from fin_lancamento_linhas l join fin_lancamentos h on h.id = l.lancamento_id join fin_contas k on k.id = l.conta_id
     left join fin_centros a on a.id = l.area_id left join fin_centros p on p.id = l.projeto_id
-    where h.data between $1 and $2 ${filtro} order by h.data, h.id, l.id limit 5000`, valores)).rows);
+    where h.data between $1 and $2 ${filtro} order by h.data, h.id, l.id`, valores)).rows);
 });
 
 // Balancete: saldo de cada conta até a data (analíticas) somado nos grupos.
@@ -811,20 +812,26 @@ rotasFin.get('/fin/balancete', async (req, res) => {
   const db = await obterBanco();
   const de = dataISO(req.query.de || '1900-01-01', 'De');
   const ate = dataISO(req.query.ate || hojeISO(), 'Até');
+  if (de > ate) throw erro(400, 'A data inicial deve ser anterior ou igual à final.');
   const contas = (await db.query(`select k.id, k.codigo, k.nome, k.tipo, k.natureza, k.analitica, k.pai_id, k.linha_dre,
       coalesce(sum(l.debito) filter (where h.data between $1 and $2), 0) as debito,
-      coalesce(sum(l.credito) filter (where h.data between $1 and $2), 0) as credito
+      coalesce(sum(l.credito) filter (where h.data between $1 and $2), 0) as credito,
+      coalesce(sum(l.debito) filter (where h.data < $1), 0) as debito_anterior,
+      coalesce(sum(l.credito) filter (where h.data < $1), 0) as credito_anterior
     from fin_contas k left join fin_lancamento_linhas l on l.conta_id = k.id left join fin_lancamentos h on h.id = l.lancamento_id
-    group by k.id order by string_to_array(k.codigo, '.')::text[]`, [de, ate])).rows.map((k) => ({ ...k, d: cent(k.debito), c: cent(k.credito) }));
+    group by k.id order by string_to_array(k.codigo, '.')::text[]`, [de, ate])).rows.map((k) => ({ ...k, d: cent(k.debito), c: cent(k.credito), di: cent(k.debito_anterior), ci: cent(k.credito_anterior) }));
   const porId = new Map(contas.map((k) => [k.id, k]));
   for (const k of contas.filter((x) => x.analitica)) {
-    for (let p = porId.get(k.pai_id); p; p = porId.get(p.pai_id)) { p.d += k.d; p.c += k.c; }
+    for (let p = porId.get(k.pai_id); p; p = porId.get(p.pai_id)) { p.d += k.d; p.c += k.c; p.di += k.di; p.ci += k.ci; }
   }
   const total = contas.filter((k) => k.analitica).reduce((s, k) => ({ d: s.d + k.d, c: s.c + k.c }), { d: 0, c: 0 });
   res.json({
     de, ate, fecha: total.d === total.c, total_debito: reais(total.d), total_credito: reais(total.c),
-    contas: contas.filter((k) => k.d || k.c).map((k) => ({ id: k.id, codigo: k.codigo, nome: k.nome, tipo: k.tipo, analitica: k.analitica, linha_dre: k.linha_dre,
-      debito: reais(k.d), credito: reais(k.c), saldo: reais(k.natureza === 'D' ? k.d - k.c : k.c - k.d) })),
+    contas: contas.filter((k) => k.d || k.c || k.di !== k.ci).map((k) => ({ id: k.id, codigo: k.codigo, nome: k.nome, tipo: k.tipo, analitica: k.analitica, linha_dre: k.linha_dre,
+      saldo_anterior: reais(k.natureza === 'D' ? k.di - k.ci : k.ci - k.di),
+      debito: reais(k.d), credito: reais(k.c),
+      movimento: reais(k.natureza === 'D' ? k.d - k.c : k.c - k.d),
+      saldo: reais(k.natureza === 'D' ? k.di - k.ci + k.d - k.c : k.ci - k.di + k.c - k.d) })),
   });
 });
 

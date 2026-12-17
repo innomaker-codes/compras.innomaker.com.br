@@ -126,9 +126,10 @@ test('alçada: pagamento acima do valor espera aprovação; Financeiro não apro
   await perfil('FINANCEIRO');
   assert.equal((await T('POST', `/fin/aprovacoes/${apGrande.id}/decidir`, { decisao: 'APROVAR' })).status, 403);
   await perfil('APROVADOR');
-  assert.equal((await T('POST', `/fin/aprovacoes/${apOutro.id}/decidir`, { decisao: 'RECUSAR' })).status, 400);
-  ok(await T('POST', `/fin/aprovacoes/${apOutro.id}/decidir`, { decisao: 'RECUSAR', justificativa: 'Sem orçamento' }));
-  ok(await T('POST', `/fin/aprovacoes/${apGrande.id}/decidir`, { decisao: 'APROVAR' }));
+  assert.equal((await T('POST', `/fin/aprovacoes/${apGrande.id}/decidir`, { decisao: 'APROVAR' })).status, 403);
+  assert.equal((await A('POST', `/fin/aprovacoes/${apOutro.id}/decidir`, { decisao: 'RECUSAR' })).status, 400);
+  ok(await A('POST', `/fin/aprovacoes/${apOutro.id}/decidir`, { decisao: 'RECUSAR', justificativa: 'Sem orçamento' }));
+  ok(await A('POST', `/fin/aprovacoes/${apGrande.id}/decidir`, { decisao: 'APROVAR' }));
   assert.equal((await T('POST', `/fin/aprovacoes/${apGrande.id}/decidir`, { decisao: 'APROVAR' })).status, 409);
   await perfil('ADMINISTRADOR');
   ok(await baixa(grande), 201);

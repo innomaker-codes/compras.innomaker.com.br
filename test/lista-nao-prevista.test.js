@@ -164,14 +164,14 @@ test('dashboard em Serviços: Gerente e Diretor dos seus projetos, Financeiro e 
   }
 });
 
-test('inventário: Suprimentos edita os dados do item, mas a baixa continua só com o Estoque', async () => {
+test('inventário: Suprimentos edita e baixa estoque; funcionário comum não altera', async () => {
   const item = ok(await chamar(P.sup, 'GET', '/api/estoque'))[0];
   const editado = ok(await chamar(P.sup, 'PUT', `/api/estoque/${item.id}`, {
     local_id: item.local_id, versao: item.versao, nome: `${item.nome} (revisado)`, motivo: 'Nome corrigido por Suprimentos',
   }));
   assert.equal(editado.nome, `${item.nome} (revisado)`);
-  const baixa = await chamar(P.sup, 'POST', `/api/estoque/${item.id}/baixas`, { quantidade: 1, centro_id: ctx.nab.id, data: '2026-11-23', etiquetado: true });
-  assert.equal(baixa.status, 403);
+  const baixa = await chamar(P.sup, 'POST', `/api/estoque/${item.id}/baixas`, { quantidade: 1, centro_id: ctx.nab.id, data: '2026-11-23', etiquetado: true, versao: editado.versao });
+  assert.equal(baixa.status, 201, JSON.stringify(baixa.corpo));
   assert.equal((await chamar(P.sol, 'PUT', `/api/estoque/${item.id}`, { local_id: item.local_id, versao: editado.versao, motivo: 'x' })).status, 403);
 });
 

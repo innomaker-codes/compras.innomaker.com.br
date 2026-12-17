@@ -31,7 +31,7 @@ export const finAprovacoes = {
     const campos = { texto: (a) => `${TIPO_APROV[a.tipo] || ''} ${a.descricao} ${a.titulo_codigo || ''} ${a.solicitado_por_nome || ''}`,
       centro: (a) => a.projetos || [], data: (a) => new Date(a.criado_em).toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' }) };
     el.innerHTML = h`${embutido ? '' : cabecalho('Aprovações', 'Pagamentos, compras e reembolsos acima da alçada.')}
-      <div data-abas></div><div data-filtros></div><div data-corpo></div>`.toString();
+      <div data-abas></div><details class="filtros-aprovacoes"><summary>Filtros</summary><div data-filtros></div></details><div data-corpo></div>`.toString();
     const pintar = () => {
       el.querySelector('[data-abas]').innerHTML = h`${abas([['PENDENTE', 'Aguardando'], ['APROVADO', 'Aprovadas'], ['RECUSADO', 'Recusadas'], ['', 'Todas']], filtro)}`.toString();
       el.querySelector('[data-corpo]').innerHTML = h`
@@ -40,7 +40,7 @@ export const finAprovacoes = {
           { titulo: 'Valor', classe: 'num', valor: (a) => moeda(a.valor) },
           { titulo: 'Pedido', valor: (a) => h`${dataHora(a.criado_em)}<span class="sub">${a.solicitado_por_nome || '—'}</span>` },
           { titulo: 'Situação', valor: (a) => h`${seloDe(SIT_APROV, a.status)}${a.decidido_por_nome ? h`<span class="sub">${a.decidido_por_nome} · ${dataHora(a.decidido_em)}</span>` : ''}${a.justificativa ? h`<span class="sub">${a.justificativa}</span>` : ''}` },
-          { titulo: '', valor: (a) => (a.status === 'PENDENTE' ? acoes([{ acao: 'aprovar', id: a.id, rotulo: 'Aprovar', classe: 'btn-principal' }], [{ acao: 'recusar', id: a.id, rotulo: 'Recusar' }]) : '') },
+          { titulo: '', valor: (a) => (a.status === 'PENDENTE' ? a.pode_decidir === false ? 'Aguarda outro aprovador' : acoes([{ acao: 'aprovar', id: a.id, rotulo: 'Aprovar', classe: 'btn-principal' }], [{ acao: 'recusar', id: a.id, rotulo: 'Recusar' }]) : '') },
         ] })}`.toString();
     };
     const desenhar = async () => {

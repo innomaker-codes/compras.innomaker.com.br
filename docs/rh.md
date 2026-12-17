@@ -40,7 +40,7 @@ o botão "Novos totais por dia" e sem as notas sobre a versão.
   cancelada, devolve.
 - Folha: o RH gera, o Diretor aprova (Aprovações › Folha do mês), e cada salário vira um título em
   Contas a pagar (conta 4.21.01, ou 4.21.02 para estágio), com vencimento no 5º dia útil.
-- Hora extra em fim de semana e feriado conta em dobro (menos para estagiário).
+- Horas trabalhadas em sábado, domingo ou feriado contam em dobro para todos os vínculos. As condições não se acumulam: um domingo que também é feriado continua valendo 2x.
 
 ## Ponto pelo PontoFácil (09/12/2026)
 
@@ -60,7 +60,7 @@ O HTML do site antigo (`HTML.RH`, fora do repositório) foi trazido inteiro, men
 |---|---|---|
 | Funcionários | RH › Funcionários | Todo login ativo já é funcionário (a lista vem dos logins; o ADM pré-cadastra quem ainda não entrou). O RH completa a ficha: dados pessoais, contato, endereço, formação, PIX, observações, foto (reduzida para 250 px), CPF (dígitos conferidos, único). Ver ficha, Editar ficha, crachá (85 × 54 mm, 10 por A4, QR com o CPF), Exportar resumo e Fichas completas (CSV, sem fotos), Relatório mensal do banco (com assinaturas). Busca de CEP pela internet não entrou (mandaria dado pessoal para fora). |
 | Planilha de Horas | RH › Planilha de horários; consulta também em Tarefas | Substitui a jornada: totais por dia ou blocos de 30 min (06:00–24:00, domingo a sábado), Trabalho / Almoço / Aula. Versões com período (2026.1, 2026.2) e vigência; Atualizar corrige a última do período, exceto o histórico importado. Plano de estudo (linhas e um PDF). Só o RH (e o ADM) monta e gerencia as versões (15/12/2026); Gestor e Diretor consultam. A pessoa vê a dela. Sem planilha, vale a jornada antiga. |
-| Banco de Horas | Banco de Horas (era "Meu RH") | O previsto sai da planilha vigente em cada dia. Crédito inicial (saldo de abertura) na ficha. Eventos que abonam tiram o previsto; eventos de horas em dobro dobram o trabalhado (menos estagiário). |
+| Banco de Horas | Banco de Horas (era "Meu RH") | O previsto sai da planilha vigente em cada dia. Planilha vencida não reativa a jornada antiga. O almoço previsto é excluído somente quando sobrepõe uma entrada/saída; uma pausa já marcada não é descontada de novo. Total diário sem horários não define almoço. Crédito inicial na ficha; eventos podem abonar o previsto ou dobrar o trabalhado. Sábado, domingo e feriado valem 2x, inclusive no estágio. |
 | Folga e Férias | Minhas › Solicitações › Férias e folgas | Nova solicitação reúne folga e férias em abas. Todos solicitam somente para si, inclusive RH e Admin; o servidor também bloqueia solicitar e enviar comprovante por outra pessoa. Folga tem datas individuais e blocos de 30 minutos; férias têm início e término de 15 dias. Motivo e observação são separados. Comprovante por arquivo (PDF/JPG/PNG/DOCX, até 10 MB) ou link; atestado e prova exigem um deles. Documento de férias: aguardando o modelo da Rebeca. |
 | Calendário | Tarefas › Calendário | Camadas novas para todos: Eventos da empresa e Férias e folgas da equipe (aprovadas; atestados e provas só com o RH). |
 | Eventos e feriados | Tarefas › Calendário | Desde 17/12/2026: o ADM e o RH pedem (novo, editar, excluir) no próprio Calendário e só vale depois da aprovação do Diretor da Diretoria (Aprovações › Calendário; o pedido do Diretor vai para o ADM). Um evento vale para todos ou para uma pessoa. A visão Agenda mostra feriados, eventos e aniversários dos ativos (dia e mês, com a foto). |

@@ -10,7 +10,7 @@ const TIPOS = {FERIAS:'Férias',FOLGA:'Folga',ATESTADO:'Atestado',PROVA:'Dia de 
 export const observacaoBanco = (dia, hoje) => [
   ...(dia.avisos||[]).map(a=>a.problema),
   dia.feriado && 'Feriado', ...(dia.eventos || []), ...(dia.pedidos || []).map(p=>TIPOS[p] || p),
-  dia.dobra && dia.trabalhado > 0 && 'Horas em dobro',
+  dia.dobra && dia.trabalhado > 0 && `Horas em dobro: ${duracaoBanco(dia.creditado)} creditadas`,
   dia.saldo == null && (dia.data === hoje ? 'Jornada em andamento (não apurada)' : dia.data > hoje ? 'Jornada futura (não apurada)' : 'Antes do início da apuração'),
 ].filter(Boolean).join(' · ');
 

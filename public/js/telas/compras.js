@@ -820,6 +820,7 @@ export const aprovacoes = {
   titulo: 'Aprovações',
   entidades: ['pedido', 'fechamento', 'reembolso', 'fin', 'eng_horas', 'rh_pedido', 'rh_folha', 'calendario_mudanca'],
   async montar(el, params) {
+    el.classList?.add('central-aprovacoes');
     // Central única: compras, reembolsos, horas nos projetos, folgas e férias, folha do mês e, para o
     // Financeiro, alçadas de pagamentos. As abas de fora (horas, RH, folha, pagamentos) montam a tela delas aqui dentro.
     const vePagamentos = pode('financeiro');
@@ -856,9 +857,9 @@ export const aprovacoes = {
       centro: (x) => x.centro_id, data: (x) => x.mudanca.em, situacao: () => 'COMERCIAL', origem: () => '',
     };
     const nCompras = () => dados.itens.length + dados.fechamentos.length + (dados.mudancas || []).length;
-    el.innerHTML = h`${cabecalho('Aprovações', vePagamentos ? 'Decisões de compras, reembolsos e alçadas de pagamentos em um só lugar.' : 'O que depende da sua decisão como Gerente ou Diretor: compras (item a item, ou marque vários e decida de uma vez) e reembolsos dos seus centros de custo. Também o que você aprova como substituto de alguém.',
+    el.innerHTML = h`${cabecalho('Aprovações', 'Decisões pendentes dos seus centros e das suas atribuições.',
       h`<button class="btn" data-acao="substitutos">Substituto nas férias</button>`)}
-      <div data-abas></div><div class="segmentos" data-modo></div><div data-filtros></div><div data-corpo></div>`.toString();
+      <div data-abas></div><div class="segmentos" data-modo></div><details class="filtros-aprovacoes" data-painel-filtros><summary>Filtros <span data-filtros-ativos></span></summary><div data-filtros></div></details><div data-corpo></div>`.toString();
     // Cada aba monta o seu filtro numa caixa nova: na mesma caixa, os campos de uma aba (Situação,
     // Origem) continuavam ligados ao filtro da outra e escondiam itens sem mostrar o motivo.
     const montarFiltros = () => {
@@ -873,7 +874,7 @@ export const aprovacoes = {
     };
     const desenhar = async () => {
       const rodada = ++geracao;
-      el.querySelector('[data-abas]').innerHTML = abas([
+      const listaAbas = [
         ['compras', 'Compras', nCompras()],
         ['reembolsos', 'Reembolsos', dados.reembolsos.length],
         ['horas', 'Horas', estado.pendencias?.horas_aprovar || 0],
@@ -882,10 +883,12 @@ export const aprovacoes = {
         // Calendário (17/12/2026): feriados e eventos pedidos pelo ADM ou pelo RH, para o Diretor da Diretoria.
         ...(estado.pendencias?.calendario_aprovar ? [['calendario', 'Calendário', estado.pendencias.calendario_aprovar]] : tipo === 'calendario' ? [['calendario', 'Calendário']] : []),
         ...(vePagamentos ? [['pagamentos', 'Pagamentos']] : []),
-      ], tipo).toString();
+      ];
+      el.querySelector('[data-abas]').innerHTML = h`<label class="aprovacoes-seletor">Tipo de aprovação<select data-tipo-aprovacao>${listaAbas.map(([valor, rotulo, n]) => h`<option value="${valor}" ${valor === tipo ? 'selected' : ''}>${rotulo}${n ? ` (${n})` : ''}</option>`)}</select></label>${abas(listaAbas, tipo)}`.toString();
       const embutida = EMBUTIDAS.includes(tipo);
       el.querySelector('[data-modo]').hidden = embutida;
-      el.querySelector('[data-filtros]').hidden = embutida;
+      el.querySelector('[data-painel-filtros]').hidden = embutida;
+      el.querySelector('[data-filtros-ativos]').textContent = filtros().ativo() ? '(ativos)' : '';
       if (embutida) {
         const corpo = el.querySelector('[data-corpo]');
         corpo.innerHTML = tipo === 'pagamentos' ? '<div data-aprovacoes-embutida data-aprovacoes-pagamentos></div>' : '<div data-aprovacoes-embutida></div>';
@@ -995,6 +998,7 @@ export const aprovacoes = {
     montarFiltros();
     el.addEventListener('change', () => {
       const n = selecionados(el).length;
+      el.querySelector('.barra-lote')?.classList?.toggle('tem-selecao', n > 0);
       const alvo = el.querySelector('[data-n]');
       if (alvo) alvo.textContent = n ? `${n} ${n === 1 ? 'item marcado' : 'itens marcados'}` : 'Nenhum item marcado';
     });
@@ -1029,8 +1033,12 @@ export const aprovacoes = {
         return r;
       },
     });
+    const trocarTipo = async (a) => { tipo = a; montarFiltros(); await desenhar(); };
+    el.addEventListener('change', (ev) => {
+      if (ev.target.matches('[data-tipo-aprovacao]')) trocarTipo(ev.target.value).catch((e) => avisar(e.message, 'erro'));
+    });
     aoClicar(el, {
-      aba: async (a) => { tipo = a; montarFiltros(); await desenhar(); },
+      aba: trocarTipo,
       modo: (m) => { modo = m; desenhar(); },
       mudAprovar: (id) => decidirMudanca(dados.mudancas.find((x) => String(x.id) === id), 'APROVADO'),
       mudRecusar: (id) => decidirMudanca(dados.mudancas.find((x) => String(x.id) === id), 'RECUSADO'),

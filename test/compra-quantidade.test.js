@@ -235,7 +235,7 @@ test('Chegada a mais: quantidade da compra errada é corrigida na chegada, com o
   // Valor igual: registrou 1, eram 10 pelo mesmo total.
   const a = await novaCompra('Abraçadeira', 1);
   await comNota(a.id);
-  falha(await chegada(P.est, a.id, { quantidade: 10, motivo_a_mais: 'QUANTIDADE_ERRADA', valor_mudou: false }), 403, /Só Suprimentos/);
+  falha(await chegada(P.func, a.id, { quantidade: 10, motivo_a_mais: 'QUANTIDADE_ERRADA', valor_mudou: false }), 403);
   const r1 = ok(await chegada(P.sup, a.id, { quantidade: 10, motivo_a_mais: 'QUANTIDADE_ERRADA', valor_mudou: false }), 201);
   assert.equal(r1.correcao.aprovacao, false);
   assert.equal(Number(r1.recebimento.a_mais), 0, 'não é bonificação');

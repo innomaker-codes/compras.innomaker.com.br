@@ -50,7 +50,7 @@ const ok = (r, status = 200) => { assert.equal(r.status, status, JSON.stringify(
 const anexo = async (email, tipo) => ok(await chamar(email, 'POST', '/api/documentos', { tipo, nome: `${tipo}.pdf`, conteudo: PDF }), 201);
 
 // Pedido de área até "Aprovado para compra". Para no meio se "ate" for informado.
-async function itemAprovado(nome, ate = 'APROVADO') {
+async function itemAprovado(nome, ate = 'APROVADO', frete = 0) {
   const centros = ok(await chamar(P.sol, 'GET', '/api/centros'));
   const manut = centros.find((c) => c.nome === 'Manutenção');
   const ped = ok(await chamar(P.sol, 'POST', '/api/pedidos', {
@@ -60,7 +60,7 @@ async function itemAprovado(nome, ate = 'APROVADO') {
   let it = ped.itens[0];
   ok(await chamar(P.gerente, 'POST', '/api/itens/decisoes', { decisoes: [{ item_id: it.id, versao: it.versao, resultado: 'APROVADO' }] }));
   const forn = ok(await chamar(P.sup, 'GET', '/api/fornecedores'))[0];
-  const c = ok(await chamar(P.sup, 'POST', `/api/itens/${it.id}/cotacoes`, { fornecedor_id: forn.id, unitario: 20, frete: 0 }), 201);
+  const c = ok(await chamar(P.sup, 'POST', `/api/itens/${it.id}/cotacoes`, { fornecedor_id: forn.id, unitario: 20, frete }), 201);
   it = ok(await chamar(P.sup, 'GET', `/api/itens/${it.id}`));
   ok(await chamar(P.sup, 'POST', `/api/itens/${it.id}/enviar-aprovacao`, { cotacao_id: c.id, versao: it.versao }));
   if (ate === 'AGUARDANDO_GESTOR') return { ped, it: ok(await chamar(P.sup, 'GET', `/api/itens/${it.id}`)) };
@@ -246,7 +246,7 @@ test('registro da compra Misto e Funcionário com frete de outra pessoa: um reem
   assert.deepEqual(det.documentos_compra.map((d) => d.tipo).sort(), ['COMPROVANTE', 'NFE', 'NFE']);
 
   // Funcionário: o 7 pagou o produto (40) e o 5 pagou o frete (12): dois reembolsos, nada a pagar pela Empresa.
-  const { it: it2 } = await itemAprovado('Porca inox');
+  const { it: it2 } = await itemAprovado('Porca inox', 'APROVADO', 12);
   const [c1, c2] = [await anexo(P.sup, 'COMPROVANTE'), await anexo(P.sup, 'COMPROVANTE')];
   const co2 = ok(await chamar(P.sup, 'POST', '/api/compras', {
     item_id: it2.id, quem_paga: 'FUNCIONARIO', funcionario_id: 7, valor_total: 40, comprovante_id: c1.id, forma_pagamento: 'CARTAO',
@@ -271,7 +271,7 @@ test('Suprimentos corrige quem pagou enquanto o reembolso não foi pago', async 
   const gerente = idDe(P.gerente);
   const est = idDe('estoque.teste@innomaker.test');
   const fin = idDe(P.fin);
-  const { it } = await itemAprovado('Abraçadeira de nylon');
+  const { it } = await itemAprovado('Abraçadeira de nylon', 'APROVADO', 9);
   const [c1, c2] = [await anexo(P.sup, 'COMPROVANTE'), await anexo(P.sup, 'COMPROVANTE')];
   const co = ok(await chamar(P.sup, 'POST', '/api/compras', {
     item_id: it.id, quem_paga: 'FUNCIONARIO', funcionario_id: est, valor_total: 40, comprovante_id: c1.id, forma_pagamento: 'CARTAO',

@@ -150,7 +150,8 @@ test('cotação com propostas, escolha justificada e aprovação comercial', asy
     const det = ok(await chamar(P.sup, 'GET', `/api/itens/${it.id}`));
     // A referência do solicitante vira proposta inicial.
     assert.ok(det.cotacoes.some((c) => c.origem === 'SOLICITANTE'));
-    const c = ok(await chamar(P.sup, 'POST', `/api/itens/${it.id}/cotacoes`, { fornecedor_id: ctx.forn.id, unitario: '10,50', frete: 5, prazo_dias: 7 }), 201);
+    // A aprovação inclui a margem de frete usada posteriormente no cenário de despesas separadas.
+    const c = ok(await chamar(P.sup, 'POST', `/api/itens/${it.id}/cotacoes`, { fornecedor_id: ctx.forn.id, unitario: '10,50', frete: it.id === i1.id ? 150 : 30, prazo_dias: 7 }), 201);
     assert.equal(c.unitario, 10.5);
     // Com mais de uma proposta, a escolha exige justificativa.
     assert.equal((await chamar(P.sup, 'POST', `/api/itens/${it.id}/enviar-aprovacao`, { cotacao_id: c.id, versao: det.versao })).status, 400);

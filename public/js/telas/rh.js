@@ -15,6 +15,7 @@ import {tabelaCreditosLegados} from './rh-creditos-legados.js';
 import {novaSolicitacaoRh} from './solicitacao-rh-dialogo.js';
 import {ajustarPonto,avisosPontoHtml,previaPontoHtml} from './ponto-ajuste-dialogo.js';
 import {faixasFolga} from './solicitacao-rh-modelo.js';
+import {textoPedidoSemId} from './rh-pedido-texto.js';
 import {
   verFicha, editarFicha, imprimirCrachas, exportarResumo, exportarFichas, relatorioMensal, fotoOuIniciais, baixarCsv, opcoesEstrutura, MOTIVO_DESLIGAMENTO,
 } from './rh-central.js';
@@ -204,13 +205,14 @@ const acoesAjustes = (recarregar) => ({
 // ---------------- Pedidos ----------------
 
 export function tabelaPedidos(lista, { mostraPessoa = false,mostraDepartamento=false, decide = false } = {}) {
+  lista = lista.map(p => ({...p, motivo:textoPedidoSemId(p.motivo), observacao:textoPedidoSemId(p.observacao), historico:(p.historico || []).map(x=>({...x,acao:textoPedidoSemId(x.acao),motivo:textoPedidoSemId(x.motivo)}))}));
   return tabela({
     linhas: lista,
     vazio: 'Nenhum pedido.',
     colunas: [
       mostraPessoa && { titulo: 'Pessoa', ordem: (p) => p.pessoa, valor: (p) => h`<strong>${p.pessoa}</strong>` },
       mostraDepartamento&&{titulo:'Departamento',valor:p=>h`${p.departamento||'Não definido'}<span class="sub">${p.matricula||''}${p.setor?` · ${p.setor}`:''}</span>`},
-      { titulo: 'Pedido', valor: (p) => h`${p.tipo_legado || TIPO[p.tipo]}${p.origem_legada?h`<span class="sub">${p.origem_legada.split(':').at(-1).split('|')[0]}</span>`:''}<span class="sub">${periodo(p)}</span>` },
+      { titulo: 'Pedido', valor: (p) => h`${p.tipo_legado || TIPO[p.tipo]}<span class="sub">${periodo(p)}</span>` },
       { titulo: 'Situação', valor: (p) => h`${seloEstado(p.estado)}${p.estado === 'PENDENTE_GESTOR' && p.gestor_nome ? h`<span class="sub">${p.gestor_nome}</span>` : ''}${p.estado === 'PENDENTE_DIRETOR' ? h`<span class="sub">${p.diretor_nome || (p.tipo==='FERIAS'?'Não configurado':'ADM')}</span>` : ''}${p.carta_em ? h`<span class="sub">Carta enviada por e-mail</span>` : ''}` },
       { titulo: 'Motivo e observação', valor: (p) => h`${p.motivo || '—'}${p.observacao ? h`<span class="sub">${p.observacao}</span>` : ''}${p.documento_id ? h`<span class="sub"><a href="/api/documentos/${p.documento_id}" target="_blank" rel="noopener">Comprovante</a></span>` : ''}${/^https?:\/\/\S+$/i.test(p.comprovante_url || '') ? h`<span class="sub"><a href="${p.comprovante_url}" target="_blank" rel="noopener noreferrer">Link do comprovante</a></span>` : ''}` },
       { titulo: 'Histórico', valor: p=>h`<details><summary>Ver etapas (${p.historico?.length||0})</summary><ol>${(p.historico||[]).map(x=>h`<li>${x.acao}<span class="sub">${x.quem} · ${dataHora(x.quando)}${x.motivo?` · ${x.motivo}`:''}</span></li>`)}</ol></details>${p.estado==='PENDENTE_GESTOR'&&!p.gestor_id?h`<span class="sub">Configure o gerente do departamento e atualize os responsáveis.</span>`:''}${p.estado==='PENDENTE_DIRETOR'&&!p.diretor_id?h`<span class="sub">Configure o diretor do departamento e atualize os responsáveis.</span>`:''}${p.calendario_em?h`<span class="sub">${p.estado==='CANCELADO'?'Retirado do calendário':'Publicado no calendário'}</span>`:''}` },

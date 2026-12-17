@@ -202,7 +202,7 @@ export const CUSTOS_SQL = `
    where r.estado = 'PAGO' and r.compra_id is null
   union all
   select m.centro_id, m.data, e.categoria, 'ESTOQUE',
-         (case when m.tipo = 'BAIXA' then 1 else -1 end * m.quantidade * e.unitario)::numeric
+         (case when m.tipo = 'BAIXA' then 1 else -1 end * m.quantidade * m.unitario_custo)::numeric
     from estoque_movimentos m join estoque_itens e on e.id = m.item_id
    where m.tipo in ('BAIXA', 'ESTORNO') and m.centro_id is not null
      and m.centro_id is distinct from e.centro_origem_id`;
