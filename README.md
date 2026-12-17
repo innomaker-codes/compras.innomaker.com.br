@@ -1,5 +1,7 @@
 # Sistema Integrado Innomaker
 
+O [plano de finalização do ERP](docs/plano-finalizacao-erp.md) organiza as entregas de Comercial e Engenharia até junho de 2027 e a homologação dos demais módulos. A validação departamental segue a [matriz de homologação](docs/homologacao-erp.md).
+
 Aplicativo local que integra a Central de Suprimentos, as listas de materiais dos projetos e o Inventário.
 Inclui navegação por perfil, aprovação de listas e pedidos, cotações, compras, pagamentos, reembolsos,
 recebimento e inspeção, estoque, etiquetas, indicadores, avisos e cadastros.

@@ -1,5 +1,7 @@
 # Levantamento do menu (09/12/2026)
 
+> Documento histórico de 09/12/2026. As descrições de implementação e permissões abaixo não são o estado atual: já existem cronogramas/tarefas de Engenharia e as concessões manuais de áreas em ADM foram removidas. A palavra “completo” neste levantamento não significa homologado. Para o planejamento vigente, consulte o [plano de finalização](plano-finalizacao-erp.md) e a [matriz de homologação](homologacao-erp.md).
+
 Comparação entre o que o site tem hoje e a estrutura de menu pedida:
 Comercial, Solicitações, Aprovações, Engenharia, Operação, Suprimentos, Financeiro, Sua conta,
 Administração do sistema e Configuração.
