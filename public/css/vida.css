@@ -546,7 +546,10 @@ select[size] option:checked { background: var(--verde-claro); color: var(--tinta
 .rapida .sub { font-size: 12px; padding-left: 4px; }
 .prazo-legivel { display: inline; margin-left: 4px; }
 .check-titulo { display: flex; align-items: baseline; gap: 8px; }
-.check-progresso { width: 100%; height: 6px; accent-color: var(--verde); margin: 0 0 6px; }
+.check-progresso { appearance: none; display: block; width: 100%; height: 6px; border: 0; border-radius: 3px; background: var(--linha); margin: 0 0 6px; overflow: hidden; }
+.check-progresso::-webkit-progress-bar { background: var(--linha); border-radius: 3px; }
+.check-progresso::-webkit-progress-value { background: var(--verde); border-radius: 3px; }
+.check-progresso::-moz-progress-bar { background: var(--verde); border-radius: 3px; }
 .checklist { list-style: none; padding: 0; margin: 0 0 8px; display: grid; gap: 2px; }
 .checklist li { display: flex; align-items: center; gap: 6px; padding: 3px 4px; border-radius: 6px; }
 .checklist li:hover { background: var(--papel); }
@@ -556,7 +559,7 @@ select[size] option:checked { background: var(--verde-claro); color: var(--tinta
 .checklist .tirar-item { font-size: 18px; line-height: 1; padding: 0 4px; color: var(--tinta-2); opacity: 0; }
 .checklist li:hover .tirar-item, .checklist .tirar-item:focus-visible { opacity: 1; }
 @media (hover: none) { .checklist .tirar-item { opacity: 1; } }
-.check-novo input { flex: 1; }
+.check-novo input { flex: 1; min-width: 0; padding: 7px 9px; border: 1px solid var(--linha-forte); border-radius: var(--raio-controle); background: var(--superficie); color: var(--tinta); font: inherit; }
 .semana { display: grid; gap: 12px; }
 .semana-grupo h3 { margin: 0 0 6px; font-size: 14px; display: flex; align-items: center; gap: 6px; }
 .semana-grupo .cont { background: var(--papel); border: 1px solid var(--linha); border-radius: 999px; padding: 0 8px; font-size: 12px; font-weight: 600; }
@@ -595,17 +598,22 @@ select[size] option:checked { background: var(--verde-claro); color: var(--tinta
   color-scheme: inherit; font-size: 14px; background: var(--superficie); border-radius: var(--raio); padding: 10px;
 }
 .cal-ec .ec-toolbar { margin-block-end: 10px; flex-wrap: wrap; gap: 8px; }
-.cal-ec .ec-title { font-family: var(--fonte-titulo); font-size: 20px; text-transform: capitalize; }
+.cal-ec .ec-title { font-family: var(--fonte-titulo); font-size: 20px; }
+.cal-ec .ec-title::first-letter { text-transform: uppercase; }
 .cal-ec .ec-button { font: inherit; font-size: 14px; border-radius: var(--raio-controle); padding: 5px 12px; }
-.cal-ec .ec-day-head, .cal-ec .ec-col-head { text-transform: capitalize; font-size: 12px; color: var(--tinta-2); }
+.cal-ec .ec-day-grid .ec-day-head, .cal-ec .ec-col-head { text-transform: capitalize; font-size: 12px; color: var(--tinta-2); }
+.cal-ec .ec-list .ec-day-head { font-size: 13px; padding: 6px 12px; }
+.cal-ec .ec-list .ec-day-head > time:first-child { font-weight: 600; }
+.cal-ec .ec-list .ec-day-head > time:first-child::first-letter { text-transform: uppercase; }
 .cal-ec .ec-event { cursor: pointer; border-left: 3px solid var(--cam, var(--linha-forte)); --ec-event-bg-color: color-mix(in srgb, var(--cam, var(--linha-forte)) 14%, var(--superficie)); box-shadow: none; font-size: 12px; }
 .cal-ec .ec-event.arrasta { cursor: grab; }
 .cal-ec .ec-event.atrasado { color: var(--vermelho); font-weight: 600; }
 .cal-ec .ec-event.finalizado { color: var(--tinta-2); text-decoration: line-through; }
-.cal-ec .ec-list .ec-event { border-left: 0; --ec-event-bg-color: var(--superficie); font-size: 14px; }
+.cal-ec .ec-list .ec-event { border-left: 0; --ec-event-bg-color: var(--superficie); font-size: 14px; padding: 6px 12px; }
 .cal-ec .ec-list .ec-event-tag { background: var(--cam, var(--linha-forte)); }
 .cal-ec .ec-list .ec-event-title, .cal-ec .ec-list .ec-event-body { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; font-size: 14px; }
-.cal-ec .ec-list .sub { font-size: 12px; }
+.cal-ec .ec-list .sub { display: inline; font-size: 12px; }
+.cal-ec .ec-list .ec-event-time { color: var(--tinta-2); }
 .cal-ec .ec-day.ec-today .ec-day-head time, .cal-ec .ec-day.ec-today .ec-day-head { color: var(--verde-forte); font-weight: 700; }
 .cal-ec .ec-more-link { font-size: 12px; color: var(--verde-forte); }
 .cal-ec .ec-day-grid .ec-day { min-height: 92px; }

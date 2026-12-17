@@ -110,9 +110,9 @@ rotasCalendario.get('/calendario/geral', async (req, res) => {
 
   // ---- Minhas férias, folgas e atestados aprovados.
   for (const r of (await db.query(
-    `select tipo, greatest(inicio, $2::date)::text as dia, inicio::text as inicio, fim::text as fim, horas,periodos from rh_pedidos
-      where usuario_id = $1 and estado = 'APROVADO' and daterange(inicio, fim, '[]') && daterange($2::date, $3::date, '[]')`, [u.id, ini, fim])).rows) {
-    for(const d of ocorrenciasPedido(r,ini,fim))add('MINHAS', { data: d.dia, tipo: 'MEU_RH', titulo: `${NOME_PEDIDO[d.tipo]}${d.inicio !== d.fim ? ` até ${d.fim.split('-').reverse().join('/')}` : ''}`, sub: d.horas ? `${String(d.horas).replace('.', ',')} h` : 'Dia inteiro', link: 'minhas?tipo=ferias' });
+    `select p.usuario_id,pu.nome,p.tipo, greatest(p.inicio, $2::date)::text as dia,p.inicio::text as inicio,p.fim::text as fim,p.horas,p.periodos from rh_pedidos p join usuarios pu on pu.id=p.usuario_id
+      where (p.usuario_id=$1 or $1=any(p.calendario_usuarios)) and p.estado = 'APROVADO' and daterange(p.inicio,p.fim,'[]') && daterange($2::date,$3::date,'[]')`, [u.id, ini, fim])).rows) {
+    for(const d of ocorrenciasPedido(r,ini,fim))add('MINHAS', { data: d.dia, tipo: 'MEU_RH', titulo: `${NOME_PEDIDO[d.tipo]}${r.usuario_id===u.id?'':`: ${r.nome}`}${d.inicio !== d.fim ? ` até ${d.fim.split('-').reverse().join('/')}` : ''}`, sub: d.horas ? `${String(d.horas).replace('.', ',')} h` : 'Dia inteiro', link:r.usuario_id===u.id?'minhas?tipo=ferias':'tarefas?aba=calendario' });
   }
 
   // ---- Compras: previsão de entrega e data desejada dos pedidos ainda não entregues (como o calendário de Suprimentos).
@@ -218,8 +218,8 @@ rotasCalendario.get('/calendario/geral', async (req, res) => {
   if (camadas.includes('RH')) {
     for (const r of (await db.query(
       `select p.tipo, greatest(p.inicio, $1::date)::text as dia, p.fim::text as fim,p.periodos, u.nome from rh_pedidos p join usuarios u on u.id = p.usuario_id
-        where p.estado = 'APROVADO' and daterange(p.inicio, p.fim, '[]') && daterange($1::date, $2::date, '[]')`, [ini, fim])).rows) {
-      for(const d of ocorrenciasPedido(r,ini,fim))add('RH', { data: d.dia, tipo: 'RH', titulo: `${NOME_PEDIDO[r.tipo]}: ${r.nome}`, sub: d.horas ? `${d.horas} h` : `até ${d.fim.split('-').reverse().join('/')}`, link: 'rh?aba=pedidos' });
+        where p.estado = 'APROVADO' and p.usuario_id<>$3 and not($3=any(p.calendario_usuarios)) and daterange(p.inicio, p.fim, '[]') && daterange($1::date, $2::date, '[]')`, [ini, fim,u.id])).rows) {
+      for(const d of ocorrenciasPedido(r,ini,fim))add('RH', { data: d.dia, tipo: 'RH', titulo: `${NOME_PEDIDO[r.tipo]}: ${r.nome}`, sub: d.horas ? `${d.horas} h` : `até ${d.fim.split('-').reverse().join('/')}`, link: 'rh-pedidos' });
     }
   }
 
@@ -245,7 +245,7 @@ rotasCalendario.get('/calendario/geral', async (req, res) => {
   if (camadas.includes('EQUIPE')) {
     for (const r of (await db.query(
       `select p.tipo, greatest(p.inicio, $1::date)::text as dia, p.fim::text as fim, p.horas,p.periodos, u.nome from rh_pedidos p join usuarios u on u.id = p.usuario_id
-        where p.estado = 'APROVADO' and p.tipo in ('FERIAS', 'FOLGA') and p.usuario_id <> $3
+        where p.estado = 'APROVADO' and p.tipo in ('FERIAS', 'FOLGA') and p.usuario_id <> $3 and not($3=any(p.calendario_usuarios))
           and daterange(p.inicio, p.fim, '[]') && daterange($1::date, $2::date, '[]')`, [ini, fim, u.id])).rows) {
       for(const d of ocorrenciasPedido(r,ini,fim))add('EQUIPE', { data: d.dia, tipo: d.tipo, titulo: `${NOME_PEDIDO[d.tipo]} · ${d.nome}`, sub: d.horas ? `${String(d.horas).replace('.', ',')} h` : `até ${d.fim.split('-').reverse().join('/')}`, link: 'tarefas?aba=calendario' });
     }

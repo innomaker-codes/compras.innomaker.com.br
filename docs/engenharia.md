@@ -118,3 +118,16 @@ Com ela, o site importa e exporta projetos do MS Project.
 | Inspeções | As inspeções pendentes de quem vai conferir são cartões em A fazer (clique abre a inspeção; não se arrastam). Suprimentos e Estoque têm o filtro Inspeções de todos. Inspeções saiu do menu; a tela completa continua, aberta pelo quadro. |
 | Calendário | Virou a aba Calendário de Tarefas (saiu do menu; os endereços antigos levam para ela). |
 | Disponibilidade | Engenharia › Disponibilidade, para Gerentes e Diretores dos centros, RH e ADM: quantas pessoas estão na jornada (Planilha de Horas) em cada meia hora da semana. Ver `docs/rh.md`. |
+
+### Equipe dos projetos, Tarefas e Calendário (15/12/2026)
+
+| Assunto | Decisão |
+|---|---|
+| Equipe do projeto | Cada projeto tem a aba Funcionários. O Gerente e o Diretor do projeto (e o ADM) incluem e tiram pessoas, sem a pessoa precisar do grupo do login. Quem está no grupo do login (`Projeto_<nome>`) continua valendo e aparece junto, marcado "Grupo do login" (sai pelo login). Tabela `centro_equipe`; servidor em `src/routes/equipe.js` e `src/lib/equipe.js`. |
+| O que a equipe vê | O mesmo que o grupo do projeto via: lista de compras (com o preço dos materiais), cronograma e as suas tarefas. Nada de valores do projeto (teto, Dashboard, voucher, orçado, realizado): esses continuam com quem cuida do centro, Financeiro e ADM. |
+| Departamento com voucher | Aparece em Engenharia › Projetos como um projeto, com Cronograma e Funcionários (sem Lista de compras). A equipe é só quem foi incluído (não vem da ficha do RH). |
+| Disponibilidade | O menu Engenharia › Disponibilidade aparece para quem é Gerente ou Diretor de algum projeto ou departamento com voucher, o RH e o ADM. O Gerente e o Diretor veem só as equipes dos seus centros; o RH e o ADM, todos. Cada projeto também tem a aba Disponibilidade, só com a equipe dele (`GET /api/rh/disponibilidade?centro=`). |
+| Tarefa pessoal | Qualquer pessoa cria uma tarefa para si (Nova tarefa sem "Para quem", ou a linha rápida no alto de A fazer, que lê o prazo da última palavra: hoje, amanhã, sexta, 18/12). Só a dona vê (nem o ADM); não tem conversa nem conferência; concluir encerra. Tarefa passada a alguém continua como antes: quem passou vê e confere. |
+| Quadro | Filtros (busca, área ou projeto, prazo, pessoa) guardados no navegador; prazo por extenso (Hoje, Amanhã, sexta, Atrasada há 3 dias); ponto de mensagem nova; modo compacto; progresso do checklist no cartão. Visão Semana: Atrasadas, Hoje, Amanhã, Esta semana, Próxima semana, Depois, Sem prazo (em Comigo, também inspeções, minhas datas, eventos e feriados). |
+| Checklist | Cada tarefa (avulsa, pessoal ou do cronograma) tem itens para marcar, incluir, tirar e reordenar. Mexe quem recebeu e quem passou (no cronograma, quem edita). Tabela `tarefa_itens`. |
+| Calendário | Desenhado com o EventCalendar (MIT, `public/js/vendor/event-calendar.esm.js`, estudado contra FullCalendar, TOAST UI e Schedule-X): Mês, Semana e Lista, com as mesmas camadas. Tarefas do cronograma aparecem do início ao fim. Clicar numa tarefa abre o painel; clicar num dia cria uma tarefa com esse prazo. Arrastar muda o prazo da avulsa (quem passou e o ADM) e da pessoal (a dona); as do cronograma não arrastam (a data é do Gerente). O servidor aceita `?de=&ate=` (até 62 dias). |

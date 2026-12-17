@@ -65,6 +65,7 @@ const MENU = [
   { rota: 'disponibilidade', rotulo: 'Disponibilidade', icone: 'grade', ver: () => estado.usuario.adm || pode('rh') || Boolean(estado.papeis?.disponibilidade) },
   { grupo: 'RH', ver: () => pode('rh') },
   {rota:'rh-painel',rotulo:'Painel do RH',icone:'grade',ver:()=>pode('rh')},
+  {rota:'rh-pedidos',rotulo:'Folgas e férias',icone:'calendario',ver:()=>pode('rh')},
   {rota:'rh-creditos',rotulo:'Créditos de horas',icone:'lista',ver:()=>pode('rh')},
   { rota: 'funcionarios', rotulo: 'Funcionários', icone: 'pessoas', ver: () => pode('rh') },
   { rota: 'planilha-horarios', rotulo: 'Planilha de horários', icone: 'grade', ver: () => pode('rh') },

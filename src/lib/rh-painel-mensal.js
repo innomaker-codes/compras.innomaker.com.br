@@ -16,7 +16,7 @@ export async function painelMensalRh(q,mes,{dadosBanco,hoje=hojeISO()}={}){
   const pessoas=[];
   for(const f of funcionarios){
     const b=await dadosBanco(q,f,periodo.de,periodo.ate),credito=(await q.query(`select coalesce(sum(coalesce(minutos,round(horas*60))),0)::int as minutos from rh_creditos
-      where usuario_id=$1 and coalesce(competencia,date_trunc('month',data)::date)=$2 and data<=$3 and ($4::date is null or data>=$4)`,[f.usuario_id,periodo.de,hoje,f.readmitido_em||null])).rows[0].minutos;
+      where usuario_id=$1 and coalesce(competencia,date_trunc('month',data)::date)=$2 and data<=$3 and ($4::date is null or data>=$4) and ($5::date is null or data>=$5)`,[f.usuario_id,periodo.de,hoje,f.readmitido_em||null,b.fechamento_oficial?.virada||null])).rows[0].minutos;
     const dias=b.dias.map(d=>({...d,avisos:conferirDiaPonto({data:d.data,marcacoes:d.marcacoes,hoje,agora:agora.hora,jornada:jornadaNaData(b.jornadas,d.data),previsto:d.previsto,abono:d.abono,inicioBanco:b.inicio_banco}).map(a=>({...a,funcionario:f.nome}))}));
     const j=jornadaNaData(b.jornadas,periodo.ate<hoje?periodo.ate:hoje),carga=j?minutosDaSemana(j):0;
     const avisos=dias.flatMap(d=>d.avisos);

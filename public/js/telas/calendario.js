@@ -111,7 +111,7 @@ export const calendarioGeral = {
       eventContent: (info) => {
         const ev = info.event.extendedProps.ev;
         if (!String(info.view?.type).startsWith('list')) return undefined;
-        return { html: h`${info.timeText ? h`<span class="ec-event-time">${info.timeText}</span>` : ''}<span class="cal-titulo">${ev.titulo}</span>${ev.sub ? h`<span class="sub">${ev.sub}</span>` : ''}`.toString() };
+        return { html: h`${info.timeText && !info.event.allDay ? h`<span class="ec-event-time">${info.timeText}</span>` : ''}<span class="cal-titulo">${ev.titulo}</span>${ev.sub ? h`<span class="sub">${ev.sub}</span>` : ''}`.toString() };
       },
       eventDidMount: (info) => {
         const ev = info.event.extendedProps.ev;

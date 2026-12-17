@@ -7,7 +7,8 @@
 //  - Banco de Horas fica em Minhas: cada pessoa vê o próprio, gestores veem todos e RH/ADM editam todos.
 //    Os pedidos continuam com seu fluxo de aprovação.
 //  - Pedidos: Férias RH → Gestor → Diretor; Folga RH → Gestor (desconta do banco na aprovação final);
-//    Atestado só o RH; Prova só o Gestor. Sem Gestor, o passo dele é pulado; sem Diretor, decide o ADM.
+//    Atestado só o RH; Prova só o Gestor. Em férias/folga, a etapa do próprio solicitante é dispensada;
+//    a falta de gerente/diretor configurado mantém a etapa pendente.
 //    Gestor e Diretor são o Gerente e o Diretor do departamento (centro de custo marcado como departamento
 //    pelo ADM, decisão de 14/12/2026); a mesma pessoa nos dois aprova uma vez só.
 //  - Remuneração: uma ou mais fontes (nome + valor); a soma é o salário bruto. Na folha, cada fonte vira
@@ -42,6 +43,9 @@ import { pontosDeFerias } from '../lib/rh-ferias.js';
 import {podeSolicitarPor} from '../lib/rh-solicitante.js';
 import {avaliarSolicitacaoRh} from '../lib/rh-pedido-elegibilidade.js';
 import { enviarCartaFerias } from '../lib/rh-carta-ferias.js';
+import {proximoEstadoPedido,responsaveisPedidoRh} from '../lib/rh-pedidos-fluxo.js';
+import {destinatariosCalendarioRh} from '../lib/rh-destinatarios-calendario.js';
+import {enviarConviteAusenciaRh} from '../lib/rh-convite-folga.js';
 import { config } from '../config.js';
 import {normalizarPeriodosFolga,totalMinutosFolga,linkComprovante} from '../../public/js/telas/solicitacao-rh-modelo.js';
 
@@ -64,9 +68,6 @@ export const rotasRH = Router();
 export const VINCULOS = ['CLT', 'ESTAGIO', 'PJ', 'BOLSISTA'];
 export const MOTIVOS_DESLIGAMENTO = { DEMITIDO: 'demitido(a) pela empresa', PEDIU_DEMISSAO: 'pediu demissão', FIM_CONTRATO: 'fim de contrato', OUTRO: 'outro motivo' };
 export const TIPOS_PEDIDO = { FERIAS: 'Férias', FOLGA: 'Folga do banco de horas', ATESTADO: 'Atestado', PROVA: 'Dia de prova' };
-const FLUXO = { FERIAS: ['RH', 'GESTOR', 'DIRETOR'], FOLGA: ['RH', 'GESTOR'], ATESTADO: ['RH'], PROVA: ['GESTOR'] };
-const ESTADO_DO_PASSO = { RH: 'PENDENTE_RH', GESTOR: 'PENDENTE_GESTOR', DIRETOR: 'PENDENTE_DIRETOR' };
-const PASSO_DO_ESTADO = { PENDENTE_RH: 'RH', PENDENTE_GESTOR: 'GESTOR', PENDENTE_DIRETOR: 'DIRETOR' };
 const DIAS_FERIAS = 15;
 const ehRH = (user) => pode(user, 'rh');
 const exigirRH = exigir('rh');
@@ -522,7 +523,9 @@ export async function dadosDoBanco(db, f, de, ate) {
   if(f.registra_ponto===false)return{dias:[],periodo:{previsto:0,trabalhado:0,creditado:0,abono:0,saldo:0},saldo:0,creditos:0,futuros:0,inicio_banco:null,creditos_lista:[],historico_lista:[],virada:null,saldo_planilha_min:null,jornadas,ate:ate<hojeISO()?ate:hojeISO(),sem_banco:true};
   // Batidas do PontoFácil, por dia (sem vínculo com o PontoFácil, o banco fica sem marcações).
   const ponto = await marcacoesDoPonto(db, f.ponto_id);
-  const virada = await viradaDoBanco(db);
+  const ultimoFechamento=(await db.query(`select data::text,virada::text,saldo_min from rh_saldos_oficiais where usuario_id=$1 and ($2::date is null or data>=$2) order by data desc limit 1`,[f.usuario_id,f.readmitido_em||null])).rows[0];
+  const oficial=ultimoFechamento&&ultimoFechamento.data<=ate?ultimoFechamento:null;
+  const virada = oficial?.virada || (ultimoFechamento?null:await viradaDoBanco(db));
   const primeira = primeiraBatidaDoBanco(ponto, f.readmitido_em);
   const inicioBanco = primeira && virada && primeira < virada ? virada : primeira;
   const pedidos = (await db.query(
@@ -533,25 +536,25 @@ export async function dadosDoBanco(db, f, de, ate) {
             coalesce(c.origem_global like $4, false) as planilha
        from rh_creditos c left join usuarios u on u.id = c.criado_por
       where c.usuario_id = $1 and ($2::date is null or c.data >= $2)
-        and ($3::date is null or coalesce(c.competencia, c.data) >= $3 or c.origem_global like $4)
-      order by c.data, c.id`, [f.usuario_id, f.readmitido_em || null, virada, CREDITO_DA_PLANILHA],
+        and ($3::date is null or (case when $5 then c.data >= $3 else coalesce(c.competencia, c.data) >= $3 or c.origem_global like $4 end))
+      order by c.data, c.id`, [f.usuario_id, f.readmitido_em || null, virada, CREDITO_DA_PLANILHA,Boolean(oficial)],
   )).rows;
   const historico = virada ? (await db.query(
     `select c.data::text as data, coalesce(c.minutos, round(c.horas*60))::int as minutos, coalesce(nullif(c.motivo, ''), c.categoria, c.tipo) as motivo
-       from rh_creditos c where c.usuario_id = $1 and ($2::date is null or c.data >= $2) and coalesce(c.competencia, c.data) < $3
-        and coalesce(c.origem_global, '') not like $4 order by c.data, c.id`,
-    [f.usuario_id, f.readmitido_em || null, virada, CREDITO_DA_PLANILHA],
+       from rh_creditos c where c.usuario_id = $1 and ($2::date is null or c.data >= $2) and (case when $5 then c.data<$3 else coalesce(c.competencia, c.data) < $3 and coalesce(c.origem_global, '') not like $4 end) order by c.data, c.id`,
+    [f.usuario_id, f.readmitido_em || null, virada, CREDITO_DA_PLANILHA,Boolean(oficial)],
   )).rows : [];
   const abreNaVirada = Boolean(virada && inicioBanco === virada);
   // Saldo de abertura é um lançamento explícito: continua disponível sem batidas.
   // Sua data de referência não antecipa a apuração dos dias de trabalho.
-  if (Number(f.credito_inicial_min)) {
-    creditos.unshift({ id: 0, data: inicioBanco || f.readmitido_em || f.banco_inicio || f.admissao || hojeISO(), horas: Number(f.credito_inicial_min) / 60, tipo: 'INICIAL',
-      motivo: abreNaVirada ? `Banco acumulado na planilha antiga até ${dataBr(somarDias(virada, -1))}` : 'Crédito inicial (saldo de abertura)', criado_por_nome: 'RH' });
+  const abertura=oficial?oficial.saldo_min:Number(f.credito_inicial_min);
+  if (abertura) {
+    creditos.unshift({ id: 0, data: oficial?.data || inicioBanco || f.readmitido_em || f.banco_inicio || f.admissao || hojeISO(), horas: abertura / 60, tipo: 'INICIAL',
+      motivo: oficial?`Saldo oficial fechado até ${dataBr(oficial.data)}`:abreNaVirada ? `Banco acumulado na planilha antiga até ${dataBr(somarDias(virada, -1))}` : 'Crédito inicial (saldo de abertura)', criado_por_nome: 'RH' });
   }
   // Saldo da planilha antiga = banco acumulado + créditos avulsos: o número que o RH conhece da planilha.
   const daPlanilha = creditos.filter((c) => c.planilha);
-  const saldoPlanilha = abreNaVirada ? Number(f.credito_inicial_min || 0) + daPlanilha.reduce((s, c) => s + Math.round(Number(c.horas) * 60), 0) : null;
+  const saldoPlanilha = oficial?oficial.saldo_min:abreNaVirada ? Number(f.credito_inicial_min || 0) + daPlanilha.reduce((s, c) => s + Math.round(Number(c.horas) * 60), 0) : null;
   const deFeriados = [inicioBanco, de].filter(Boolean).sort()[0];
   const feriados = new Set(await datasDeFeriado(db, deFeriados, ate));
   const eventos = eventosDaPessoa(await eventosNoPeriodo(db, deFeriados, ate), f.usuario_id);
@@ -562,7 +565,7 @@ export async function dadosDoBanco(db, f, de, ate) {
   const futuros = creditos.filter((c) => c.data > banco.ate).reduce((s, c) => s + Math.round(Number(c.horas) * 60), 0);
   // Os créditos avulsos da planilha aparecem junto com o crédito inicial, no período que contém o início do banco.
   const comInicio = inicioBanco && inicioBanco >= de && inicioBanco <= ate;
-  return { ...banco, futuros, inicio_banco: inicioBanco, virada, saldo_planilha_min: saldoPlanilha,
+  return { ...banco, futuros, inicio_banco: inicioBanco, virada, saldo_planilha_min: saldoPlanilha,fechamento_oficial:oficial,
     creditos_lista: creditos.filter((c) => (c.data >= de && c.data <= ate) || (c.planilha && comInicio)),
     historico_lista: historico.filter((c) => c.data >= de && c.data <= ate), jornadas };
 }
@@ -609,6 +612,12 @@ rotasRH.get('/rh/banco/pessoas', async (req, res) => {
 });
 
 // Todos consultam o próprio banco; gestores, RH e ADM consultam qualquer pessoa.
+rotasRH.get('/rh/banco/creditos-legados',async(req,res)=>{
+  const db=await obterBanco(),uid=req.query.usuario_id?id(req.query.usuario_id):req.user.id;
+  await exigirVerPessoa(db,req.user,uid);
+  res.json((await db.query(`select id,data::text as data,competencia::text as competencia,quantidade_original,tipo_original,classificacao,motivo,observacao,responsavel,comprovante_url,status_original
+    from rh_creditos_legados where usuario_id=$1 order by data,id`,[uid])).rows);
+});
 rotasRH.get('/rh/banco', async (req, res) => {
   const db = await obterBanco();
   const usuarioId = req.query.usuario_id ? id(req.query.usuario_id) : req.user.id;
@@ -685,9 +694,11 @@ rotasRH.post('/rh/creditos', mutacao(async ({ q, user, auditar, avisar }, req) =
   if(!f.registra_ponto)throw erro(400,'Este funcionário não possui banco de horas.');
   if (!horas) throw erro(400, 'Informe as horas do ajuste (negativo desconta).');
   const motivoTxt = texto(req.body.motivo, 'Motivo', { max: 300, obrigatorio: true });
+  const dataCredito=dataISO(req.body.data,'Data'),fechado=(await q.query('select max(data)::text as data from rh_saldos_oficiais where usuario_id=$1',[usuarioId])).rows[0]?.data;
+  if(fechado&&dataCredito<=fechado)throw erro(400,`O banco está fechado até ${br(fechado)}. Informe uma ocorrência posterior ao fechamento.`);
   const c = (await q.query(
     `insert into rh_creditos (usuario_id, data, horas, tipo, motivo, criado_por) values ($1, $2, $3, 'AJUSTE', $4, $5) returning id`,
-    [usuarioId, dataISO(req.body.data, 'Data'), horas, motivoTxt, user.id],
+    [usuarioId, dataCredito, horas, motivoTxt, user.id],
   )).rows[0];
   await auditar('rh_credito', c.id, 'AJUSTE', null, { pessoa: f.nome, horas }, motivoTxt);
   avisar('rh', usuarioId);
@@ -696,27 +707,20 @@ rotasRH.post('/rh/creditos', mutacao(async ({ q, user, auditar, avisar }, req) =
 
 // ---------------- Pedidos ----------------
 
-const PEDIDO_SQL = `select p.id, p.usuario_id, u.nome as pessoa, p.tipo, p.inicio::text as inicio, p.fim::text as fim, p.horas, p.motivo,
-    p.tipo_legado, p.comprovante_url, p.horas_debito,p.observacao,p.periodos,p.aviso_ausencia,
+const PEDIDO_SQL = `select p.id, p.usuario_id, coalesce(nullif(x.dados->>'nome_completo',''),u.nome) as pessoa,f.matricula,f.departamento,f.setor,p.tipo, p.inicio::text as inicio, p.fim::text as fim, p.horas, p.motivo,
+    p.tipo_legado, p.origem_legada,p.comprovante_url, p.horas_debito,p.observacao,p.periodos,p.aviso_ausencia,p.solicitante_rh,p.rh_aprovador_id,p.calendario_usuarios,p.calendario_em,
     p.documento_id, p.estado, p.gestor_id, g.nome as gestor_nome, p.diretor_id, d.nome as diretor_nome, p.historico, p.criado_em, p.versao, p.carta_em
-  from rh_pedidos p join usuarios u on u.id = p.usuario_id left join usuarios g on g.id = p.gestor_id left join usuarios d on d.id = p.diretor_id`;
+  from rh_pedidos p join usuarios u on u.id = p.usuario_id join rh_funcionarios f on f.usuario_id=p.usuario_id left join rh_fichas x on x.usuario_id=p.usuario_id left join usuarios g on g.id = p.gestor_id left join usuarios d on d.id = p.diretor_id`;
 
 // O pedido espera esta pessoa ($1 id, $2 é do RH, $3 é ADM)?
 export const DECIDE_PEDIDO_SQL = `(p.usuario_id <> $1 and (
     (p.estado = 'PENDENTE_RH' and $2)
     or (p.estado = 'PENDENTE_GESTOR' and pode_aprovar_por(p.gestor_id, $1))
-    or (p.estado = 'PENDENTE_DIRETOR' and (pode_aprovar_por(p.diretor_id, $1) or (p.diretor_id is null and $3)))))`;
+    or (p.estado = 'PENDENTE_DIRETOR' and (pode_aprovar_por(p.diretor_id, $1) or (p.diretor_id is null and $3 and p.tipo not in ('FERIAS','FOLGA'))))))`;
 
-// Próximo passo depois de "atual" (null = começo). Sem Gestor, o passo dele é pulado; a prova sem Gestor vai ao Diretor.
+// Próximo passo depois de "atual" (null = começo). Etapas próprias são dispensadas; responsáveis ausentes não aprovam.
 // Gestor e Diretor iguais (mesma pessoa no departamento): quem aprovou como Gestor não aprova de novo como Diretor.
-export function proximoEstado(tipo, atual, { gestor_id: gestor, diretor_id: diretor = null,aviso_ausencia=false }) {
-  if(aviso_ausencia)return atual==='PENDENTE_RH'?'APROVADO':'PENDENTE_RH';
-  const passos = FLUXO[tipo].length === 1 && FLUXO[tipo][0] === 'GESTOR' && !gestor ? ['DIRETOR'] : FLUXO[tipo];
-  const restantes = atual ? passos.slice(passos.indexOf(PASSO_DO_ESTADO[atual]) + 1) : passos;
-  const repete = (p) => p === 'DIRETOR' && gestor && diretor === gestor && passos.includes('GESTOR');
-  const proximo = restantes.find((p) => (p !== 'GESTOR' || gestor) && !repete(p));
-  return proximo ? ESTADO_DO_PASSO[proximo] : 'APROVADO';
-}
+export const proximoEstado=proximoEstadoPedido;
 
 async function saldoMinutos(q, f) {
   const hoje = hojeISO();
@@ -739,8 +743,28 @@ async function conferirSolicitacao(q,f,entrada,jornadas=null) {
 async function idsDoPasso(q, p) {
   if (p.estado === 'PENDENTE_RH') return (await idsComArea(q, 'rh')).filter((x) => x !== p.usuario_id);
   if (p.estado === 'PENDENTE_GESTOR') return [p.gestor_id];
-  if (p.estado === 'PENDENTE_DIRETOR') return p.diretor_id ? [p.diretor_id] : (await idsComArea(q, 'adm')).filter((x) => x !== p.usuario_id);
+  if (p.estado === 'PENDENTE_DIRETOR') return p.diretor_id ? [p.diretor_id] : ['FERIAS','FOLGA'].includes(p.tipo)?[]:(await idsComArea(q, 'adm')).filter((x) => x !== p.usuario_id);
   return [];
+}
+
+async function debitarFolgaAprovada({q,user},p){
+  if(p.tipo!=='FOLGA'||p.aviso_ausencia||Number(p.horas_debito??p.horas)<=0)return;
+  await q.query('select usuario_id from rh_funcionarios where usuario_id=$1 for update',[p.usuario_id]);
+  const f=await funcionarioOu404(q,p.usuario_id),s=await saldoMinutos(q,f),minutos=Math.round(Number(p.horas_debito??p.horas)*60);
+  const livre=s.saldo-s.pendente+(p.estado.startsWith('PENDENTE')?minutos:0);
+  if(livre<minutos)throw erro(400,`${f.nome} não tem saldo disponível para esta folga (${horasTxt(livre)} livres).`);
+  const debitos=p.periodos?.length?p.periodos.map(d=>({data:d.data,horas:d.blocos.length/2})):[{data:p.inicio,horas:Number(p.horas_debito??p.horas)}];
+  for(const d of debitos)await q.query("insert into rh_creditos(usuario_id,data,horas,tipo,motivo,pedido_id,criado_por) values($1,$2,$3,'FOLGA',$4,$5,$6)",[p.usuario_id,d.data,-d.horas,`Folga de ${br(d.data)}`,p.id,user.id]);
+}
+async function publicarPedidoAprovado(ctx,p){
+  const {q,notificar,avisar}=ctx;
+  if(['FERIAS','FOLGA'].includes(p.tipo)){
+    const calendario=await destinatariosCalendarioRh(q,p,{remetente:config.smtp.remetente});
+    await q.query('update rh_pedidos set calendario_usuarios=$2,calendario_em=now() where id=$1',[p.id,calendario.ids]);
+    if(p.tipo==='FERIAS')await enviarCartaFerias(q,p,{remetente:config.smtp.remetente,calendario});
+    else await enviarConviteAusenciaRh(q,p,{remetente:config.smtp.remetente,calendario});
+  }
+  await avisarAusenciaNosProjetos(q,notificar,p.id);avisar('calendario',p.id);
 }
 
 rotasRH.get('/rh/pedidos', async (req, res) => {
@@ -750,7 +774,25 @@ rotasRH.get('/rh/pedidos', async (req, res) => {
   const onde = { meus: 'p.usuario_id = $1', aprovar: `p.estado like 'PENDENTE%' and ${DECIDE_PEDIDO_SQL}`, todos: 'true' }[escopo];
   const params = escopo === 'aprovar' ? [req.user.id, ehRH(req.user), req.user.adm] : escopo === 'meus' ? [req.user.id] : [];
   const r = (await db.query(`${PEDIDO_SQL} where ${onde} order by p.criado_em desc limit 500`, params)).rows;
-  res.json(r.map((p) => ({ ...p, pode_cancelar: p.estado.startsWith('PENDENTE') ? p.usuario_id === req.user.id || ehRH(req.user) : p.estado === 'APROVADO' && ehRH(req.user) })));
+  res.json(r.map((p) => ({ ...p, pode_cancelar: p.estado.startsWith('PENDENTE') ? p.usuario_id === req.user.id || ehRH(req.user) : p.estado === 'APROVADO' && ehRH(req.user)&&p.usuario_id!==req.user.id })));
+});
+
+rotasRH.get('/rh/pedidos/gestao',exigirRH,async(req,res)=>{
+  const db=await obterBanco(),params=[],where=['true'],add=(sql,v)=>{params.push(v);where.push(sql.replace('?',`$${params.length}`));};
+  if(req.query.pessoa)add('p.usuario_id=?',id(req.query.pessoa,'Funcionário'));
+  if(req.query.departamento)add('f.departamento=?',texto(req.query.departamento,'Departamento',{max:200}));
+  if(req.query.tipo)add('p.tipo=?',opcao(req.query.tipo,['FERIAS','FOLGA','ATESTADO','PROVA'],'Tipo'));
+  if(req.query.estado==='PENDENTES')where.push("p.estado like 'PENDENTE%'");
+  else if(req.query.estado)add('p.estado=?',opcao(req.query.estado,['PENDENTE_RH','PENDENTE_GESTOR','PENDENTE_DIRETOR','APROVADO','RECUSADO','CANCELADO'],'Situação'));
+  if(req.query.de)add('p.fim>=?::date',dataISO(req.query.de,'Início do período'));
+  if(req.query.ate)add('p.inicio<=?::date',dataISO(req.query.ate,'Fim do período'));
+  if(req.query.de&&req.query.ate&&req.query.ate<req.query.de)throw erro(400,'Confira o período da ausência.');
+  const pagina=Number(req.query.pagina||1);if(!Number.isInteger(pagina)||pagina<1||pagina>100000)throw erro(400,'Página inválida.');
+  const filtro=where.join(' and '),resumo=(await db.query(`select count(*)::int as total,count(*) filter(where p.estado like 'PENDENTE%')::int as pendentes,count(*) filter(where p.estado='APROVADO')::int as aprovados,count(*) filter(where p.estado='RECUSADO')::int as recusados,count(*) filter(where p.estado='CANCELADO')::int as cancelados from rh_pedidos p join rh_funcionarios f on f.usuario_id=p.usuario_id where ${filtro}`,params)).rows[0];
+  const lista=(await db.query(`${PEDIDO_SQL} where ${filtro} order by p.criado_em desc,p.id desc limit 50 offset $${params.length+1}`,[...params,(pagina-1)*50])).rows;
+  const permitidos=new Set((await db.query(`select p.id from rh_pedidos p where p.id=any($4::int[]) and ${DECIDE_PEDIDO_SQL}`,[req.user.id,ehRH(req.user),req.user.adm,lista.map(p=>p.id)])).rows.map(p=>p.id));
+  const pessoas=(await db.query("select distinct f.usuario_id,coalesce(nullif(x.dados->>'nome_completo',''),u.nome) as nome,f.departamento from rh_funcionarios f join usuarios u on u.id=f.usuario_id left join rh_fichas x on x.usuario_id=f.usuario_id where exists(select 1 from rh_pedidos p where p.usuario_id=f.usuario_id) order by nome")).rows;
+  res.json({pagina,paginas:Math.max(1,Math.ceil(resumo.total/50)),resumo,pessoas,lista:lista.map(p=>({...p,pode_decidir:permitidos.has(p.id),pode_atualizar_responsaveis:p.estado.startsWith('PENDENTE'),pode_cancelar:p.estado.startsWith('PENDENTE')||p.estado==='APROVADO'&&p.usuario_id!==req.user.id}))});
 });
 
 rotasRH.get('/rh/pedidos/pessoas',async(req,res)=>{
@@ -870,19 +912,21 @@ rotasRH.post('/rh/pedidos', mutacao(async ({ q, user, auditar, avisar, notificar
     const existentes=(await q.query("select periodos from rh_pedidos where usuario_id=$1 and estado not in ('RECUSADO','CANCELADO') and inicio<=$3 and fim>=$2",[f.usuario_id,inicio,fim])).rows;
     if(existentes.some(p=>p.periodos?.some(a=>periodos.some(b=>a.data===b.data&&a.blocos.some(h=>b.blocos.includes(h))))))throw erro(400,'Já existe uma solicitação para um dos horários selecionados.');
   }
-  const gestor = f.gestor_id && f.gestor_id !== f.usuario_id ? f.gestor_id : null;
-  const diretor = f.diretor_id && f.diretor_id !== f.usuario_id ? f.diretor_id : null;
-  const estado = proximoEstado(tipo, null, { gestor_id: gestor, diretor_id: diretor });
+  const {gestor_id:gestor,diretor_id:diretor}=await responsaveisPedidoRh(q,f);
+  const solicitanteRh=ehRH(user),estado = proximoEstado(tipo, null, { usuario_id:f.usuario_id,solicitante_rh:solicitanteRh,gestor_id: gestor, diretor_id: diretor });
+  const dispensadas=['FERIAS','FOLGA'].includes(tipo)?[solicitanteRh&&'RH',gestor===f.usuario_id&&'gerente',tipo==='FERIAS'&&diretor===f.usuario_id&&'diretor'].filter(Boolean):[];
+  const historicoInicial=[{quando:new Date().toISOString(),quem:user.nome,acao:'Pediu'},...(dispensadas.length?[{quando:new Date().toISOString(),quem:'Sistema',acao:`Dispensou as etapas do próprio solicitante: ${dispensadas.join(', ')}.`}]:[])];
   const p = (await q.query(
-    `insert into rh_pedidos (usuario_id, tipo, inicio, fim, horas, motivo, documento_id, estado, gestor_id, diretor_id, historico,observacao,periodos,comprovante_url,criado_por)
-     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11,$12,$13,$14,$15) returning *`,
+    `insert into rh_pedidos (usuario_id, tipo, inicio, fim, horas, motivo, documento_id, estado, gestor_id, diretor_id, historico,observacao,periodos,comprovante_url,criado_por,solicitante_rh)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11,$12,$13,$14,$15,$16) returning *`,
     [f.usuario_id, tipo, inicio, fim, horas, motivoPedido, documentoId, estado, gestor, diretor,
-      JSON.stringify([{ quando: new Date().toISOString(), quem: user.nome, acao: 'Pediu' }]),observacao,JSON.stringify(periodos),comprovanteUrl,user.id],
+      JSON.stringify(historicoInicial),observacao,JSON.stringify(periodos),comprovanteUrl,user.id,solicitanteRh],
   )).rows[0];
   if (documentoId) await q.query(`update documentos set entidade = 'rh_pedido', entidade_id = $2 where id = $1`, [documentoId, p.id]);
+  if(estado==='APROVADO'){const ctx={q,user,auditar,avisar,notificar};await debitarFolgaAprovada(ctx,p);await publicarPedidoAprovado(ctx,p);}
   await notificar(await idsDoPasso(q, p), {
     titulo: `${TIPOS_PEDIDO[tipo]} de ${f.nome} para aprovar`, texto: `${br(inicio)}${fim !== inicio ? ` a ${br(fim)}` : ''}${horas ? ` · ${String(horas).replace('.', ',')} h` : ''}`,
-    link: estado === 'PENDENTE_RH' ? 'rh?aba=pedidos' : 'aprovacoes?tipo=rh',
+    link: estado === 'PENDENTE_RH' ? 'rh-pedidos' : 'aprovacoes?tipo=rh',
   });
   await auditar('rh_pedido', p.id, 'CRIAR', null, { tipo, inicio, fim, horas });
   avisar('rh_pedido', p.id);
@@ -897,32 +941,41 @@ rotasRH.post('/rh/pedidos/:id/decidir', mutacao(async ({ q, user, auditar, avisa
   if (Number(req.body.versao) !== p.versao) throw erro(409, 'Outra pessoa mexeu neste pedido. A tela foi atualizada; confira e repita.');
   const aprovar = bool(req.body.aprovar);
   const motivoTxt = texto(req.body.motivo, 'Motivo', { max: 500, obrigatorio: !aprovar });
-  const estado = aprovar ? proximoEstado(p.tipo, p.estado, p) : 'RECUSADO';
   const f = await funcionarioOu404(q, p.usuario_id);
-  if (estado === 'APROVADO' && p.tipo === 'FOLGA' && !p.aviso_ausencia && Number(p.horas_debito ?? p.horas) > 0) {
-    const s = await saldoMinutos(q, f);
-    // O saldo livre já desconta esta folga (ela está pendente): confere só que não ficou negativo.
-    if (s.saldo - s.pendente < 0) throw erro(400, `${f.nome} não tem mais saldo para esta folga (${horasTxt(s.saldo - s.pendente + Math.round(Number(p.horas) * 60))} livres). Recuse o pedido.`);
-    const debitos=p.periodos?.length ? p.periodos.map(d=>({data:d.data,horas:d.blocos.length/2})) : [{data:p.inicio,horas:Number(p.horas_debito??p.horas)}];
-    for(const debito of debitos)await q.query(
-      `insert into rh_creditos (usuario_id, data, horas, tipo, motivo, pedido_id, criado_por) values ($1, $2, $3, 'FOLGA', $4, $5, $6)`,
-      [p.usuario_id, debito.data, -debito.horas, `Folga de ${br(debito.data)}`, p.id, user.id],
-    );
-  }
+  const responsaveis=await responsaveisPedidoRh(q,f,p);
+  const novo={...p,...responsaveis,rh_aprovador_id:p.estado==='PENDENTE_RH'?user.id:p.rh_aprovador_id};
+  if(p.estado==='PENDENTE_GESTOR'&&responsaveis.gestor_id!==p.gestor_id||p.estado==='PENDENTE_DIRETOR'&&responsaveis.diretor_id!==p.diretor_id)throw erro(409,'Os responsáveis do departamento mudaram. Peça ao RH para atualizar os responsáveis deste pedido.');
+  const estado = aprovar ? proximoEstado(p.tipo, p.estado, novo) : 'RECUSADO';
+  if(estado==='APROVADO')await debitarFolgaAprovada({q,user},novo);
   const historico = [...(p.historico || []), { quando: new Date().toISOString(), quem: user.nome, acao: aprovar ? 'Aprovou' : 'Recusou', motivo: motivoTxt }];
-  await q.query('update rh_pedidos set estado = $2, historico = $3, atualizado_em = now(), versao = versao + 1 where id = $1', [p.id, estado, JSON.stringify(historico)]);
+  await q.query('update rh_pedidos set estado = $2, historico = $3, gestor_id=$4,diretor_id=$5,rh_aprovador_id=$6,atualizado_em = now(), versao = versao + 1 where id = $1', [p.id, estado, JSON.stringify(historico),novo.gestor_id,novo.diretor_id,novo.rh_aprovador_id]);
   const rotulo = `${TIPOS_PEDIDO[p.tipo]} de ${br(p.inicio)}${p.fim !== p.inicio ? ` a ${br(p.fim)}` : ''}`;
-  if (estado === 'APROVADO') await avisarAusenciaNosProjetos(q, notificar, p.id);
-  // Férias aprovadas: a carta em PDF e o convite de calendário entram na fila de e-mail (decisão de 14/12/2026).
-  if (estado === 'APROVADO' && p.tipo === 'FERIAS') await enviarCartaFerias(q, p, { remetente: config.smtp.remetente });
+  if (estado === 'APROVADO') await publicarPedidoAprovado({q,user,auditar,avisar,notificar},novo);
   if (estado === 'APROVADO' || estado === 'RECUSADO') {
     await notificar([p.usuario_id], { titulo: `${rotulo}: ${estado === 'APROVADO' ? 'aprovado' : 'recusado'}`, texto: motivoTxt ? `Motivo: ${motivoTxt}` : '', link: 'meu-rh?aba=pedidos' });
   } else {
-    await notificar(await idsDoPasso(q, { ...p, estado }), { titulo: `${TIPOS_PEDIDO[p.tipo]} de ${p.pessoa} para aprovar`, texto: rotulo, link: 'aprovacoes?tipo=rh' });
+    await notificar(await idsDoPasso(q, { ...novo, estado }), { titulo: `${TIPOS_PEDIDO[p.tipo]} de ${p.pessoa} para aprovar`, texto: rotulo, link: 'aprovacoes?tipo=rh' });
   }
   await auditar('rh_pedido', p.id, aprovar ? 'APROVAR' : 'RECUSAR', { estado: p.estado }, { estado }, motivoTxt);
   avisar('rh_pedido', p.id);
   return { corpo: { estado } };
+}));
+
+rotasRH.post('/rh/pedidos/:id/responsaveis',exigirRH,mutacao(async(ctx,req)=>{
+  const {q,user,auditar,avisar,notificar}=ctx;
+  const p=(await q.query(`${PEDIDO_SQL} where p.id=$1 for update of p`,[id(req.params.id)])).rows[0];
+  if(!p||!p.estado.startsWith('PENDENTE'))throw erro(409,'O pedido não está mais pendente. Atualize a tela.');
+  if(versao(req.body.versao)!==p.versao)throw erro(409,'O pedido mudou. Atualize a tela.');
+  const novo={...p,...await responsaveisPedidoRh(q,await funcionarioOu404(q,p.usuario_id),p)};
+  let estado=p.estado;
+  if(p.estado==='PENDENTE_GESTOR'&&novo.gestor_id===p.usuario_id||p.estado==='PENDENTE_DIRETOR'&&(novo.diretor_id===p.usuario_id||novo.gestor_id&&novo.gestor_id===novo.diretor_id))estado=proximoEstado(p.tipo,p.estado,novo);
+  if(estado==='APROVADO')await debitarFolgaAprovada(ctx,novo);
+  const historico=[...p.historico,{quando:new Date().toISOString(),quem:user.nome,acao:'Atualizou responsáveis conforme o departamento',motivo:estado!==p.estado?'Etapa do próprio solicitante dispensada.':''}];
+  await q.query('update rh_pedidos set gestor_id=$2,diretor_id=$3,estado=$4,historico=$5,versao=versao+1,atualizado_em=now() where id=$1',[p.id,novo.gestor_id,novo.diretor_id,estado,JSON.stringify(historico)]);
+  if(estado==='APROVADO')await publicarPedidoAprovado(ctx,novo);
+  else await notificar(await idsDoPasso(q,{...novo,estado}),{titulo:'Pedido aguardando sua aprovação',texto:`${TIPOS_PEDIDO[p.tipo]} de ${p.pessoa}.`,link:'aprovacoes?tipo=rh'});
+  await auditar('rh_pedido',p.id,'ATUALIZAR_RESPONSAVEIS',{gestor_id:p.gestor_id,diretor_id:p.diretor_id},{gestor_id:novo.gestor_id,diretor_id:novo.diretor_id,estado});avisar('rh_pedido',p.id);
+  return{corpo:{estado}};
 }));
 
 // Cancelar: quem pediu (ainda em aprovação) ou o RH. Folga já aprovada devolve as horas ao banco.
@@ -933,7 +986,7 @@ rotasRH.post('/rh/pedidos/:id/cancelar', mutacao(async ({ q, user, auditar, avis
   if (!(pendente && (p.usuario_id === user.id || ehRH(user))) && !(p.estado === 'APROVADO' && ehRH(user))) {
     throw erro(403, pendente ? 'Só quem pediu ou o RH cancela este pedido.' : 'Só o RH cancela um pedido já aprovado.');
   }
-  if (p.estado === 'APROVADO' && p.usuario_id === user.id && !user.adm) throw erro(403, 'Outra pessoa do RH cancela o seu pedido já aprovado.');
+  if (p.estado === 'APROVADO' && p.usuario_id === user.id) throw erro(403, 'Após a aprovação final, outra pessoa do RH precisa tratar o cancelamento.');
   const motivoTxt = texto(req.body.motivo, 'Motivo', { max: 500, obrigatorio: p.estado === 'APROVADO' });
   if (p.estado === 'APROVADO' && p.tipo === 'FOLGA' && !p.aviso_ausencia) {
     const estornos=p.periodos?.length ? p.periodos.map(d=>({data:d.data,horas:d.blocos.length/2})) : [{data:p.inicio,horas:Number(p.horas_debito??p.horas)}];
@@ -944,6 +997,7 @@ rotasRH.post('/rh/pedidos/:id/cancelar', mutacao(async ({ q, user, auditar, avis
   }
   const historico = [...(p.historico || []), { quando: new Date().toISOString(), quem: user.nome, acao: 'Cancelou', motivo: motivoTxt }];
   await q.query(`update rh_pedidos set estado = 'CANCELADO', historico = $2, atualizado_em = now(), versao = versao + 1 where id = $1`, [p.id, JSON.stringify(historico)]);
+  if(p.estado==='APROVADO'&&['FERIAS','FOLGA'].includes(p.tipo)){await enviarConviteAusenciaRh(q,p,{remetente:config.smtp.remetente,cancelado:true});avisar('calendario',p.id);}
   // Ausência que já tinha mudado as datas de algum cronograma: as datas voltam e o Gerente é avisado.
   for (const c of (await q.query(
     `select c.id, c.nome, c.gerente_id, c.diretor_id from eng_ausencias a join centros_custo c on c.id = a.centro_id where a.pedido_id = $1 and a.estado = 'APLICADA'`, [p.id],

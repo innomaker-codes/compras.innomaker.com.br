@@ -11,8 +11,16 @@ import {googleRhConfigurado,processarGoogleRh} from '../lib/rh-google.js';
 import {statusPonto} from '../lib/ponto.js';
 
 export const rotasRHGestao=Router();
-async function visaoMensalRh(db,mes){const r=await painelMensalRh(db,mes,{dadosBanco:dadosDoBanco}),ponto=await statusPonto(db);return {...r,ponto,previa:r.previa||!ponto.ligado||!ponto.em||Boolean(ponto.erro)||r.pessoas.some(p=>p.avisos.some(a=>a.nivel==='ERRO'))};}
+async function visaoMensalRh(db,mes){const r=await painelMensalRh(db,mes,{dadosBanco:dadosDoBanco}),ponto=await statusPonto(db);
+  const fechamento_oficial=(await db.query(`select s.data::text,s.virada::text,s.matricula,s.nome,s.saldo_min,s.usuario_id,u.ativo from rh_saldos_oficiais s left join usuarios u on u.id=s.usuario_id
+    where s.data=(select max(data) from rh_saldos_oficiais where data<=$1) order by s.nome`,[r.apurado_ate])).rows;
+  return {...r,ponto,fechamento_oficial,previa:r.previa||!ponto.ligado||!ponto.em||Boolean(ponto.erro)||r.pessoas.some(p=>p.avisos.some(a=>a.nivel==='ERRO'))};}
 rotasRHGestao.use('/rh/gestao',exigir('rh'));
+rotasRHGestao.get('/rh/gestao/creditos-legados',async(_req,res)=>{
+  const db=await obterBanco();res.json((await db.query(`select c.id,c.usuario_id,coalesce(nullif(f.dados->>'nome_completo',''),u.nome) as nome,c.data::text as data,c.competencia::text as competencia,
+    c.quantidade_original,c.tipo_original,c.classificacao,c.motivo,c.observacao,c.responsavel,c.comprovante_url,c.status_original
+    from rh_creditos_legados c join usuarios u on u.id=c.usuario_id left join rh_fichas f on f.usuario_id=c.usuario_id order by c.data,c.id`)).rows);
+});
 rotasRHGestao.get('/rh/gestao/google',async(_req,res)=>{
   const db=await obterBanco(),configurado=await googleRhConfigurado();
   const fila=(await db.query("select j.id,j.tipo,j.usuario_id,u.nome,j.estado,j.tentativas,j.erro,j.resultado,j.atualizado_em,d.nome as documento_nome from rh_google_fila j join usuarios u on u.id=j.usuario_id left join documentos d on d.id=j.documento_id order by j.id desc limit 200")).rows;
@@ -48,6 +56,8 @@ rotasRHGestao.post('/rh/gestao/creditos',mutacao(async({q,user,auditar,avisar,no
     if(!f?.ativo||f.excluido||!f.registra_ponto||(f.desligamento&&String(f.desligamento)<hojeISO()))throw erro(400,`${f?.nome||'Funcionário'} não possui banco de horas ativo.`);
     let minutos;try{minutos=minutosCredito(b.quantidade);}catch(e){throw erro(400,e.message);}if(!minutos)throw erro(400,`${f.nome}: informe uma quantidade diferente de zero.`);
     const competencia=periodoMensalRh(b.competencia).de,data=dataISO(b.data,'Data da ocorrência'),motivo=texto(b.motivo,'Motivo',{obrigatorio:true,max:1000}),categoria=texto(b.categoria,'Tipo do lançamento',{obrigatorio:true,max:100});
+    const fechado=(await q.query('select max(data)::text as data from rh_saldos_oficiais where usuario_id=$1',[uid])).rows[0]?.data;
+    if(fechado&&data<=fechado)throw erro(400,`${f.nome}: o banco está fechado até ${fechado.split('-').reverse().join('/')}. Informe uma ocorrência posterior ao fechamento.`);
     if(!TIPOS_CREDITO_RH.includes(categoria))throw erro(400,'Selecione o tipo do lançamento.');
     const documentoId=idOpcional(b.documento_id,'Comprovante');
     if(documentoId){const d=(await q.query('select * from documentos where id=$1 and ativo',[documentoId])).rows[0];if(!d||d.enviado_por!==user.id||(d.entidade&&d.entidade!=='rh_credito'))throw erro(400,'Envie o comprovante novamente.');}

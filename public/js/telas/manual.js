@@ -85,12 +85,17 @@ const SECOES = [
     'Para todos: Eventos da empresa (cadastrados pelo ADM, com a cor e o ícone do tipo), Férias e folgas da equipe (aprovadas; atestados e provas ficam só com o RH) e Feriados. O RH vê todas as ausências na camada RH.',
     'Camada Engenharia: férias, folgas e atestados aprovados de quem tem tarefa nos projetos de que você cuida. Clique para abrir as ausências no cronograma do projeto.',
     'Ligue e desligue as camadas; a escolha fica guardada no navegador.',
+    'Veja por Mês, Semana ou Lista. As suas tarefas (as que recebeu, as que passou e as pessoais) entram em Minhas datas no dia do prazo; as do cronograma aparecem do início ao fim. Clique numa tarefa para abri-la; clique num dia para criar uma tarefa com esse prazo.',
+    'Arraste a tarefa para outro dia para mudar o prazo: quem passou a tarefa (e o ADM) muda a avulsa, e a pessoa é avisada; a dona muda a pessoal. As do cronograma não se arrastam (a data é do Gerente, no Cronograma).',
   ]],
   ['tarefas', 'Minhas', 'Tarefas', 'tarefas', 'Todos (passam tarefa: Gerentes, Gestores, Diretores e ADM)', [
     'Tarefas fica no alto do menu, junto do Banco de Horas, com três abas: Quadro, Calendário e Planilha de Horas. O Quadro reúne as tarefas dos cronogramas dos projetos, as tarefas avulsas (fora de projeto) e as inspeções que esperam você.',
     'O Quadro tem as colunas A fazer, Fazendo, Esperando conferência e Concluídas. Arraste o cartão para começar, concluir, conferir ou devolver (é o mesmo que os botões da tarefa). Inspeção abre com um clique e não se arrasta. Prefere a tabela? Use Ver como › Lista.',
     'Os filtros: Comigo (o que você recebeu e ainda não acabou), Para conferir (o que concluíram e espera você), Que passei (o que você passou para outras pessoas) e Concluídas. O número no menu soma as novas, as devolvidas, as que esperam a sua conferência e as inspeções.',
-    'Nova tarefa (Gerente, Gestor ou Diretor de alguma área ou projeto, e o ADM): o que fazer, para quem, o prazo, a área ou projeto (opcional) e os detalhes. A pessoa recebe um aviso. Ninguém passa tarefa para si mesmo.',
+    'Nova tarefa: o que fazer, o prazo, a área ou projeto (opcional) e os detalhes. Quem é Gerente, Gestor ou Diretor de alguma área ou projeto (e o ADM) escolhe para quem: a pessoa recebe um aviso. Sem "Para quem", a tarefa é pessoal.',
+    'Tarefa pessoal (todos): só você vê, nem o ADM. Não tem conversa nem conferência: concluir encerra. Para criar rápido, escreva no alto de A fazer e tecle Enter; a última palavra pode ser o prazo (hoje, amanhã, sexta, 18/12), como em "Ligar para o fornecedor amanhã".',
+    'Filtre por busca, área ou projeto, prazo e pessoa (a escolha fica guardada no navegador). O prazo aparece por extenso (Hoje, Amanhã, sexta, Atrasada há 3 dias) e o ponto laranja marca mensagem nova. Compacto mostra mais cartões na tela. Ver como › Semana agrupa o que está em aberto: Atrasadas, Hoje, Amanhã, Esta semana, Próxima semana, Depois e Sem prazo.',
+    'Checklist: dentro da tarefa, inclua itens e marque o que já fez; o cartão mostra o progresso (3/5). Quem recebeu e quem passou a tarefa mexem no checklist; arraste pela alça para mudar a ordem.',
     'Abra a tarefa: Começar, Concluir (com um comentário opcional), Anotações (só quem recebeu escreve; quem confere também lê) e a Conversa com quem passou a tarefa. Cada mensagem avisa a outra pessoa.',
     'Concluiu? A tarefa fica "Esperando conferência" e quem passou (no cronograma, o Gerente do projeto; se ele for o responsável, o Diretor) é avisado. Conferir aprova; Devolver volta a tarefa para Fazendo, com o que falta, e você é avisado.',
     'Quem passou uma tarefa avulsa pode alterar ou cancelar (com motivo) enquanto ela está aberta. As tarefas do cronograma têm os botões Abrir no cronograma e Lançar horas.',
@@ -143,7 +148,9 @@ const SECOES = [
   // ---------------- Empréstimos ----------------
   // ---------------- Engenharia ----------------
   ['cronogramas', 'Engenharia', 'Projetos: Lista de compras e Cronograma', 'projetos', 'Quem está no projeto (vê); Gerente, Diretor, Engenharia e ADM (alteram)', [
-    'Em Engenharia › Projetos aparecem os projetos, com a lista de compras e o andamento do cronograma (fim previsto e tarefas atrasadas). Entre pelo nome do projeto: ele tem as abas Lista de compras e Cronograma.',
+    'Em Engenharia › Projetos aparecem os projetos, com a lista de compras e o andamento do cronograma (fim previsto e tarefas atrasadas). Entre pelo nome do projeto: ele tem as abas Lista de compras, Cronograma, Funcionários e Disponibilidade.',
+    'Funcionários: a equipe do projeto. O Gerente e o Diretor do projeto (e o ADM) incluem e tiram pessoas, sem precisar do grupo do login. Quem está na equipe vê o projeto como o grupo do projeto: lista de compras, cronograma e as suas tarefas, sem os valores do projeto. Quem está no grupo do login aparece marcado e sai pelo login.',
+    'Departamentos com voucher aparecem em Projetos como um projeto, com Cronograma, Funcionários e Disponibilidade. A equipe é só quem foi incluído.',
     'Gantt: cada tarefa é uma barra; o losango é um marco; a barra escura agrupa as tarefas de uma fase. As setas são as ligações (termina-inicia, inicia-inicia, termina-termina, inicia-termina, com atraso ou adiantamento em dias). Vermelho é o caminho crítico: se atrasar, o projeto atrasa. A faixa cinza embaixo da barra é a linha de base.',
     'As datas se recalculam sozinhas pelos dias de trabalho do projeto (segunda a sexta, ou com sábado) e pelos feriados cadastrados pelo ADM.',
     'Quadro: arraste o cartão entre A fazer, Fazendo e Feito. Lista: suba, desça, coloque uma tarefa dentro de uma fase ou tire dela.',
@@ -163,11 +170,12 @@ const SECOES = [
     'O Gerente do projeto aprova (em Aprovações › Horas). Se quem lançou foi o Gerente, aprova o Diretor; se foi o Diretor, o ADM.',
     'No fim do mês o Financeiro fecha o HH (Financeiro › HH dos projetos): as horas aprovadas viram custo do projeto pelo valor da hora (salário do mês ÷ 220). Mês fechado não aceita mais horas.',
   ]],
-  ['disponibilidade', 'Engenharia', 'Disponibilidade da equipe', 'disponibilidade', 'Gerentes e Diretores dos centros, RH e ADM', [
+  ['disponibilidade', 'Engenharia', 'Disponibilidade da equipe', 'disponibilidade', 'Gerentes e Diretores de projetos e de departamentos com voucher (as suas equipes), RH e ADM (todos)', [
     'Engenharia › Disponibilidade mostra, para a semana escolhida, quantas pessoas estão na jornada em cada meia hora (das 06:00 à meia-noite). Quanto mais escuro o verde, mais gente.',
     'Vem da Planilha de Horas de cada pessoa. Feriados, férias, atestados de dia inteiro e eventos que abonam horas tiram a pessoa do bloco. Jornada prevista não quer dizer livre para reunião: confira com a pessoa.',
     'Filtre por departamento, por projeto (quem tem tarefa aberta no cronograma) ou escolha as pessoas. Procurar pessoa destaca os blocos em que ela está na jornada. Clique num bloco para ver quem está e quem não está.',
     'A aba Painel traz as pessoas consideradas, a maior disponibilidade, os blocos com alguém e os 8 melhores horários. Baixar CSV e Imprimir / PDF levam o que está na tela.',
+    'O Gerente e o Diretor veem as equipes dos seus projetos e departamentos com voucher; o RH e o ADM, todos. Cada projeto também tem a aba Disponibilidade, só com a equipe dele.',
   ]],
   ['feriados', 'Engenharia', 'Feriados', 'feriados', 'ADM', [
     'O ADM mantém os feriados (nacionais, do estado, da cidade e da empresa). Eles valem para os cronogramas, o banco de horas e o calendário.',

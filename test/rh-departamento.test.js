@@ -113,11 +113,11 @@ test('Ficha sem centro continua com as aprovações de antes; tirar o departamen
   ok(await salvar(uid, { centro_id: '' }));
   f = (await ficha(uid)).funcionario;
   assert.deepEqual([f.centro_id, f.departamento, f.gestor_id, f.diretor_id], [null, '', null, null]);
-  // Sem Gestor e sem Diretor: depois do RH, o ADM decide (antes dava erro ao procurar os ADMs).
+  // Sem gerente configurado a etapa aguarda configuração; não equivale a uma aprovação do ADM.
   await db.query("update rh_funcionarios set efetivacao = '2020-01-02' where usuario_id = $1", [uid]);
   const ferias = await pedirFerias('ficha-antiga@innomaker.test', `${proximoAno}-05-04`);
-  assert.equal(ok(await ferias.decidir(RH)).estado, 'PENDENTE_DIRETOR');
-  assert.equal(ok(await ferias.decidir(ADM)).estado, 'APROVADO');
+  assert.equal(ok(await ferias.decidir(RH)).estado, 'PENDENTE_GESTOR');
+  assert.equal((await ferias.decidir(ADM)).status,403);
 });
 
 test('Remuneração com várias fontes: a soma é o salário bruto; na folha cada fonte vira uma conta no Financeiro', async () => {

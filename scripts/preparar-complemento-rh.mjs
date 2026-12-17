@@ -1,0 +1,14 @@
+import fs from 'node:fs';
+import {prepararHistoricoRh} from '../src/db/importar-rh-historico.js';
+import {prepararCreditosLegados} from '../src/db/importar-rh-complemento.js';
+const ler=p=>JSON.parse(fs.readFileSync(p,'utf8'));
+const extraido=ler('data/importacao-rh/xlsx-novo-fontes.json'),pessoas=ler('data/importacao-rh/funcionarios-preparados.json').funcionarios;
+const fontes=Object.fromEntries(['Solicitacoes','ferias','Ferias_Aprovadas'].map(k=>[k,extraido[k]]));
+const historico={fontes,pessoas,referencias:[]},pedidos=prepararHistoricoRh(fontes,pessoas),cre=prepararCreditosLegados(extraido.Creditos,pessoas);
+if(pedidos.pendencias.length||cre.pendencias.length)throw Error('Há pendências de identificação ou conteúdo. Confira a fonte antes de gerar a carga.');
+const eventos=ler('data/importacao-rh/eventos-fornecidos.json');
+const pedidosInformados=fs.existsSync('data/importacao-rh/pedidos-informados.json')?ler('data/importacao-rh/pedidos-informados.json'):[];
+const pacote={versao:1,arquivo:extraido._arquivo,historico,creditos:cre.creditos,eventos,pedidos_informados:pedidosInformados};
+if(fs.existsSync('data/importacao-rh/fechamento-oficial.json'))pacote.saldos_oficiais={...ler('data/importacao-rh/fechamento-oficial.json'),saldos:ler('data/importacao-rh/saldos-referencia-2026-12-15.json')};
+fs.writeFileSync('data/importacao-rh/complemento-rh.json',JSON.stringify(pacote,null,2));
+console.log(JSON.stringify({pedidos:pedidos.pedidos.length,ferias:pedidos.pedidos.filter(p=>p.tipo==='FERIAS').length,creditos_historicos:cre.creditos.length,creditos_antigos_sem_novo_lancamento:true,fechamento_oficial:pacote.saldos_oficiais?.data||null,eventos:eventos.length,ignorados_inativos:pedidos.ignorados.length}));

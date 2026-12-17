@@ -11,6 +11,7 @@ import {
 import { pedir, clicar, telaHoras } from './engenharia.js';
 import { visualRh, cabecalhoRh } from '../rh-visual.js';
 import {duracaoBanco,observacaoBanco,tabelaDiasBanco,resumoDiasBanco} from './rh-banco-tabela.js';
+import {tabelaCreditosLegados} from './rh-creditos-legados.js';
 import {novaSolicitacaoRh} from './solicitacao-rh-dialogo.js';
 import {ajustarPonto,avisosPontoHtml,previaPontoHtml} from './ponto-ajuste-dialogo.js';
 import {faixasFolga} from './solicitacao-rh-modelo.js';
@@ -81,6 +82,7 @@ async function telaBanco(el, { usuarioId = null, pessoas = null, cabecalhoPropri
       ${avisoPonto(d)}
       ${d.creditos_lista.length ? h`<p class="sub">Créditos e débitos no período: ${d.creditos_lista.map((c) => `${dataBR(c.data)} ${duracaoBanco(Math.round(Number(c.horas)*60),true)} (${c.motivo || c.tipo})`).join(' · ')}</p>` : ''}
       ${d.historico_lista?.length ? h`<details class="sub"><summary>Lançamentos antes de ${dataBR(d.virada)}, já no saldo da planilha (${d.historico_lista.length})</summary><ul class="lista-simples">${d.historico_lista.map((c) => h`<li>${dataBR(c.data)} ${duracaoBanco(c.minutos, true)} · ${c.motivo || '—'}</li>`)}</ul></details>` : ''}
+      <details data-creditos-legados><summary>Créditos da planilha antiga — histórico para conferência</summary><div data-corpo-legado></div></details>
       </div><div class="bank-period-nav">
         ${modo !== 'todos' ? h`<button type="button" class="btn btn-pequeno" data-acao="navegarBanco" data-id="-1" aria-label="${modo === 'semanal' ? 'Semana anterior' : 'Mês anterior'}">‹</button>` : ''}
         ${modo === 'mensal' ? h`<label><span class="sr-only">Mês</span><input type="month" data-mes value="${mes}"></label>` : modo === 'semanal' ? h`<strong>${dataBR(seg)} a ${dataBR(somar(seg,6))}</strong><label class="bank-pick-date"><span class="sr-only">Ir para a semana de</span><input aria-label="Ir para a semana de" type="date" data-referencia value="${referencia}"></label>` : h`<strong>Todo o histórico</strong>`}
@@ -91,6 +93,13 @@ async function telaBanco(el, { usuarioId = null, pessoas = null, cabecalhoPropri
     el.querySelector('[data-mes]')?.addEventListener('change', async (ev) => { if (ev.target.value) { mes = ev.target.value; referencia=`${mes}-01`; await carregar(); } });
     el.querySelector('[data-referencia]')?.addEventListener('change', async (ev) => { if (ev.target.value) { referencia = ev.target.value; mes=referencia.slice(0,7); await carregar(); } });
     el.querySelector('[data-busca-banco]').addEventListener('change', async (ev) => { busca = ev.target.value; await carregar(); });
+    const historicoAntigo=el.querySelector('[data-creditos-legados]');
+    historicoAntigo?.addEventListener('toggle',async()=>{
+      if(!historicoAntigo.open||historicoAntigo.dataset.carregado)return;
+      const corpo=historicoAntigo.querySelector('[data-corpo-legado]');
+      try{const lista=await api(`/api/rh/banco/creditos-legados${usuarioId?`?usuario_id=${usuarioId}`:''}`);corpo.innerHTML=tabelaCreditosLegados(lista).toString();historicoAntigo.dataset.carregado='1';}
+      catch(e){corpo.textContent=e.message;}
+    });
   };
   clicar(el, {
     expandirDia: (data, botao) => {
@@ -194,25 +203,28 @@ const acoesAjustes = (recarregar) => ({
 
 // ---------------- Pedidos ----------------
 
-function tabelaPedidos(lista, { mostraPessoa = false, decide = false } = {}) {
+export function tabelaPedidos(lista, { mostraPessoa = false,mostraDepartamento=false, decide = false } = {}) {
   return tabela({
     linhas: lista,
     vazio: 'Nenhum pedido.',
     colunas: [
       mostraPessoa && { titulo: 'Pessoa', ordem: (p) => p.pessoa, valor: (p) => h`<strong>${p.pessoa}</strong>` },
-      { titulo: 'Pedido', valor: (p) => h`${p.tipo_legado || TIPO[p.tipo]}<span class="sub">${periodo(p)}</span>` },
-      { titulo: 'Situação', valor: (p) => h`${seloEstado(p.estado)}${p.estado === 'PENDENTE_GESTOR' && p.gestor_nome ? h`<span class="sub">${p.gestor_nome}</span>` : ''}${p.estado === 'PENDENTE_DIRETOR' ? h`<span class="sub">${p.diretor_nome || 'ADM'}</span>` : ''}${p.carta_em ? h`<span class="sub">Carta enviada por e-mail</span>` : ''}` },
+      mostraDepartamento&&{titulo:'Departamento',valor:p=>h`${p.departamento||'Não definido'}<span class="sub">${p.matricula||''}${p.setor?` · ${p.setor}`:''}</span>`},
+      { titulo: 'Pedido', valor: (p) => h`${p.tipo_legado || TIPO[p.tipo]}${p.origem_legada?h`<span class="sub">${p.origem_legada.split(':').at(-1).split('|')[0]}</span>`:''}<span class="sub">${periodo(p)}</span>` },
+      { titulo: 'Situação', valor: (p) => h`${seloEstado(p.estado)}${p.estado === 'PENDENTE_GESTOR' && p.gestor_nome ? h`<span class="sub">${p.gestor_nome}</span>` : ''}${p.estado === 'PENDENTE_DIRETOR' ? h`<span class="sub">${p.diretor_nome || (p.tipo==='FERIAS'?'Não configurado':'ADM')}</span>` : ''}${p.carta_em ? h`<span class="sub">Carta enviada por e-mail</span>` : ''}` },
       { titulo: 'Motivo e observação', valor: (p) => h`${p.motivo || '—'}${p.observacao ? h`<span class="sub">${p.observacao}</span>` : ''}${p.documento_id ? h`<span class="sub"><a href="/api/documentos/${p.documento_id}" target="_blank" rel="noopener">Comprovante</a></span>` : ''}${/^https?:\/\/\S+$/i.test(p.comprovante_url || '') ? h`<span class="sub"><a href="${p.comprovante_url}" target="_blank" rel="noopener noreferrer">Link do comprovante</a></span>` : ''}` },
-      { titulo: 'Histórico', valor: (p) => h`<span class="sub">${(p.historico || []).map((x) => `${x.acao} (${x.quem}, ${dataHora(x.quando)})${x.motivo ? `: ${x.motivo}` : ''}`).join(' · ')}</span>` },
+      { titulo: 'Histórico', valor: p=>h`<details><summary>Ver etapas (${p.historico?.length||0})</summary><ol>${(p.historico||[]).map(x=>h`<li>${x.acao}<span class="sub">${x.quem} · ${dataHora(x.quando)}${x.motivo?` · ${x.motivo}`:''}</span></li>`)}</ol></details>${p.estado==='PENDENTE_GESTOR'&&!p.gestor_id?h`<span class="sub">Configure o gerente do departamento e atualize os responsáveis.</span>`:''}${p.estado==='PENDENTE_DIRETOR'&&!p.diretor_id?h`<span class="sub">Configure o diretor do departamento e atualize os responsáveis.</span>`:''}${p.calendario_em?h`<span class="sub">${p.estado==='CANCELADO'?'Retirado do calendário':'Publicado no calendário'}</span>`:''}` },
       { titulo: '', valor: (p) => acoes([
-        decide && { acao: 'aprovarPedido', id: `${p.id}:${p.versao}`, rotulo: 'Aprovar', principal: true },
-        decide && { acao: 'recusarPedido', id: `${p.id}:${p.versao}`, rotulo: 'Recusar' },
+        decide && p.pode_decidir!==false&&{ acao: 'aprovarPedido', id: `${p.id}:${p.versao}`, rotulo: 'Aprovar', principal: true },
+        decide && p.pode_decidir!==false&&{ acao: 'recusarPedido', id: `${p.id}:${p.versao}`, rotulo: 'Recusar' },
+        p.pode_atualizar_responsaveis&&{acao:'atualizarResponsaveisPedido',id:`${p.id}:${p.versao}`,rotulo:'Atualizar responsáveis'},
       ], [p.pode_cancelar && { acao: 'cancelarPedido', id: `${p.id}:${p.estado}`, rotulo: 'Cancelar pedido', perigo: true }]) },
     ].filter(Boolean),
   });
 }
 
-const acoesPedidos = (recarregar) => ({
+export const acoesPedidos = (recarregar) => ({
+  atualizarResponsaveisPedido:async alvo=>{const[id,versao]=alvo.split(':');const r=await api(`/api/rh/pedidos/${id}/responsaveis`,{metodo:'POST',dados:{versao:Number(versao)}});avisar(r.estado==='APROVADO'?'Etapas próprias dispensadas; pedido aprovado.':'Responsáveis atualizados conforme o departamento.');await recarregar();},
   aprovarPedido: async (alvo) => {
     const [pid, versao] = alvo.split(':');
     const r = await api(`/api/rh/pedidos/${pid}/decidir`, { metodo: 'POST', dados: { aprovar: true, versao: Number(versao) } });

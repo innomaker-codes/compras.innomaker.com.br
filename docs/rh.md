@@ -187,6 +187,14 @@ cadastrado. A antiga configuração "quem aprova a folha" saiu.
 
 ### Planilha de horários no RH
 
+- Fechamento confirmado pelo RH em 15/12/2026: os 13 saldos informados ficam preservados em
+  `rh_saldos_oficiais`; 12 estão vinculados aos cadastros atuais e Guilherme permanece como histórico
+  sem criar acesso. A referência vale até 15/12; novas movimentações contam a partir de 16/12.
+  Os créditos anteriores não somam novamente. O fechamento completo aparece no Painel do RH.
+  O pacote complementar inclui essa confirmação e os pedidos de David e Victor, ambos pendentes
+  do gestor. A folga de Victor reserva 14h; 30h39 − 14h = 16h39 após aprovação, antes de outras
+  movimentações posteriores.
+
 - RH › Planilha de horários permite ao RH e ao ADM gerenciar os horários previstos, mantendo também
   a consulta existente em Tarefas › Planilha de Horas. Desde 15/12/2026 os gestores só consultam.
 - A aba `Jornadas_Previstas` da planilha antiga informa minutos por dia, início e fim de vigência e

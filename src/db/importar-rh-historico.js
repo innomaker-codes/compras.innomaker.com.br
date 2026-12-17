@@ -14,7 +14,7 @@ export function prepararHistoricoRh(fontes, pessoas) {
   const vistos=new Map();
   const ambiguos=new Set();
   for(const aba of ['Solicitacoes','ferias']) for(const r of objetos(fontes[aba])) {
-    const chave=aba==='ferias'?r.ID:`${r.IDSolicitacao}|${r.IDItem}`;
+    const chave=aba==='ferias'?r.ID:r.IDSolicitacao&&r.IDItem?`${r.IDSolicitacao}|${r.IDItem}`:'';
     if(!chave) {pendencias.push({aba,linha:r._linha,motivo:'Sem identificador'});continue;}
     const email=pessoas.filter(p=>[p.email,p.email_corporativo,...p.origem[16].split(/\s+/)].filter(Boolean).some(e=>normal(e)===normal(r.Email)));
     const matricula=pessoas.filter(p=>mat(r.Matricula)&&mat(p.matricula)===mat(r.Matricula));
@@ -53,14 +53,14 @@ export function prepararHistoricoRh(fontes, pessoas) {
   return {pedidos:pedidos.filter(p=>!ambiguos.has(p.origem)),ignorados,pendencias};
 }
 
-export async function importarHistoricoRh(db,{fontes,pessoas,referencias},{aplicar=false}={}) {
+export async function importarHistoricoRh(db,{fontes,pessoas,referencias},{aplicar=false,atualizar=false}={}) {
   const pacote={fontes,pessoas,referencias};
-  const digest=createHash('sha256').update(JSON.stringify(pacote)).digest('hex');
+  const digest=createHash('sha256').update(JSON.stringify({pacote,atualizar})).digest('hex');
   const plano=prepararHistoricoRh(fontes,pessoas);
   const refs=referencias.map(([chave,valor])=>[chave,validarReferenciaRh(chave,valor)]);
   return db.tx(async q=>{
     const anterior=(await q.query('select resumo from rh_importacoes where digest=$1',[digest])).rows[0];
-    if(anterior)return {...anterior.resumo,repetida:true};
+    if(anterior&&!atualizar)return {...anterior.resumo,repetida:true};
     const usuarios=(await q.query('select u.id,u.email,f.matricula,f.gestor_id,f.diretor_id from usuarios u join rh_funcionarios f on f.usuario_id=u.id')).rows;
     const porEmail=s=>usuarios.find(u=>normal(u.email)===normal(s))?.id||null;
     const prontos=plano.pedidos.filter(p=>{
@@ -80,9 +80,33 @@ export async function importarHistoricoRh(db,{fontes,pessoas,referencias},{aplic
       if(!u)throw Error(`Funcionário da matrícula ${p.matricula} não está no banco.`);
       const gestor=porEmail(p.gestor)||u.gestor_id;
       const diretor=porEmail(p.diretor)||u.diretor_id;
+      if(p.origem.startsWith('google-rh:Solicitacoes:')&&p.origem.includes('|')){
+        const origemConsolidada=p.origem.split('|')[0];
+        if((await q.query('select 1 from rh_pedidos where origem_legada=$1',[origemConsolidada])).rows.length){
+          plano.pendencias.push({origem:p.origem,motivo:'Pedido consolidado já cadastrado. Confira os itens na origem antes de atualizar; nenhum novo débito foi criado.'});continue;
+        }
+      }
       if(p.estado==='PENDENTE_GESTOR'&&!gestor){plano.pendencias.push({origem:p.origem,motivo:'Sem gestor identificado'});continue;}
-      const existe=(await q.query('select id from rh_pedidos where origem_legada=$1',[p.origem])).rows[0];
-      if(existe)continue;
+      const existe=(await q.query('select * from rh_pedidos where origem_legada=$1',[p.origem])).rows[0];
+      if(existe){
+        if(atualizar){
+          const igual=existe.tipo===p.tipo&&existe.inicio===p.inicio&&existe.fim===p.fim&&Number(existe.horas)===Number(p.horas)&&Number(existe.horas_debito)===p.debito&&existe.estado===p.estado;
+          if(igual)continue;
+          if(existe.usuario_id!==u.id||existe.historico?.some(h=>h.quem!=='Importação do histórico')){
+            plano.pendencias.push({origem:p.origem,motivo:'Pedido alterado no sistema; conferir a atualização da fonte.'});continue;
+          }
+          const creditos=(await q.query('select * from rh_creditos where pedido_id=$1',[existe.id])).rows;
+          if(creditos.some(c=>c.criado_por!=null||!['FOLGA','ESTORNO_FOLGA'].includes(c.tipo))){plano.pendencias.push({origem:p.origem,motivo:'Lançamentos do pedido exigem conciliação manual.'});continue;}
+          await q.query(`update rh_pedidos set tipo=$2,inicio=$3,fim=$4,horas=$5,estado=$6,horas_debito=$7,motivo=$8,comprovante_url=$9,
+            historico=historico||$10::jsonb,versao=versao+1,atualizado_em=now() where id=$1`,[existe.id,p.tipo,p.inicio,p.fim,p.horas,p.estado,p.debito,p.motivo,p.comprovante,JSON.stringify([{quando:new Date().toISOString(),quem:'Importação do histórico',acao:`Atualização da fonte: ${existe.estado} → ${p.estado}.`}])]);
+          const debita=p.tipo==='FOLGA'&&p.estado==='APROVADO'&&p.debito>0;
+          const atualMin=creditos.reduce((s,c)=>s+Number(c.minutos??Math.round(c.horas*60)),0),novoMin=debita?-Math.round(p.debito*60):0,diferenca=novoMin-atualMin;
+          if(diferenca)await q.query("insert into rh_creditos(usuario_id,data,horas,minutos,tipo,motivo,pedido_id) values($1,$2,$3,$4,$5,$6,$7)",[u.id,p.inicio,diferenca/60,diferenca,diferenca<0?'FOLGA':'ESTORNO_FOLGA',`Conciliação da folga importada: ${p.tipoOriginal}`,existe.id]);
+          resumo.atualizados=(resumo.atualizados||0)+1;
+          await q.query("insert into auditoria(entidade,entidade_id,acao,motivo,antes,depois) values('rh_pedido',$1,'ATUALIZAR_FONTE','Nova exportação fornecida pelo RH',$2,$3)",[String(existe.id),JSON.stringify({estado:existe.estado}),JSON.stringify({estado:p.estado,origem:p.origem})]);
+        }
+        continue;
+      }
       const pid=(await q.query(`insert into rh_pedidos (usuario_id,tipo,inicio,fim,horas,motivo,estado,gestor_id,diretor_id,historico,origem_legada,tipo_legado,comprovante_url,horas_debito)
         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) returning id`,[u.id,p.tipo,p.inicio,p.fim,p.horas,p.motivo,p.estado,gestor,diretor,
         JSON.stringify([{quando:new Date().toISOString(),quem:'Importação do histórico',acao:`Situação original: ${p.estado}. Solicitado em ${p.solicitacao}.`}]),p.origem,p.tipoOriginal,p.comprovante,p.debito])).rows[0].id;
@@ -90,7 +114,7 @@ export async function importarHistoricoRh(db,{fontes,pessoas,referencias},{aplic
     }
     resumo.pendencias=plano.pendencias;
     resumo.gravados=Number((await q.query("select count(*)::int as n from rh_pedidos where origem_legada like 'google-rh:%'")).rows[0].n);
-    await q.query('insert into rh_importacoes(digest,resumo,origem) values($1,$2,$3)',[digest,JSON.stringify(resumo),JSON.stringify(pacote)]);
+    await q.query('insert into rh_importacoes(digest,resumo,origem) values($1,$2,$3) on conflict(digest) do update set resumo=excluded.resumo,origem=excluded.origem',[digest,JSON.stringify(resumo),JSON.stringify(pacote)]);
     await q.query("insert into auditoria(entidade,entidade_id,acao,motivo,depois) values('rh_importacao',$1,'IMPORTAR','Histórico e referências das planilhas antigas',$2)",[digest,JSON.stringify(resumo)]);
     return resumo;
   });

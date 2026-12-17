@@ -8,6 +8,7 @@ import PDFDocument from 'pdfkit';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { enfileirarEmail } from './avisos.js';
+import {destinatariosCalendarioRh} from './rh-destinatarios-calendario.js';
 
 const PASTA = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'assets', 'carta-ferias');
 const VERDE = '#42A73F';
@@ -94,39 +95,50 @@ function dobrar(linha) {
   saida.push(atual);
   return saida.join('\r\n ');
 }
-export function conviteFerias({ uid, inicio, fim, resumo, descricao, organizador, participantes, agora = new Date() }) {
+export function conviteFerias({ uid, inicio, fim, resumo, descricao, organizador, participantes, agora = new Date(),periodos=null,cancelado=false }) {
   const stamp = agora.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
-  const linhas = [
-    'BEGIN:VCALENDAR', 'PRODID:-//Innomaker//Sistema Integrado//PT', 'VERSION:2.0', 'CALSCALE:GREGORIAN', 'METHOD:REQUEST',
-    'BEGIN:VEVENT', `UID:${uid}`, `DTSTAMP:${stamp}`,
-    `DTSTART;VALUE=DATE:${inicio.replace(/-/g, '')}`, `DTEND;VALUE=DATE:${somarDia(fim).replace(/-/g, '')}`,
-    `SUMMARY:${escapar(resumo)}`, `DESCRIPTION:${escapar(descricao)}`,
+  const utc=(data,hora)=>{
+    const alvo=Date.parse(`${data}T${hora}:00Z`);let instante=alvo;
+    const fmt=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});
+    for(let i=0;i<3;i++)instante-=Date.parse(fmt.format(new Date(instante)).replace(' ','T')+'Z')-alvo;
+    return new Date(instante).toISOString().replace(/[-:]/g,'').replace(/\.\d{3}/,'');
+  };
+  const faixas=[];
+  for(const d of periodos||[]){let faixa=null;for(const h of [...d.blocos].sort()){
+    const m=Number(h.slice(0,2))*60+Number(h.slice(3));
+    if(faixa&&faixa.fim===m)faixa.fim=m+30;else{faixa={data:d.data,inicio:m,fim:m+30};faixas.push(faixa);}
+  }}
+  const hora=m=>`${String(Math.floor(m/60)).padStart(2,'0')}:${String(m%60).padStart(2,'0')}`;
+  // iTIP exige o mesmo UID em todos os VEVENT de um REQUEST. As faixas são instâncias
+  // de uma série explícita (RDATE); RECURRENCE-ID preserva a duração real de cada faixa.
+  const eventos=(faixas.length?(cancelado?[faixas[0]]:faixas):[null]).flatMap((f,i)=>[
+    'BEGIN:VEVENT',`UID:${uid}`,`DTSTAMP:${stamp}`,
+    ...(f&&i===0&&faixas.length>1&&!cancelado?[`RDATE:${faixas.slice(1).map(o=>utc(o.data,hora(o.inicio))).join(',')}`]:[]),
+    ...(f&&i>0?[`RECURRENCE-ID:${utc(f.data,hora(f.inicio))}`]:[]),
+    ...(f?[`DTSTART:${utc(f.data,hora(f.inicio))}`,`DTEND:${utc(f.data,hora(f.fim))}`]:[`DTSTART;VALUE=DATE:${inicio.replace(/-/g,'')}`,`DTEND;VALUE=DATE:${somarDia(fim).replace(/-/g,'')}`]),
+    `SUMMARY:${escapar(resumo)}`,`DESCRIPTION:${escapar(descricao)}`,
     `ORGANIZER;CN=${escapar(organizador.nome)}:mailto:${organizador.email}`,
-    ...participantes.map((p) => `ATTENDEE;CN=${escapar(p.nome)};ROLE=REQ-PARTICIPANT;PARTSTAT=NEEDS-ACTION;RSVP=FALSE:mailto:${p.email}`),
-    'TRANSP:TRANSPARENT', 'STATUS:CONFIRMED', 'SEQUENCE:0', 'END:VEVENT', 'END:VCALENDAR',
+    ...participantes.map(p=>`ATTENDEE;CN=${escapar(p.nome)};ROLE=REQ-PARTICIPANT;PARTSTAT=NEEDS-ACTION;RSVP=FALSE:mailto:${p.email}`),
+    'TRANSP:TRANSPARENT',`STATUS:${cancelado?'CANCELLED':'CONFIRMED'}`,`SEQUENCE:${cancelado?1:0}`,'END:VEVENT',
+  ]);
+  const linhas = [
+    'BEGIN:VCALENDAR', 'PRODID:-//Innomaker//Sistema Integrado//PT', 'VERSION:2.0', 'CALSCALE:GREGORIAN',cancelado?'METHOD:CANCEL':'METHOD:REQUEST',...eventos,'END:VCALENDAR',
   ];
   return `${linhas.map(dobrar).join('\r\n')}\r\n`;
 }
 
 // Chamado na aprovação final de férias (p: o pedido, já APROVADO). Põe os e-mails na fila e marca o pedido.
-export async function enviarCartaFerias(q, p, { remetente }) {
-  const f = (await q.query(
-    `select f.usuario_id, f.setor, f.departamento, f.gestor_id, f.diretor_id, u.nome, u.email
-       from rh_funcionarios f join usuarios u on u.id = f.usuario_id where f.usuario_id = $1`, [p.usuario_id],
-  )).rows[0];
+export async function enviarCartaFerias(q, p, { remetente,calendario=null }) {
+  if(!calendario)calendario=await destinatariosCalendarioRh(q,{...p,tipo:'FERIAS'},{remetente});
+  const f = calendario.funcionario;
   if (!f?.email) return false;
-  const contaRh = (await q.query('select valor from configuracoes where chave = $1', [CHAVE_EMAIL_RH])).rows[0]?.valor || '';
-  const chefes = (await q.query('select id, nome, email from usuarios where id = any($1) and ativo and id <> $2',
-    [[f.gestor_id, f.diretor_id].filter(Boolean), f.usuario_id])).rows;
   const data = hojeEmBrasilia();
   const pdf = await pdfCartaFerias({
     data, nome: f.nome, email: f.email, setor: f.setor, departamento: f.departamento, inicio: p.inicio, fim: p.fim, solicitadoEm: p.criado_em,
   });
   const periodo = `${br(p.inicio)} a ${br(p.fim)}`;
-  const organizador = contaRh ? { nome: 'RH Innomaker', email: contaRh } : { nome: 'Innomaker', email: remetenteEmail(remetente) };
-  const participantes = [{ nome: f.nome, email: f.email }, ...chefes.map((c) => ({ nome: c.nome, email: c.email })),
-    ...(contaRh ? [{ nome: 'RH Innomaker', email: contaRh }] : [])];
-  const unicos = [...new Map(participantes.filter((x) => x.email).map((x) => [x.email.toLowerCase(), x])).values()];
+  const organizador = calendario.organizador;
+  const unicos = calendario.participantes;
   const convite = conviteFerias({
     uid: `ferias-${p.id}@innomaker`, inicio: p.inicio, fim: p.fim, resumo: `Férias: ${f.nome}`,
     descricao: `Férias aprovadas de ${f.nome}${f.departamento ? ` (${f.departamento})` : ''}: ${periodo}.`, organizador, participantes: unicos,
@@ -135,7 +147,7 @@ export async function enviarCartaFerias(q, p, { remetente }) {
   await enfileirarEmail(q, f.email, `[Innomaker] Férias aprovadas: ${periodo}`,
     `Olá, ${primeiro}.\n\nSuas férias de ${periodo} foram aprovadas. A carta do RH está em anexo e o convite já marca o período na sua agenda.\n\nEste e-mail foi enviado pelo Sistema Integrado Innomaker.`,
     { anexos: [{ nome: `Carta de ferias - ${f.nome}.pdf`, tipo: 'application/pdf', conteudo: pdf }], convite });
-  const soConvite = [...chefes.map((c) => ({ email: c.email, nome: c.nome })), ...(contaRh ? [{ email: contaRh, nome: 'RH' }] : [])]
+  const soConvite = unicos
     .filter((x, i, l) => x.email && x.email.toLowerCase() !== f.email.toLowerCase() && l.findIndex((y) => y.email.toLowerCase() === x.email.toLowerCase()) === i);
   for (const c of soConvite) {
     await enfileirarEmail(q, c.email, `[Innomaker] Férias de ${f.nome}: ${periodo}`,
@@ -145,10 +157,4 @@ export async function enviarCartaFerias(q, p, { remetente }) {
   await q.query(`update rh_pedidos set carta_em = now(), historico = historico || $2::jsonb where id = $1`,
     [p.id, JSON.stringify([{ quando: new Date().toISOString(), quem: 'Sistema', acao: 'Carta enviada por e-mail' }])]);
   return true;
-}
-
-// "Innomaker <compras@innomaker.com>" → compras@innomaker.com
-function remetenteEmail(r) {
-  const m = String(r || '').match(/<([^>]+)>/);
-  return (m ? m[1] : String(r || '')).trim() || 'nao-responda@innomaker';
 }

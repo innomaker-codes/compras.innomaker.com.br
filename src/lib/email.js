@@ -39,7 +39,7 @@ export async function processarFilaEmails() {
       try {
         const extra = {};
         if (m.anexos?.length) extra.attachments = m.anexos.map((a) => ({ filename: a.nome, contentType: a.tipo, content: Buffer.from(a.conteudo, 'base64') }));
-        if (m.convite) extra.icalEvent = { method: 'REQUEST', filename: 'convite.ics', content: m.convite };
+        if (m.convite) extra.icalEvent = { method: /(?:^|\r?\n)METHOD:CANCEL(?:\r?\n|$)/.test(m.convite)?'CANCEL':'REQUEST', filename: 'convite.ics', content: m.convite };
         await t.sendMail({ from: config.smtp.remetente, to: m.para, subject: m.assunto, text: m.texto, ...extra });
         await db.query(`update fila_emails set estado = 'ENVIADO', enviado_em = now(), tentativas = tentativas + 1, erro = '' where id = $1`, [m.id]);
       } catch (e) {

@@ -159,6 +159,8 @@ async function prepararEventos(q, lista) {
 
 export async function importarViradaRh(db, pacote, { aplicar = false } = {}) {
   if (pacote?.versao !== 1 || pacote.tipo !== 'virada-rh') throw Error('Pacote da virada do RH inválido.');
+  const oficial=(await db.query('select max(data)::text as data from rh_saldos_oficiais')).rows[0]?.data;
+  if(oficial)throw Error(`Já existe fechamento oficial confirmado até ${oficial}. Use a carga de saldos oficiais; a virada antiga não pode substituir esse fechamento.`);
   const virada = pacote.virada;
   const plano = prepararViradaRh({ virada, saldos: pacote.saldos, creditos: pacote.creditos, solicitacoes: pacote.fontes?.Solicitacoes?.values });
   const digest = createHash('sha256').update(JSON.stringify(pacote)).digest('hex');

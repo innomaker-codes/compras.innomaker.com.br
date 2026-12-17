@@ -1,0 +1,19 @@
+import {h,api,estado,avisar,numeros} from '../ui.js';
+import {visualRh,cabecalhoRh} from '../rh-visual.js';
+import {clicar} from './engenharia.js';
+import {tabelaPedidos,acoesPedidos} from './rh.js';
+const SITUACOES=[['','Todos'],['PENDENTES','Pendentes'],['PENDENTE_RH','Com RH'],['PENDENTE_GESTOR','Com gerente'],['PENDENTE_DIRETOR','Com diretor'],['APROVADO','Aprovados'],['RECUSADO','Recusados'],['CANCELADO','Cancelados']];
+export const pedidosGestaoRh={titulo:'Folgas e férias',ver:()=>Boolean(estado.usuario?.adm||estado.usuario?.permissoes.includes('rh')),entidades:['rh_pedido','rh','calendario'],async montar(el){
+  visualRh(el);let pagina=1,filtros={pessoa:'',departamento:'',tipo:'',estado:'',de:'',ate:''};
+  const carregar=async()=>{
+    const qs=new URLSearchParams({...filtros,pagina:String(pagina)}),r=await api('/api/rh/pedidos/gestao?'+qs);
+    const deps=[...new Set(r.pessoas.map(p=>p.departamento).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'pt-BR'));
+    el.innerHTML=h`${cabecalhoRh('Folgas e férias','Acompanhe os pedidos de todos os funcionários, as etapas e as decisões.')}<div class="row"><a class="btn" href="#/rh-painel">Painel do RH</a><a class="btn" href="#/aprovacoes?tipo=rh">Minhas aprovações</a></div>
+      ${numeros([['Pedidos',String(r.resumo.total)],['Pendentes',String(r.resumo.pendentes)],['Aprovados',String(r.resumo.aprovados)],['Recusados / cancelados',String(r.resumo.recusados+r.resumo.cancelados)]])}
+      <section class="panel"><div class="panel-body"><div class="form-grid"><label class="field">Funcionário<select data-filtro-pedido="pessoa"><option value="">Todos</option>${r.pessoas.map(p=>h`<option value="${p.usuario_id}" ${String(p.usuario_id)===filtros.pessoa?'selected':''}>${p.nome}</option>`)}</select></label><label class="field">Departamento<select data-filtro-pedido="departamento"><option value="">Todos</option>${deps.map(d=>h`<option ${d===filtros.departamento?'selected':''}>${d}</option>`)}</select></label><label class="field">Tipo<select data-filtro-pedido="tipo"><option value="">Todos</option><option value="FOLGA" ${filtros.tipo==='FOLGA'?'selected':''}>Folga / aviso de ausência</option><option value="FERIAS" ${filtros.tipo==='FERIAS'?'selected':''}>Férias</option><option value="ATESTADO" ${filtros.tipo==='ATESTADO'?'selected':''}>Atestado</option><option value="PROVA" ${filtros.tipo==='PROVA'?'selected':''}>Dia de prova</option></select></label><label class="field">Situação<select data-filtro-pedido="estado">${SITUACOES.map(([v,t])=>h`<option value="${v}" ${v===filtros.estado?'selected':''}>${t}</option>`)}</select></label><label class="field">Ausências a partir de<input type="date" data-filtro-pedido="de" value="${filtros.de}"></label><label class="field">Ausências até<input type="date" data-filtro-pedido="ate" value="${filtros.ate}"></label></div><button class="btn" data-acao="limparFiltrosRh">Limpar filtros</button></div></section>
+      <section class="panel"><div class="panel-body" style="overflow:auto">${tabelaPedidos(r.lista,{mostraPessoa:true,mostraDepartamento:true,decide:true})}</div><div class="panel-body row"><button class="btn" data-acao="paginaPedidosRh" data-id="${Math.max(1,pagina-1)}" ${pagina<=1?'disabled':''}>Anterior</button><span>Página ${r.pagina} de ${r.paginas} · ${r.resumo.total} pedido(s)</span><button class="btn" data-acao="paginaPedidosRh" data-id="${pagina+1}" ${pagina>=r.paginas?'disabled':''}>Próxima</button></div></section>`.toString();
+  };
+  el.addEventListener('change',async ev=>{const k=ev.target.dataset.filtroPedido;if(!k)return;filtros[k]=ev.target.value;pagina=1;try{await carregar();}catch(e){avisar(e.message,'erro');}});
+  clicar(el,{...acoesPedidos(carregar),paginaPedidosRh:async p=>{pagina=Number(p);await carregar();},limparFiltrosRh:async()=>{filtros={pessoa:'',departamento:'',tipo:'',estado:'',de:'',ate:''};pagina=1;await carregar();}});
+  await carregar();return{recarregar:carregar};
+}};
