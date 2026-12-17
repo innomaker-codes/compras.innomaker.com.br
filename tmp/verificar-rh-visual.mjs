@@ -3,6 +3,7 @@ const browser=await chromium.launch({executablePath:'C:/Program Files (x86)/Micr
 const context=await browser.newContext({viewport:{width:1365,height:900}});
 await context.addCookies([{name:'dev_email',value:'rebecacarvalho.innomaker@gmail.com',domain:'127.0.0.1',path:'/'}]);
 const page=await context.newPage();let erros=[];page.on('pageerror',e=>erros.push(e.message));
+page.setDefaultTimeout(8000);page.setDefaultNavigationTimeout(8000);
 await page.goto('http://127.0.0.1:3092/#/planilha-horarios');
 await page.locator('[data-totais]').waitFor();
 if(await page.locator('[data-pessoa]').count()){
@@ -14,13 +15,16 @@ const nome=await page.locator('.planilha-cabecalho').boundingBox(),resumo=await 
 console.log(JSON.stringify({nome,resumo,textoResumo:await page.locator('[data-totais]').innerText(),erros}));
 await page.screenshot({path:'tmp/planilha-rh-compacta.png',fullPage:false});
 await page.goto('http://127.0.0.1:3092/#/rh-pedidos');
-await page.locator('[data-pedidos-tabela] table').waitFor();
+await page.locator('[data-pedidos-tabela] table').waitFor({timeout:5000}).catch(async e=>{console.log('Diagnóstico:',await page.locator('#conteudo').innerText(),erros);await browser.close();throw e;});
+console.log('Tabela de pedidos carregada.');
 const texto=await page.locator('#conteudo').innerText();
 if(/FER-20261211125127-2355/.test(texto))throw Error('Código visível no pedido');
 await page.locator('summary').filter({hasText:'Ver etapas'}).first().click();
+console.log('Histórico aberto.');
 if(/FER-20261211125127-2355/.test(await page.locator('#conteudo').innerText()))throw Error('Código visível no histórico');
 await page.goto('http://127.0.0.1:3092/#/rh-painel');
-await page.getByRole('columnheader',{name:'Saldo atual',exact:true}).waitFor();
-await page.getByRole('columnheader',{name:'Saldo do mês',exact:true}).waitFor();
+console.log('Painel solicitado.');
+await page.locator('thead th').filter({hasText:'Saldo atual'}).waitFor();
+await page.locator('thead th').filter({hasText:'Saldo do mês'}).waitFor();
 console.log(JSON.stringify({idsOcultos:true,colunasCorretas:true,erros}));
 await browser.close();

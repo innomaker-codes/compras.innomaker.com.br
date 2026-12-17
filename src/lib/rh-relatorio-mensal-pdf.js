@@ -46,7 +46,7 @@ export function pdfRelatorioMensalRh(r){
     let y=147;
     for(let offset=0;offset<ord.length;offset+=20){
       if(offset){cabecalho('RESUMO GERAL - CONTINUAÇÃO');y=137;}
-      y=tabela(['Funcionário','Mat.','Previsto','Trabalhado','Abono','Resultado','Lançam.','Saldo mês','Acima prev.'],[158,30,48,51,45,50,48,50,51],ord.slice(offset,offset+20).map(p=>[p.nome,p.matricula,p.registra_ponto?hm(p.previsto):'Sem banco',p.registra_ponto?hm(p.trabalhado):'—',p.registra_ponto?hm(p.abono):'—',p.registra_ponto?hm(p.resultado,true):'—',p.registra_ponto?hm(p.lancamentos_min,true):'—',hm(p.saldo_mensal,true),p.registra_ponto?hm(p.extra_trabalhado_min):'—']),y,{altura:19,font:6.5});
+      y=tabela(['Funcionário','Mat.','Previsto','Trabalhado','Abono','Saldo mês','Lançam.','Saldo atual','Acima prev.'],[158,30,48,51,45,50,48,50,51],ord.slice(offset,offset+20).map(p=>[p.nome,p.matricula,p.registra_ponto?hm(p.previsto):'Sem banco',p.registra_ponto?hm(p.trabalhado):'—',p.registra_ponto?hm(p.abono):'—',p.registra_ponto?hm(p.saldo_mensal,true):'—',p.registra_ponto?hm(p.lancamentos_min,true):'—',p.registra_ponto?hm(p.saldo_atual,true):'—',p.registra_ponto?hm(p.extra_trabalhado_min):'—']),y,{altura:19,font:6.5});
     }
     text(`Totais: previsto ${hm(r.totais.previsto)} | trabalhado ${hm(r.totais.trabalhado)} | abono ${hm(r.totais.abono)} | saldo mensal ${hm(r.totais.saldo_mensal,true)}`,L,y+15,W,8,true,tinta,25);
     text('“Acima do previsto” compara somente trabalho efetivo e previsão apurada, sem transformar abonos em trabalho realizado.',L,y+46,W,7,false,'#526457',25);

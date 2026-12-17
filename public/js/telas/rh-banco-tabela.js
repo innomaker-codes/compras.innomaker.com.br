@@ -11,7 +11,8 @@ export const observacaoBanco = (dia, hoje) => [
   ...(dia.avisos||[]).map(a=>a.problema),
   dia.feriado && 'Feriado', ...(dia.eventos || []), ...(dia.pedidos || []).map(p=>TIPOS[p] || p),
   dia.dobra && dia.trabalhado > 0 && `Horas em dobro: ${duracaoBanco(dia.creditado)} creditadas`,
-  dia.saldo == null && (dia.data === hoje ? 'Jornada em andamento (não apurada)' : dia.data > hoje ? 'Jornada futura (não apurada)' : 'Antes do início da apuração'),
+  dia.apuracao_pendente && 'Planilha sem vigência: o RH precisa cadastrar o horário. Saldo do dia pendente.',
+  dia.saldo == null && !dia.apuracao_pendente && (dia.data === hoje ? 'Jornada em andamento (não apurada)' : dia.data > hoje ? 'Jornada futura (não apurada)' : 'Antes do início da apuração'),
 ].filter(Boolean).join(' · ');
 
 // O previsto de hoje existe mesmo antes de fechar a jornada; não altera o saldo apurado.

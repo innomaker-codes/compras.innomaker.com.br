@@ -1911,7 +1911,7 @@ export const acompanhamento = {
             [c.situacao !== 'ENTREGUE' && { acao: 'atualizar', id: c.id, rotulo: 'Atualizar previsão e rastreio' },
               chegadaNoMenu && { acao: 'chegada', id: c.id, rotulo: 'Registrar chegada' },
               !docPrincipal && { acao: 'documento', id: c.id, rotulo: rotuloDocumento(c) },
-              podeMudarQtd(c) && { acao: 'mudarQtd', id: c.id, rotulo: 'Mudar quantidade comprada' },
+              podeMudarQtd(c) && { acao: 'mudarQtd', id: c.id, rotulo: Number(c.valor_aprovado)>0 && Number(c.valor_total)>Number(c.valor_aprovado)+0.009 ? 'Regularizar valor acima do aprovado' : 'Mudar quantidade comprada' },
               estado.usuario.adm && { acao:'categoriaItem',id:c.id,rotulo:'Corrigir categoria (ADM)' },
               { acao: 'despesa', id: c.id, rotulo: 'Lançar frete ou outra despesa' },
               partesCorrigiveis(c).length && { acao: 'quemPagou', id: c.id, rotulo: 'Corrigir quem pagou' },

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { calcularDia, jornadaNaData } from '../src/lib/rh-banco.js';
+import { calcularDia, jornadaNaData, bancoDeHoras } from '../src/lib/rh-banco.js';
 import { instalarRetomada, temEdicaoPendente } from '../public/js/retomada.js';
 
 const jornada = { inicio: '2026-01-01', dias_semana: [1,2,3,4,5,6], entrada: '08:00', intervalo_inicio: '12:00', intervalo_fim: '13:00', saida: '17:00' };
@@ -36,6 +36,8 @@ test('planilha vencida não volta à jornada antiga nem à planilha anterior; vi
   assert.equal(jornadaNaData([antiga,p1,p2],'2026-12-16'),null);
   const p3 = {inicio:'2027-01-01',planilha:true};
   assert.equal(jornadaNaData([antiga,p1,p2,p3],'2027-01-01'),p3);
+  const banco=bancoDeHoras({de:'2026-12-16',ate:'2026-12-16',hoje:'2026-12-17',inicioBanco:'2026-12-16',jornadas:[antiga,p1,p2],ponto:new Map([['2026-12-16',batidas('08:00','17:00')]]),creditos:[{data:'2026-12-15',horas:10}]});
+  assert.equal(banco.dias[0].apuracao_pendente,true);assert.equal(banco.dias[0].saldo,null);assert.equal(banco.saldo,600,'sem inventar crédito ou dívida com a grade vencida');
 });
 
 test('atualização preserva textos, seleções, caixas marcadas e anexos ainda não enviados', () => {

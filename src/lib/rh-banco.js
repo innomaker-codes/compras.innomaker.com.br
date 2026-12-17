@@ -204,15 +204,16 @@ export function bancoDeHoras({
   const dia = (d) => {
     const ab = abonos.get(d);
     const j = jornadaNaData(jornadas, d);
+    const apuracaoPendente = !j && jornadas.some(x => x.planilha && x.inicio <= d);
     const abonoPedidos = ab ? (ab.inteiro ? 24 * 60 : ab.minutos) : 0;
     return { data: d, ...calcularDia({ data: d, jornada: j, marcacoes: ponto.get(d) || [], feriado: feriados.has(d), abonoPedidos, estagiario, eventos }),
-      feriado: feriados.has(d), pedidos: ab ? ab.motivos : [], eventos: efeitoEventos(eventos, d).titulos, marcacoes: ponto.get(d) || [] };
+      apuracao_pendente: apuracaoPendente, feriado: feriados.has(d), pedidos: ab ? ab.motivos : [], eventos: efeitoEventos(eventos, d).titulos, marcacoes: ponto.get(d) || [] };
   };
   const dias = [];
   const periodo = { previsto: 0, trabalhado: 0, creditado: 0, abono: 0, saldo: 0 };
   for (let d = de; d <= ate; d = somarDias(d, 1)) {
     const x = dia(d);
-    const vale = conta(d) && (!inicioBanco || d >= inicioBanco) && Boolean(inicioBanco);
+    const vale = conta(d) && !x.apuracao_pendente && (!inicioBanco || d >= inicioBanco) && Boolean(inicioBanco);
     dias.push({ ...x, conta: vale, saldo: vale ? x.saldo : null });
     if (vale) for (const k of Object.keys(periodo)) periodo[k] += x[k];
   }
@@ -220,7 +221,10 @@ export function bancoDeHoras({
   const limite = ate < hoje ? ate : hoje;
   let saldo = 0;
   if (inicioBanco) {
-    for (let d = inicioBanco; d <= limite; d = somarDias(d, 1)) if (conta(d)) saldo += dia(d).saldo;
+    for (let d = inicioBanco; d <= limite; d = somarDias(d, 1)) if (conta(d)) {
+      const x = dia(d);
+      if (!x.apuracao_pendente) saldo += x.saldo;
+    }
   }
   const creditosMin = creditos.filter((c) => c.data <= limite).reduce((s, c) => s + Math.round(Number(c.horas) * 60), 0);
   return { dias, periodo, creditos: creditosMin, saldo: saldo + creditosMin, ate: limite };

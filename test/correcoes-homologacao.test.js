@@ -98,4 +98,12 @@ test('compra acima do aprovado, despesas excedentes e pagamento de excesso legad
  await db.query('update compras set valor_total=11 where id=$1',[compra.id]);
  const pg=await api('adm','POST',`/compras/${compra.id}/pagamentos`,{valor:11,data:'2026-12-17',forma:'PIX'});
  assert.equal(pg.status,409);assert.match(pg.corpo.erro,/acima do valor aprovado/);
+ const regularizacao=ok(await api('sup','POST',`/compras/${compra.id}/alterar-quantidade`,{quantidade:2,valor:11,versao:compra.versao,motivo:'Regularizar excesso antigo com aprovação expressa'}));
+ assert.equal(regularizacao.aprovacao,true);
+ for(const quem of ['ger','dir']){
+   const pendencia=ok(await api(quem,'GET','/aprovacoes')).mudancas.find(x=>x.id===compra.id);
+   if(pendencia)ok(await api(quem,'POST',`/compras/${compra.id}/quantidade-decisao`,{resultado:'APROVADO',versao:pendencia.versao}));
+ }
+ const regularizada=(await db.query('select valor_aprovado,alteracao_quantidade from compras where id=$1',[compra.id])).rows[0];
+ assert.equal(Number(regularizada.valor_aprovado),11);assert.equal(regularizada.alteracao_quantidade,null);
 });

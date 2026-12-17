@@ -14,6 +14,7 @@ export function diasDasBatidas(batidas){
 export function conferirDiaPonto({data,marcacoes=[],hoje,agora='23:59',jornada,previsto=0,abono=0,inicioBanco=null}){
   const avisos=[],vistos=new Set(),pares=[];let aberta=null;
   const add=(codigo,problema,acao,nivel='ERRO')=>avisos.push({data,codigo,problema,acao,nivel});
+  if(jornada===null&&inicioBanco&&data>=inicioBanco&&data<=hoje)add('SEM_JORNADA','Não há planilha ou jornada vigente para apurar este dia.','Cadastre a vigência correta em Planilha de horários antes de fechar o banco.');
   for(const b of marcacoes){
     const chave=`${b.data||data}|${b.hora}|${b.tipo}`;
     if(vistos.has(chave))add('DUPLICADA',`Batida duplicada: ${b.tipo==='ENTRADA'?'entrada':'saída'} às ${b.hora}.`,'Exclua a duplicata.');vistos.add(chave);

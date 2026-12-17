@@ -364,13 +364,14 @@ async function mudarQuantidade({ q, user, auditar, avisar, notificar }, co, dado
   if (ehServico(it)) throw erro(400, 'É um serviço: a quantidade não muda depois da compra.');
   const quantidade = decimal(dados.quantidade, 'Nova quantidade', { min: 0.001, casas: 3 });
   await conferirQuantidade(q, it.unidade, quantidade);
-  if (Math.abs(quantidade - Number(co.quantidade)) < 0.0005) throw erro(400, 'A quantidade é a mesma: informe outra.');
+  const regularizacao = Number(co.valor_aprovado) > 0 && Number(co.valor_total) > Number(co.valor_aprovado) + 0.009;
+  if (Math.abs(quantidade - Number(co.quantidade)) < 0.0005 && !regularizacao) throw erro(400, 'A quantidade é a mesma: informe outra.');
   await conferirAceitos(q, co, it, quantidade);
   const valorProduto = decimal(dados.valor, 'Novo valor do produto', { min: 0.01 });
   const despesas = Number((await q.query(`select ${valorDespesasSql('co')} as v from compras co where co.id = $1`, [co.id])).rows[0].v);
   // Mesmo valor: só a quantidade estava errada. Não muda o que se paga, então não pede aprovação.
   const mesmoValor = Math.abs(valorProduto - centavos(Number(co.valor_total) - despesas)) < 0.005;
-  if (erroPago && !mesmoValor) throw erro(400, erroPago);
+  if (erroPago && (!mesmoValor || regularizacao)) throw erro(400, erroPago);
   const m = motivo(dados.motivo);
   const total = centavos(valorProduto + despesas);
   // Compra antiga sem valor aprovado: a referência é o valor atual.
@@ -381,7 +382,7 @@ async function mudarQuantidade({ q, user, auditar, avisar, notificar }, co, dado
 
   if (ree) return (await mudarComReembolso({ q, user, auditar, avisar, notificar }, { co, it, ree, pedido, centro, quantidade, valorProduto, despesas, m, mudancaTxt })).corpo;
 
-  if (total <= referencia + 0.009 || mesmoValor) {
+  if (total <= referencia + 0.009 || (mesmoValor && !regularizacao)) {
     const novo = await aplicarQuantidade(q, co, { quantidade, valorProduto, novoAprovado: false });
     await registrarDecisao(q, { entidade: 'compra', entidadeId: co.id, etapa: 'QUANTIDADE', resultado: 'SEM_APROVACAO',
       motivo: `${mudancaTxt}. ${mesmoValor ? 'Mesmo valor: só a quantidade foi corrigida' : `Até o aprovado (${fmt(referencia)}): vale sem nova aprovação`}. Motivo: ${m}`, usuarioId: user.id });
