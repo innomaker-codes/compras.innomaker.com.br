@@ -3,6 +3,13 @@ const env = process.env;
 
 const lista = (v) => String(v || '').split(/[,;\s]+/).map((s) => s.trim().toLowerCase()).filter(Boolean);
 
+// Os .env existentes no servidor não mudam com o código. Atualiza os nomes padrão
+// anteriores à renomeação, preservando nomes personalizados de outros ambientes.
+const grupo = (valor, atual, antigo = '') => {
+  const nome = String(valor || '').trim();
+  return !nome || nome.toLowerCase() === antigo.toLowerCase() ? atual : nome;
+};
+
 export const config = {
   ambiente: env.NODE_ENV || 'development',
   porta: Number(env.PORT || 3000),
@@ -25,18 +32,18 @@ export const config = {
   emailPadraoDev: (env.DEV_EMAIL || '').toLowerCase(),
   // Grupos do Authelia (lldap) que liberam as áreas. Os nomes podem ser trocados no .env.
   grupos: {
-    funcionarios: env.GRUPO_FUNCIONARIOS || 'Grupo_Funcionarios',
-    admin: env.GRUPO_ADMIN || 'sac_admin',
-    financeiro: env.GRUPO_FINANCEIRO || 'Grupo_Financeiro',
-    suprimentos: env.GRUPO_SUPRIMENTOS || 'Grupo_Suprimentos',
-    consulta: env.GRUPO_CONSULTA || 'Grupo_Consulta',
+    funcionarios: grupo(env.GRUPO_FUNCIONARIOS, 'Grupo_Funcionarios', 'funcionarios'),
+    admin: grupo(env.GRUPO_ADMIN, 'sac_admin'),
+    financeiro: grupo(env.GRUPO_FINANCEIRO, 'Grupo_Financeiro', 'Compras_Financeiro'),
+    suprimentos: grupo(env.GRUPO_SUPRIMENTOS, 'Grupo_Suprimentos', 'Compras_Suprimentos'),
+    consulta: grupo(env.GRUPO_CONSULTA, 'Grupo_Consulta', 'Compras_Consulta'),
     // Gestão de manutenção: triagem, planos, ativos e indicadores.
     // Qualquer funcionário pode receber e atender uma OM, sem este grupo.
-    manutencao: env.GRUPO_MANUTENCAO || 'Grupo_Manutencao',
+    manutencao: grupo(env.GRUPO_MANUTENCAO, 'Grupo_Manutencao', 'Compras_Manutencao'),
     // Engenharia: edita o cronograma e as tarefas de todos os projetos (o Gerente e o Diretor editam os seus).
-    engenharia: env.GRUPO_ENGENHARIA || 'Grupo_Engenharia',
+    engenharia: grupo(env.GRUPO_ENGENHARIA, 'Grupo_Engenharia', 'Compras_Engenharia'),
     // RH: vê e altera o RH de todos (funcionários, salário, ponto, banco de horas, pedidos e folha).
-    rh: env.GRUPO_RH || 'Grupo_RH',
+    rh: grupo(env.GRUPO_RH, 'Grupo_RH', 'RH'),
   },
   // Endereço público do site, usado nos links dos e-mails.
   urlBase: (env.URL_BASE || `http://localhost:${env.PORT || 3000}`).replace(/\/+$/, ''),

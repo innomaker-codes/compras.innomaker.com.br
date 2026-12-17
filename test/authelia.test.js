@@ -40,6 +40,9 @@ process.env.PGLITE_DIR = 'memory://';
 process.env.DB_DRIVER = 'pglite';
 process.env.ADMIN_EMAILS = '';
 process.env.ROTINAS = 'off';
+// Regressão: o .env do servidor ainda pode ter os nomes anteriores à renomeação.
+process.env.GRUPO_FUNCIONARIOS = 'funcionarios';
+process.env.GRUPO_SUPRIMENTOS = 'Compras_Suprimentos';
 
 const { criarServidor } = await import('../src/server.js');
 

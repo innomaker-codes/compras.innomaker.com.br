@@ -14,7 +14,7 @@ Nomes definidos para o login:
 | `Compras_Suprimentos` | `Grupo_Suprimentos` | [50](https://lldap.innomaker.com.br/group/50) |
 | `funcionarios` | `Grupo_Funcionarios` | [14](https://lldap.innomaker.com.br/group/14) |
 
-Os identificadores e nomes foram fornecidos pela usuária; o diretório não foi alterado por este trabalho. A migração 080 atualiza os nomes antigos apenas no cache de grupos do banco local. Em produção, o login continua sendo a fonte dos grupos. Atualizar também as variáveis `GRUPO_*` do ambiente e a regra do Authelia que exige o grupo de funcionários ao realizar a renomeação no diretório.
+Os identificadores e nomes foram fornecidos pela usuária; o diretório não foi alterado por este trabalho. A migração 080 atualiza os nomes antigos apenas no cache de grupos do banco local. Em produção, o login continua sendo a fonte dos grupos. Atualizar também as variáveis `GRUPO_*` do ambiente e a regra do Authelia que exige o grupo de funcionários ao realizar a renomeação no diretório. O código converte configurações com os nomes padrão antigos para os atuais ao iniciar, mas continua exigindo os novos grupos recebidos do login. Depois de atualizar código/configuração é preciso reconstruir e recriar o container do app, conforme `deploy/LEIA-ME.md`.
 
 | Grupo | Áreas e alcance |
 | --- | --- |

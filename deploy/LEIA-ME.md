@@ -174,7 +174,28 @@ usando o cookie de sessão. Não há middleware no Traefik e a configuração do
 No naboserver: rede `proxy`, entrada `https`, certresolver `cloudflare`.
 
 **Confira os grupos no lldap.** Os grupos `Grupo_Funcionarios`, `sac_admin`, `Grupo_Financeiro` e `Grupo_Suprimentos`
-precisam existir, com as pessoas certas. Se tiverem outro nome, ajuste `GRUPO_*` no `.env.producao`.
+precisam existir, com as pessoas certas. Os grupos de cada pessoa vêm do lldap pelo Authelia;
+os nomes de acesso são reconhecidos pelo código, sem definições de grupo no `.env.producao`.
+
+Se o erro de entrada ainda mencionar o grupo antigo `funcionarios`, confira o código e a configuração
+do container em execução. O `.env.producao` real não é atualizado por `git pull` nem por alterações
+no arquivo de exemplo. Para receber a identidade e os grupos do login, use:
+
+```dotenv
+AUTH_MODE=authelia
+AUTHELIA_URL=https://auth.innomaker.com.br
+```
+
+Retire as linhas `GRUPO_*`, `ADMIN_EMAILS` e `DEV_EMAIL` desse arquivo. A pessoa precisa pertencer
+a `Grupo_Funcionarios` no lldap; `sac_admin` concede ADM. Mantenha as configurações de banco,
+domínio, rede e integrações. Depois de atualizar o código e a configuração, na raiz do projeto:
+
+```bash
+docker compose up -d --build --force-recreate --no-deps app
+```
+
+Um simples `docker compose restart` não carrega alterações do arquivo de ambiente. Se o Authelia
+ainda estiver com uma sessão anterior à renomeação, sair e entrar novamente atualiza a sessão.
 
 ## 2. Baixar o projeto (uma vez só)
 
