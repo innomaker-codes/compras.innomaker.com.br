@@ -2,6 +2,7 @@
 // Qualquer funcionário pode atender uma OM; o grupo de login Grupo_Manutencao dá gestão.
 import { erro } from './http.js';
 import { idsComArea } from './auth.js';
+import { comLoteDeAvisos } from './avisos.js';
 import { proximo, pad } from './codigos.js';
 import { podeAprovarPor, registrarDecisao, ehServico, SERVICO_SQL } from './regras.js';
 
@@ -291,17 +292,17 @@ export async function definirCaminho(ctx, om, caminho, { diagnostico = null, mot
 }
 
 // Rotina diária (fora de uma requisição): abre as preventivas e avisa as pessoas em tempo real.
-export async function rodarPreventivas(db, hojeISO, { emitir, emitirPara, auditarFn, notificarFn }) {
+export async function rodarPreventivas(db, hojeISO, { emitir, emitirPara, auditarFn }) {
   const eventos = [];
   const avisados = [];
   const sistema = { id: null, email: 'sistema', nome: 'Sistema (preventivas)' };
-  const abertas = await db.tx(async (q) => abrirPreventivasVencendo({
+  const abertas = await db.tx((q) => comLoteDeAvisos(q, 'Lembretes de manutenção preventiva', async (avisar) => abrirPreventivasVencendo({
     q,
     user: sistema,
     auditar: (ent, entId, acao, antes, depois, motivoTxt = '') => auditarFn(q, sistema, ent, entId, acao, antes, depois, motivoTxt),
     avisar: (entidade, entidadeId) => eventos.push({ entidade, id: entidadeId }),
-    notificar: async (ids, msg) => { avisados.push(...await notificarFn(q, ids, msg)); },
-  }, hojeISO));
+    notificar: async (ids, msg) => { avisados.push(...await avisar(ids, msg)); },
+  }, hojeISO)));
   eventos.forEach((e) => emitir('mudou', e));
   new Set(avisados).forEach((u) => emitirPara(u, 'notificacao', {}));
   return abertas;

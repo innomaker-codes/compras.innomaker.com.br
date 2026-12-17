@@ -72,6 +72,30 @@ test('campo de escolha mostra as opções com e sem grupo', () => {
   assert.ok(grupos.includes('<option value="2" >Y</option>') && !grupos.includes('&lt;option'), grupos);
 });
 
+test('tabelas permitem ordenar todas as colunas de dados e preservam seleção e ações', async () => {
+  const { tabela } = await import('../public/js/ui.js');
+  const html = tabela({ selecionar: {}, linhas: [{ id: 1, nome: 'Teste' }], colunas: [
+    { titulo: 'Nome', valor: (l) => l.nome }, { titulo: 'Situação', valor: () => 'Ativo' },
+    { titulo: '', valor: () => 'Ações' },
+  ] }).toString();
+  assert.equal([...html.matchAll(/data-ordenar=/g)].length, 2);
+  assert.ok(html.includes('data-sel-todos'));
+  assert.ok(html.includes('aria-sort="none"'));
+});
+
+test('Folgas e férias tem filtros compactos sem o botão Painel do RH; ADM destaca o horário comum', async () => {
+  estado.usuario = (await (await fetch('/api/me')).json()).usuario;
+  const pedidos = new Saida();
+  await PAGINAS['rh-pedidos'].montar(pedidos, new URLSearchParams());
+  assert.ok(pedidos.texto().includes('rh-filtros-pedidos'));
+  assert.ok(!pedidos.texto().includes('href="#/rh-painel"'));
+  const adm = new Saida();
+  await PAGINAS.configuracoes.montar(adm, new URLSearchParams());
+  assert.ok(adm.texto().includes('Lembretes e rotinas'));
+  assert.ok(adm.texto().includes('09:00'));
+  assert.ok(adm.texto().includes('Alterar horário'));
+});
+
 test('todos os destinos do menu têm uma tela registrada', async () => {
   const app = await readFile(new URL('../public/js/app.js', import.meta.url), 'utf8');
   for (const [, rota] of app.matchAll(/rota: '([^']+)'/g)) assert.equal(typeof PAGINAS[rota]?.montar, 'function', rota);

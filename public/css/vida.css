@@ -5,6 +5,26 @@
    ===================================================================== */
 :root { --ease: cubic-bezier(.2, .8, .2, 1); --mola: cubic-bezier(.34, 1.56, .64, 1); }
 
+.config-rotinas{margin-bottom:28px;border:1px solid var(--linha);border-radius:var(--raio);overflow:hidden;background:var(--superficie)}
+.config-rotinas-cabecalho,.config-rotinas-rodape{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:20px 24px}
+.config-rotinas h2,.config-rotinas h3,.config-rotinas p{margin:0}
+.config-rotinas-cabecalho h2{font-size:19px}
+.config-rotinas-cabecalho p{margin-top:4px;color:var(--tinta-2);font-size:13px}
+.config-rotinas-horario{display:grid;grid-template-columns:180px 1fr;gap:24px;align-items:center;padding:22px 24px;border-block:1px solid var(--linha)}
+.config-rotinas-relogio{display:flex;flex-direction:column;gap:3px;border-right:1px solid var(--linha)}
+.config-rotinas-relogio strong{font-size:46px;line-height:1.15;letter-spacing:-1.5px;font-variant-numeric:tabular-nums;color:var(--verde-forte)}
+.config-rotinas-relogio span{font-size:12px;color:var(--tinta-2)}
+.config-rotinas-horario h3{font-size:14px;margin-bottom:5px}
+.config-rotinas-horario p{font-size:13px;max-width:75ch}
+.config-rotinas-horario .config-rotinas-semana{margin:8px 0;color:var(--verde-forte);font-weight:600}
+.config-rotinas-regras{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));padding:18px 24px;gap:20px}
+.config-rotinas-regras>div{display:grid;grid-template-columns:1fr auto;align-items:center;gap:7px 10px}
+.config-rotinas-regras span{grid-column:1/-1;font-size:12px;color:var(--tinta-2)}
+.config-rotinas-regras strong{font-size:14px}
+.config-rotinas-rodape{padding-block:12px;border-top:1px solid var(--linha);font-size:12px;color:var(--tinta-2)}
+.config-outras-regras{font-size:18px;margin:0 0 12px}
+@media(max-width:700px){.config-rotinas-cabecalho,.config-rotinas-rodape{align-items:flex-start;flex-direction:column;padding:16px}.config-rotinas-horario{grid-template-columns:1fr;gap:14px;padding:18px 16px}.config-rotinas-relogio{border-right:0}.config-rotinas-regras{grid-template-columns:1fr;gap:16px;padding:16px}.config-rotinas-relogio strong{font-size:40px}}
+
 /* Menu: ícone + rótulo; o item atual ganha uma barrinha que desliza. */
 .nav a { justify-content: flex-start; position: relative; transition: background .18s var(--ease), color .18s, padding-left .18s var(--ease); }
 .nav a .nav-rotulo { flex: 1; }

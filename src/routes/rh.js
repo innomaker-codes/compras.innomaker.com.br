@@ -788,8 +788,13 @@ rotasRH.get('/rh/pedidos/gestao',exigirRH,async(req,res)=>{
   if(req.query.ate)add('p.inicio<=?::date',dataISO(req.query.ate,'Fim do período'));
   if(req.query.de&&req.query.ate&&req.query.ate<req.query.de)throw erro(400,'Confira o período da ausência.');
   const pagina=Number(req.query.pagina||1);if(!Number.isInteger(pagina)||pagina<1||pagina>100000)throw erro(400,'Página inválida.');
+  const alfabetica=sql=>`translate(lower(${sql}), 'áàäâãéèëêíìïîóòöôõúùüûç', 'aaaaaeeeeiiiiooooouuuuc')`;
+  const ordens={pessoa:alfabetica("coalesce(nullif(x.dados->>'nome_completo',''),u.nome)"),departamento:alfabetica('f.departamento'),tipo:alfabetica("coalesce(nullif(p.tipo_legado,''), case p.tipo when 'FERIAS' then 'Férias' when 'FOLGA' then 'Folga' when 'ATESTADO' then 'Atestado' else 'Dia de prova' end)"),estado:'p.estado',motivo:alfabetica('p.motivo'),historico:'p.criado_em'};
+  const campoOrdem=req.query.ordem?ordens[opcao(req.query.ordem,Object.keys(ordens),'Coluna')]:null;
+  const direcao=req.query.direcao?opcao(req.query.direcao,['asc','desc'],'Ordenação'):'asc';
+  const ordenar=campoOrdem?`${campoOrdem} ${direcao} nulls last, p.id ${direcao}`:'p.criado_em desc,p.id desc';
   const filtro=where.join(' and '),resumo=(await db.query(`select count(*)::int as total,count(*) filter(where p.estado like 'PENDENTE%')::int as pendentes,count(*) filter(where p.estado='APROVADO')::int as aprovados,count(*) filter(where p.estado='RECUSADO')::int as recusados,count(*) filter(where p.estado='CANCELADO')::int as cancelados from rh_pedidos p join rh_funcionarios f on f.usuario_id=p.usuario_id where ${filtro}`,params)).rows[0];
-  const lista=(await db.query(`${PEDIDO_SQL} where ${filtro} order by p.criado_em desc,p.id desc limit 50 offset $${params.length+1}`,[...params,(pagina-1)*50])).rows;
+  const lista=(await db.query(`${PEDIDO_SQL} where ${filtro} order by ${ordenar} limit 50 offset $${params.length+1}`,[...params,(pagina-1)*50])).rows;
   const permitidos=new Set((await db.query(`select p.id from rh_pedidos p where p.id=any($4::int[]) and ${DECIDE_PEDIDO_SQL}`,[req.user.id,ehRH(req.user),req.user.adm,lista.map(p=>p.id)])).rows.map(p=>p.id));
   const pessoas=(await db.query("select distinct f.usuario_id,coalesce(nullif(x.dados->>'nome_completo',''),u.nome) as nome,f.departamento from rh_funcionarios f join usuarios u on u.id=f.usuario_id left join rh_fichas x on x.usuario_id=f.usuario_id where exists(select 1 from rh_pedidos p where p.usuario_id=f.usuario_id) order by nome")).rows;
   res.json({pagina,paginas:Math.max(1,Math.ceil(resumo.total/50)),resumo,pessoas,lista:lista.map(p=>({...p,pode_decidir:permitidos.has(p.id),pode_atualizar_responsaveis:p.estado.startsWith('PENDENTE'),pode_cancelar:p.estado.startsWith('PENDENTE')||p.estado==='APROVADO'&&p.usuario_id!==req.user.id}))});

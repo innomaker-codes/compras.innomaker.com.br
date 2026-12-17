@@ -3,6 +3,9 @@
 import { estado, api, h, seguro, esc, avisar, nomeArea, pode, dataHora, limparCache, destinoDaVolta } from './ui.js';
 import { PAGINAS } from './paginas.js';
 import { tocar, somLigado, ligarSom } from './som.js';
+import { iniciarOrdenacaoDeTabelas } from './ordenacao-tabelas.js';
+
+iniciarOrdenacaoDeTabelas();
 
 // Ícones do menu (traço simples, herdam a cor do texto).
 const ICONES = {

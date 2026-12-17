@@ -34,5 +34,35 @@ export async function notificar(q, usuarioIds, { titulo: tituloOriginal, texto =
   return pessoas.map((p) => p.id);
 }
 
+// Use dentro da transação da rotina: o sino continua por ocorrência e o e-mail
+// reúne tudo o que aquela pessoa recebeu nesta execução. Falha desfaz também o lote.
+export async function comLoteDeAvisos(q, assunto, executar) {
+  const porPessoa = new Map();
+  const avisar = async (ids, mensagem) => {
+    const recebidos = await notificar(q, ids, { ...mensagem, email: false });
+    if (mensagem.email !== false) {
+      const item = { titulo: codigoNoFim(mensagem.titulo), texto: mensagem.texto || '', link: mensagem.link || '' };
+      for (const uid of recebidos) {
+        if (!porPessoa.has(uid)) porPessoa.set(uid, []);
+        porPessoa.get(uid).push(item);
+      }
+    }
+    return recebidos;
+  };
+  const resultado = await executar(avisar);
+  if (!porPessoa.size) return resultado;
+  const pessoas = (await q.query('select id, email, nome from usuarios where id = any($1) and ativo', [[...porPessoa.keys()]])).rows;
+  for (const pessoa of pessoas) {
+    const itens = porPessoa.get(pessoa.id);
+    const lista = itens.map((item, i) => {
+      const url = item.link ? `${config.urlBase}/#/${item.link.replace(/^#?\/?/, '')}` : '';
+      return `${i + 1}. ${item.titulo}${item.texto ? `\n${item.texto}` : ''}${url ? `\nAbrir no sistema: ${url}` : ''}`;
+    }).join('\n\n');
+    await enfileirarEmail(q, pessoa.email, `[Innomaker] ${assunto}: ${itens.length} ${itens.length === 1 ? 'lembrete' : 'lembretes'}`,
+      `Olá, ${pessoa.nome.split(' ')[0] || pessoa.nome}.\n\n${assunto}\n\n${lista}\n\nEste resumo reúne os lembretes desta execução destinados a você.\nSistema Integrado Innomaker.`);
+  }
+  return resultado;
+}
+
 // Pessoas com a área pelos grupos do Authelia.
 export { idsComArea } from './auth.js';

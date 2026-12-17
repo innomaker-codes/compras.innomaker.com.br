@@ -105,3 +105,14 @@ test('Aba RH consulta todas as situações com filtros e paginação, sem acesso
   assert.ok(a.lista.every(p=>!p.pode_decidir&&!p.pode_cancelar));
   assert.equal(ok(await chamar('rh','GET','/api/rh/pedidos/gestao?tipo=FERIAS&estado=APROVADO')).resumo.total,6);
 });
+
+test('ordenação de Folgas e férias abrange as páginas e valida coluna e direção',async()=>{
+  await db.query("insert into rh_pedidos(usuario_id,tipo,inicio,fim,estado) values($1,'FOLGA','2029-01-01','2029-01-01','CANCELADO')",[pessoas.outro.id]);
+  const url='/api/rh/pedidos/gestao?tipo=FOLGA&estado=CANCELADO&ordem=pessoa';
+  const a=ok(await chamar('rh','GET',url+'&direcao=asc')),z=ok(await chamar('rh','GET',url+'&direcao=desc'));
+  assert.equal(a.lista[0].pessoa,'Pessoa func'); assert.equal(z.lista[0].pessoa,'Pessoa outro');
+  const segunda=ok(await chamar('rh','GET',url+'&direcao=asc&pagina=2'));
+  assert.equal(segunda.lista.at(-1).pessoa,'Pessoa outro');
+  assert.equal((await chamar('rh','GET',url+'&direcao=invalid')).status,400);
+  assert.equal((await chamar('rh','GET','/api/rh/pedidos/gestao?ordem=usuario_id')).status,400);
+});

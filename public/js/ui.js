@@ -530,10 +530,11 @@ export function tabela({ colunas: todasColunas, linhas, vazio = 'Nada para mostr
     ? [{ titulo: h`<input type="checkbox" data-sel-todos aria-label="Selecionar todos">`, sel: true, valor: (l) => ((selecionar.habilitado?.(l) ?? true)
       ? h`<input type="checkbox" name="sel" value="${l[chave]}" aria-label="Selecionar">` : '') }, ...colunas]
     : colunas;
+  const ordenavel = (c) => !c.sel && c.ordenavel !== false && typeof c.titulo === 'string' && c.titulo.trim();
   return h`<div class="tabela-caixa"><table>
-    <thead><tr>${cols.map((c, i) => (c.ordem
-      ? h`<th scope="col" class="${c.classe || ''}"><button type="button" class="ordenar" data-ordenar="${i}">${c.titulo}</button></th>`
-      : h`<th scope="col" class="${c.sel ? 'col-sel' : ''} ${c.classe || ''}">${c.titulo}</th>`))}</tr></thead>
+    <thead><tr>${cols.map((c, i) => (ordenavel(c)
+      ? h`<th scope="col" aria-sort="none" class="${c.classe || ''}"><button type="button" class="ordenar" data-ordenar="${i}" title="Ordenar de A a Z; clique novamente para inverter">${c.titulo}</button></th>`
+      : h`<th scope="col"${c.ordenavel === false ? h` data-sem-ordenacao` : ''} class="${c.sel ? 'col-sel' : ''} ${c.classe || ''}">${c.titulo}</th>`))}</tr></thead>
     <tbody>${linhas.map((l) => h`<tr class="${classeLinha ? classeLinha(l) : ''}">${cols.map((c) => {
       const titulo = c.sel || c.titulo instanceof Seguro ? '' : c.titulo;
       return h`<td data-rotulo="${titulo}" class="${c.sel ? 'col-sel' : ''} ${c.classe || ''}"${c.ordem ? h` data-v="${c.ordem(l) ?? ''}"` : ''}>${c.valor(l)}</td>`;
@@ -552,28 +553,6 @@ export function acoes(principais = [], extras = []) {
 
 // Ordenação por clique no título da coluna, para qualquer tabela.
 document.addEventListener('click', (ev) => {
-  const bt = ev.target.closest('[data-ordenar]');
-  if (bt) {
-    const th = bt.closest('th');
-    const tabelaEl = bt.closest('table');
-    const idx = [...th.parentElement.children].indexOf(th);
-    const asc = th.getAttribute('aria-sort') !== 'ascending';
-    tabelaEl.querySelectorAll('th').forEach((t) => t.removeAttribute('aria-sort'));
-    th.setAttribute('aria-sort', asc ? 'ascending' : 'descending');
-    const tbody = tabelaEl.tBodies[0];
-    const linhas = [...tbody.rows];
-    const val = (tr) => tr.cells[idx]?.dataset.v ?? '';
-    linhas.sort((a, b) => {
-      const x = val(a);
-      const y = val(b);
-      const nx = Number(x);
-      const ny = Number(y);
-      const r = x !== '' && y !== '' && !Number.isNaN(nx) && !Number.isNaN(ny) ? nx - ny : x.localeCompare(y, 'pt-BR', { numeric: true });
-      return asc ? r : -r;
-    });
-    tbody.append(...linhas);
-    return;
-  }
   const todos = ev.target.closest('[data-sel-todos]');
   if (todos) {
     todos.closest('table').querySelectorAll('input[name="sel"]').forEach((c) => { c.checked = todos.checked; });

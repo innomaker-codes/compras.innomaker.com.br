@@ -347,9 +347,12 @@ dialog.lateral-dlg .dlg-corpo { max-height: calc(100dvh - 95px); }
 .mais[open] { position: static; }
 .mais[open] .menu { top: auto; right: auto; transform: translateX(-75%); }
 .tabela-caixa:has(.mais[open]) { padding-bottom: 120px; }
-.ordenar { padding: 0; border: 0; font: inherit; color: inherit; background: none; cursor: pointer; }
-th[aria-sort="ascending"] .ordenar::after { content: ' ↑'; }
-th[aria-sort="descending"] .ordenar::after { content: ' ↓'; }
+.ordenar { display:inline-flex;align-items:center;justify-content:space-between;gap:8px;width:100%;padding:2px 0;border:0;font:inherit;text-align:inherit;color:inherit;background:none;cursor:pointer; }
+.ordenar::after { content:'↕';font-size:.85em;opacity:.45;flex:none; }
+th:has(.ordenar) { cursor:pointer; }
+th[aria-sort="ascending"] .ordenar::after { content:'↑';opacity:1; }
+th[aria-sort="descending"] .ordenar::after { content:'↓';opacity:1; }
+th[aria-sort="ascending"],th[aria-sort="descending"] { background:var(--verde-claro);color:var(--verde-forte); }
 .col-sel { width: 36px; }
 input[type="checkbox"] { accent-color: var(--verde-forte); min-width: 16px; min-height: 16px; }
 .abas { overflow-x: auto; }

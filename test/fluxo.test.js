@@ -241,8 +241,8 @@ test('compra: empresa paga com comprovante e NFe; funcionário gera reembolso um
   // Tipo de arquivo é conferido pelo conteúdo.
   const falso = await chamar(P.fin, 'POST', '/api/documentos', { tipo: 'OUTRO', nome: 'x.pdf', conteudo: Buffer.from('MZ executável').toString('base64') });
   assert.equal(falso.status, 400);
-  // Anexo só para quem pode ver: o Estoque de Teste não vê.
-  assert.equal((await chamar(P.est, 'GET', `/api/documentos/${nfe.id}`)).status, 403);
+  // Estoque agora faz parte de Suprimentos e também consulta os documentos da compra.
+  assert.equal((await chamar(P.est, 'GET', `/api/documentos/${nfe.id}`)).status, 200);
   assert.equal((await chamar(P.fin, 'GET', `/api/documentos/${nfe.id}`)).status, 200);
 });
 

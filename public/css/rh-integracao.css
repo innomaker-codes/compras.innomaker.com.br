@@ -307,3 +307,14 @@ dialog[data-rh-visual].rh-plano-estudo { width:min(700px,calc(100vw - 24px)); }
 [data-rh-visual] .cred-painel>.cred-tabela{border:0;border-radius:0}
 @media(max-width:860px){[data-rh-visual] .cred-campos{grid-template-columns:repeat(2,minmax(0,1fr))}[data-rh-visual] .cred-campos .largo{grid-column:1/-1}[data-rh-visual] .cred-escolha{justify-content:flex-start}}
 @media(max-width:520px){[data-rh-visual] .cred-campos{grid-template-columns:1fr}[data-rh-visual] .cred-bloco,[data-rh-visual] .cred-rodape,[data-rh-visual] .cred-filtro{padding:12px 14px}}
+
+/* Folgas e férias: filtros recolhíveis, sem ocupar um formulário inteiro na tela. */
+[data-rh-visual] .rh-filtros-pedidos{border:1px solid var(--line);border-radius:var(--r-sm);background:var(--surface);margin:12px 0}
+[data-rh-visual] .rh-filtros-pedidos>summary{cursor:pointer;padding:10px 14px;font-size:13px;min-height:42px}
+[data-rh-visual] .rh-filtros-pedidos>summary span{margin-left:12px;font-size:12px;color:var(--muted);font-weight:400}
+[data-rh-visual] .rh-filtros-pedidos-corpo{padding:0 14px 12px}
+[data-rh-visual] .rh-filtros-pedidos-grade{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));align-items:end;gap:8px 10px;margin-bottom:10px}
+[data-rh-visual] .rh-filtros-pedidos-grade .field{min-width:0;gap:4px;font-size:12px;margin:0}
+[data-rh-visual] .rh-filtros-pedidos-grade :is(input,select){width:100%;min-width:0;min-height:34px;padding:5px 8px;font-size:12.5px}
+@media(max-width:1100px){[data-rh-visual] .rh-filtros-pedidos-grade{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:600px){[data-rh-visual] .rh-filtros-pedidos-grade{grid-template-columns:repeat(2,minmax(0,1fr))}[data-rh-visual] .rh-filtros-pedidos>summary span{display:block;margin:3px 0 0 15px}}

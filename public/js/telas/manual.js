@@ -67,6 +67,8 @@ const SECOES = [
     'Marque vários itens e decida de uma vez: aprovar ou recusar. Recusar pede para onde o item volta (solicitante, Suprimentos ou encerrar) e a observação.',
     '"Já decidi" mostra o que você já aprovou ou recusou.',
     'Se você não decidir, o sistema manda lembretes depois de alguns dias úteis e, no fim, avisa quem pediu e o ADM.',
+    'Os lembretes automáticos são enviados em lote por pessoa e por execução: as aprovações elegíveis vêm em um único e-mail, com os links de cada pendência. O sino continua mostrando cada aviso.',
+    'As rotinas diárias começam às 9h, no horário de Brasília. O ADM altera o horário comum em Configurações › Regras gerais › Lembretes e rotinas. O resumo de segunda-feira usa o mesmo horário.',
     'Quem pediu nunca aprova o próprio pedido: se quem pediu é o Gerente do centro, aprova o Diretor (sem o atalho da alçada); se é o Diretor (ou a mesma pessoa é Gerente e Diretor), aprova o ADM. O substituto também não aprova o que ele mesmo pediu.',
   ]],
   ['reembolso', 'Minhas', 'Reembolso', 'reembolso', 'Quem pode pedir reembolso', [

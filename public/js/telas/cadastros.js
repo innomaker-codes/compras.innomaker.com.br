@@ -734,38 +734,48 @@ export const configuracoes = {
 
 async function regrasGerais(el) {
   let dados = [];
-  el.innerHTML = h`<section class="bloco atalhos-config"><h2>Outros cadastros e registros</h2><div class="atalhos">
+  el.innerHTML = h`<div data-lista></div><section class="bloco atalhos-config"><h2>Outros cadastros e registros</h2><div class="atalhos">
       <a href="#/listas"><strong>Categorias e unidades</strong><span>Siglas das categorias e unidades de medida</span></a>
       <a href="#/locais"><strong>Locais de estoque</strong><span>Onde os materiais ficam guardados</span></a>
       <a href="#/emails"><strong>E-mails</strong><span>Fila de envio, erros e reenvio</span></a>
       <a href="#/auditoria"><strong>Auditoria</strong><span>Tudo o que foi gravado, por quem e por quê</span></a>
       <a href="#/manual"><strong>Como usar</strong><span>Orientações para cada etapa</span></a>
-    </div></section>
-    <div data-lista></div>`.toString();
+    </div></section>`.toString();
   const lista = el.querySelector('[data-lista]');
   const mostrar = (c) => {
+    if (c.chave === 'lembrete_hora') return `${String(c.valor ?? 9).padStart(2, '0')}:00`;
     if (c.tipo === 'bool') return c.valor ? 'Ligado' : 'Desligado';
     if (c.tipo === 'categorias') return c.valor?.length ? c.valor.join(', ') : 'Nenhuma';
     if (c.tipo === 'email') return c.valor || 'Não informado';
     return String(c.valor ?? '');
   };
   const desenhar = () => {
-    lista.innerHTML = tabela({
-      linhas: dados,
+    const chavesRotinas = ['lembrete_hora', 'lembrete_intervalo_dias', 'lembrete_maximo', 'pendencias_semanais'];
+    const horario = dados.find((c) => c.chave === 'lembrete_hora');
+    const hora = horario ? mostrar(horario) : '09:00';
+    const semanal = dados.find((c) => c.chave === 'pendencias_semanais')?.valor !== false;
+    lista.innerHTML = h`<section class="config-rotinas" aria-labelledby="titulo-rotinas">
+      <div class="config-rotinas-cabecalho"><div><h2 id="titulo-rotinas">Lembretes e rotinas</h2><p>Todos os envios diários no mesmo horário, em lotes por pessoa.</p></div><button type="button" class="btn btn-principal" data-acao="alterar" data-id="lembrete_hora">Alterar horário</button></div>
+      <div class="config-rotinas-horario"><div class="config-rotinas-relogio"><strong>${hora}</strong><span>Horário de Brasília</span></div><div><h3>Rotinas diárias</h3><p>Aprovações, Engenharia, manutenção preventiva, cobranças de empréstimos atrasados e limpeza diária.</p><p class="config-rotinas-semana">${semanal ? `Resumo semanal: segunda-feira, às ${hora}.` : 'Resumo semanal desativado.'}</p><span class="sub">Devoluções próximas do LAVA continuam sendo avisadas até 30 minutos antes do prazo.</span></div></div>
+      <div class="config-rotinas-regras">${dados.filter((c) => chavesRotinas.includes(c.chave) && c.chave !== 'lembrete_hora').map((c) => h`<div><span>${c.rotulo}</span><strong>${c.chave === 'lembrete_intervalo_dias' ? `${c.valor} dias úteis` : c.chave === 'lembrete_maximo' ? `${c.valor} lembretes` : mostrar(c)}</strong><button type="button" class="btn btn-pequeno" data-acao="alterar" data-id="${c.chave}" aria-label="Alterar ${c.rotulo.toLowerCase()}">Alterar</button></div>`)}</div>
+      <div class="config-rotinas-rodape"><span>Alterações ficam registradas com motivo e passam a valer nas próximas verificações.</span><button type="button" class="btn btn-pequeno" data-acao="historico" data-id="lembrete_hora">Histórico do horário</button></div>
+    </section><h2 class="config-outras-regras">Outras regras do sistema</h2>${tabela({
+      linhas: dados.filter((c) => !chavesRotinas.includes(c.chave)),
       colunas: [
         { titulo: 'Configuração', valor: (c) => h`${c.rotulo}<span class="sub">${c.ajuda}</span>` },
         { titulo: 'Valor atual', valor: (c) => h`<strong>${mostrar(c)}</strong>` },
         { titulo: 'Alterada', valor: (c) => (c.atualizado_por_nome ? h`${dataCurta(c.atualizado_em)}<span class="sub">${c.atualizado_por_nome}</span>` : 'Valor inicial') },
         { titulo: '', valor: (c) => acoes([{ acao: 'alterar', id: c.chave, rotulo: 'Alterar' }], [{ acao: 'historico', id: c.chave, rotulo: 'Histórico' }]) },
       ],
-    }).toString();
+    })}`.toString();
   };
   const carregar = async () => { dados = await api('/api/configuracoes'); desenhar(); };
   aoClicar(el, {
     alterar: async (chave) => {
       const c = dados.find((x) => x.chave === chave);
       let campo;
-      if (c.tipo === 'bool') campo = { nome: 'valor', rotulo: c.rotulo, tipo: 'checkbox', largo: true };
+      if (c.chave === 'lembrete_hora') campo = { nome: 'valor', rotulo: 'Todos os dias, a partir de', tipo: 'select', vazio: false, largo: true, opcoes: Array.from({ length: 24 }, (_, n) => ({ valor: n, rotulo: `${String(n).padStart(2, '0')}:00` })), ajuda: 'Horário de Brasília. Vale também para o resumo de segunda-feira. Rotinas já executadas hoje não são repetidas.' };
+      else if (c.tipo === 'bool') campo = { nome: 'valor', rotulo: c.rotulo, tipo: 'checkbox', largo: true };
       else if (c.tipo === 'inteiro') campo = { nome: 'valor', rotulo: c.rotulo, tipo: 'numero', min: c.min, maxNum: c.max, obrigatorio: true, ajuda: `De ${c.min} a ${c.max}.` };
       else if (c.tipo === 'email') campo = { nome: 'valor', rotulo: c.rotulo, tipo: 'email', max: 254, largo: true };
       else if(c.tipo==='url')campo={nome:'valor',rotulo:c.rotulo,tipo:'url',max:500,largo:true};

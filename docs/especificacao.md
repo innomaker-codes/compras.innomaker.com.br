@@ -392,7 +392,7 @@ Dias úteis, a cada N dias, até M lembretes; depois avisa responsável e ADM
 Pendências da semana
 Aprovadores, solicitantes, Suprimentos, ADM
 Segunda-feira, 9h
-Rotinas agendadas (node-cron): fila de e-mails a cada minuto, lembretes diários às 8h, pendências semanais às segundas 9h, limpeza de operações antigas de madrugada.
+Rotinas agendadas: fila de e-mails a cada minuto; aprovações, Engenharia, preventivas, cobranças diárias de empréstimos e limpeza começam às 9h por padrão. O ADM altera o horário comum em Configurações › Regras gerais › Lembretes e rotinas. As pendências semanais usam o mesmo horário às segundas-feiras. Avisos de devolução próxima do LAVA mantêm a antecedência de 30 minutos.
 Tempo real (Socket.IO): uma decisão, cotação, compra ou baixa atualiza na hora as telas abertas de quem é afetado. Substitui a atualização a cada 60 segundos da Central. Quem está digitando não tem a tela recarregada; aparece um aviso "este item foi alterado".
 Regras de negócio preservadas
 As regras abaixo vêm do código atual e são reimplementadas como estão, validadas sempre no servidor.
