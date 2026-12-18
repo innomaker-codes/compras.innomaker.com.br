@@ -1,16 +1,15 @@
-import {api,h,estado,avisar,dialogoEnvio,campoHtml,hojeISO,opcoesPessoas} from '../ui.js';
+import {api,h,estado,avisar,dialogoEnvio,campoHtml} from '../ui.js';
 
 export async function formEvento(e=null,dataInicial=''){
-  const [tipos,pessoas,permissoes]=await Promise.all([api('/api/rh/tipos-evento'),opcoesPessoas(),api('/api/calendario/mudancas')]);
+  const [tipos,permissoes]=await Promise.all([api('/api/rh/tipos-evento'),api('/api/calendario/mudancas')]);
   if(!permissoes.pode_propor){avisar('Só o RH e o Administrador podem criar eventos.','erro');return null;}
   const ativos=tipos.filter(t=>t.ativo||t.id===e?.tipo_id);
   if(!ativos.length){avisar('Cadastre um tipo em ADM › Configurações › Tipos de eventos.','erro');return null;}
   const campos=[
-    {nome:'emailSolicitante',rotulo:'Seu e-mail',desabilitado:true,largo:true},
-    {nome:'tipo_id',rotulo:'Tipo de evento',tipo:'select',obrigatorio:true,largo:true,opcoes:ativos.map(t=>({valor:t.id,rotulo:`${t.icone} ${t.nome}`}))},
-    {tipo:'html',html:h`<p data-tipo-info class="nota" role="status">Escolha o tipo para configurar os campos.</p>`,largo:true},
+    {nome:'emailSolicitante',rotulo:'Seu e-mail',tipo:'email',obrigatorio:true,largo:true,ajuda:'E-mail do usuário conectado.'},
+    {nome:'tipo_id',rotulo:'Tipo de evento',tipo:'select',vazio:'Selecione...',obrigatorio:true,largo:true,opcoes:ativos.map(t=>({valor:t.id,rotulo:t.nome}))},
+    {tipo:'html',html:h`<div id="tipoInfo" data-tipo-info class="form-text" role="status">Escolha o tipo para configurar os campos.</div>`,largo:true},
     {nome:'titulo',rotulo:'Título',obrigatorio:true,max:250,largo:true},
-    {nome:'modo_data',rotulo:'Como informar a data?',tipo:'select',vazio:false,opcoes:[{valor:'DIA',rotulo:'Data única'},{valor:'PERIODO',rotulo:'Período completo'}],largo:true},
     {nome:'data',rotulo:'Data única',tipo:'data'},
     {nome:'hora_inicio',rotulo:'Horário de início',tipo:'hora'},
     {nome:'hora_fim',rotulo:'Horário de término',tipo:'hora'},
@@ -18,46 +17,68 @@ export async function formEvento(e=null,dataInicial=''){
     {nome:'termino_periodo',rotulo:'Término do período',tipo:'data'},
     {nome:'retorno',rotulo:'Data de retorno',tipo:'data'},
     {nome:'local',rotulo:'Local ou link da reunião',max:250,largo:true},
-    {nome:'usuario_id',rotulo:'Participantes',tipo:'select',vazio:'Todos os funcionários',opcoes:pessoas,largo:true},
     {nome:'descricao',rotulo:'Descrição / observações',tipo:'textarea',max:3000,largo:true},
   ];
-  const valores={...(e||{}),emailSolicitante:estado.usuario?.email||'',data:e?.data||dataInicial||hojeISO(),inicio_periodo:e?.data||'',termino_periodo:e?.data_fim||'',modo_data:e?.data_fim>e?.data?'PERIODO':'DIA'};
+  const periodo=ativos.find(t=>t.id===e?.tipo_id)?.modo==='PERIODO'||Boolean(e?.data_fim>e?.data);
+  const valores={...(e||{}),emailSolicitante:estado.usuario?.email||'',data:periodo?'':e?.data||dataInicial,
+    inicio_periodo:periodo?e.data:'',termino_periodo:periodo?e.data_fim:''};
   const resultado=await dialogoEnvio({
     titulo:e?'Editar evento':'Novo evento',largo:true,
-    descricao:`Solicitação de inclusão de evento. Será enviada para aprovação de ${permissoes.aprovador||'outro Administrador'}. Somente depois da aprovação será publicada no calendário.`,
-    corpo:h`<div class="campos">${campos.map(c=>campoHtml(c,valores[c.nome]))}</div>`,
+    corpo:h`<main class="evento-formulario"><div class="bloco-destaque">O evento será enviado para aprovação de <strong>${permissoes.aprovador_email||permissoes.aprovador||'outro Administrador'}</strong>. Somente depois da aprovação será publicado no calendário.</div>
+      <div class="campos evento-grid">${campos.map(c=>campoHtml(c,valores[c.nome]))}</div><div data-evento-enviar></div></main>`,
     botao:'Enviar solicitação de aprovação',
     aoMontar:(dlg,form)=>{
       dlg.classList.add('cal-evento-dialogo');
+      const enviar=dlg.querySelector('button[type="submit"]');
+      enviar.id='btnEnviar';enviar.classList.add('btn-enviar');
+      form.querySelector('[data-evento-enviar]').append(enviar);
+      dlg.querySelector('.dlg-rodape').remove();
+      form.elements.emailSolicitante.readOnly=true;
+      form.elements.emailSolicitante.placeholder='nome@empresa.com';
+      form.elements.descricao.rows=3;
+      const ids={emailSolicitante:'emailSolicitante',tipo_id:'tipo',titulo:'titulo',data:'data',hora_inicio:'horarioInicio',hora_fim:'horarioTermino',inicio_periodo:'inicioPeriodo',termino_periodo:'terminoPeriodo',retorno:'retorno',local:'local',descricao:'descricao'};
+      for(const [nome,id] of Object.entries(ids)){
+        const campo=form.elements[nome],label=campo.closest('.campo');campo.id=id;label.htmlFor=id;label.dataset.field=id;
+        campo.classList.add(campo.tagName==='SELECT'?'form-select':'form-control');
+      }
+      const mensagem=form.querySelector('.erro-dlg');mensagem.id='mensagem';mensagem.setAttribute('role','status');
+      form.querySelector('main').insertBefore(mensagem,form.querySelector('.evento-grid'));
       const habilitar=(nome,sim,inicial)=>{
-        const campo=form.elements[nome];campo.disabled=!sim;campo.closest('.campo').hidden=!sim;
+        const campo=form.elements[nome];campo.disabled=!sim;campo.closest('.campo').classList.toggle('bloqueado',!sim);
         if(!sim&&!inicial)campo.value='';
       };
       const atualizar=(inicial=false)=>{
-        const t=ativos.find(t=>String(t.id)===form.elements.tipo_id.value);
-        if(t?.modo==='FLEXIVEL'&&!form.elements.modo_data.value)form.elements.modo_data.value='DIA';
-        const periodo=t?.modo==='PERIODO'||t?.modo==='FLEXIVEL'&&form.elements.modo_data.value==='PERIODO';
-        habilitar('modo_data',t?.modo==='FLEXIVEL',inicial);
+        const t=ativos.find(t=>String(t.id)===form.elements.tipo_id.value),flex=t?.modo==='FLEXIVEL',periodo=t?.modo==='PERIODO';
         habilitar('data',Boolean(t)&&!periodo,inicial);
-        for(const c of ['inicio_periodo','termino_periodo'])habilitar(c,Boolean(periodo),inicial);
-        for(const c of ['hora_inicio','hora_fim'])habilitar(c,t?.modo==='HORAS'||t?.modo==='FLEXIVEL',inicial);
-        habilitar('retorno',Boolean(t?.permite_retorno&&periodo),inicial);
+        for(const c of ['inicio_periodo','termino_periodo'])habilitar(c,Boolean(periodo||flex),inicial);
+        for(const c of ['hora_inicio','hora_fim'])habilitar(c,Boolean(t?.modo==='HORAS'||flex),inicial);
+        habilitar('retorno',Boolean(t?.permite_retorno&&(periodo||flex)),inicial);
         habilitar('local',Boolean(t?.permite_local&&!t?.feriado),inicial);
-        habilitar('usuario_id',Boolean(t&&!t.feriado),inicial);
-        form.querySelector('[data-tipo-info]').textContent=t?`${t.descricao||''} ${t.modo==='PERIODO'?'Informe início e término do período.':t.modo==='HORAS'?'Informe a data e os dois horários.':t.modo==='FLEXIVEL'?'Escolha data única ou período completo. Os horários são opcionais.':'Informe a data única.'}${t.abona?' Abona as horas previstas.':''}${t.dobra?' Trabalho no evento vale em dobro.':''}`:'Escolha o tipo para configurar os campos.';
+        form.elements.data.required=Boolean(t)&&!periodo&&!flex;
+        for(const c of ['inicio_periodo','termino_periodo'])form.elements[c].required=Boolean(periodo);
+        for(const c of ['hora_inicio','hora_fim'])form.elements[c].required=t?.modo==='HORAS';
+        form.querySelector('[data-tipo-info]').textContent=t?`${t.modo==='PERIODO'?'Informe o início e o término do período e, se necessário, o retorno.':t.modo==='HORAS'?'Informe a data única, os horários e, se necessário, o local.':flex?'Use data única ou período completo, nunca os dois.':'Informe a data única.'}${t.descricao?` ${t.descricao}`:''}`:'Escolha o tipo para configurar os campos.';
       };
       form.elements.tipo_id.addEventListener('change',()=>atualizar());
-      form.elements.modo_data.addEventListener('change',()=>atualizar());
       atualizar(true);
     },
     validar:form=>{
-      for(const nome of ['tipo_id','titulo','data','inicio_periodo','termino_periodo']){
-        const campo=form.elements[nome];if(!campo.disabled&&!campo.value.trim()){campo.focus();return 'Preencha os campos obrigatórios do tipo escolhido.';}
-      }
+      if(!form.reportValidity())return 'Preencha os campos obrigatórios do tipo escolhido.';
+      const valor=nome=>form.elements[nome].disabled?'':form.elements[nome].value;
+      const data=valor('data'),inicio=valor('inicio_periodo'),fim=valor('termino_periodo');
+      if(data&&(inicio||fim))return 'Preencha data única OU período, nunca os dois.';
+      if(!data&&!(inicio&&fim))return 'Preencha a data única ou o período completo.';
+      if(fim&&fim<inicio)return 'O término do período precisa ser igual ou depois do início.';
+      const hi=valor('hora_inicio'),hf=valor('hora_fim');
+      if(Boolean(hi)!==Boolean(hf))return 'Preencha os horários de início e término.';
+      if(hi&&hf<=hi)return 'O horário de término precisa ser depois do início.';
+      if(valor('retorno')&&valor('retorno')<=(fim||data))return 'O retorno deve ser depois do término do período.';
       return null;
     },
     aoEnviar:async(form,opId)=>{
-      const dados=Object.fromEntries(new FormData(form));delete dados.emailSolicitante;delete dados.modo_data;
+      const dados=Object.fromEntries(new FormData(form));delete dados.emailSolicitante;
+      // Editar um evento individual não amplia seus participantes ao remover o campo da tela.
+      if(e?.usuario_id)dados.usuario_id=e.usuario_id;
       return api('/api/calendario/mudancas',{metodo:'POST',opId,dados:e?{entidade:'EVENTO',acao:'ALTERAR',alvo_id:e.id,versao:e.versao,dados}:{entidade:'EVENTO',acao:'CRIAR',dados}});
     },
   });

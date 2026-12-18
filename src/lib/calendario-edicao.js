@@ -20,10 +20,10 @@ const br = (d) => String(d || '').slice(0, 10).split('-').reverse().join('/');
 // Diretor do centro "Diretoria" (o departamento, se houver mais de um com esse nome). null = decide o ADM.
 export async function aprovadorCalendario(q, solicitanteId) {
   const c = (await q.query(
-    `select d.id, d.nome from centros_custo c left join usuarios d on d.id = c.diretor_id and d.ativo
+    `select d.id, d.nome, d.email from centros_custo c left join usuarios d on d.id = c.diretor_id and d.ativo
       where c.ativo and lower(trim(c.nome)) = 'diretoria' order by c.departamento desc, c.id limit 1`,
   )).rows[0];
-  return c?.id && c.id !== solicitanteId ? { id: c.id, nome: c.nome } : { id: null, nome: null };
+  return c?.id && c.id !== solicitanteId ? { id: c.id, nome: c.nome, email: c.email } : { id: null, nome: null, email: null };
 }
 
 // ---------------- Feriados ----------------

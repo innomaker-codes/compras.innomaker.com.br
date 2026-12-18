@@ -25,7 +25,8 @@ rotasCalendarioMudancas.get('/calendario/mudancas', async (req, res) => {
   const lista = (await db.query(
     `${LISTA_SQL} where m.estado = 'AGUARDANDO' and ($3 or ${DECIDE_CALENDARIO_SQL}) order by m.criado_em, m.id`, [u.id, u.adm, propoe],
   )).rows;
-  res.json({ pode_propor: propoe, aprovador: propoe ? (await aprovadorCalendario(db, u.id)).nome : null, mudancas: lista });
+  const aprovador = propoe ? await aprovadorCalendario(db, u.id) : null;
+  res.json({ pode_propor: propoe, aprovador: aprovador?.nome || null, aprovador_email: aprovador?.email || null, mudancas: lista });
 });
 
 async function avisarAprovadores(q, notificar, m) {

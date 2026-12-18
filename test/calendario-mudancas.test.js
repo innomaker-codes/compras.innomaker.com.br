@@ -135,8 +135,10 @@ test('Com Diretoria: o Diretor aprova (o ADM não); o pedido do próprio Diretor
   assert.equal((await pedir(DIRETORA, { entidade: 'FERIADO', acao: 'CRIAR', dados: { data: `${ano}-11-22`, nome: 'X' } })).status, 403);
   const p = ok(await pedir(RH, { entidade: 'FERIADO', acao: 'CRIAR', dados: { data: `${ano}-11-22`, nome: 'Aniversário de Niterói', abrangencia: 'MUNICIPAL' } }), 201);
   assert.equal(p.aprovador_nome, 'Diretora de Teste');
+  assert.equal(ok(await chamar(RH, 'GET', '/api/calendario/mudancas')).aprovador_email, DIRETORA);
   const daDiretora = ok(await chamar(DIRETORA, 'GET', '/api/calendario/mudancas'));
   assert.equal(daDiretora.pode_propor, false);
+  assert.equal(daDiretora.aprovador_email, null);
   assert.deepEqual(daDiretora.mudancas.map((m) => [m.id, m.decide]), [[p.id, true]]);
   assert.equal(ok(await chamar(DIRETORA, 'GET', '/api/painel')).pendencias.calendario_aprovar, 1);
   assert.equal((await decidir(ADM, p.id, true)).status, 403, 'espera a Diretora');

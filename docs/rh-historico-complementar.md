@@ -27,6 +27,33 @@ Carnaval, folgas concedidas e férias coletivas abonam a grade prevista. Períod
 
 ## Publicar no servidor
 
+### Somente os eventos e feriados fornecidos
+
+Para carregar apenas os 12 eventos e 11 feriados, sem reaplicar o histórico de pedidos ou o fechamento, prepare `node scripts/montar-carga-eventos-rh.mjs`. A fonte é `data/importacao-rh/eventos-fornecidos.json` e a saída privada é `data/importacao-rh/carga-eventos-rh.mjs`. Essa carga não publica telas nem executa migrações. Ela preserva registros já existentes e é atômica; a simulação não grava. Os períodos antigos aparecem ao navegar para os respectivos meses.
+
+Copie novamente o arquivo pelo PowerShell local:
+
+```powershell
+scp "C:\Users\rebec\Music\compras-innomaker\data\importacao-rh\carga-eventos-rh.mjs" nabo@192.168.0.201:~/carga-eventos-rh.mjs
+```
+
+No servidor, com o serviço confirmado `compras`:
+
+```bash
+cd ~/apps/compras &&
+umask 077 &&
+docker compose exec -T compras node --input-type=module - < ~/carga-eventos-rh.mjs &&
+mkdir -p ~/backups/compras &&
+docker compose exec -T db pg_dump -U compras -d compras -Fc > ~/backups/compras/antes-eventos-$(date +%Y%m%d-%H%M%S).dump &&
+docker compose exec -T compras node --input-type=module - --aplicar < ~/carga-eventos-rh.mjs
+```
+
+A última saída deve indicar `aplicado: true` e os 23 registros com `ja_existe: true`. Os números `eventos: 12` e `feriados: 11` são o conteúdo da fonte, e não uma afirmação de que todos são novos. `novos` e `ja_existiam` distinguem o que foi incluído do que já estava cadastrado. A execução em produção só está confirmada após conferir essa saída.
+
+### Carga complementar completa (procedimento anterior)
+
+O procedimento abaixo inclui também pedidos e saldos do pacote antigo. Não é necessário para publicar somente o calendário; use a carga específica acima nesse caso.
+
 No PowerShell deste computador:
 
 ```powershell

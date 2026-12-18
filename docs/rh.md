@@ -1,5 +1,7 @@
 # RH
 
+O pop-up **Novo evento** segue o modelo enviado pelo RH: aviso de aprovação em destaque; e-mail do login; tipo; título; data única e horários; início, término e retorno; local; descrição; e envio em largura total. No desktop, os campos de datas e horários usam três colunas; no celular, uma coluna. Campos incompatíveis continuam visíveis, desabilitados e esmaecidos. Os tipos vêm do cadastro, sem seletor adicional de modo de data ou participantes. A validação impede combinar data única e período, aceita apenas períodos completos e preserva o participante de um evento individual na edição. O aviso mostra o e-mail do aprovador cadastrado; quando a aprovação cabe a um administrador, informa isso.
+
 Em **RH › Calendário**, a visão mensal mostra eventos, feriados e aniversariantes. A opção **Lista** oferece botões **Editar** e **Excluir** para RH e ADM. São os mesmos registros do calendário de Tarefas, com as mesmas regras de aprovação. As preferências de visualização do RH ficam separadas das de Tarefas.
 
 Na Planilha de horários, **Horário** e **Histórico de versões** são abas. O histórico só aparece ao clicar no botão correspondente; alternar as abas preserva as alterações ainda não salvas. Clientes foi removido do menu ADM; o cadastro e seus dados permanecem disponíveis no endereço existente.
