@@ -83,6 +83,7 @@ const SECOES = [
   ]],
 
   ['calendario', 'Minhas', 'Calendário', 'tarefas?aba=calendario', 'Todos', [
+    'RH e ADM também acessam RH › Calendário, com eventos, feriados e aniversariantes. Na visão Lista, use Editar ou Excluir; a mudança só é publicada depois da aprovação.',
     'O Calendário é uma aba de Tarefas. É um calendário só, em camadas: Minhas datas (para todos), Compras (Suprimentos e Consulta veem todas; Gerente, Diretor e substituto, as dos centros de que cuidam), Financeiro (vencimentos), Empréstimos LAVA (Estoque e Suprimentos) e Manutenção (gestão).',
     'Para todos: Eventos da empresa (com a cor e o ícone do tipo), Férias e folgas da equipe (aprovadas; atestados e provas ficam só com o RH) e Feriados. O RH vê todas as ausências na camada RH.',
     'Camada Engenharia: férias, folgas e atestados aprovados de quem tem tarefa nos projetos de que você cuida. Clique para abrir as ausências no cronograma do projeto.',

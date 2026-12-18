@@ -1,5 +1,9 @@
 # RH
 
+Em **RH › Calendário**, a visão mensal mostra eventos, feriados e aniversariantes. A opção **Lista** oferece botões **Editar** e **Excluir** para RH e ADM. São os mesmos registros do calendário de Tarefas, com as mesmas regras de aprovação. As preferências de visualização do RH ficam separadas das de Tarefas.
+
+Na Planilha de horários, **Horário** e **Histórico de versões** são abas. O histórico só aparece ao clicar no botão correspondente; alternar as abas preserva as alterações ainda não salvas. Clientes foi removido do menu ADM; o cadastro e seus dados permanecem disponíveis no endereço existente.
+
 Os módulos do RH foram integrados a este sistema a partir do `HTML.RH`. Funcionários fica em RH;
 Banco de Horas fica em Minhas. As decisões iniciais e as alterações posteriores ficam registradas aqui.
 

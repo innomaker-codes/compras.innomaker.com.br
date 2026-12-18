@@ -133,9 +133,10 @@ test('Financeiro oficial reúne todas as telas em abas internas e mantém o aces
   const ajustes = navegacaoFinanceiro('fin-config').toString();
   assert.ok(ajustes.includes('Mais opções') && !ajustes.includes('href="#/fin-razao"'));
   assert.ok(navegacaoFinanceiro('fin-razao').toString().includes('href="#/fin-razao" aria-current="page"'));
-  // O que o ADM controla fica no menu ADM: clientes e fornecedores saem das abas do Financeiro.
+  // Clientes continua acessível pelo endereço, mas saiu do menu ADM.
   assert.ok(!ajustes.includes('Clientes e fornecedores'));
-  assert.match(app, /rota: 'clientes', rotulo: 'Clientes'/);
+  assert.doesNotMatch(app, /rota: 'clientes', rotulo: 'Clientes'/);
+  assert.match(app, /rota: 'rh-calendario', rotulo: 'Calendário'/);
   // Endereços antigos do Financeiro teste levam às telas oficiais.
   assert.equal(PAGINAS['clientes-fornecedores-teste'].redireciona, 'clientes');
   assert.equal(PAGINAS['financeiro-teste'].redireciona, 'financeiro');
@@ -342,7 +343,7 @@ test('perfis de solicitante não liberam financeiro, etiquetas ou administraçã
   email = 'solicitante.teste@innomaker.test'; limparCache();
   const me = await (await fetch('/api/me')).json();
   estado.usuario = me.usuario;
-  for (const rota of ['pagamentos', 'centros-gastos', 'etiquetas', 'planilha-horarios']) assert.equal(Boolean(PAGINAS[rota].ver()), false, rota);
+  for (const rota of ['pagamentos', 'centros-gastos', 'etiquetas', 'planilha-horarios', 'rh-calendario']) assert.equal(Boolean(PAGINAS[rota].ver()), false, rota);
   assert.equal(PAGINAS.estoque.ver, undefined);
   for (const rota of ['acessos', 'configuracoes', 'auditoria', 'indicadores', 'emails']) assert.equal(PAGINAS[rota].adm, true, rota);
 });

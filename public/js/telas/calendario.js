@@ -14,7 +14,7 @@
 // pedido que o Diretor da Diretoria aprova (até lá, nada muda). ADM › Feriados e a aba Eventos saíram.
 import { api, h, avisar } from '../ui.js';
 import { montarAgenda } from './agenda.js';
-import { abrirItem, formEvento, faixaPendentes, cancelarPedido } from './calendario-edicao.js';
+import { abrirItem, formEvento, formFeriado, excluirItem, faixaPendentes, cancelarPedido } from './calendario-edicao.js';
 
 const CHAVE = 'calendario-camadas-ocultas';
 const CHAVE_VISAO = 'calendario-visao';
@@ -48,8 +48,10 @@ function paraCalendario(ev, i) {
 
 export const calendarioGeral = {
   titulo: 'Calendário', entidades: ['compra', 'pedido', 'manutencao', 'manutencao_plano', 'emprestimo', 'pagamento', 'rh_evento', 'rh_pedido', 'rh', 'usuario', 'tarefa', 'cronograma', 'feriado', 'calendario_mudanca'],
-  async montar(el, _params, { abrirTarefa, novaTarefa } = {}) {
-    const ocultas = new Set(lerLocal(CHAVE, []));
+  async montar(el, _params, { abrirTarefa, novaTarefa, camadas: camadasVisiveis, chave = 'calendario' } = {}) {
+    const chaveCamadas = chave === 'calendario' ? CHAVE : `${chave}-camadas-ocultas`;
+    const chaveVisao = chave === 'calendario' ? CHAVE_VISAO : `${chave}-visao`;
+    const ocultas = new Set(lerLocal(chaveCamadas, []));
     let dados = { camadas: [], eventos: [] };
     let periodo = null;
     let pedido = 0;
@@ -83,6 +85,7 @@ export const calendarioGeral = {
       const r = await api(`/api/calendario/geral?de=${periodo.de}&ate=${periodo.ate}`);
       if (n !== pedido) return;
       dados = r;
+      if (camadasVisiveis) dados = { ...r, camadas: r.camadas.filter((c) => camadasVisiveis.includes(c.id)), eventos: r.eventos.filter((e) => camadasVisiveis.includes(e.camada)) };
       aplicar();
       await desenharEdicao();
     };
@@ -101,7 +104,7 @@ export const calendarioGeral = {
       if (!b) return;
       const id = b.dataset.camada;
       if (ocultas.has(id)) ocultas.delete(id); else ocultas.add(id);
-      gravarLocal(CHAVE, [...ocultas]);
+      gravarLocal(chaveCamadas, [...ocultas]);
       aplicar();
     });
 
@@ -111,7 +114,7 @@ export const calendarioGeral = {
       return { recarregar: async () => {} };
     }
     if (anterior && !anterior.alvo.isConnected) { try { EventCalendar.destroy(anterior.ec); } catch { /* já desfeito */ } }
-    const guardada = lerLocal(CHAVE_VISAO, '');
+    const guardada = lerLocal(chaveVisao, '');
     const visao = VISOES[guardada] ? guardada : 'dayGridMonth';
     const botaoAgenda = (ativo) => ({ agenda: { text: 'Agenda', active: ativo, click: () => { entrarAgenda().catch((e) => avisar(e.message, 'erro')); } } });
     ec = EventCalendar.create(alvo, {
@@ -134,7 +137,7 @@ export const calendarioGeral = {
       datesSet: (info) => {
         const de = String(info.startStr).slice(0, 10);
         const ate = diaMais(String(info.endStr).slice(0, 10), -1);
-        if (!emAgenda) gravarLocal(CHAVE_VISAO, info.view?.type || visao);
+        if (!emAgenda) gravarLocal(chaveVisao, info.view?.type || visao);
         if (periodo?.de === de && periodo?.ate === ate) return;
         periodo = { de, ate };
         carregar().catch((e) => avisar(e.message, 'erro'));
@@ -142,17 +145,32 @@ export const calendarioGeral = {
       eventContent: (info) => {
         const ev = info.event.extendedProps.ev;
         if (!String(info.view?.type).startsWith('list')) return undefined;
-        return { html: h`${info.timeText && !info.event.allDay ? h`<span class="ec-event-time">${info.timeText}</span>` : ''}<span class="cal-titulo">${ev.titulo}</span>${ev.sub ? h`<span class="sub">${ev.sub}</span>` : ''}`.toString() };
+        return { html: h`${info.timeText && !info.event.allDay ? h`<span class="ec-event-time">${info.timeText}</span>` : ''}<span class="cal-titulo">${ev.titulo}</span>${ev.sub ? h`<span class="sub">${ev.sub}</span>` : ''}
+          ${dados.edita && (ev.evento || ev.feriado) ? h`<span class="cal-lista-acoes"><button type="button" class="btn btn-pequeno" data-cal-item-acao="editar" aria-label="Editar ${ev.titulo}">Editar</button><button type="button" class="btn btn-pequeno btn-perigo" data-cal-item-acao="excluir" aria-label="Excluir ${ev.titulo}">Excluir</button></span>` : ''}`.toString() };
       },
       eventDidMount: (info) => {
         const ev = info.event.extendedProps.ev;
         info.el.title = `${ev.titulo}${ev.sub ? ` · ${ev.sub}` : ''}`;
+        if (String(info.view?.type).startsWith('list') && dados.edita && (ev.evento || ev.feriado)) {
+          info.el.setAttribute('role', 'group');
+          info.el.setAttribute('aria-label', ev.titulo);
+          info.el.removeAttribute('tabindex');
+        }
         // Cor do tipo de evento (ADM › Configurações › Estrutura): a página não aceita estilo no HTML.
         if (/^#[0-9a-f]{6}$/i.test(ev.cor || '')) info.el.style.setProperty('--cam', ev.cor);
       },
-      eventClick: (info) => {
+      eventClick: async (info) => {
         info.jsEvent?.preventDefault?.();
         const ev = info.event.extendedProps.ev;
+        const acao = info.jsEvent?.target?.closest?.('[data-cal-item-acao]')?.dataset.calItemAcao;
+        if (acao && dados.edita && (ev.evento || ev.feriado)) {
+          try {
+            const r = acao === 'excluir' ? await excluirItem(ev.feriado ? 'FERIADO' : 'EVENTO', ev.feriado || ev.evento)
+              : ev.feriado ? await formFeriado(ev.feriado) : await formEvento(ev.evento);
+            if (r) await desenharEdicao();
+          } catch (e) { avisar(e.message, 'erro'); }
+          return;
+        }
         if (ev.feriado || ev.evento) abrirItem(ev, async () => { await desenharEdicao(); });
         else if (ev.tarefa && abrirTarefa) abrirTarefa(ev.tarefa);
         else if (ev.link) location.hash = `#/${ev.link}`;
@@ -176,7 +194,7 @@ export const calendarioGeral = {
     // Agenda: esconde o calendário (fica a barra com os botões) e mostra os meses em lista.
     async function entrarAgenda() {
       emAgenda = true;
-      gravarLocal(CHAVE_VISAO, 'agenda');
+      gravarLocal(chaveVisao, 'agenda');
       alvo.classList.add('em-agenda');
       caixaCamadas.hidden = true;
       caixaAgenda.hidden = false;
@@ -186,7 +204,7 @@ export const calendarioGeral = {
     }
     function sairAgenda(vista) {
       emAgenda = false;
-      gravarLocal(CHAVE_VISAO, vista);
+      gravarLocal(chaveVisao, vista);
       alvo.classList.remove('em-agenda');
       caixaCamadas.hidden = false;
       caixaAgenda.hidden = true;

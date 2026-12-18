@@ -68,6 +68,7 @@ const MENU = [
   // Gerentes e Diretores dos centros, o RH e o ADM.
   { rota: 'disponibilidade', rotulo: 'Disponibilidade', icone: 'grade', ver: () => estado.usuario.adm || pode('rh') || Boolean(estado.papeis?.disponibilidade) },
   { grupo: 'RH', ver: () => pode('rh') },
+  { rota: 'rh-calendario', rotulo: 'Calendário', icone: 'calendario', ver: () => pode('rh') },
   {rota:'rh-painel',rotulo:'Painel do RH',icone:'grade',ver:()=>pode('rh')},
   {rota:'rh-pedidos',rotulo:'Folgas e férias',icone:'calendario',ver:()=>pode('rh')},
   {rota:'rh-creditos',rotulo:'Créditos de horas',icone:'lista',ver:()=>pode('rh')},
@@ -104,8 +105,6 @@ const MENU = [
   { rota: 'indicadores', rotulo: 'Indicadores', icone: 'barras', ver: () => estado.usuario.adm },
   { rota: 'acessos', rotulo: 'Acessos', icone: 'acesso', ver: () => estado.usuario.adm },
   { rota: 'centros', rotulo: 'Centros de custo', icone: 'pizza', ver: () => estado.usuario.adm, n: ['centros_pendentes'], alerta: true },
-  // Cadastros financeiros: só o ADM cadastra e altera.
-  { rota: 'clientes', rotulo: 'Clientes', icone: 'pessoas', ver: () => estado.usuario.adm },
   { rota: 'importacoes', rotulo: 'Importações', icone: 'enviar', ver: () => estado.usuario.adm },
   { rota: 'configuracoes', rotulo: 'Configurações', icone: 'ajustes', ver: () => estado.usuario.adm, n: ['emails_erro'], alerta: true },
   // Consulta é um link direto, sem grupo. Quem cuida de centros de custo vê só os itens desses centros.

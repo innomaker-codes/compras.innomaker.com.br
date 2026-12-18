@@ -4,7 +4,7 @@
 // Cada "Salvar horário" cria uma versão com período (2026.1 / 2026.2) e vigência; o banco usa a versão
 // vigente em cada dia. Sem planilha, vale a jornada antiga (mostrada como ponto de partida).
 // Servidor: src/routes/rh-central.js (/api/rh/planilhas).
-import { api, h, avisar, formulario, confirmar, tabela, acoes, numeros, dataBR, dataHora, hojeISO } from '../ui.js';
+import { api, h, avisar, formulario, confirmar, tabela, acoes, abas, numeros, dataBR, dataHora, hojeISO } from '../ui.js';
 import { pedir, clicar } from './engenharia.js';
 import { visualRh, cabecalhoRh } from '../rh-visual.js';
 import { baixarCsv } from './rh-central.js';
@@ -48,6 +48,7 @@ export async function planilhaHoras(el, params, { titulo = 'Planilha de Horas' }
   let alterado = false;
   let pincel = 'T';
   let pintando = false;
+  let aba = 'horario';
 
   const desenharGrade = () => {
     const t = minutosDia ? { total: { T: Object.values(minutosDia).reduce((s,m)=>s+m,0), A:0, E:0 }, dia:minutosDia } : totaisPlanilha(blocos);
@@ -69,6 +70,7 @@ export async function planilhaHoras(el, params, { titulo = 'Planilha de Horas' }
   };
 
   const carregarVersao = (v) => {
+    aba = 'horario';
     carregada = v;
     editandoVersao = false;
     blocos = v ? { ...v.blocos } : { ...d.da_jornada };
@@ -85,16 +87,19 @@ export async function planilhaHoras(el, params, { titulo = 'Planilha de Horas' }
         ${pessoas.length > 1 ? h`<label>Pessoa<select data-pessoa>${pessoas.map((x) => h`<option value="${x.usuario_id}" ${String(x.usuario_id) === String(pessoa) ? 'selected' : ''}>${x.nome}${x.departamento ? ` · ${x.departamento}` : ''}</option>`)}</select></label>` : h`<strong>${p.nome}</strong>`}
         <div class="planilha-resumo" data-totais aria-label="Resumo semanal"></div>
         <span class="espaco"></span>
-        ${d.edita ? h`<button class="btn" data-acao="nova">Nova grade por horário</button><button class="btn" data-acao="plano">Adicionar plano de estudo</button><button class="btn btn-principal" data-acao="salvar">Salvar horário</button>` : ''}
+        ${d.edita ? h`<span class="acoes" data-planilha-acoes ${aba === 'historico' ? 'hidden' : ''}><button class="btn" data-acao="nova">Nova grade por horário</button><button class="btn" data-acao="plano">Adicionar plano de estudo</button><button class="btn btn-principal" data-acao="salvar">Salvar horário</button></span>` : ''}
         <button class="btn" data-acao="csv">Exportar horário (CSV)</button>
       </div>
+      ${abas([['horario', 'Horário'], ['historico', 'Histórico de versões', d.versoes.length]], aba)}
+      <div data-planilha-aba="horario" role="tabpanel" aria-label="Horário" ${aba === 'historico' ? 'hidden' : ''}>
       ${d.edita && !minutosDia ? h`<div class="segmentos pinceis"><div role="group" aria-label="Pincel">${PINCEIS.map(([v, r]) => h`<button type="button" class="segmento pincel-${v || 'apagar'}" data-acao="pincel" data-id="${v}" aria-pressed="${String(pincel === v)}"><i></i>${r}</button>`)}</div></div>` : ''}
       <p class="sub" data-situacao></p>
       <div class="planilha-layout${minutosDia ? ' por-dia' : ''}">
         <div class="planilha-caixa" data-grade></div>
         <div class="planilha-lado"><div data-plano></div></div>
       </div>
-      <section class="bloco"><h2>Histórico de versões</h2>${tabela({
+      </div>
+      <section class="bloco" data-planilha-aba="historico" role="tabpanel" aria-label="Histórico de versões" ${aba === 'historico' ? '' : 'hidden'}><h2>Histórico de versões</h2>${tabela({
         linhas: d.versoes,
         vazio: 'Nenhuma versão salva ainda.',
         colunas: [
@@ -119,8 +124,10 @@ export async function planilhaHoras(el, params, { titulo = 'Planilha de Horas' }
   };
 
   const carregar = async () => {
+    const abaAnterior = aba;
     d = await api(`/api/rh/planilhas/${pessoa}`);
     carregarVersao(d.versoes.find((v) => v.id === d.vigente_id) || d.versoes[0] || null);
+    aba = abaAnterior;
     desenhar();
   };
   el.addEventListener('change', ev => {
@@ -160,6 +167,13 @@ export async function planilhaHoras(el, params, { titulo = 'Planilha de Horas' }
   el.addEventListener('pointerleave', parar);
 
   clicar(el, {
+    aba: (id) => {
+      if (!['horario', 'historico'].includes(id)) return;
+      aba = id;
+      el.querySelectorAll('[data-planilha-aba]').forEach((p) => { p.hidden = p.dataset.planilhaAba !== aba; });
+      el.querySelector('[data-planilha-acoes]')?.toggleAttribute('hidden', aba === 'historico');
+      el.querySelectorAll('[role="tab"]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.id === aba)));
+    },
     editarVersao: (vid) => {
       if(alterado&&!window.confirm('Descartar as alterações não salvas?'))return;
       carregarVersao(d.versoes.find(v=>String(v.id)===String(vid)));
