@@ -364,7 +364,6 @@ dialog.largo.cal-evento-dialogo, dialog.largo.cal-evento-dialogo[data-rh-visual]
 .cal-evento-dialogo :is(input,select,textarea) { min-width: 0; max-width: 100%;padding:10px 12px;border-radius:10px; }
 .cal-evento-dialogo .bloco-destaque { padding:15px;margin-bottom:23px;border:1px solid var(--linha);border-radius:12px;background:var(--verde-claro);font-size:14px;line-height:1.5; }
 .cal-evento-dialogo .form-text { color:var(--tinta-2);font-size:13px;line-height:1.4; }
-.cal-evento-dialogo .bloqueado { opacity:.45; }
 .cal-evento-dialogo .btn-enviar { width:100%;margin-top:24px;padding:14px 20px;border-radius:11px;font-weight:700; }
 .cal-evento-dialogo [data-tipo-info] { white-space: normal; overflow-wrap: anywhere; }
 @media (max-width: 640px) {

@@ -6,7 +6,7 @@ export async function formEvento(e=null,dataInicial=''){
   const ativos=tipos.filter(t=>t.ativo||t.id===e?.tipo_id);
   if(!ativos.length){avisar('Cadastre um tipo em ADM › Configurações › Tipos de eventos.','erro');return null;}
   const campos=[
-    {nome:'emailSolicitante',rotulo:'Seu e-mail',tipo:'email',obrigatorio:true,largo:true,ajuda:'E-mail do usuário conectado.'},
+    ...(!e?[{nome:'emailSolicitante',rotulo:'Seu e-mail',tipo:'email',obrigatorio:true,largo:true,ajuda:'E-mail do usuário conectado.'}]:[]),
     {nome:'tipo_id',rotulo:'Tipo de evento',tipo:'select',vazio:'Selecione...',obrigatorio:true,largo:true,opcoes:ativos.map(t=>({valor:t.id,rotulo:t.nome}))},
     {tipo:'html',html:h`<div id="tipoInfo" data-tipo-info class="form-text" role="status">Escolha o tipo para configurar os campos.</div>`,largo:true},
     {nome:'titulo',rotulo:'Título',obrigatorio:true,max:250,largo:true},
@@ -33,18 +33,21 @@ export async function formEvento(e=null,dataInicial=''){
       enviar.id='btnEnviar';enviar.classList.add('btn-enviar');
       form.querySelector('[data-evento-enviar]').append(enviar);
       dlg.querySelector('.dlg-rodape').remove();
-      form.elements.emailSolicitante.readOnly=true;
-      form.elements.emailSolicitante.placeholder='nome@empresa.com';
+      if(form.elements.emailSolicitante){
+        form.elements.emailSolicitante.readOnly=true;
+        form.elements.emailSolicitante.placeholder='nome@empresa.com';
+      }
       form.elements.descricao.rows=3;
       const ids={emailSolicitante:'emailSolicitante',tipo_id:'tipo',titulo:'titulo',data:'data',hora_inicio:'horarioInicio',hora_fim:'horarioTermino',inicio_periodo:'inicioPeriodo',termino_periodo:'terminoPeriodo',retorno:'retorno',local:'local',descricao:'descricao'};
       for(const [nome,id] of Object.entries(ids)){
-        const campo=form.elements[nome],label=campo.closest('.campo');campo.id=id;label.htmlFor=id;label.dataset.field=id;
+        const campo=form.elements[nome];if(!campo)continue;
+        const label=campo.closest('.campo');campo.id=id;label.htmlFor=id;label.dataset.field=id;
         campo.classList.add(campo.tagName==='SELECT'?'form-select':'form-control');
       }
       const mensagem=form.querySelector('.erro-dlg');mensagem.id='mensagem';mensagem.setAttribute('role','status');
       form.querySelector('main').insertBefore(mensagem,form.querySelector('.evento-grid'));
       const habilitar=(nome,sim,inicial)=>{
-        const campo=form.elements[nome];campo.disabled=!sim;campo.closest('.campo').classList.toggle('bloqueado',!sim);
+        const campo=form.elements[nome];campo.disabled=!sim;campo.closest('.campo').hidden=!sim;
         if(!sim&&!inicial)campo.value='';
       };
       const atualizar=(inicial=false)=>{

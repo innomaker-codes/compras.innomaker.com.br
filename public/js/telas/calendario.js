@@ -19,6 +19,8 @@ import { abrirItem, formEvento, formFeriado, excluirItem, faixaPendentes, cancel
 const CHAVE = 'calendario-camadas-ocultas';
 const CHAVE_VISAO = 'calendario-visao';
 const VISOES = { dayGridMonth: 'Mês', dayGridWeek: 'Semana', listMonth: 'Lista' };
+const CAMADAS_EVENTOS = ['EVENTOS', 'ANIVERSARIOS', 'FERIADOS'];
+const camadaDoFiltro = (ev) => CAMADAS_EVENTOS.includes(ev.camada) ? 'EVENTOS' : ev.camada;
 const lerLocal = (k, padrao) => { try { return JSON.parse(localStorage.getItem(k) || 'null') ?? padrao; } catch { return padrao; } };
 const gravarLocal = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* sem armazenamento */ } };
 const diaMais = (iso, n) => new Date(Date.parse(`${iso}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
@@ -51,7 +53,7 @@ export const calendarioGeral = {
   async montar(el, _params, { abrirTarefa, novaTarefa, camadas: camadasVisiveis, chave = 'calendario' } = {}) {
     const chaveCamadas = chave === 'calendario' ? CHAVE : `${chave}-camadas-ocultas`;
     const chaveVisao = chave === 'calendario' ? CHAVE_VISAO : `${chave}-visao`;
-    const ocultas = new Set(lerLocal(chaveCamadas, []));
+    const ocultas = new Set(lerLocal(chaveCamadas, []).filter((id) => !['ANIVERSARIOS', 'FERIADOS'].includes(id)));
     let dados = { camadas: [], eventos: [] };
     let periodo = null;
     let pedido = 0;
@@ -65,12 +67,14 @@ export const calendarioGeral = {
     let emAgenda = false;
 
     const desenharCamadas = () => {
-      const conta = (id) => dados.eventos.filter((ev) => ev.camada === id).length;
-      caixaCamadas.innerHTML = h`${dados.camadas.map((c) => h`<button type="button" class="camada cam-${c.id.toLowerCase()}" data-camada="${c.id}" aria-pressed="${String(!ocultas.has(c.id))}"><i></i>${c.rotulo}<span class="cont">${conta(c.id)}</span></button>`)}`.toString();
+      const conta = (id) => dados.eventos.filter((ev) => camadaDoFiltro(ev) === id).length;
+      const camadas = dados.camadas.filter((c) => !['ANIVERSARIOS', 'FERIADOS'].includes(c.id))
+        .map((c) => c.id === 'EVENTOS' ? { ...c, rotulo: 'Eventos' } : c);
+      caixaCamadas.innerHTML = h`${camadas.map((c) => h`<button type="button" class="camada cam-${c.id.toLowerCase()}" data-camada="${c.id}" aria-pressed="${String(!ocultas.has(c.id))}"><i></i>${c.rotulo}<span class="cont">${conta(c.id)}</span></button>`)}`.toString();
     };
     const aplicar = () => {
       desenharCamadas();
-      ec?.setOption('events', dados.eventos.filter((ev) => !ocultas.has(ev.camada)).map(paraCalendario));
+      ec?.setOption('events', dados.eventos.filter((ev) => !ocultas.has(camadaDoFiltro(ev))).map(paraCalendario));
     };
     // Apenas ADM e RH: uma entrada única para todos os tipos de evento.
     const desenharEdicao = async () => {
