@@ -1,5 +1,6 @@
 // Calendário único (Minhas › Calendário): junta num calendário só tudo o que é da pessoa ou de que
-// ela cuida, em camadas. Cada camada só vem para quem pode vê-la; o ADM vê todas.
+// ela cuida, em camadas. Desde 18/12/2026 todas as camadas aparecem para todos, mesmo vazias; o que cada uma
+// traz depende do que a pessoa pode ver, e cada data fica numa camada só (ver acessosDe).
 // É a única tela de calendário: os endereços antigos (Suprimentos e Manutenção) levam a ela.
 import { Router } from 'express';
 import { pode } from '../lib/auth.js';
@@ -194,10 +195,10 @@ rotasCalendario.get('/calendario/geral', async (req, res) => {
     }
   }
 
-
   // ---- Engenharia: tarefas dos cronogramas do início ao fim (15/12/2026; antes, só o dia do fim) e marcos.
   //      Não arrastam: a data é do Gerente, no Cronograma. data = fim (como antes); inicio = início da faixa.
-  if (camadas.includes('ENGENHARIA')) {
+  //      A área Engenharia vê as tarefas de todos os projetos; os outros, as suas e as dos centros de que cuidam.
+  {
     const todas = pode(u, 'engenharia');
     for (const r of (await db.query(
       `select t.id, t.nome, t.inicio::text as inicio, t.fim::text as fim, t.marco, t.situacao, t.critica, t.centro_id, t.responsavel_id, c.nome as projeto, r.nome as responsavel
@@ -214,10 +215,31 @@ rotasCalendario.get('/calendario/geral', async (req, res) => {
     }
   }
 
-  // ---- Engenharia: ausências aprovadas (férias, folga, atestado) de quem tem tarefa aberta nos projetos de
-  //      que a pessoa cuida (a área Engenharia vê todos). As datas do cronograma só mudam com o Gerente.
-  if (camadas.includes('ENGENHARIA') && (pode(u, 'engenharia') || (u.cuida || []).length)) {
-    const vistos = new Set();
+  // ---- RH: todas as folgas, férias, atestados e provas aprovados (18/12/2026; antes, as minhas ficavam em Minhas
+  //      datas, as da equipe na camada "Férias e folgas" e as dos projetos em Engenharia). Cada pedido (e cada dia
+  //      de uma folga em blocos) entra uma vez só.
+  const ausenciasVistas = new Set();
+  const addAusencia = (r, d, e) => {
+    const chave = `${r.id}:${d.dia}`;
+    if (ausenciasVistas.has(chave)) return;
+    ausenciasVistas.add(chave);
+    add('RH', { data: d.dia, ...e });
+  };
+  const ateDia = (d) => `até ${d.fim.split('-').reverse().join('/')}`;
+  const horasDe = (d) => `${String(d.horas).replace('.', ',')} h`;
+  // As minhas e as dos pedidos em que me incluíram.
+  for (const r of (await db.query(
+    `select p.id, p.usuario_id, pu.nome, p.tipo, greatest(p.inicio, $2::date)::text as dia, p.inicio::text as inicio, p.fim::text as fim, p.horas, p.periodos
+       from rh_pedidos p join usuarios pu on pu.id = p.usuario_id
+      where (p.usuario_id = $1 or $1 = any(p.calendario_usuarios)) and p.estado = 'APROVADO' and daterange(p.inicio, p.fim, '[]') && daterange($2::date, $3::date, '[]')`, [u.id, ini, fim])).rows) {
+    for (const d of ocorrenciasPedido(r, ini, fim)) addAusencia(r, d, {
+      tipo: 'MEU_RH', titulo: `${NOME_PEDIDO[d.tipo]}${r.usuario_id === u.id ? '' : `: ${r.nome}`}${d.inicio !== d.fim ? ` ${ateDia(d)}` : ''}`,
+      sub: d.horas ? horasDe(d) : 'Dia inteiro', link: r.usuario_id === u.id ? 'minhas?tipo=ferias' : 'calendario',
+    });
+  }
+  // Ausências de quem tem tarefa aberta nos projetos de que a pessoa cuida (a área Engenharia vê todos), com o
+  // projeto e se o Gerente já ajustou as datas do cronograma (só ele muda as datas).
+  if (acesso.ausenciasProjetos) {
     for (const r of (await db.query(
       `select p.id, p.tipo, greatest(p.inicio, $1::date)::text as dia, p.fim::text as fim, p.horas,p.periodos, pu.nome, c.id as centro_id, c.nome as projeto, a.estado
          from rh_pedidos p join usuarios pu on pu.id = p.usuario_id
@@ -227,23 +249,21 @@ rotasCalendario.get('/calendario/geral', async (req, res) => {
         where p.estado = 'APROVADO' and p.tipo in ('FERIAS', 'FOLGA', 'ATESTADO')
           and daterange(p.inicio, p.fim, '[]') && daterange($1::date, $2::date, '[]')
           and ($3 or c.id = any($4::int[])) and p.usuario_id <> $5`, [ini, fim, pode(u, 'engenharia'), u.cuida || [], u.id])).rows) {
-      const chave = `${r.id}:${r.centro_id}`;
-      if (vistos.has(chave)) continue;
-      vistos.add(chave);
-      for(const d of ocorrenciasPedido(r,ini,fim))add('ENGENHARIA', {
-        data: d.dia, tipo: 'AUSENCIA', titulo: `${TIPO_AUSENCIA[r.tipo]}: ${r.nome}`, link: `cronograma?id=${r.centro_id}&ausencias=1`,
-        sub: `${r.projeto} · até ${d.fim.split('-').reverse().join('/')}${d.horas ? ` · ${String(d.horas).replace('.', ',')} h` : ''} · ${{ APLICADA: 'datas ajustadas', IGNORADA: 'datas mantidas' }[r.estado] || 'datas esperando o Gerente'}`,
+      for (const d of ocorrenciasPedido(r, ini, fim)) addAusencia(r, d, {
+        tipo: 'AUSENCIA', titulo: `${TIPO_AUSENCIA[r.tipo]}: ${r.nome}`, link: `cronograma?id=${r.centro_id}&ausencias=1`,
+        sub: `${r.projeto} · ${ateDia(d)}${d.horas ? ` · ${horasDe(d)}` : ''} · ${{ APLICADA: 'datas ajustadas', IGNORADA: 'datas mantidas' }[r.estado] || 'datas esperando o Gerente'}`,
       });
     }
   }
-
-  // ---- RH: férias, folgas e atestados aprovados de todos.
-  if (camadas.includes('RH')) {
-    for (const r of (await db.query(
-      `select p.tipo, greatest(p.inicio, $1::date)::text as dia, p.fim::text as fim,p.periodos, u.nome from rh_pedidos p join usuarios u on u.id = p.usuario_id
-        where p.estado = 'APROVADO' and p.usuario_id<>$3 and not($3=any(p.calendario_usuarios)) and daterange(p.inicio, p.fim, '[]') && daterange($1::date, $2::date, '[]')`, [ini, fim,u.id])).rows) {
-      for(const d of ocorrenciasPedido(r,ini,fim))add('RH', { data: d.dia, tipo: 'RH', titulo: `${NOME_PEDIDO[r.tipo]}: ${r.nome}`, sub: d.horas ? `${d.horas} h` : `até ${d.fim.split('-').reverse().join('/')}`, link: 'rh-pedidos' });
-    }
+  // As de todos: o RH vê todas (com atestados e provas); os outros, as férias e folgas.
+  for (const r of (await db.query(
+    `select p.id, p.tipo, greatest(p.inicio, $1::date)::text as dia, p.fim::text as fim, p.horas, p.periodos, u.nome
+       from rh_pedidos p join usuarios u on u.id = p.usuario_id
+      where p.estado = 'APROVADO' and ($3 or p.tipo in ('FERIAS', 'FOLGA'))
+        and daterange(p.inicio, p.fim, '[]') && daterange($1::date, $2::date, '[]')`, [ini, fim, acesso.rh])).rows) {
+    for (const d of ocorrenciasPedido(r, ini, fim)) addAusencia(r, d, {
+      tipo: r.tipo, titulo: `${NOME_PEDIDO[r.tipo]}: ${r.nome}`, sub: d.horas ? horasDe(d) : ateDia(d), link: acesso.rh ? 'rh-pedidos' : 'calendario',
+    });
   }
 
   // ---- Eventos da empresa: os de todos e os ligados à pessoa (o RH e o ADM veem todos). Um por dia do período.
@@ -265,16 +285,6 @@ rotasCalendario.get('/calendario/geral', async (req, res) => {
           sub: [r.tipo, r.hora_inicio ? `${r.hora_inicio}–${r.hora_fim}` : '', r.pessoa ? `só ${r.pessoa}` : '', r.abona ? 'abona horas' : '', r.dobra ? 'horas em dobro' : ''].filter(Boolean).join(' · '),
         });
       }
-    }
-  }
-
-  // ---- Férias e folgas aprovadas da equipe (sem atestados e provas, que ficam só com o RH e os gestores).
-  if (camadas.includes('EQUIPE')) {
-    for (const r of (await db.query(
-      `select p.tipo, greatest(p.inicio, $1::date)::text as dia, p.fim::text as fim, p.horas,p.periodos, u.nome from rh_pedidos p join usuarios u on u.id = p.usuario_id
-        where p.estado = 'APROVADO' and p.tipo in ('FERIAS', 'FOLGA') and p.usuario_id <> $3 and not($3=any(p.calendario_usuarios))
-          and daterange(p.inicio, p.fim, '[]') && daterange($1::date, $2::date, '[]')`, [ini, fim, u.id])).rows) {
-      for(const d of ocorrenciasPedido(r,ini,fim))add('EQUIPE', { data: d.dia, tipo: d.tipo, titulo: `${NOME_PEDIDO[d.tipo]} · ${d.nome}`, sub: d.horas ? `${String(d.horas).replace('.', ',')} h` : `até ${d.fim.split('-').reverse().join('/')}`, link: 'calendario' });
     }
   }
 

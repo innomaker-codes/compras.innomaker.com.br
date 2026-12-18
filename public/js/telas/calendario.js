@@ -1,6 +1,7 @@
 // Calendário único em Minhas › Calendário, para todos: tudo o que é da pessoa ou de que ela
-// cuida, em camadas (Minhas datas, Compras, Financeiro, Empréstimos LAVA, Manutenção, Engenharia, RH, Eventos
-// da empresa, Férias e folgas, Feriados). Cada camada liga e desliga; a escolha fica guardada no navegador.
+// cuida, em camadas (Minhas datas, Compras, Financeiro, Empréstimos LAVA, Manutenção, Engenharia, RH e Eventos, que
+// junta eventos da empresa, aniversários e feriados). Desde 18/12/2026 as camadas são as mesmas para todos, mesmo
+// vazias, e cada data fica numa só (src/routes/calendario.js). Cada camada liga e desliga; a escolha fica no navegador.
 // Os calendários antigos do RH, Tarefas, Suprimentos e Manutenção levam a #/calendario.
 //
 // Desde 15/12/2026 desenhado com o EventCalendar (MIT, public/js/vendor/event-calendar.esm.js), carregado só

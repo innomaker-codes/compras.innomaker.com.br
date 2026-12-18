@@ -75,7 +75,7 @@ test('Funcionário, RH e Admin solicitam somente por si; aprovações e consulta
   const debitos=(await db.query("select data::text,horas from rh_creditos where pedido_id=$1 order by data",[p.id])).rows;
   assert.deepEqual(debitos.map(d=>[d.data,Number(d.horas)]),[['2030-01-07',-1],['2030-01-09',-0.5]]);
   const calendario=ok(await chamar(F,'GET','/api/calendario/geral?mes=2030-01'));
-  const eventos=calendario.eventos.filter(e=>e.camada==='MINHAS'&&e.tipo==='MEU_RH');assert.deepEqual(eventos.map(e=>e.data),['2030-01-07','2030-01-09']);
+  const eventos=calendario.eventos.filter(e=>e.camada==='RH'&&e.tipo==='MEU_RH');assert.deepEqual(eventos.map(e=>e.data),['2030-01-07','2030-01-09']);
   const disponibilidade=ok(await chamar(R,'GET','/api/rh/disponibilidade?semana=2030-01-07'));
   assert.ok(!disponibilidade.blocos['2030-01-07']['08:00']?.includes(uid));
   assert.ok(disponibilidade.blocos['2030-01-07']['09:00'].includes(uid));

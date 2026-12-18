@@ -434,7 +434,6 @@ select[size] option:checked { background: var(--verde-claro); color: var(--tinta
 /* ---------------- Central de RH antiga trazida para cá (09/12/2026) ---------------- */
 /* Calendário: eventos da empresa e férias e folgas da equipe. A cor do tipo de evento vem do cadastro (--cam). */
 .cam-eventos { --cam: #4caf50; }
-.cam-equipe { --cam: #8b5cf6; }
 .cam-aniversarios { --cam: #c24179; }
 /* Tipo de evento (cor e ícone do cadastro; a cor é aplicada por JavaScript em --cor). */
 .chip-tipo { --cor: #4caf50; display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }

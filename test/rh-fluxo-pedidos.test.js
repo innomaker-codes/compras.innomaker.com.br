@@ -10,7 +10,7 @@ async function chamar(quem,metodo,url,dados){const r=await fetch(base+url,{metho
 const ok=(r,s=200)=>{assert.equal(r.status,s,JSON.stringify(r.corpo));return r.corpo;};
 async function ler(id){return(await db.query('select * from rh_pedidos where id=$1',[id])).rows[0];}
 async function decidir(quem,id,aprovar=true){return chamar(quem,'POST',`/api/rh/pedidos/${id}/decidir`,{aprovar,versao:(await ler(id)).versao,motivo:aprovar?'':'Recusado para teste'});}
-async function calendario(quem,mes){return ok(await chamar(quem,'GET',`/api/calendario/geral?mes=${mes}`)).eventos.filter(e=>e.camada==='MINHAS'&&e.tipo==='MEU_RH');}
+async function calendario(quem,mes){return ok(await chamar(quem,'GET',`/api/calendario/geral?mes=${mes}`)).eventos.filter(e=>e.camada==='RH'&&e.tipo==='MEU_RH');}
 const ferias=async(quem,inicio)=>ok(await chamar(quem,'POST','/api/rh/pedidos',{tipo:'FERIAS',inicio,motivo:'Férias de conferência'}),201);
 before(async()=>{
   await semear();db=await obterBanco();
