@@ -72,8 +72,11 @@ test('API mostra Período fechado antes da virada e preserva o saldo oficial sem
   const banco=await chamar(p.email,`/api/rh/banco?de=${dia(5)}&ate=${hojeISO()}`);
   const anterior=banco.dias.find(d=>d.data===dia(4));
   assert.equal(anterior.saldo,null);assert.equal(anterior.conta,false);
-  assert.equal(anterior.trabalhado,90,'as horas do dia continuam visíveis');assert.equal(anterior.fechado,true);assert.equal(anterior.diferenca_dia,null,'período fechado não tem diferença do dia');
-  for(const n of [5,3,2])assert.deepEqual([banco.dias.find(d=>d.data===dia(n)).fechado,banco.dias.find(d=>d.data===dia(n)).diferenca_dia],[true,null]);
+  assert.equal(anterior.trabalhado,90);assert.equal(anterior.diferenca_dia,anterior.creditado+anterior.abono-anterior.previsto,'período fechado mostra a conta do dia');
+  const semBatidas=banco.dias.find(d=>d.data===dia(3));
+  assert.equal(semBatidas.diferenca_dia,semBatidas.abono-semBatidas.previsto,'dia sem batidas depois da primeira batida também mostra a conta');
+  assert.equal(banco.dias.find(d=>d.data===dia(5)).diferenca_dia,null,'não cria diferença anterior à primeira batida');
+  for(const n of [5,4,3,2])assert.equal(banco.dias.find(d=>d.data===dia(n)).fechado,true);
   assert.equal(banco.dias.find(d=>d.data===dia(1)).fechado,false);
   assert.equal(banco.dias.find(d=>d.data===hojeISO()).diferenca_dia,null,'jornada em aberto continua sem fechamento');
   assert.equal(banco.saldo_atual,600+banco.dias.find(d=>d.data===dia(1)).saldo,'saldo oficial recebe apenas a variação posterior ao fechamento');

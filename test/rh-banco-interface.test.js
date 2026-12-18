@@ -35,17 +35,18 @@ test('Resumo não confunde jornada em aberto com zero e total considera só dias
   assert.match(html,/<td>−2h 00m<\/td>/);assert.match(html,/2 dia\(s\) exibido\(s\)/);
 });
 
-test('Período fechado não mostra diferença; zero aparece; pendentes informam o motivo; total soma só dias apurados',()=>{
-  const fechado={...dia,data:'2026-12-15',conta:false,fechado:true,saldo:null,diferenca_dia:null};
+test('Período fechado mostra a diferença com a observação e fica fora do total; zero aparece; pendentes informam o motivo',()=>{
+  const fechado={...dia,data:'2026-12-15',conta:false,fechado:true,saldo:null,diferenca_dia:-60};
   const contado={...dia,data:'2026-12-16',conta:true,saldo:-120,diferenca_dia:-120};
   const zero={...dia,data:'2026-12-17',conta:true,saldo:0,diferenca_dia:0};
   const aberto={...dia,data:'2026-12-18',saldo:null,diferenca_dia:null};
   const pendente={...dia,data:'2026-12-19',saldo:null,diferenca_dia:null,apuracao_pendente:true};
   const html=tabelaDiasBanco([fechado,contado,zero,aberto,pendente],{hoje:'2026-12-18'}).toString();
-  assert.match(html,/<td class="neg">−2h 00m<\/td>/);assert.match(html,/<td class="">0h 00m<\/td>/);
+  assert.match(html,/<td class="neg">−1h 00m<\/td>/,'diferença do dia fechado aparece');assert.match(html,/<td class="neg">−2h 00m<\/td>/);assert.match(html,/<td class="">0h 00m<\/td>/);
   assert.match(html,/Período fechado \(saldo oficial\)/);assert.doesNotMatch(observacaoBanco(fechado,'2026-12-18'),/Antes do início/);
   assert.match(html,/Em andamento/);assert.match(html,/Pendente de horário/);
   assert.match(html,/Total dos dias apurados da semana<\/th><td>−2h 00m<\/td>/,'total = −2h + 0h, sem o período fechado');
+  assert.match(tabelaDiasBanco([fechado],{hoje:'2026-12-18',todoFechado:true}).toString(),/Total do período fechado da semana<\/th><td>−1h 00m<\/td>/);
   const desligado={...dia,data:'2026-12-20',desligado:true,saldo:null,diferenca_dia:null};
   assert.match(observacaoBanco(desligado,'2026-12-21'),/Após o desligamento/);assert.doesNotMatch(observacaoBanco(desligado,'2026-12-21'),/Antes do início/);
 });

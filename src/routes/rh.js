@@ -564,7 +564,7 @@ export async function dadosDoBanco(db, f, de, ate) {
   const feriados = new Set(await datasDeFeriado(db, deFeriados, ate));
   const eventos = eventosDaPessoa(await eventosNoPeriodo(db, deFeriados, ate), f.usuario_id);
   const banco = bancoDeHoras({
-    de, ate, hoje: hojeISO(), agora: emBrasilia(new Date().toISOString()).hora, inicioBanco, virada, fim: dataTexto(f.desligamento),
+    de, ate, hoje: hojeISO(), agora: emBrasilia(new Date().toISOString()).hora, inicioBanco, inicioHistorico: primeira, virada, fim: dataTexto(f.desligamento),
     jornadas, feriados, pedidos, creditos, vinculo: f.vinculo, ponto, eventos,
   });
   // Créditos e débitos com data futura (folga aprovada que ainda vai acontecer) já ocupam o saldo livre.

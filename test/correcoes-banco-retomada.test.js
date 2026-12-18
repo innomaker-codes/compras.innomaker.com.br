@@ -6,12 +6,13 @@ import { instalarRetomada, temEdicaoPendente } from '../public/js/retomada.js';
 const jornada = { inicio: '2026-01-01', dias_semana: [1,2,3,4,5,6], entrada: '08:00', intervalo_inicio: '12:00', intervalo_fim: '13:00', saida: '17:00' };
 const batidas = (...horas) => horas.map((hora, i) => ({ hora, tipo: i % 2 ? 'SAIDA' : 'ENTRADA' }));
 
-test('dias antes da virada ficam como Período fechado: sem diferença e fora da soma do fechamento', () => {
-  const banco=bancoDeHoras({de:'2026-12-14',ate:'2026-12-20',hoje:'2026-12-18',inicioBanco:'2026-12-16',virada:'2026-12-16',jornadas:[jornada],
+test('dias antes da virada ficam como Período fechado: a diferença aparece, mas fica fora da soma do fechamento', () => {
+  const banco=bancoDeHoras({de:'2026-12-14',ate:'2026-12-20',hoje:'2026-12-18',inicioBanco:'2026-12-16',inicioHistorico:'2026-12-14',virada:'2026-12-16',jornadas:[jornada],
     ponto:new Map([['2026-12-14',batidas('08:00','16:00')],['2026-12-16',batidas('08:00','17:00')],['2026-12-18',[{hora:'08:00',tipo:'ENTRADA'}]]]),
     creditos:[{data:'2026-12-15',horas:10}]});
   assert.deepEqual(banco.dias.map(d=>d.fechado),[true,true,false,false,false,false,false]);
-  assert.deepEqual(banco.dias.map(d=>d.diferenca_dia),[null,null,0,-480,null,null,null]);
+  assert.deepEqual(banco.dias.map(d=>d.diferenca_dia),[-60,-480,0,-480,null,null,null]);
+  assert.equal(banco.calculo_fechado.saldo,-540);assert.equal(banco.todo_fechado,false);
   assert.deepEqual(banco.dias.map(d=>d.saldo),[null,null,0,-480,null,null,null]);
   assert.equal(banco.periodo.saldo,-480);assert.equal(banco.saldo,120,'o fechamento de 10h recebe só a variação posterior');
 });

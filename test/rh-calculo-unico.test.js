@@ -51,22 +51,25 @@ test('hoje só conta depois da saída e do fim da grade; a saída do almoço nã
   assert.deepEqual([sabado.dias[0].trabalhado,sabado.dias[0].creditado,sabado.dias[0].saldo],[60,120,120]);
 });
 
-test('depois do desligamento os dias não contam; período antes da virada fica fechado',()=>{
+test('depois do desligamento os dias não contam; período antes da virada mostra a conta, fora da soma',()=>{
   const grade={inicio:'2026-01-01',dias_semana:[3],entrada:'09:00',saida:'11:00'};
   const b=bancoDeHoras({de:'2027-01-01',ate:'2027-01-31',hoje:'2027-01-25',inicioBanco:'2027-01-06',fim:'2027-01-07',jornadas:[grade],
     ponto:new Map([['2027-01-06',[{hora:'09:00',tipo:'ENTRADA'},{hora:'11:00',tipo:'SAIDA'}]]])});
   assert.equal(b.saldo,0,'13/01 e 20/01 (sem batidas, depois do desligamento) não viram dívida');
   assert.deepEqual(b.dias.filter(d=>d.desligado).map(d=>d.data)[0],'2027-01-08');
-  const v=bancoDeHoras({de:'2026-12-14',ate:'2026-12-17',hoje:'2026-12-18',inicioBanco:'2026-12-16',virada:'2026-12-16',jornadas:[grade],
-    ponto:new Map([['2026-12-09',[{hora:'09:00',tipo:'ENTRADA'},{hora:'11:00',tipo:'SAIDA'}]]])});
-  assert.deepEqual(v.dias.map(d=>[d.data,d.fechado,d.diferenca_dia]),[['2026-12-14',true,null],['2026-12-15',true,null],['2026-12-16',false,-120],['2026-12-17',false,0]]);
+  const v=bancoDeHoras({de:'2026-12-08',ate:'2026-12-17',hoje:'2026-12-18',inicioBanco:'2026-12-16',inicioHistorico:'2026-12-09',virada:'2026-12-16',jornadas:[grade],
+    ponto:new Map([['2026-12-09',[{hora:'09:00',tipo:'ENTRADA'},{hora:'10:00',tipo:'SAIDA'}]]])});
+  assert.deepEqual(v.dias.map(d=>d.diferenca_dia),[null,-60,0,0,0,0,0,0,-120,0],'08/12 é antes da primeira batida; 09/12 trabalhou 1h de 2h; 16/12 faltou');
+  assert.deepEqual(v.dias.map(d=>d.fechado),[true,true,true,true,true,true,true,true,false,false]);
+  assert.deepEqual([v.periodo.saldo,v.calculo_fechado.saldo,v.saldo],[-120,-60,-120],'o dia fechado aparece, mas não entra na variação nem no saldo');
 });
 
 test('Painel, Banco de Horas e PDF dão os mesmos números (conta feita à mão)',async t=>{
   t.mock.timers.enable({apis:['Date'],now:new Date('2027-01-20T18:00:00-03:00')});
   const a=await pessoa();
   await db.query(`insert into rh_saldos_oficiais(data,virada,matricula,nome,usuario_id,saldo_min,origem) values('2026-12-15','2026-12-16',$1,'Pessoa do cálculo',$2,600,'Teste do cálculo único')`,[`calc-${a.id}`,a.id]);
-  await batidas(a,'2026-12-09','09:00','11:00');            // antes do fechamento: não conta
+  await batidas(a,'2026-11-25','09:00','10:00');            // novembro, fechado: −1h00 aparece, não entra no saldo
+  await batidas(a,'2026-12-09','09:00','11:00');            // antes do fechamento: 0, não entra no saldo
   await batidas(a,'2026-12-16','09:00','10:30');            // 1h30 de 2h previstas: −0h30
   await batidas(a,'2026-12-20','09:00','10:00');            // domingo fora da grade: 1h trabalhada vale 2h: +2h00
   await db.query("insert into rh_pedidos(usuario_id,tipo,inicio,fim,estado) values($1,'ATESTADO','2026-12-23','2026-12-23','APROVADO')",[a.id]); // abono do dia: 0
@@ -89,7 +92,8 @@ test('Painel, Banco de Horas e PDF dão os mesmos números (conta feita à mão)
   assert.equal(dez.mes_passado,true);assert.equal(pd.periodo_fechado,false);
   assert.equal(pd.saldo_mensal,pd.trabalhado+pd.dobra+pd.abono-pd.previsto,'o saldo do mês fecha com as colunas');
   assert.equal(pd.saldo_fim_mes,600+pd.saldo_mensal+pd.lancamentos_min,'saldo em 31/12 = oficial + mês + lançamentos');
-  const d09=pd.dias.find(d=>d.data==='2026-12-09');assert.deepEqual([d09.fechado,d09.trabalhado,d09.diferenca_dia,d09.saldo],[true,120,null,null]);
+  const d09=pd.dias.find(d=>d.data==='2026-12-09');assert.deepEqual([d09.fechado,d09.trabalhado,d09.diferenca_dia,d09.saldo],[true,120,0,null]);
+  const d02=pd.dias.find(d=>d.data==='2026-12-02');assert.deepEqual([d02.fechado,d02.diferenca_dia,d02.saldo],[true,-120,null],'02/12 fechado: a falta aparece e não entra no saldo do mês');
 
   const bancoDez=await chamar(RH,`/api/rh/banco?mes=2026-12&de=2026-12-01&ate=2026-12-31&usuario_id=${a.id}`);
   assert.equal(bancoDez.periodo.saldo,pd.saldo_mensal,'variação do Banco = saldo do mês do Painel');
@@ -106,8 +110,12 @@ test('Painel, Banco de Horas e PDF dão os mesmos números (conta feita à mão)
   assert.equal(bancoJan.periodo.saldo,-210);assert.equal(bancoJan.saldo_atual,420);assert.equal(bancoJan.futuros,-60);
 
   const nov=await chamar(RH,'/api/rh/gestao/painel?mes=2026-11'),pn=nov.pessoas.find(x=>x.usuario_id===a.id);
-  assert.deepEqual([pn.periodo_fechado,pn.saldo_mensal,pn.saldo_fim_mes,pn.saldo_atual],[true,null,null,420],'mês antes do fechamento: período fechado');
-  assert.ok(pn.dias.every(d=>d.fechado&&d.diferenca_dia===null));
+  // Novembro inteiro é fechado: aparece a conta dos dias (desde a primeira batida, 25/11), que já está no saldo oficial.
+  assert.deepEqual({fechado:pn.periodo_fechado,previsto:pn.previsto,trabalhado:pn.trabalhado,saldo_mensal:pn.saldo_mensal,saldo_fim_mes:pn.saldo_fim_mes,saldo_atual:pn.saldo_atual},
+    {fechado:true,previsto:120,trabalhado:60,saldo_mensal:-60,saldo_fim_mes:null,saldo_atual:420});
+  assert.ok(pn.dias.every(d=>d.fechado));assert.equal(pn.dias.find(d=>d.data==='2026-11-24').diferenca_dia,null,'antes da primeira batida não há conta');
+  const bancoNov=await chamar(RH,`/api/rh/banco?mes=2026-11&de=2026-11-01&ate=2026-11-30&usuario_id=${a.id}`);
+  assert.deepEqual([bancoNov.todo_fechado,bancoNov.calculo_fechado.saldo,bancoNov.periodo.saldo,bancoNov.saldo_atual],[true,-60,0,420]);
 
   assert.equal(jan.pessoas.some(x=>x.usuario_id===sem.id),false,'sem vínculo com o ponto fica fora do relatório');
   assert.equal(jan.pessoas.flatMap(x=>x.avisos).some(x=>x.codigo==='SEM_VINCULO'),false);

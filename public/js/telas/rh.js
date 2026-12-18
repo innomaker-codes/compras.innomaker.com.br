@@ -63,6 +63,8 @@ async function telaBanco(el, { usuarioId = null, pessoas = null, cabecalhoPropri
     if(d.sem_banco){el.innerHTML=h`${cabecalhoRh('Banco de Horas','Este funcionário não registra ponto e não possui banco de horas.')}<section class="panel"><div class="panel-body"><h2>${d.funcionario.nome}</h2><p>As férias seguem a aquisição normal: 1 ponto por ano completo desde a efetivação, equivalente a 15 dias.</p><a class="btn" href="#/minhas?tipo=ferias">Férias e avisos de ausência</a>${d.papeis.altera?h`<a class="btn" href="#/rh-painel">Voltar ao painel do RH</a>`:''}</div></section>`.toString();return;}
     const altera = d.papeis.altera;
     const pede = d.papeis.registra_ponto ?? d.papeis.pede_ajuste;
+    // Período todo antes do fechamento oficial: os cartões mostram a conta desses dias (já incluída no saldo oficial).
+    const totais = d.todo_fechado ? d.calculo_fechado : d.periodo;
     const movimentos = d.creditos_lista.filter(c => c.tipo !== 'INICIAL' && !c.planilha);
     const linhas=d.dias.filter(x=>x.data<=hojeISO()).filter(x=>!busca||normal(`${dataBR(x.data)} ${observacaoBanco(x,hojeISO())} ${x.marcacoes.map(m=>`${m.hora} ${m.nota||''}`).join(' ')}`).includes(normal(busca))).reverse();
     const pessoasDisponiveis = pessoas || [{usuario_id:d.funcionario.usuario_id,nome:d.funcionario.nome}];
@@ -77,9 +79,9 @@ async function telaBanco(el, { usuarioId = null, pessoas = null, cabecalhoPropri
         <label class="bank-search">Pesquisar<input type="search" data-busca-banco value="${busca}" placeholder="Data, abono ou observação"></label>
       </div><div class="bank-overview">
       <div class="bank-summary"><div class="big"><small>Saldo atual — ${d.funcionario.nome}</small><strong class="${d.saldo_atual < 0 ? 'neg' : 'pos'}">${duracaoBanco(d.saldo_atual)}</strong></div>
-        ${[['Variação no período', duracaoBanco(d.periodo.saldo)], ['Previsto', duracaoBanco(d.periodo.previsto)], ['Trabalhado', duracaoBanco(d.periodo.trabalhado)],
-          ...(d.periodo.creditado > d.periodo.trabalhado ? [['Adicional da hora em dobro', duracaoBanco(d.periodo.creditado - d.periodo.trabalhado, true)]] : []),
-          ['Abono automático', duracaoBanco(d.periodo.abono)]].map(([r, v]) => h`<div><small>${r}</small><strong>${v}</strong></div>`)}</div>
+        ${[['Variação no período', duracaoBanco(totais.saldo)], ['Previsto', duracaoBanco(totais.previsto)], ['Trabalhado', duracaoBanco(totais.trabalhado)],
+          ...(totais.creditado > totais.trabalhado ? [['Adicional da hora em dobro', duracaoBanco(totais.creditado - totais.trabalhado, true)]] : []),
+          ['Abono automático', duracaoBanco(totais.abono)]].map(([r, v]) => h`<div><small>${r}</small><strong>${v}</strong></div>`)}</div>
       ${avisoPonto(d)}
       ${movimentos.length ? h`<p class="sub">Créditos e débitos no período: ${movimentos.map((c) => `${dataBR(c.data)} ${duracaoBanco(Math.round(Number(c.horas)*60),true)} (${c.motivo || c.tipo})`).join(' · ')}</p>` : ''}
       </div><div class="bank-period-nav">
@@ -87,7 +89,7 @@ async function telaBanco(el, { usuarioId = null, pessoas = null, cabecalhoPropri
         ${modo==='mensal'?h`<label><span class="sr-only">Mês</span><input type="month" data-mes value="${mes}"></label>`:modo==='semanal'?h`<strong>${dataBR(seg)} a ${dataBR(somar(seg,6))}</strong>`:h`<strong>Todo o histórico</strong>`}
         ${modo!=='todos'?h`<button type="button" class="btn btn-pequeno" data-acao="navegarBanco" data-id="1" aria-label="Próximo período">›</button>`:''}
       </div><p class="sub bank-change-key"><span aria-hidden="true">▰</span> Amarelo-claro: dia ou batida com alteração registrada.</p>
-      ${tabelaDiasBanco(linhas,{hoje:hojeISO(),abertos,pede,direto:d.papeis.registra_direto,modo})}</section>
+      ${d.todo_fechado ? h`<p class="sub">Período fechado (saldo oficial).</p>` : ''}${tabelaDiasBanco(linhas,{hoje:hojeISO(),abertos,pede,direto:d.papeis.registra_direto,modo,todoFechado:Boolean(d.todo_fechado)})}</section>
 `.toString();
     el.querySelector('[data-pessoa-banco]').addEventListener('change', async ev=>{ usuarioId=ev.target.value;abertos.clear();await carregar(); });
     el.querySelector('[data-busca-banco]').addEventListener('change',async ev=>{busca=ev.target.value;await carregar();});

@@ -27,14 +27,15 @@ export async function painelMensalRh(q,mes,{dadosBanco,hoje=hojeISO()}={}){
     if(pendentes)avisos.push({data:periodo.de,funcionario:f.nome,codigo:'AJUSTE_PENDENTE',problema:`${pendentes} ajuste(s) aguardando conclusão.`,acao:'Confira em Aprovações antes do fechamento.',nivel:'AVISO'});
     // Mesmas contas do Banco de Horas: o saldo do mês é só a soma dos dias apurados (trabalhado + dobra + abono − previsto);
     // os lançamentos aparecem à parte e entram só no saldo atual, que é o mesmo do Banco de Horas (até hoje).
-    const fechado=Boolean(b.virada&&periodo.ate<b.virada),mesPassado=periodo.ate<hoje;
+    // Mês inteiro antes da virada: mostra a conta dos dias fechados (já incluída no saldo oficial).
+    const fechado=Boolean(b.todo_fechado),mesPassado=periodo.ate<hoje,t=fechado?b.calculo_fechado:b.periodo;
     const saldoHoje=!f.registra_ponto?null:mesPassado?(await dadosBanco(q,f,hoje,hoje)).saldo:b.saldo;
     const p={usuario_id:f.usuario_id,nome:f.nome,email:f.email,matricula:f.matricula,departamento:f.departamento,cargo:f.cargo,vinculo:f.vinculo,ponto_id:f.ponto_id,registra_ponto:f.registra_ponto,pasta_url:f.pasta_url,
       desligamento:f.desligamento||null,carga_semanal_min:carga,carga_contratual_min:Math.round(Number(f.dados?.carga_semanal||0)*60),inicio_banco:b.inicio_banco,periodo_fechado:fechado,dias,avisos,
-      previsto:b.periodo.previsto,trabalhado:b.periodo.trabalhado,creditado:b.periodo.creditado,dobra:b.periodo.creditado-b.periodo.trabalhado,abono:b.periodo.abono,resultado:b.periodo.saldo,
-      lancamentos_min:f.registra_ponto?Number(credito):0,saldo_mensal:f.registra_ponto&&!fechado?b.periodo.saldo:null,
+      previsto:t.previsto,trabalhado:t.trabalhado,creditado:t.creditado,dobra:t.creditado-t.trabalhado,abono:t.abono,resultado:t.saldo,
+      lancamentos_min:f.registra_ponto?Number(credito):0,saldo_mensal:f.registra_ponto?t.saldo:null,
       saldo_fim_mes:f.registra_ponto&&mesPassado&&!fechado?b.saldo:null,saldo_atual:saldoHoje,
-      extra_trabalhado_min:Math.max(0,b.periodo.trabalhado-b.periodo.previsto)};
+      extra_trabalhado_min:Math.max(0,t.trabalhado-t.previsto)};
     pessoas.push(p);
   }
   const comBanco=pessoas.filter(p=>p.registra_ponto),totais={previsto:0,trabalhado:0,creditado:0,dobra:0,abono:0,resultado:0,lancamentos_min:0,saldo_mensal:0,saldo_fim_mes:0,saldo_atual:0};

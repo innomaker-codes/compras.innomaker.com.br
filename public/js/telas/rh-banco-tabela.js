@@ -8,7 +8,7 @@ export const duracaoBanco = (min, sinal = false) => {
 const DIAS = ['domingo','segunda-feira','terça-feira','quarta-feira','quinta-feira','sexta-feira','sábado'];
 const TIPOS = {FERIAS:'Férias',FOLGA:'Folga',ATESTADO:'Atestado',PROVA:'Dia de prova'};
 export const diferencaDiaBanco = (dia) => dia.diferenca_dia === undefined ? dia.saldo : dia.diferenca_dia;
-const situacaoDiferenca = (dia, hoje) => dia.fechado ? 'Período fechado' : dia.desligado ? 'Após o desligamento' : dia.apuracao_pendente ? 'Pendente de horário' : dia.data === hoje ? 'Em andamento' : dia.data > hoje ? 'Futuro' : 'Não apurado';
+const situacaoDiferenca = (dia, hoje) => dia.desligado ? 'Após o desligamento' : dia.apuracao_pendente ? 'Pendente de horário' : dia.data === hoje ? 'Em andamento' : dia.data > hoje ? 'Futuro' : 'Não apurado';
 export const observacaoBanco = (dia, hoje) => [
   ...(dia.avisos||[]).map(a=>a.problema),
   dia.feriado && 'Feriado', ...(dia.eventos || []), ...(dia.pedidos || []).map(p=>TIPOS[p] || p),
@@ -17,12 +17,12 @@ export const observacaoBanco = (dia, hoje) => [
   dia.alterado && 'Alteração de ponto registrada',
   dia.fechado && 'Período fechado (saldo oficial)',
   dia.desligado && 'Após o desligamento: não conta',
-  diferencaDiaBanco(dia) == null && !dia.apuracao_pendente && !dia.fechado && !dia.desligado && (dia.data === hoje ? 'Jornada em andamento (não apurada)' : dia.data > hoje ? 'Jornada futura (não apurada)' : 'Antes do início da apuração'),
+  diferencaDiaBanco(dia) == null && !dia.apuracao_pendente && !dia.desligado && (dia.data === hoje ? 'Jornada em andamento (não apurada)' : dia.data > hoje ? 'Jornada futura (não apurada)' : 'Antes do início da apuração'),
 ].filter(Boolean).join(' · ');
 
-export function tabelaDiasBanco(linhas, {hoje,abertos=new Set(),pede=false,direto=false,modo='semanal'} = {}) {
-  // Soma só os dias apurados: com todos os dias à vista, é igual à variação no período.
-  const total = linhas.reduce((s,d)=>s+(d.saldo ?? 0),0);
+export function tabelaDiasBanco(linhas, {hoje,abertos=new Set(),pede=false,direto=false,modo='semanal',todoFechado=false} = {}) {
+  // Soma os dias que contam no banco (igual à variação no período). Período todo fechado: soma a conta dos dias fechados.
+  const total = linhas.reduce((s,d)=>s+((todoFechado ? diferencaDiaBanco(d) : d.saldo) ?? 0),0);
   return h`<div class="bank-table-scroll" role="region" aria-label="Registros do banco de horas" tabindex="0"><table class="bank-days">
     <thead><tr><th scope="col">Data</th><th scope="col">Dia</th><th scope="col">Previsto</th><th scope="col">Trabalhado</th><th scope="col">Abono</th><th scope="col">Diferença do dia</th><th scope="col">Observação</th><th scope="col">Registros</th></tr></thead>
     ${linhas.map(d=>h`<tbody data-dia-banco="${d.data}"><tr class="bank-day-row${d.alterado?' bank-row-alterada':''}">
@@ -35,6 +35,6 @@ export function tabelaDiasBanco(linhas, {hoje,abertos=new Set(),pede=false,diret
       ${pede && d.data <= hoje ? h`<button type="button" class="btn btn-pequeno bank-add" data-acao="pedirAjuste" data-id="${d.data}"><span aria-hidden="true">＋</span> Incluir batida</button>` : ''}
     </td></tr></tbody>`)}
     ${!linhas.length ? h`<tbody><tr><td colspan="8" class="bank-empty">Nenhum dia encontrado neste período.</td></tr></tbody>` : ''}
-    <tfoot><tr><th colspan="5" scope="row">Total dos dias apurados ${modo === 'semanal' ? 'da semana' : modo === 'mensal' ? 'do mês' : 'do período'}</th><td>${duracaoBanco(total)}</td><td colspan="2">${linhas.length} dia(s) exibido(s)</td></tr></tfoot>
+    <tfoot><tr><th colspan="5" scope="row">${todoFechado ? 'Total do período fechado' : 'Total dos dias apurados'} ${modo === 'semanal' ? 'da semana' : modo === 'mensal' ? 'do mês' : 'do período'}</th><td>${duracaoBanco(total)}</td><td colspan="2">${linhas.length} dia(s) exibido(s)</td></tr></tfoot>
   </table></div>`;
 }

@@ -202,11 +202,13 @@ export function fimDaGrade(jornada, iso) {
 // Banco de horas de uma pessoa. Devolve os dias do período (de..ate) e o saldo do banco até "ate"
 // (ou até hoje, se "ate" ainda não chegou). Dias futuros aparecem só com o previsto.
 // Regras de contagem, as mesmas no Banco de Horas, no Painel do RH e no relatório em PDF:
-// - dias antes da virada (fechamento oficial) ficam como "Período fechado": sem diferença e fora da soma;
+// - dias antes da virada (fechamento oficial) são "Período fechado": a diferença do dia aparece (desde a
+//   primeira batida), mas fica fora da variação e do saldo, porque já está no saldo oficial;
 // - hoje só conta depois da saída e depois do fim da grade (a saída do almoço não fecha o dia);
 // - depois do desligamento os dias não contam mais.
+// "calculo_fechado" soma os dias fechados; vale como total quando o período inteiro é fechado ("todo_fechado").
 export function bancoDeHoras({
-  de, ate, hoje, agora = null, inicioBanco, virada = null, fim = null, jornadas = [], ponto = new Map(), feriados = new Set(), pedidos = [], creditos = [], vinculo = 'CLT', eventos = [],
+  de, ate, hoje, agora = null, inicioBanco, inicioHistorico = inicioBanco, virada = null, fim = null, jornadas = [], ponto = new Map(), feriados = new Set(), pedidos = [], creditos = [], vinculo = 'CLT', eventos = [],
 }) {
   const estagiario = vinculo === 'ESTAGIO';
   const abonos = abonosDosPedidos(pedidos);
@@ -222,13 +224,18 @@ export function bancoDeHoras({
       apuracao_pendente: apuracaoPendente, feriado: feriados.has(d), pedidos: ab ? ab.motivos : [], eventos: efeitoEventos(eventos, d).titulos, marcacoes: ponto.get(d) || [] };
   };
   const vale = (d, x) => Boolean(inicioBanco) && d >= inicioBanco && conta(d) && !x.apuracao_pendente;
+  const fechadoCalculavel = (d, x) => Boolean(virada) && d < virada && Boolean(inicioHistorico) && d >= inicioHistorico
+    && conta(d) && !x.apuracao_pendente && Boolean(jornadaNaData(jornadas, d));
   const dias = [];
   const periodo = { previsto: 0, trabalhado: 0, creditado: 0, abono: 0, saldo: 0 };
+  const calculoFechado = { previsto: 0, trabalhado: 0, creditado: 0, abono: 0, saldo: 0 };
   for (let d = de; d <= ate; d = somarDias(d, 1)) {
     const x = dia(d);
     const v = vale(d, x);
-    dias.push({ ...x, conta: v, fechado: Boolean(virada) && d < virada, desligado: Boolean(fim) && d > fim, diferenca_dia: v ? x.saldo : null, saldo: v ? x.saldo : null });
+    const f = !v && fechadoCalculavel(d, x);
+    dias.push({ ...x, conta: v, fechado: Boolean(virada) && d < virada, desligado: Boolean(fim) && d > fim, diferenca_dia: v || f ? x.saldo : null, saldo: v ? x.saldo : null });
     if (v) for (const k of Object.keys(periodo)) periodo[k] += x[k];
+    if (f) for (const k of Object.keys(calculoFechado)) calculoFechado[k] += x[k];
   }
   // Saldo do banco: os dias que contam desde o início do banco, mais os lançamentos até a mesma data.
   const limite = ate < hoje ? ate : hoje;
@@ -240,5 +247,5 @@ export function bancoDeHoras({
     }
   }
   const creditosMin = creditos.filter((c) => c.data <= limite).reduce((s, c) => s + Math.round(Number(c.horas) * 60), 0);
-  return { dias, periodo, creditos: creditosMin, saldo: saldo + creditosMin, ate: limite };
+  return { dias, periodo, calculo_fechado: calculoFechado, todo_fechado: Boolean(virada) && ate < virada, creditos: creditosMin, saldo: saldo + creditosMin, ate: limite };
 }
