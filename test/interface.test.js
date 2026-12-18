@@ -241,6 +241,20 @@ test('todas as categorias da central oferecem Para aprovar e Já decidi, inclusi
   }
 });
 
+// 18/12/2026: os pedidos do Calendário que aguardam outra pessoa ficam em Aprovações › Calendário (antes, numa
+// faixa no próprio Calendário), com Cancelar para quem pediu.
+test('Aprovações › Calendário mostra o pedido que aguarda outra pessoa, com Cancelar', async () => {
+  const tipo = (await (await fetch('/api/rh/tipos-evento')).json()).find((t) => t.ativo && !t.feriado && ['DIA', 'FLEXIVEL'].includes(t.modo));
+  const r = await fetch('/api/calendario/mudancas', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Request-Id': crypto.randomUUID() },
+    body: JSON.stringify({ entidade: 'EVENTO', acao: 'CRIAR', dados: { titulo: 'Festa da interface', tipo_id: tipo.id, data: '2031-05-20' } }) });
+  assert.equal(r.status, 201, await r.clone().text());
+  const el = new Saida();
+  await PAGINAS.aprovacoes.montar(el, new URLSearchParams({ tipo: 'calendario' }));
+  assert.match(el.texto(), /Aguardando aprovação de outra pessoa/);
+  assert.match(el.texto(), /Novo evento: Festa da interface \(20\/05\/2031\)/);
+  assert.match(el.texto(), /data-cal="cancelar"/);
+});
+
 test('contas avulsas e arquivos abrem dentro das páginas canônicas', async () => {
   const avulsas = new Saida();
   await PAGINAS.pagamentos.montar(avulsas, new URLSearchParams({ origem: 'avulsas' }));

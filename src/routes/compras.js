@@ -117,7 +117,7 @@ rotasCompras.post('/compras', exigir('suprimentos'), mutacao(async ({ q, user, a
   let quantidade = Number(it.quantidade);
   if (!(quantidade > 0)) {
     if (req.body.quantidade == null || String(req.body.quantidade).trim() === '') {
-      throw erro(400, 'Este item veio da planilha antiga sem quantidade: informe a quantidade comprada.');
+      throw erro(400, 'Este item está sem quantidade: informe a quantidade comprada.');
     }
     quantidade = decimal(req.body.quantidade, 'Quantidade comprada', { min: 0.001, casas: 3 });
     await q.query('update pedido_itens set quantidade = $2, atualizado_em = now(), versao = versao + 1 where id = $1', [it.id, quantidade]);
@@ -340,7 +340,7 @@ rotasCompras.post('/compras/:id/alterar-quantidade', exigir('suprimentos'), muta
 // Devolve a compra com aprovacao: true (espera o Gerente e o Diretor) ou false (valeu na hora).
 async function mudarQuantidade({ q, user, auditar, avisar, notificar }, co, dados) {
   if (co.situacao === 'CANCELADO') throw erro(400, 'Compra cancelada.');
-  if (!(Number(co.quantidade) > 0)) throw erro(400, 'Esta compra veio da planilha antiga sem quantidade: use "Informar quantidade".');
+  if (!(Number(co.quantidade) > 0)) throw erro(400, 'Esta compra está sem quantidade: use "Informar quantidade".');
   if (co.alteracao_quantidade) throw erro(409, 'Esta compra já tem uma mudança de quantidade esperando aprovação.');
   // Paga por funcionário: o valor do produto está no reembolso dele, que muda junto enquanto não foi pago.
   // Já paga (decisão de 15/12/2026): só corrige a quantidade se o valor não mudar (o erro sai mais abaixo).

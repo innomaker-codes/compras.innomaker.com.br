@@ -75,14 +75,12 @@ test('Plano preserva o PDF com nome completo e só entra na fila Google ao salva
   assert.deepEqual(fs.readFileSync(`${process.env.ANEXOS_DIR}/${d.caminho}`),conteudo);
 });
 
-test('Crédito antigo aparece para RH e titular sem virar saldo e sem abrir acesso a outro funcionário',async()=>{
-  const p=await pessoa(),outro=await pessoa();
+// 18/12/2026: o histórico da planilha antiga saiu do sistema (os dados ficam guardados no banco, sem tela).
+test('Crédito antigo não vira saldo e não aparece mais em nenhuma tela',async()=>{
+  const p=await pessoa();
   await db.query("insert into rh_creditos_legados(usuario_id,origem,data,quantidade_original,classificacao,fonte) values($1,'teste-legado','2026-05-01','9.35','CONFERIR','{}')",[p.id]);
-  const lista=ok(await chamar(p.email,'GET','/api/rh/banco/creditos-legados'));
-  assert.equal(lista.length,1);assert.equal(lista[0].quantidade_original,'9.35');
-  assert.equal((await chamar(outro.email,'GET',`/api/rh/banco/creditos-legados?usuario_id=${p.id}`)).status,403);
-  assert.equal((await chamar(p.email,'GET','/api/rh/gestao/creditos-legados')).status,403);
-  assert.ok(ok(await chamar(RH,'GET','/api/rh/gestao/creditos-legados')).some(c=>c.usuario_id===p.id));
+  assert.equal((await chamar(p.email,'GET','/api/rh/banco/creditos-legados')).status,404);
+  assert.equal((await chamar(RH,'GET','/api/rh/gestao/creditos-legados')).status,404);
   assert.equal(ok(await chamar(p.email,'GET','/api/rh/banco')).saldo,0);
 });
 

@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {marcarAlteracoesBanco} from '../src/lib/rh-banco-alteracoes.js';
 globalThis.document={addEventListener(){}};
-const {tabelaDiasBanco,observacaoBanco,duracaoBanco,resumoDiasBanco}=await import('../public/js/telas/rh-banco-tabela.js');
+const {tabelaDiasBanco,observacaoBanco,duracaoBanco}=await import('../public/js/telas/rh-banco-tabela.js');
 const dia={data:'2026-12-14',previsto:240,trabalhado:120,abono:0,saldo:-120,eventos:[],pedidos:[],marcacoes:[{id:42,hora:'08:00',tipo:'ENTRADA',nota:'Totem <script>alert(1)</script>',manual:false}]};
 
 test('amarelo persiste no histórico aplicado, cobre exclusão e datas de origem/destino, e ignora pendências',()=>{
@@ -35,23 +35,22 @@ test('Resumo não confunde jornada em aberto com zero e total considera só dias
   assert.match(html,/<td>−2h 00m<\/td>/);assert.match(html,/2 dia\(s\) exibido\(s\)/);
 });
 
-test('Diferença do dia mostra histórico e zero; dias pendentes informam o motivo sem parecer valor perdido',()=>{
-  const historico={...dia,conta:false,saldo:null,diferenca_dia:-120};
-  const zero={...dia,data:'2026-12-15',saldo:0,diferenca_dia:0};
+test('Período fechado não mostra diferença; zero aparece; pendentes informam o motivo; total soma só dias apurados',()=>{
+  const fechado={...dia,data:'2026-12-15',conta:false,fechado:true,saldo:null,diferenca_dia:null};
+  const contado={...dia,data:'2026-12-16',conta:true,saldo:-120,diferenca_dia:-120};
+  const zero={...dia,data:'2026-12-17',conta:true,saldo:0,diferenca_dia:0};
   const aberto={...dia,data:'2026-12-18',saldo:null,diferenca_dia:null};
-  const pendente={...dia,data:'2026-12-17',saldo:null,diferenca_dia:null,apuracao_pendente:true};
-  const html=tabelaDiasBanco([historico,zero,aberto,pendente],{hoje:'2026-12-18'}).toString();
+  const pendente={...dia,data:'2026-12-19',saldo:null,diferenca_dia:null,apuracao_pendente:true};
+  const html=tabelaDiasBanco([fechado,contado,zero,aberto,pendente],{hoje:'2026-12-18'}).toString();
   assert.match(html,/<td class="neg">−2h 00m<\/td>/);assert.match(html,/<td class="">0h 00m<\/td>/);
-  assert.match(html,/fora da soma do saldo atual/);assert.doesNotMatch(observacaoBanco(historico,'2026-12-18'),/Antes do início/);
+  assert.match(html,/Período fechado \(saldo oficial\)/);assert.doesNotMatch(observacaoBanco(fechado,'2026-12-18'),/Antes do início/);
   assert.match(html,/Em andamento/);assert.match(html,/Pendente de horário/);
-  assert.match(html,/<td>−2h 00m<\/td>/,'total da tabela soma a diferença exibida');
+  assert.match(html,/Total dos dias apurados da semana<\/th><td>−2h 00m<\/td>/,'total = −2h + 0h, sem o período fechado');
+  const desligado={...dia,data:'2026-12-20',desligado:true,saldo:null,diferenca_dia:null};
+  assert.match(observacaoBanco(desligado,'2026-12-21'),/Após o desligamento/);assert.doesNotMatch(observacaoBanco(desligado,'2026-12-21'),/Antes do início/);
 });
 
-test('Previsto de hoje aparece antes da última saída; futuro e dias anteriores à primeira batida ficam fora do resumo',()=>{
-  const dias=[{...dia,data:'2026-12-13'},{...dia,saldo:null},{...dia,data:'2026-12-15',saldo:null}];
-  assert.deepEqual(resumoDiasBanco(dias,'2026-12-14','2026-12-14'),{previsto:240,trabalhado:120,abono:0});
-  assert.equal(dias[1].saldo,null);
-  assert.deepEqual(resumoDiasBanco(dias,'2026-12-14',null),{previsto:0,trabalhado:0,abono:0});
+test('RH registra direto, sem pedir exclusão',()=>{
   const rh=tabelaDiasBanco([dia],{hoje:'2026-12-14',pede:true,direto:true}).toString();
   assert.match(rh,/>Excluir<\/button>/);assert.doesNotMatch(rh,/Pedir exclusão/);
 });

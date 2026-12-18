@@ -80,7 +80,7 @@ test('grava no estoque com código antigo, local, projeto e entrada inicial; nã
   assert.deepEqual(mult.map((x) => x.serie).sort(), ['', 'SN-123']);
   assert.ok(mult.every((x) => x.emprestavel_lava && x.centro === 'UFRJ Painel Elétrico LAFAE'));
   assert.equal(linhas.find((x) => x.codigo_antigo === 'CHAVE_01').local, 'Gaveta 03');
-  assert.equal((await pg.query(`select count(*)::int as n from estoque_movimentos where observacao = 'Inventário inicial (planilha antiga)'`)).rows[0].n, 5);
+  assert.equal((await pg.query(`select count(*)::int as n from estoque_movimentos where observacao = 'Inventário inicial'`)).rows[0].n, 5);
 
   const de_novo = await importarInventario(db, pacote);
   assert.equal(de_novo.repetida, true);

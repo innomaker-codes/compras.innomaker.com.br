@@ -12,9 +12,13 @@
 // Desde 17/12/2026: a visão Agenda (feriados, eventos e aniversários, no modelo da agenda antiga) ao lado de
 // Mês, Semana e Lista; e os feriados e eventos são criados, editados e excluídos aqui pelo ADM e pelo RH, por
 // pedido que o Diretor da Diretoria aprova (até lá, nada muda). ADM › Feriados e a aba Eventos saíram.
-import { api, h, avisar } from '../ui.js';
+//
+// Desde 18/12/2026: clicar num dia deixa o ADM e o RH escolherem entre Novo evento e Nova tarefa, com a data do
+// dia; os outros vão direto para Nova tarefa. Os pedidos que aguardam aprovação saíram daqui e ficam em
+// Aprovações › Calendário.
+import { api, h, avisar, painel, dataBR } from '../ui.js';
 import { montarAgenda } from './agenda.js';
-import { abrirItem, formEvento, formFeriado, excluirItem, faixaPendentes, cancelarPedido } from './calendario-edicao.js';
+import { abrirItem, formEvento, formFeriado, excluirItem } from './calendario-edicao.js';
 
 const CHAVE = 'calendario-camadas-ocultas';
 const CHAVE_VISAO = 'calendario-visao';
@@ -64,6 +68,27 @@ const juntarDias = (eventos) => {
   });
 };
 
+// Dia clicado, para quem pode criar eventos: o que criar nele. Devolve 'evento', 'tarefa' ou null.
+function escolherNovo(dia, comTarefa) {
+  return new Promise((resolve) => {
+    let escolha = null;
+    const dlg = painel({
+      titulo: `Criar em ${dataBR(dia)}`,
+      largo: false,
+      corpo: h`<div class="cal-novo-opcoes">
+        <button type="button" class="btn btn-principal" data-novo="evento">Novo evento<span class="sub">Publicado depois da aprovação da Diretoria</span></button>
+        ${comTarefa ? h`<button type="button" class="btn" data-novo="tarefa">Nova tarefa<span class="sub">Com prazo neste dia</span></button>` : ''}</div>`,
+    });
+    dlg.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-novo]');
+      if (!b) return;
+      escolha = b.dataset.novo;
+      dlg.close();
+    });
+    dlg.addEventListener('close', () => resolve(escolha));
+  });
+}
+
 export const calendarioGeral = {
   titulo: 'Calendário', entidades: ['compra', 'pedido', 'manutencao', 'manutencao_plano', 'emprestimo', 'pagamento', 'rh_evento', 'rh_pedido', 'rh', 'usuario', 'tarefa', 'cronograma', 'feriado', 'calendario_mudanca'],
   async montar(el, _params, { abrirTarefa, novaTarefa, camadas: camadasVisiveis, chave = 'calendario' } = {}) {
@@ -99,12 +124,18 @@ export const calendarioGeral = {
       el.querySelector('[data-cal-ocultos]').hidden = emAgenda || !dados.eventos.length || Boolean(visiveis.length);
       ec?.setOption('events', juntarDias(visiveis).map(paraCalendario));
     };
-    // Apenas ADM e RH: uma entrada única para todos os tipos de evento.
-    const desenharEdicao = async () => {
-      if (!dados.edita) { caixaEdicao.hidden = true; return; }
-      const m = await api('/api/calendario/mudancas');
-      caixaEdicao.hidden = false;
-      caixaEdicao.innerHTML = h`<div class="cal-edicao-botoes"><button type="button" class="btn btn-principal" data-cal="novoEvento">Novo evento</button></div>${faixaPendentes(m.mudancas)}`.toString();
+    // Apenas ADM e RH: uma entrada única para todos os tipos de evento. Os pedidos que aguardam aprovação ficam
+    // em Aprovações › Calendário.
+    const desenharEdicao = () => {
+      caixaEdicao.hidden = !dados.edita;
+      if (dados.edita) caixaEdicao.innerHTML = h`<div class="cal-edicao-botoes"><button type="button" class="btn btn-principal" data-cal="novoEvento">Novo evento</button></div>`.toString();
+    };
+    // Clique num dia: o ADM e o RH escolhem entre evento e tarefa; os outros vão direto para a tarefa.
+    const novoNoDia = async (dia) => {
+      if (!dados.edita) { await novaTarefa?.(dia); return; }
+      const escolha = await escolherNovo(dia, Boolean(novaTarefa));
+      if (escolha === 'evento') await formEvento(null, dia);
+      else if (escolha === 'tarefa') await novaTarefa(dia);
     };
     const carregar = async () => {
       if (!periodo) return;
@@ -124,9 +155,7 @@ export const calendarioGeral = {
       const b = ev.target.closest('[data-cal]');
       if (!b) return;
       try {
-        const acao = b.dataset.cal;
-        const r = acao === 'novoEvento' ? await formEvento() : acao === 'cancelar' ? await cancelarPedido(b.dataset.id) : null;
-        if (r) await desenharEdicao();
+        if (b.dataset.cal === 'novoEvento') await formEvento();
       } catch (e) { avisar(e.message, 'erro'); }
     });
     caixaCamadas.addEventListener('click', (ev) => {
@@ -205,7 +234,7 @@ export const calendarioGeral = {
           try { await abrirTarefa(ev.tarefa); } catch (e) { avisar(e.message, 'erro'); }
         } else abrirItem(ev, async () => { await desenharEdicao(); });
       },
-      dateClick: novaTarefa ? (info) => novaTarefa(isoLocal(info.date)) : undefined,
+      dateClick: (info) => { novoNoDia(isoLocal(info.date)).catch((e) => avisar(e.message, 'erro')); },
       eventDrop: async (info) => {
         const ev = info.event.extendedProps.ev;
         const prazo = isoLocal(info.event.start);

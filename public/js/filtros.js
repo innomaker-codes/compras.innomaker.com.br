@@ -20,7 +20,7 @@ export const origemItem = (i) => (i.tipo === 'AREA' ? 'AREA' : i.centro_voucher 
 
 // Origem de um reembolso.
 export const ORIGENS_REEMBOLSO = [
-  ['COMPRA', 'Reembolso de compra'], ['FORMULARIO', 'Reembolso independente (formulário)'], ['HISTORICO', 'Histórico da planilha'],
+  ['COMPRA', 'Reembolso de compra'], ['FORMULARIO', 'Reembolso independente (formulário)'], ['HISTORICO', 'Anterior ao sistema'],
 ];
 export const origemReembolso = (r) => (r.legado_id ? 'HISTORICO' : r.compra_id ? 'COMPRA' : 'FORMULARIO');
 

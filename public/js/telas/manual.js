@@ -89,10 +89,10 @@ const SECOES = [
     'Camada Engenharia: férias, folgas e atestados aprovados de quem tem tarefa nos projetos de que você cuida. Clique para abrir as ausências no cronograma do projeto.',
     'Ligue e desligue as camadas; a escolha fica guardada no navegador.',
     'Clique em qualquer item para abrir um pop-up com os detalhes, inclusive na visão Agenda. Eventos e feriados mostram Editar e Excluir somente para quem pode gerenciá-los. Quando disponível, Abrir detalhes permite escolher ir à tela de origem; o clique no item não muda a página.',
-    'Veja por Mês, Semana ou Lista. As suas tarefas (as que recebeu, as que passou e as pessoais) entram em Minhas datas no dia do prazo; as do cronograma aparecem do início ao fim. Clique numa tarefa para abri-la; clique num dia para criar uma tarefa com esse prazo.',
+    'Veja por Mês, Semana ou Lista. As suas tarefas (as que recebeu, as que passou e as pessoais) entram em Minhas datas no dia do prazo; as do cronograma aparecem do início ao fim. Clique numa tarefa para abri-la; clique num dia para criar uma tarefa com esse prazo. O ADM e o RH escolhem, nesse clique, entre Novo evento e Nova tarefa.',
     'Arraste a tarefa para outro dia para mudar o prazo: quem passou a tarefa (e o ADM) muda a avulsa, e a pessoa é avisada; a dona muda a pessoal. As do cronograma não se arrastam (a data é do Gerente, no Cronograma).',
     'Agenda (ao lado de Lista): feriados, eventos da empresa e aniversários, mês a mês, do mês atual em diante. Tem o período letivo, as férias coletivas com o dia de retorno, pesquisa, categorias e o botão para levar cada data ao Google Agenda.',
-    'Somente o ADM e o RH veem Novo evento. O pop-up usa o cadastro Tipos de eventos para definir data única, período, horários, local e retorno. Feriado é um tipo dentro desse mesmo formulário. Tudo vira pedido e só muda depois que o Diretor da Diretoria aprovar (o pedido do próprio Diretor vai para o ADM). Enquanto espera, o pedido aparece no alto do Calendário, com Cancelar.',
+    'Somente o ADM e o RH veem Novo evento. O pop-up usa o cadastro Tipos de eventos para definir data única, período, horários, local e retorno. Feriado é um tipo dentro desse mesmo formulário. Tudo vira pedido e só muda depois que o Diretor da Diretoria aprovar (o pedido do próprio Diretor vai para o ADM). Enquanto espera, o pedido aparece em Aprovações › Calendário, com Cancelar.',
   ]],
   ['tarefas', 'Minhas', 'Tarefas', 'tarefas', 'Todos (passam tarefa: Gerentes, Gestores, Diretores e ADM)', [
     'Tarefas tem duas abas: Quadro e Planilha de Horas. O Calendário fica separado, em Minhas › Calendário. O Quadro reúne as tarefas dos cronogramas dos projetos, as tarefas avulsas (fora de projeto) e as inspeções que esperam você.',
@@ -299,7 +299,7 @@ const SECOES = [
     'Categorias e unidades, locais de estoque e a fila de e-mails (com reenvio dos que falharam). Auditoria: tudo o que foi alterado, por quem, quando e por quê.',
   ]],
   ['importacoes', 'ADM', 'Importações e indicadores', 'importacoes', 'ADM', [
-    'Importações traz dados de planilhas antigas (pedidos, inventário), com conferência antes de gravar.',
+    'Importações traz pedidos e inventário de arquivos, com conferência antes de gravar.',
     'Indicadores mostram custos por centro, tempos de aprovação e gargalos.',
   ]],
 

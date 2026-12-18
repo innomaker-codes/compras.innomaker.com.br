@@ -84,7 +84,7 @@ export function prepararViradaRh({ virada, saldos, creditos, solicitacoes }) {
     const comprovante = link(c.ComprovanteURL);
     avulsos.push({
       origem: `${ORIGEM_CREDITO_PLANILHA}${c.IDCredito}`, matricula, nome: limpo(c.Nome), data, competencia: iso(c.Competencia), minutos,
-      categoria: limpo(c.TipoCredito).slice(0, 100) || 'Planilha antiga',
+      categoria: limpo(c.TipoCredito).slice(0, 100) || 'Crédito avulso',
       motivo: [[limpo(c.Motivo), limpo(c.Observacao)].filter(Boolean).join(' — '), comprovante ? `(comprovante: ${comprovante})` : ''].filter(Boolean).join(' ').slice(0, 1000),
     });
   }

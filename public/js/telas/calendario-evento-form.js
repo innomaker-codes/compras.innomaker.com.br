@@ -57,6 +57,11 @@ export async function formEvento(e=null,dataInicial=''){
         for(const c of ['hora_inicio','hora_fim'])habilitar(c,Boolean(t?.modo==='HORAS'||flex),inicial);
         habilitar('retorno',Boolean(t?.permite_retorno&&(periodo||flex)),inicial);
         habilitar('local',Boolean(t?.permite_local&&!t?.feriado),inicial);
+        // Dia clicado no calendário: vai para a data única ou para o início do período, conforme o tipo.
+        if(!e&&dataInicial&&t){
+          const campo=form.elements[periodo?'inicio_periodo':'data'];
+          if(!campo.disabled&&!campo.value&&!(flex&&form.elements.inicio_periodo.value))campo.value=dataInicial;
+        }
         form.elements.data.required=Boolean(t)&&!periodo&&!flex;
         for(const c of ['inicio_periodo','termino_periodo'])form.elements[c].required=Boolean(periodo);
         for(const c of ['hora_inicio','hora_fim'])form.elements[c].required=t?.modo==='HORAS';
@@ -85,6 +90,6 @@ export async function formEvento(e=null,dataInicial=''){
       return api('/api/calendario/mudancas',{metodo:'POST',opId,dados:e?{entidade:'EVENTO',acao:'ALTERAR',alvo_id:e.id,versao:e.versao,dados}:{entidade:'EVENTO',acao:'CRIAR',dados}});
     },
   });
-  if(resultado)avisar(`Pedido enviado. Aguardando aprovação de ${resultado.aprovador_nome||'outro Administrador'}.`);
+  if(resultado)avisar(`Pedido enviado. Aguardando aprovação de ${resultado.aprovador_nome||'outro Administrador'}. Acompanhe em Aprovações › Calendário.`);
   return resultado;
 }

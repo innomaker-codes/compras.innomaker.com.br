@@ -199,7 +199,7 @@ test('Importação e banco de horas: a virada vira o início do banco, os avulso
     assert.equal(b.inicio_banco, VIRADA);
     assert.equal(b.virada, VIRADA);
     assert.deepEqual(b.creditos_lista.map((c) => [c.data, c.tipo, Math.round(Number(c.horas) * 60), c.motivo]), [
-      [VIRADA, 'INICIAL', 660, 'Banco acumulado na planilha antiga até 31/10/2026'],
+      [VIRADA, 'INICIAL', 660, 'Saldo acumulado até 31/10/2026'],
       ['2026-10-09', 'AJUSTE', 180, 'Horas autorizadas pelo Wanderson'],
       ['2026-10-16', 'AJUSTE', -60, 'Engano nas anotações — Corrige o dia 15 (comprovante: https://exemplo.test/c5.pdf)'],
       ['2026-11-10', 'AJUSTE', 30, 'Ajuste de novembro'],

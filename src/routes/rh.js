@@ -518,6 +518,9 @@ export async function viradaDoBanco(db) {
 }
 const dataBr = (iso) => iso.split('-').reverse().join('/');
 
+// Data de coluna "date" vinda como texto ou como Date (meia-noite local), sempre em AAAA-MM-DD.
+const dataTexto=(v)=>!v?null:v instanceof Date?`${v.getFullYear()}-${String(v.getMonth()+1).padStart(2,'0')}-${String(v.getDate()).padStart(2,'0')}`:String(v).slice(0,10);
+
 export async function dadosDoBanco(db, f, de, ate) {
   // Previsto: a Planilha de Horas vigente (sem ela, a jornada antiga).
   const jornadas = await jornadasDaPessoa(db, f.usuario_id);
@@ -525,8 +528,9 @@ export async function dadosDoBanco(db, f, de, ate) {
   // Batidas do PontoFácil, por dia (sem vínculo com o PontoFácil, o banco fica sem marcações).
   const ponto = await marcacoesDoPonto(db, f.ponto_id);
   const ultimoFechamento=(await db.query(`select data::text,virada::text,saldo_min from rh_saldos_oficiais where usuario_id=$1 and ($2::date is null or data>=$2) order by data desc limit 1`,[f.usuario_id,f.readmitido_em||null])).rows[0];
-  const oficial=ultimoFechamento&&ultimoFechamento.data<=ate?ultimoFechamento:null;
-  const virada = oficial?.virada || (ultimoFechamento?null:await viradaDoBanco(db));
+  // O último fechamento oficial vale para qualquer período: o que vem antes dele é "Período fechado".
+  const oficial=ultimoFechamento||null;
+  const virada = oficial?.virada || await viradaDoBanco(db);
   const primeira = primeiraBatidaDoBanco(ponto, f.readmitido_em);
   const inicioBanco = primeira && virada && primeira < virada ? virada : primeira;
   const pedidos = (await db.query(
@@ -551,7 +555,7 @@ export async function dadosDoBanco(db, f, de, ate) {
   const abertura=oficial?oficial.saldo_min:Number(f.credito_inicial_min);
   if (abertura) {
     creditos.unshift({ id: 0, data: oficial?.data || inicioBanco || f.readmitido_em || f.banco_inicio || f.admissao || hojeISO(), horas: abertura / 60, tipo: 'INICIAL',
-      motivo: oficial?`Saldo oficial fechado até ${dataBr(oficial.data)}`:abreNaVirada ? `Banco acumulado na planilha antiga até ${dataBr(somarDias(virada, -1))}` : 'Crédito inicial (saldo de abertura)', criado_por_nome: 'RH' });
+      motivo: oficial?`Saldo oficial fechado até ${dataBr(oficial.data)}`:abreNaVirada ? `Saldo acumulado até ${dataBr(somarDias(virada, -1))}` : 'Crédito inicial (saldo de abertura)', criado_por_nome: 'RH' });
   }
   // Saldo da planilha antiga = banco acumulado + créditos avulsos: o número que o RH conhece da planilha.
   const daPlanilha = creditos.filter((c) => c.planilha);
@@ -560,7 +564,8 @@ export async function dadosDoBanco(db, f, de, ate) {
   const feriados = new Set(await datasDeFeriado(db, deFeriados, ate));
   const eventos = eventosDaPessoa(await eventosNoPeriodo(db, deFeriados, ate), f.usuario_id);
   const banco = bancoDeHoras({
-    de, ate, hoje: hojeISO(), inicioBanco, inicioHistorico: primeira, jornadas, feriados, pedidos, creditos, vinculo: f.vinculo, ponto, eventos,
+    de, ate, hoje: hojeISO(), agora: emBrasilia(new Date().toISOString()).hora, inicioBanco, virada, fim: dataTexto(f.desligamento),
+    jornadas, feriados, pedidos, creditos, vinculo: f.vinculo, ponto, eventos,
   });
   // Créditos e débitos com data futura (folga aprovada que ainda vai acontecer) já ocupam o saldo livre.
   const futuros = creditos.filter((c) => c.data > banco.ate).reduce((s, c) => s + Math.round(Number(c.horas) * 60), 0);
@@ -613,12 +618,6 @@ rotasRH.get('/rh/banco/pessoas', async (req, res) => {
 });
 
 // Todos consultam o próprio banco; gestores, RH e ADM consultam qualquer pessoa.
-rotasRH.get('/rh/banco/creditos-legados',async(req,res)=>{
-  const db=await obterBanco(),uid=req.query.usuario_id?id(req.query.usuario_id):req.user.id;
-  await exigirVerPessoa(db,req.user,uid);
-  res.json((await db.query(`select id,data::text as data,competencia::text as competencia,quantidade_original,tipo_original,classificacao,motivo,observacao,responsavel,comprovante_url,status_original
-    from rh_creditos_legados where usuario_id=$1 order by data,id`,[uid])).rows);
-});
 rotasRH.get('/rh/banco', async (req, res) => {
   const db = await obterBanco();
   const usuarioId = req.query.usuario_id ? id(req.query.usuario_id) : req.user.id;

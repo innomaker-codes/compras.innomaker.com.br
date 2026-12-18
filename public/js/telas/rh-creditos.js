@@ -4,7 +4,6 @@
 import { h, api, abas, avisar, hojeISO, mesISO, dataBR, enviarArquivo, estado } from '../ui.js';
 import { visualRh, cabecalhoRh } from '../rh-visual.js';
 import { TIPOS_CREDITO_RH, minutosCredito, quantidadeCredito } from './rh-creditos-modelo.js';
-import {tabelaCreditosLegados} from './rh-creditos-legados.js';
 
 // Seleção trazida do Painel do RH (Visualização Global › Lançar crédito para selecionados).
 let contexto = null;
@@ -103,10 +102,10 @@ export const creditosRh = {
     };
 
     const desenhar = async () => {
-      const corpo = aba === 'legado' ? h`<section class="cred-painel">${tabelaCreditosLegados(await api('/api/rh/gestao/creditos-legados'),{pessoa:true})}</section>` : aba === 'historico' ? await telaHistorico() : telaNovo();
+      const corpo = aba === 'historico' ? await telaHistorico() : telaNovo();
       el.innerHTML = h`${cabecalhoRh('Créditos de horas', 'Crédito ou débito em lote, com responsável, justificativa e comprovante.',
         dados.termo_url ? h`<a class="btn" href="${dados.termo_url}" target="_blank" rel="noopener">Termo de Horas Extras</a>` : '')}
-        ${abas([['novo', 'Novo lançamento'], ['historico', 'Histórico oficial de lançamentos'],['legado','Histórico da planilha antiga']], aba)}
+        ${abas([['novo', 'Novo lançamento'], ['historico', 'Histórico oficial de lançamentos']], aba)}
         ${corpo}`.toString();
       if (aba === 'novo' && tentativa) for (const c of el.querySelectorAll('.cred-painel :is(input,select,textarea,button):not([data-enviar-creditos])')) c.disabled = true;
     };

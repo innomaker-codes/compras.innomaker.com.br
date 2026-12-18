@@ -11,7 +11,7 @@ O arquivo enviado em 15/12/2026 foi lido com `openpyxl` sem alterar a planilha. 
 
 ## Créditos: histórico sem alterar o saldo
 
-Os créditos antigos estão em `rh_creditos_legados`, fora das consultas de apuração e de fechamento. Aparecem em **RH › Créditos de horas › Histórico da planilha antiga** e, para cada funcionário, no histórico do seu Banco de Horas. O saldo de abertura oficial confirmado pelo RH já reúne os valores fechados até 15/12; esses lançamentos não são adicionados uma segunda vez.
+Os créditos antigos estão em `rh_creditos_legados`, fora das consultas de apuração e de fechamento. Desde 18/12/2026 não aparecem em nenhuma tela (o RH pediu para tirar do site qualquer menção à planilha antiga); os dados continuam guardados no banco. O saldo de abertura oficial confirmado pelo RH já reúne os valores fechados até 15/12; esses lançamentos não são adicionados uma segunda vez.
 
 As indicações “possível fechamento mensal” e “possível crédito especial” são sugestões para conferência. A origem mistura fechamentos, bônus e estornos. O RH confirmou explicitamente os 13 saldos em horas e minutos como oficiais até **15/12/2026**, com apuração nova a partir de **16/12/2026**. Não é necessário reinterpretar cada quantidade antiga para aplicar esse fechamento; o valor original continua preservado para consulta.
 

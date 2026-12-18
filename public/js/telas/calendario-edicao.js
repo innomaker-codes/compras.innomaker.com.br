@@ -6,7 +6,7 @@ import { api, h, avisar, formulario, confirmar, painel, dataBR, dataHora, hojeIS
 
 export const ABRANGENCIA = { NACIONAL: 'Nacional', ESTADUAL: 'Estadual (RJ)', MUNICIPAL: 'Municipal (Niterói)', EMPRESA: 'Da empresa' };
 const periodo = (e) => `${dataBR(e.data)}${e.data_fim && e.data_fim !== e.data ? ` a ${dataBR(e.data_fim)}` : ''}`;
-const aguardando = (r) => `Pedido enviado. Aguardando aprovação de ${r?.aprovador_nome || 'um ADM'}.`;
+const aguardando = (r) => `Pedido enviado. Aguardando aprovação de ${r?.aprovador_nome || 'um ADM'}. Acompanhe em Aprovações › Calendário.`;
 
 const pedir = (corpo, opId) => api('/api/calendario/mudancas', { metodo: 'POST', dados: corpo, opId });
 
@@ -94,16 +94,7 @@ export function oQueMuda(m) {
   return linhas.length ? h`<dl class="mudancas">${linhas}</dl>` : '';
 }
 
-// Faixa "Aguardando aprovação" no Calendário (só para quem pede: o ADM e o RH).
-export function faixaPendentes(lista) {
-  if (!lista.length) return '';
-  const eu = estado.usuario;
-  return h`<section class="cal-pendentes"><strong>Aguardando aprovação</strong><ul>${lista.map((m) => h`<li>
-    <span>${m.resumo}<span class="sub">${m.solicitado_por_nome} · ${dataHora(m.criado_em)} · aprova ${m.aprovador_nome || 'um ADM'}</span></span>
-    ${m.solicitado_por === eu.id || eu.adm ? h`<button type="button" class="btn btn-pequeno" data-cal="cancelar" data-id="${m.id}">Cancelar</button>` : ''}</li>`)}</ul></section>`;
-}
-
-export async function cancelarPedido(mid) {
+async function cancelarPedido(mid) {
   const r = await confirmar({ titulo: 'Cancelar o pedido?', descricao: 'Nada muda no calendário.', botao: 'Cancelar o pedido',
     aoEnviar: (_m, opId) => api(`/api/calendario/mudancas/${mid}/cancelar`, { metodo: 'POST', dados: {}, opId }) });
   if (r) avisar('Pedido cancelado.');
@@ -111,24 +102,35 @@ export async function cancelarPedido(mid) {
 }
 
 // ---------------- Aprovações › Calendário ----------------
+// Para aprovar: os pedidos que a pessoa decide. Desde 18/12/2026 também os que aguardam outra pessoa (o ADM e o
+// RH veem todos, para não pedir duas vezes), com Cancelar para quem pediu e para o ADM. Antes ficavam no Calendário.
 
 export async function aprovarCalendario(el) {
-  let lista = [];
+  let todos = [];
   const carregar = async () => {
-    lista = (await api('/api/calendario/mudancas')).mudancas.filter((m) => m.decide);
-    el.innerHTML = (lista.length ? h`${lista.map((m) => h`<section class="bloco"><h2>${m.resumo}</h2>
+    todos = (await api('/api/calendario/mudancas')).mudancas;
+    const decide = todos.filter((m) => m.decide);
+    const esperando = todos.filter((m) => !m.decide);
+    const eu = estado.usuario;
+    el.innerHTML = h`${decide.length ? decide.map((m) => h`<section class="bloco"><h2>${m.resumo}</h2>
         <p class="sub">Pedido por ${m.solicitado_por_nome} em ${dataHora(m.criado_em)}</p>
         ${oQueMuda(m)}
-        <div class="acoes"><button class="btn" data-cal="recusar" data-id="${m.id}">Recusar</button><button class="btn btn-principal" data-cal="aprovar" data-id="${m.id}">Aprovar</button></div></section>`)}`
-      : h`<div class="bloco vazio-grande"><strong>Nenhuma mudança no calendário esperando por você.</strong></div>`).toString();
+        <div class="acoes"><button class="btn" data-cal="recusar" data-id="${m.id}">Recusar</button><button class="btn btn-principal" data-cal="aprovar" data-id="${m.id}">Aprovar</button></div></section>`)
+      : h`<div class="bloco vazio-grande"><strong>Nenhuma mudança no calendário esperando por você.</strong></div>`}
+      ${esperando.length ? h`<h2 class="cal-aguardando-titulo">Aguardando aprovação de outra pessoa</h2>${esperando.map((m) => h`<section class="bloco"><h2>${m.resumo}</h2>
+        <p class="sub">Pedido por ${m.solicitado_por_nome} em ${dataHora(m.criado_em)} · aprova ${m.aprovador_nome || 'um ADM'}</p>
+        ${oQueMuda(m)}
+        ${m.solicitado_por === eu?.id || eu?.adm ? h`<div class="acoes"><button class="btn" data-cal="cancelar" data-id="${m.id}">Cancelar o pedido</button></div>` : ''}</section>`)}` : ''}`.toString();
   };
   el.addEventListener('click', async (ev) => {
     const b = ev.target.closest('[data-cal]');
     if (!b) return;
-    const m = lista.find((x) => String(x.id) === b.dataset.id);
+    const m = todos.find((x) => String(x.id) === b.dataset.id);
     if (!m) return;
     try {
-      if (b.dataset.cal === 'aprovar') {
+      if (b.dataset.cal === 'cancelar') {
+        await cancelarPedido(m.id);
+      } else if (b.dataset.cal === 'aprovar') {
         const r = await confirmar({ titulo: 'Aprovar a mudança?', descricao: m.resumo, botao: 'Aprovar',
           aoEnviar: (_m, opId) => api(`/api/calendario/mudancas/${m.id}/decidir`, { metodo: 'POST', dados: { aprovar: true }, opId }) });
         if (r) avisar('Aprovado. O calendário e o banco de horas já mudaram.');

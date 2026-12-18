@@ -166,14 +166,62 @@ export async function estruturaAdm(el) {
     },
     excluirTipo: async (tid) => {
       const t = tipos.find((y) => String(y.id) === tid);
-      await pedir(confirmar, { titulo: `Excluir o tipo ${t.nome}?`, descricao: t.eventos ? 'Há eventos deste tipo: desative o tipo em vez de excluí-lo.' : '', perigo: true, botao: 'Excluir',
-        aoEnviar: (_m, opId) => api(`/api/rh/tipos-evento/${t.id}`, { metodo: 'DELETE', opId, dados: {} }) });
-      avisar('Tipo excluído.');
+      const d = await api(`/api/rh/tipos-evento/${t.id}/eventos`);
+      if (!d.eventos.length && !d.excluidos) {
+        await pedir(confirmar, { titulo: `Excluir o tipo ${t.nome}?`, perigo: true, botao: 'Excluir',
+          aoEnviar: (_m, opId) => api(`/api/rh/tipos-evento/${t.id}`, { metodo: 'DELETE', opId, dados: {} }) });
+        avisar('Tipo excluído.');
+      } else {
+        const r = await pedir(trocarTipoEExcluir, { t, d });
+        avisar(`${r.eventos} evento(s) passaram para ${r.tipo}. Tipo ${t.nome} excluído.`);
+      }
       await carregar();
     },
   });
   await carregar();
   return { recarregar: carregar };
+}
+
+// Excluir um tipo que ainda tem eventos (18/12/2026): mostra os eventos e passa todos de uma vez para o tipo
+// escolhido; o tipo antigo sai na mesma hora. Direto pelo ADM, sem aprovação; cada evento fica na auditoria.
+// Só aparecem os tipos em que cabem as datas, os horários, o local e o retorno de todos os eventos.
+const regrasTipo = (t) => [t.abona ? 'abona horas' : 'não abona', t.dobra ? 'horas em dobro' : ''].filter(Boolean).join(', ');
+const quandoEvento = (e) => `${dataBR(e.data)}${e.data_fim && e.data_fim !== e.data ? ` a ${dataBR(e.data_fim)}` : ''}${e.hora_inicio ? `, ${e.hora_inicio} às ${e.hora_fim}` : ''}`;
+function trocarTipoEExcluir({ t, d }) {
+  const servem = d.tipos.filter((x) => x.serve);
+  const naoServem = d.tipos.filter((x) => !x.serve);
+  const lista = h`${tabela({
+    linhas: d.eventos,
+    vazio: 'Nenhum evento ativo.',
+    colunas: [
+      { titulo: 'Evento', valor: (e) => h`<strong>${e.titulo}</strong>` },
+      { titulo: 'Quando', valor: (e) => quandoEvento(e) },
+      { titulo: 'Para', valor: (e) => e.pessoa || 'Todos' },
+    ],
+  })}${d.excluidos ? h`<p class="sub">Mais ${d.excluidos} evento(s) já excluído(s), guardado(s) no histórico, que também passam para o novo tipo.</p>` : ''}`;
+  const porQue = naoServem.length ? h`<p class="sub">Não servem: ${naoServem.map((x) => `${x.nome} (${x.motivo})`).join('; ')}.</p>` : '';
+  const bloqueio = d.pedidos
+    ? `Há ${d.pedidos} pedido(s) do Calendário aguardando aprovação com eventos deste tipo. Aprove, recuse ou cancele em Aprovações › Calendário antes de excluir o tipo.`
+    : !servem.length ? 'Nenhum tipo ativo serve para todos estes eventos. Crie ou edite um tipo com as mesmas datas, horários, local e retorno, e tente de novo.' : '';
+  if (bloqueio) {
+    painel({ titulo: `Eventos do tipo ${t.nome}`, corpo: h`<p class="nota alerta">${bloqueio}</p>${lista}${porQue}` });
+    return null;
+  }
+  return formulario({
+    titulo: `Excluir o tipo ${t.nome}`,
+    descricao: `Os eventos abaixo passam todos para o tipo escolhido e o tipo ${t.nome} é excluído. Vale na hora, sem aprovação, e fica na auditoria.`,
+    largo: true,
+    perigo: true,
+    botao: 'Trocar o tipo e excluir',
+    campos: [
+      { tipo: 'html', largo: true, html: lista },
+      { nome: 'tipo_id', rotulo: 'Passar todos os eventos para', tipo: 'select', obrigatorio: true, largo: true, vazio: 'Selecione...',
+        opcoes: servem.map((x) => ({ valor: x.id, rotulo: `${x.nome} (${regrasTipo(x)})` })),
+        ajuda: `No banco de horas, ${t.nome} ${regrasTipo(t)}. Se o novo tipo tiver outras regras, os eventos passam a seguir as dele.` },
+      ...(porQue ? [{ tipo: 'html', largo: true, html: porQue }] : []),
+    ],
+    aoEnviar: (v, opId) => api(`/api/rh/tipos-evento/${t.id}/trocar`, { metodo: 'POST', opId, dados: { tipo_id: v.tipo_id, versao: d.tipo.versao } }),
+  });
 }
 
 // =====================================================================

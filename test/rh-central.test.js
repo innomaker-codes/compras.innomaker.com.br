@@ -199,8 +199,41 @@ test('Eventos: pedidos no Calendário valem depois da aprovação; aparecem no C
   await aprovado({ entidade: 'EVENTO', acao: 'EXCLUIR', alvo_id: ev.id });
   assert.ok(!(await cal(FUNC)).some((t) => t.includes('Recesso de teste')));
   assert.equal(diaDe(ok(await chamar(FUNC, 'GET', '/api/rh/banco?mes=2026-11')), '2026-11-04').abono, 0);
-  // Tipo com eventos não se exclui (desativa).
+  // Tipo com eventos não se exclui direto: os eventos passam antes para outro tipo.
   assert.ok((await chamar(ADM, 'DELETE', `/api/rh/tipos-evento/${reuniao.id}`)).status >= 400);
+});
+
+// 18/12/2026: excluir um tipo que tem eventos mostra os eventos e passa todos para outro tipo de uma vez.
+// Direto pelo ADM, sem aprovação; só servem tipos em que caibam os eventos; pedido esperando bloqueia.
+test('Tipo de evento com eventos: o ADM passa todos para outro tipo e o tipo sai', async () => {
+  const db = await obterBanco();
+  const novoTipo = async (corpo) => ok(await chamar(ADM, 'POST', '/api/rh/tipos-evento', { organizador: 'RH', ativo: true, cor: '#2563eb', icone: '📌', ...corpo }), 201);
+  const antigo = await novoTipo({ nome: 'Treino antigo', modo: 'PERIODO' });
+  const destino = await novoTipo({ nome: 'Treino', modo: 'PERIODO', abona: true });
+  const soDia = await novoTipo({ nome: 'Treino de um dia', modo: 'DIA' });
+  await aprovado({ entidade: 'EVENTO', acao: 'CRIAR', dados: { titulo: 'Semana de treino', tipo_id: antigo.id, data: '2026-11-23', data_fim: '2026-11-27' } });
+
+  const d = ok(await chamar(ADM, 'GET', `/api/rh/tipos-evento/${antigo.id}/eventos`));
+  assert.deepEqual(d.eventos.map((e) => e.titulo), ['Semana de treino']);
+  assert.equal(d.tipos.find((t) => t.id === destino.id).serve, true);
+  assert.equal(d.tipos.find((t) => t.id === soDia.id).serve, false, 'cinco dias não cabem num tipo de dia único');
+  assert.ok(!d.tipos.some((t) => t.nome === 'Feriado'), 'tipo de feriado não recebe eventos');
+  assert.equal((await chamar(RH, 'GET', `/api/rh/tipos-evento/${antigo.id}/eventos`)).status, 403, 'só o ADM');
+  assert.equal((await chamar(ADM, 'POST', `/api/rh/tipos-evento/${antigo.id}/trocar`, { tipo_id: soDia.id })).status, 400);
+
+  // Pedido do Calendário esperando com o tipo: decide-se antes.
+  const p = ok(await chamar(RH, 'POST', '/api/calendario/mudancas', { entidade: 'EVENTO', acao: 'CRIAR', dados: { titulo: 'Outro treino', tipo_id: antigo.id, data: '2026-11-30', data_fim: '2026-12-01' } }), 201);
+  assert.equal((await chamar(ADM, 'POST', `/api/rh/tipos-evento/${antigo.id}/trocar`, { tipo_id: destino.id })).status, 409);
+  ok(await chamar(RH, 'POST', `/api/calendario/mudancas/${p.id}/cancelar`, {}));
+
+  assert.deepEqual(ok(await chamar(ADM, 'POST', `/api/rh/tipos-evento/${antigo.id}/trocar`, { tipo_id: destino.id, versao: d.tipo.versao })), { eventos: 1, tipo: 'Treino' });
+  assert.equal((await db.query('select count(*)::int as n from rh_tipos_evento where id = $1', [antigo.id])).rows[0].n, 0);
+  assert.equal((await db.query(`select t.nome from rh_eventos e join rh_tipos_evento t on t.id = e.tipo_id where e.titulo = 'Semana de treino'`)).rows[0].nome, 'Treino');
+  assert.ok((await db.query(`select 1 from auditoria where entidade = 'rh_evento' and acao = 'Tipo do evento trocado'`)).rows.length);
+  // O evento segue as regras do novo tipo no banco de horas (abona).
+  const d24 = diaDe(ok(await chamar(FUNC, 'GET', '/api/rh/banco?mes=2026-11')), '2026-11-24');
+  assert.ok(d24.previsto > 0);
+  assert.equal(d24.abono, d24.previsto);
 });
 
 test('Planilha de Horas: o RH monta, a pessoa só vê; o previsto do banco segue a versão vigente; a Disponibilidade também', async () => {

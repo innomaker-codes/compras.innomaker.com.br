@@ -193,14 +193,26 @@ export function datasDoPedido(p,de=p.inicio,ate=p.fim) {
   const datas=[];for(let d=p.inicio<de ? de : p.inicio;d<=p.fim&&d<=ate;d=somarDias(d,1))datas.push(d);return datas;
 }
 
+// Fim da grade do dia, em minutos (0 quando o dia não tem horário previsto).
+export function fimDaGrade(jornada, iso) {
+  const intervalos = intervalosPrevistos(jornada, iso);
+  return intervalos.length ? Math.max(...intervalos.map(([, f]) => f)) : 0;
+}
+
 // Banco de horas de uma pessoa. Devolve os dias do período (de..ate) e o saldo do banco até "ate"
 // (ou até hoje, se "ate" ainda não chegou). Dias futuros aparecem só com o previsto.
+// Regras de contagem, as mesmas no Banco de Horas, no Painel do RH e no relatório em PDF:
+// - dias antes da virada (fechamento oficial) ficam como "Período fechado": sem diferença e fora da soma;
+// - hoje só conta depois da saída e depois do fim da grade (a saída do almoço não fecha o dia);
+// - depois do desligamento os dias não contam mais.
 export function bancoDeHoras({
-  de, ate, hoje, inicioBanco, inicioHistorico = inicioBanco, jornadas = [], ponto = new Map(), feriados = new Set(), pedidos = [], creditos = [], vinculo = 'CLT', eventos = [],
+  de, ate, hoje, agora = null, inicioBanco, virada = null, fim = null, jornadas = [], ponto = new Map(), feriados = new Set(), pedidos = [], creditos = [], vinculo = 'CLT', eventos = [],
 }) {
   const estagiario = vinculo === 'ESTAGIO';
   const abonos = abonosDosPedidos(pedidos);
-  const conta = (d) => d < hoje || (d === hoje && diaFechado(ponto.get(d) || []));
+  const agoraMin = agora == null ? null : minutosDe(agora);
+  const hojeFechado = (d) => diaFechado(ponto.get(d) || []) && (agoraMin == null || agoraMin >= fimDaGrade(jornadaNaData(jornadas, d), d));
+  const conta = (d) => (!fim || d <= fim) && (d < hoje || (d === hoje && hojeFechado(d)));
   const dia = (d) => {
     const ab = abonos.get(d);
     const j = jornadaNaData(jornadas, d);
@@ -209,23 +221,22 @@ export function bancoDeHoras({
     return { data: d, ...calcularDia({ data: d, jornada: j, marcacoes: ponto.get(d) || [], feriado: feriados.has(d), abonoPedidos, estagiario, eventos }),
       apuracao_pendente: apuracaoPendente, feriado: feriados.has(d), pedidos: ab ? ab.motivos : [], eventos: efeitoEventos(eventos, d).titulos, marcacoes: ponto.get(d) || [] };
   };
+  const vale = (d, x) => Boolean(inicioBanco) && d >= inicioBanco && conta(d) && !x.apuracao_pendente;
   const dias = [];
   const periodo = { previsto: 0, trabalhado: 0, creditado: 0, abono: 0, saldo: 0 };
   for (let d = de; d <= ate; d = somarDias(d, 1)) {
     const x = dia(d);
-    const vale = conta(d) && !x.apuracao_pendente && (!inicioBanco || d >= inicioBanco) && Boolean(inicioBanco);
-    // O fechamento impede somar de novo o histórico, mas não apaga sua diferença diária.
-    const historicoCalculavel = conta(d) && !x.apuracao_pendente && Boolean(jornadaNaData(jornadas, d)) && Boolean(inicioHistorico) && d >= inicioHistorico;
-    dias.push({ ...x, conta: vale, diferenca_dia: vale || historicoCalculavel ? x.saldo : null, saldo: vale ? x.saldo : null });
-    if (vale) for (const k of Object.keys(periodo)) periodo[k] += x[k];
+    const v = vale(d, x);
+    dias.push({ ...x, conta: v, fechado: Boolean(virada) && d < virada, desligado: Boolean(fim) && d > fim, diferenca_dia: v ? x.saldo : null, saldo: v ? x.saldo : null });
+    if (v) for (const k of Object.keys(periodo)) periodo[k] += x[k];
   }
-  // Saldo do banco: do início do banco até o último dia que conta.
+  // Saldo do banco: os dias que contam desde o início do banco, mais os lançamentos até a mesma data.
   const limite = ate < hoje ? ate : hoje;
   let saldo = 0;
   if (inicioBanco) {
-    for (let d = inicioBanco; d <= limite; d = somarDias(d, 1)) if (conta(d)) {
+    for (let d = inicioBanco; d <= limite; d = somarDias(d, 1)) {
       const x = dia(d);
-      if (!x.apuracao_pendente) saldo += x.saldo;
+      if (vale(d, x)) saldo += x.saldo;
     }
   }
   const creditosMin = creditos.filter((c) => c.data <= limite).reduce((s, c) => s + Math.round(Number(c.horas) * 60), 0);

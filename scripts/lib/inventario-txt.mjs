@@ -118,7 +118,7 @@ export function montarInventario(blocos) {
         data: dataPlanilha(r['Data Chegada'] || r['DATA DE CHEGADA']),
         manual: limpo(r['Manual se houver']),
         observacoes: [limpo(r['Anotações']), limpo(r['Tipo 2'] || r.Item) && `Uso: ${limpo(r['Tipo 2'] || r.Item)}`,
-          sem(r['Disponibilidade Estoque']) === 'em manutencao' ? 'Em manutenção na planilha antiga.' : ''].filter(Boolean).join(' '),
+          sem(r['Disponibilidade Estoque']) === 'em manutencao' ? 'Estava em manutenção no inventário inicial.' : ''].filter(Boolean).join(' '),
         emprestavel_lava: false,
         origem: 'planilha de estoque',
       };

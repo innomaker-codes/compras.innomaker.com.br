@@ -643,10 +643,11 @@ select[size] option:checked { background: var(--verde-claro); color: var(--tinta
 /* Calendário: edição pelo ADM e pelo RH (pedidos que a Diretoria aprova) e a visão Agenda (17/12/2026). */
 .cal-edicao { margin-bottom: 10px; display: grid; gap: 8px; }
 .cal-edicao-botoes { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
-.cal-pendentes { background: var(--ambar-fundo); border: 1px solid color-mix(in srgb, var(--ambar) 35%, transparent); border-radius: var(--raio); padding: 10px 14px; }
-.cal-pendentes ul { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 6px; }
-.cal-pendentes li { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.cal-pendentes .sub { display: block; }
+/* Dia clicado (18/12/2026): o ADM e o RH escolhem entre evento e tarefa. Pedidos que esperam ficam em Aprovações. */
+.cal-novo-opcoes { display: grid; gap: 10px; }
+.cal-novo-opcoes .btn { display: grid; justify-items: start; gap: 2px; padding: 12px 14px; text-align: left; height: auto; }
+.cal-novo-opcoes .btn .sub { font-weight: 400; font-size: 12px; opacity: .85; }
+.cal-aguardando-titulo { margin: 18px 0 8px; font-size: 15px; }
 .cal-ec.em-agenda .ec > :not(.ec-toolbar) { display: none; }
 .cal-ec.em-agenda .ec-toolbar { margin-block-end: 0; }
 .cal-ec.em-agenda .ec-toolbar > :not(:last-child) { visibility: hidden; }

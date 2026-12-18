@@ -1,6 +1,7 @@
 // O resto da Central de RH antiga (HTML.RH), decisões de 09/12/2026 (tarde):
 //  - Estrutura organizacional (ADM › Configurações): cargos, setores, departamentos e tipos de evento.
-//    Renomear atualiza os funcionários; excluir só quando ninguém usa (tipo em uso: desative).
+//    Renomear atualiza os funcionários; excluir só quando ninguém usa (tipo de evento em uso: desative, ou
+//    passe os eventos para outro tipo ao excluir, 18/12/2026).
 //  - Eventos (ADM › Configurações): o ADM cadastra direto, sem aprovação; todos veem no Calendário.
 //  - Planilha de Horas (Tarefas): o RH e o Gestor/Diretor da pessoa montam; a pessoa só vê a dela.
 //    Quem é do RH não monta a própria (sobe um nível: outra pessoa do RH, o Gestor ou o ADM).
@@ -187,10 +188,70 @@ rotasRHCentral.delete('/rh/tipos-evento/:id', exigir('adm'), mutacao(async ({ q,
   const atual = (await q.query('select * from rh_tipos_evento where id = $1', [id(req.params.id)])).rows[0];
   if (!atual) throw erro(404, 'Tipo de evento não encontrado.');
   const n = (await q.query('select count(*)::int as n from rh_eventos where tipo_id = $1', [atual.id])).rows[0].n;
-  if (n) throw erro(409, `Há ${n} evento(s) deste tipo. Desative o tipo em vez de excluí-lo.`);
+  if (n) throw erro(409, `Há ${n} evento(s) deste tipo. Passe os eventos para outro tipo antes de excluir.`);
   await q.query('delete from rh_tipos_evento where id = $1', [atual.id]);
   await auditar('rh_tipo_evento', atual.id, 'Tipo de evento excluído', { nome: atual.nome }, null);
   avisar('rh_evento', 0);
+}));
+
+// Excluir um tipo que ainda tem eventos (18/12/2026): o ADM vê os eventos e passa todos para outro tipo de uma
+// vez; o tipo antigo é excluído na mesma hora. Vale direto, sem a aprovação da Diretoria (o mesmo poder que o ADM
+// já tem de editar as regras do tipo), e cada evento fica na auditoria. Os eventos já excluídos (guardados no
+// histórico) vão junto. Só servem tipos ativos, que não sejam de feriado e em que caibam as datas, os horários,
+// o local e o retorno de todos os eventos.
+export function eventoCabeNoTipo(e, t) {
+  const umDia = !e.data_fim || e.data_fim === e.data;
+  const comHora = Boolean(e.hora_inicio);
+  if (['DIA', 'HORAS'].includes(t.modo) && !umDia) return 'tem mais de um dia';
+  if (['DIA', 'PERIODO'].includes(t.modo) && comHora) return 'tem horário';
+  if (t.modo === 'HORAS' && !comHora) return 'não tem horário';
+  if (e.local && !t.permite_local) return 'tem local ou link';
+  if (e.retorno && !t.permite_retorno) return 'tem data de retorno';
+  return null;
+}
+const EVENTOS_DO_TIPO_SQL = `select e.id, e.titulo, e.data::text as data, e.data_fim::text as data_fim, to_char(e.hora_inicio, 'HH24:MI') as hora_inicio,
+    to_char(e.hora_fim, 'HH24:MI') as hora_fim, e.local, e.retorno::text as retorno, e.ativo, u.nome as pessoa
+  from rh_eventos e left join usuarios u on u.id = e.usuario_id where e.tipo_id = $1 order by e.data, e.id`;
+// Pedidos do Calendário ainda sem decisão que usam o tipo (evento novo ou alterado) ou mexem num evento dele.
+const PEDIDOS_DO_TIPO_SQL = `select count(*)::int as n from calendario_mudancas m where m.estado = 'AGUARDANDO' and m.entidade = 'EVENTO'
+  and (m.dados->>'tipo_id' = ($1::int)::text or m.alvo_id in (select id from rh_eventos where tipo_id = $1::int))`;
+
+rotasRHCentral.get('/rh/tipos-evento/:id/eventos', exigir('adm'), async (req, res) => {
+  const db = await obterBanco();
+  const tipo = (await db.query('select id, nome, versao from rh_tipos_evento where id = $1', [id(req.params.id)])).rows[0];
+  if (!tipo) throw erro(404, 'Tipo de evento não encontrado.');
+  const todos = (await db.query(EVENTOS_DO_TIPO_SQL, [tipo.id])).rows;
+  const eventos = todos.filter((e) => e.ativo);
+  const tipos = (await db.query('select * from rh_tipos_evento where ativo and not feriado and id <> $1 order by lower(nome)', [tipo.id])).rows.map((t) => {
+    const fora = eventos.map((e) => [e, eventoCabeNoTipo(e, t)]).find(([, p]) => p);
+    return { id: t.id, nome: t.nome, abona: t.abona, dobra: t.dobra, serve: !fora, motivo: fora ? `"${fora[0].titulo}" ${fora[1]}` : null };
+  });
+  res.json({ tipo, eventos, excluidos: todos.length - eventos.length, pedidos: (await db.query(PEDIDOS_DO_TIPO_SQL, [tipo.id])).rows[0].n, tipos });
+});
+
+rotasRHCentral.post('/rh/tipos-evento/:id/trocar', exigir('adm'), mutacao(async ({ q, auditar, avisar }, req) => {
+  const atual = (await q.query('select * from rh_tipos_evento where id = $1 for update', [id(req.params.id)])).rows[0];
+  if (!atual) throw erro(404, 'Tipo de evento não encontrado.');
+  if (req.body.versao != null && Number(req.body.versao) !== atual.versao) throw erro(409, 'Outra pessoa alterou este tipo. A tela foi atualizada.');
+  const novo = (await q.query('select * from rh_tipos_evento where id = $1', [id(req.body.tipo_id, 'Novo tipo')])).rows[0];
+  if (!novo || novo.id === atual.id) throw erro(400, 'Escolha outro tipo para os eventos.');
+  if (!novo.ativo) throw erro(400, `O tipo ${novo.nome} está desativado. Escolha um tipo ativo.`);
+  if (novo.feriado) throw erro(400, 'Um tipo de feriado não recebe eventos. Escolha outro tipo.');
+  const pedidos = (await q.query(PEDIDOS_DO_TIPO_SQL, [atual.id])).rows[0].n;
+  if (pedidos) throw erro(409, `Há ${pedidos} pedido(s) do Calendário aguardando aprovação com eventos deste tipo. Aprove, recuse ou cancele em Aprovações › Calendário antes de excluir o tipo.`);
+  const eventos = (await q.query(`${EVENTOS_DO_TIPO_SQL} for update of e`, [atual.id])).rows;
+  for (const e of eventos.filter((x) => x.ativo)) {
+    const fora = eventoCabeNoTipo(e, novo);
+    if (fora) throw erro(400, `O evento "${e.titulo}" ${fora}: não cabe no tipo ${novo.nome}. Escolha outro tipo.`);
+  }
+  for (const e of eventos) {
+    await q.query('update rh_eventos set tipo_id = $2, atualizado_em = now(), versao = versao + 1 where id = $1', [e.id, novo.id]);
+    await auditar('rh_evento', e.id, 'Tipo do evento trocado', { tipo: atual.nome }, { tipo: novo.nome }, `Tipo ${atual.nome} excluído`);
+  }
+  await q.query('delete from rh_tipos_evento where id = $1', [atual.id]);
+  await auditar('rh_tipo_evento', atual.id, 'Tipo de evento excluído', { nome: atual.nome }, { eventos_passados_para: novo.nome, eventos: eventos.length });
+  avisar('rh_evento', 0);
+  return { corpo: { eventos: eventos.length, tipo: novo.nome } };
 }));
 
 // ---------------- Eventos ----------------

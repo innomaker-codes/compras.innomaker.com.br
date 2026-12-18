@@ -1786,7 +1786,7 @@ export const comprar = {
           largo: true,
           campos: [
             { nome: 'como_pago', rotulo: 'Como foi pago', tipo: 'select', vazio: false, largo: true, opcoes: COMO_PAGO },
-            ...(Number(i.quantidade) > 0 ? [] : [{ nome: 'quantidade', rotulo: `Quantidade comprada (${i.unidade || 'un'})`, tipo: 'decimal', obrigatorio: true, ajuda: 'Este item veio da planilha antiga sem quantidade.' }]),
+            ...(Number(i.quantidade) > 0 ? [] : [{ nome: 'quantidade', rotulo: `Quantidade comprada (${i.unidade || 'un'})`, tipo: 'decimal', obrigatorio: true, ajuda: 'Este item está sem quantidade.' }]),
             { nome: 'valor_total', rotulo: 'Valor pago (R$)', tipo: 'moeda', obrigatorio: true },
             { nome: 'forma_pagamento', rotulo: 'Forma de pagamento', tipo: 'select', opcoes: FORMAS, obrigatorio: true },
             { nome: 'vencimento', rotulo: 'Vencimento do pagamento', tipo: 'data', ajuda: 'Boleto ou prazo combinado. Com o XML da nota, é preenchido sozinho.' },
@@ -1959,7 +1959,7 @@ export const acompanhamento = {
         const c = compra(id);
         return formulario({
           titulo: `Quantidade comprada: ${c.nome}`,
-          descricao: `Esta compra veio da planilha antiga sem a quantidade. ${Number(c.item_quantidade) > 0 ? `O item foi pedido com ${num(c.item_quantidade)} ${c.unidade}.` : ''}`,
+          descricao: `Esta compra está sem a quantidade. ${Number(c.item_quantidade) > 0 ? `O item foi pedido com ${num(c.item_quantidade)} ${c.unidade}.` : ''}`,
           campos: [{ nome: 'quantidade', rotulo: `Quantidade comprada (${c.unidade})`, tipo: 'decimal', obrigatorio: true }],
           valores: { quantidade: Number(c.item_quantidade) > 0 ? c.item_quantidade : '' },
           botao: 'Salvar',

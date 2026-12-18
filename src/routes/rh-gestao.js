@@ -16,11 +16,6 @@ async function visaoMensalRh(db,mes){const r=await painelMensalRh(db,mes,{dadosB
     where s.data=(select max(data) from rh_saldos_oficiais where data<=$1) order by s.nome`,[r.apurado_ate])).rows;
   return {...r,ponto,fechamento_oficial,previa:r.previa||!ponto.ligado||!ponto.em||Boolean(ponto.erro)||r.pessoas.some(p=>p.avisos.some(a=>a.nivel==='ERRO'))};}
 rotasRHGestao.use('/rh/gestao',exigir('rh'));
-rotasRHGestao.get('/rh/gestao/creditos-legados',async(_req,res)=>{
-  const db=await obterBanco();res.json((await db.query(`select c.id,c.usuario_id,coalesce(nullif(f.dados->>'nome_completo',''),u.nome) as nome,c.data::text as data,c.competencia::text as competencia,
-    c.quantidade_original,c.tipo_original,c.classificacao,c.motivo,c.observacao,c.responsavel,c.comprovante_url,c.status_original
-    from rh_creditos_legados c join usuarios u on u.id=c.usuario_id left join rh_fichas f on f.usuario_id=c.usuario_id order by c.data,c.id`)).rows);
-});
 rotasRHGestao.get('/rh/gestao/google',async(_req,res)=>{
   const db=await obterBanco(),configurado=await googleRhConfigurado();
   const fila=(await db.query("select j.id,j.tipo,j.usuario_id,u.nome,j.estado,j.tentativas,j.erro,j.resultado,j.atualizado_em,d.nome as documento_nome from rh_google_fila j join usuarios u on u.id=j.usuario_id left join documentos d on d.id=j.documento_id order by j.id desc limit 200")).rows;

@@ -75,7 +75,7 @@ export async function importarInventario(db, pacote, { dataPadrao = '2026-03-31'
         manual: (it.manual || '').slice(0, 1000),
         data: it.data || dataPadrao,
         usuarioId: null,
-        observacaoMovimento: 'Inventário inicial (planilha antiga)',
+        observacaoMovimento: 'Inventário inicial',
       });
       for (const c of criados) {
         await q.query('update estoque_itens set codigo_antigo = $2, emprestavel_lava = $3 where id = $1',
