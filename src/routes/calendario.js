@@ -28,28 +28,30 @@ export const CAMADAS = {
   ENGENHARIA: 'Engenharia',
   RH: 'RH',
   EVENTOS: 'Eventos',
-  EQUIPE: 'Férias e folgas',
   ANIVERSARIOS: 'Aniversariantes',
   FERIADOS: 'Feriados',
 };
 
-// Camadas que a pessoa vê.
-export async function camadasDe(db, user) {
-  const lista = ['MINHAS'];
-  // Compras: Suprimentos e Consulta veem todas; quem cuida de centros de custo, as desses centros.
-  if (pode(user, 'suprimentos', 'consulta') || (user.cuida || []).length) lista.push('COMPRAS');
-  if (pode(user, 'financeiro')) lista.push('FINANCEIRO');
-  if (pode(user, 'estoque', 'suprimentos')) lista.push('LAVA');
-  if ((await papelManutencao(db, user)).gestao) lista.push('MANUTENCAO');
-  // Engenharia: a área Engenharia vê as tarefas de todos os projetos; os outros, as suas e as dos centros de que cuidam.
-  if (pode(user, 'engenharia') || (user.cuida || []).length
-    || (await db.query('select 1 from eng_tarefas where responsavel_id = $1 limit 1', [user.id])).rows.length) lista.push('ENGENHARIA');
-  // Eventos da empresa (editados no Calendário) e férias e folgas da equipe: para todos, como na Central de RH antiga.
-  // Quem é do RH já vê todas as ausências na camada RH (com os atestados).
-  if (pode(user, 'rh')) lista.push('RH');
-  else lista.push('EQUIPE');
-  lista.push('EVENTOS', 'ANIVERSARIOS', 'FERIADOS');
-  return lista;
+// Desde 18/12/2026 as categorias são as mesmas para todos e aparecem mesmo vazias; o que cada uma traz depende do
+// que a pessoa pode ver. Cada data entra numa categoria só, a do assunto: o pedido em Compras, a devolução em
+// Empréstimos LAVA, a OM em Manutenção, e todas as folgas, férias, atestados e provas em RH (a camada "Férias e
+// folgas" virou parte do RH). Minhas datas fica com o que não é de nenhuma outra: as tarefas avulsas e as pessoais.
+const CAMADAS_TODAS = Object.keys(CAMADAS);
+
+// O que a pessoa vê em cada categoria, além das próprias datas.
+async function acessosDe(db, user) {
+  const cuida = (user.cuida || []).length > 0;
+  return {
+    // Compras: Suprimentos e Consulta veem todas; quem cuida de centros de custo, as desses centros.
+    compras: pode(user, 'suprimentos', 'consulta') || cuida,
+    financeiro: pode(user, 'financeiro'),
+    lava: pode(user, 'estoque', 'suprimentos'),
+    manutencao: (await papelManutencao(db, user)).gestao,
+    // Ausências de quem tem tarefa aberta nos projetos: a área Engenharia vê todas; quem cuida de centros, as deles.
+    ausenciasProjetos: pode(user, 'engenharia') || cuida,
+    // O RH vê todas as ausências (com atestados e provas); os outros, as férias e folgas de todos.
+    rh: pode(user, 'rh'),
+  };
 }
 
 const DIA_SP = (col) => `(${col} at time zone 'America/Sao_Paulo')::date`;
@@ -74,7 +76,8 @@ rotasCalendario.get('/calendario/geral', async (req, res) => {
   const u = req.user;
   const { mes, ini, fim } = periodoDe(req.query);
   const hoje = hojeISO();
-  const camadas = await camadasDe(db, u);
+  const camadas = CAMADAS_TODAS;
+  const acesso = await acessosDe(db, u);
   const eventos = [];
   const add = (camada, e) => eventos.push({ camada, ...e, data: iso(e.data) });
 
@@ -89,24 +92,80 @@ rotasCalendario.get('/calendario/geral', async (req, res) => {
     }
   }
 
-  // ---- Minhas datas: meus pedidos (data desejada), meus empréstimos LAVA (devolução), minhas OMs.
+  // ---- Compras: previsão de entrega e data desejada dos pedidos ainda não entregues (como o calendário de
+  //      Suprimentos), para quem tem acesso. Depois, para todos, a data desejada dos meus pedidos que ainda não
+  //      apareceram (antes ficavam em Minhas datas).
+  const pedidosVistos = new Set();
+  if (acesso.compras) {
+    const todas = pode(u, 'suprimentos', 'consulta');
+    for (const r of (await db.query(`
+      select 'ENTREGA' as tipo, co.previsao_entrega as data, i.nome, p.codigo, p.id as pedido_id, coalesce(f.nome, co.fornecedor_nome) as fornecedor
+        from compras co join pedido_itens i on i.id = co.item_id join pedidos p on p.id = i.pedido_id
+        left join fornecedores f on f.id = co.fornecedor_id
+       where co.situacao <> 'CANCELADO' and co.previsao_entrega between $1 and $2 and ($3 or i.centro_id = any($4::int[]))
+      union all
+      select 'DESEJADA', p.data_desejada, i.nome, p.codigo, p.id, ''
+        from pedido_itens i join pedidos p on p.id = i.pedido_id
+       where i.estado not in ('RECUSADO', 'CANCELADO') and p.data_desejada between $1 and $2
+         and not exists (select 1 from compras co where co.item_id = i.id and co.situacao = 'ENTREGUE')
+         and ($3 or i.centro_id = any($4::int[]))`, [ini, fim, todas, u.cuida || []])).rows) {
+      if (r.tipo === 'DESEJADA') pedidosVistos.add(String(r.pedido_id));
+      add('COMPRAS', {
+        data: r.data, tipo: r.tipo, titulo: r.nome, link: `pedido?id=${r.pedido_id}`,
+        sub: r.tipo === 'ENTREGA' ? `Previsão de entrega · ${r.codigo}${r.fornecedor ? ` · ${r.fornecedor}` : ''}` : `Data desejada · ${r.codigo}`,
+      });
+    }
+  }
   for (const r of (await db.query(
     `select p.id, p.codigo, p.data_desejada, count(*)::int as itens, min(i.nome) as nome
        from pedidos p join pedido_itens i on i.pedido_id = p.id
       where p.solicitante_id = $1 and p.data_desejada between $2 and $3 and i.estado not in ('RECUSADO', 'CANCELADO')
         and not exists (select 1 from compras co where co.item_id = i.id and co.situacao = 'ENTREGUE')
       group by p.id`, [u.id, ini, fim])).rows) {
-    add('MINHAS', { data: r.data_desejada, tipo: 'MEU_PEDIDO', titulo: `${r.codigo}: ${r.nome}${r.itens > 1 ? ` e mais ${r.itens - 1}` : ''}`, sub: 'Data desejada do meu pedido', link: `pedido?id=${r.id}` });
+    if (pedidosVistos.has(String(r.id))) continue;
+    add('COMPRAS', { data: r.data_desejada, tipo: 'MEU_PEDIDO', titulo: `${r.codigo}: ${r.nome}${r.itens > 1 ? ` e mais ${r.itens - 1}` : ''}`, sub: 'Data desejada do meu pedido', link: `pedido?id=${r.id}` });
+  }
+
+  // ---- Empréstimos LAVA: todas as devoluções previstas para o Estoque e Suprimentos; as minhas, para todos.
+  const emprestimosVistos = new Set();
+  if (acesso.lava) {
+    for (const r of (await db.query(
+      `select el.id, el.codigo, ${DIA_SP('el.prazo_em')} as dia, u.nome from emprestimos_lava el join usuarios u on u.id = el.usuario_id
+        where el.devolvido_em is null and ${DIA_SP('el.prazo_em')} between $1 and $2`, [ini, fim])).rows) {
+      emprestimosVistos.add(String(r.id));
+      add('LAVA', { data: r.dia, tipo: 'DEVOLUCAO', titulo: `Devolução ${r.codigo}`, sub: r.nome, link: 'emprestimos-lava', atrasado: iso(r.dia) < hoje });
+    }
   }
   for (const r of (await db.query(
     `select id, codigo, ${DIA_SP('prazo_em')} as dia from emprestimos_lava
       where usuario_id = $1 and devolvido_em is null and ${DIA_SP('prazo_em')} between $2 and $3`, [u.id, ini, fim])).rows) {
-    add('MINHAS', { data: r.dia, tipo: 'MINHA_DEVOLUCAO', titulo: `Devolver ${r.codigo}`, sub: 'Meu empréstimo LAVA', link: 'emprestimos-lava', atrasado: iso(r.dia) < hoje });
+    if (emprestimosVistos.has(String(r.id))) continue;
+    add('LAVA', { data: r.dia, tipo: 'MINHA_DEVOLUCAO', titulo: `Devolver ${r.codigo}`, sub: 'Meu empréstimo LAVA', link: 'emprestimos-lava', atrasado: iso(r.dia) < hoje });
+  }
+
+  // ---- Manutenção: preventivas e OMs para quem faz a gestão (gestor, Diretor e ADM), como no calendário de
+  //      manutenção; as OMs que pedi ou atendo, para todos.
+  const omsVistas = new Set();
+  if (acesso.manutencao) {
+    const nomes = { PREVENTIVA: 'Preventiva', CORRETIVA: 'Corretiva', OM: 'OM', FINALIZADA: 'Finalizada' };
+    // O período pode cruzar dois meses (visão de semana): junta os meses e corta no período.
+    const meses = [];
+    for (let m = ini.slice(0, 7); m <= fim.slice(0, 7); m = new Date(Date.UTC(+m.slice(0, 4), +m.slice(5, 7), 1)).toISOString().slice(0, 7)) meses.push(m);
+    const doPeriodo = (await Promise.all(meses.map((m) => eventosManutencao(db, m)))).flat().filter((ev) => iso(ev.data) >= ini && iso(ev.data) <= fim);
+    for (const ev of doPeriodo) {
+      if (ev.om_id) omsVistas.add(String(ev.om_id));
+      add('MANUTENCAO', {
+        data: ev.data, tipo: ev.tipo, titulo: ev.titulo, link: ev.om_id ? `om?id=${ev.om_id}` : `equipamento?id=${ev.estoque_id}`,
+        sub: ev.tipo === 'PREVENTIVA' && ev.status === 'PROJETADA' ? 'Preventiva (próxima repetição)' : nomes[ev.tipo],
+        atrasado: ev.status === 'ATRASADA', finalizado: ev.tipo === 'FINALIZADA',
+      });
+    }
   }
   for (const r of (await db.query(
     `select m.id, m.codigo, m.data_prevista, m.tecnico_id, e.nome from manutencoes m join estoque_itens e on e.id = m.estoque_id
       where (m.solicitante_id = $1 or m.tecnico_id = $1) and m.estado in ${ABERTAS_SQL} and m.data_prevista between $2 and $3`, [u.id, ini, fim])).rows) {
-    add('MINHAS', { data: r.data_prevista, tipo: 'MINHA_OM', titulo: `${r.codigo} ${r.nome}`, sub: r.tecnico_id === u.id ? 'OM que atendo' : 'OM que pedi', link: `om?id=${r.id}`, atrasado: iso(r.data_prevista) < hoje });
+    if (omsVistas.has(String(r.id))) continue;
+    add('MANUTENCAO', { data: r.data_prevista, tipo: 'MINHA_OM', titulo: `${r.codigo} ${r.nome}`, sub: r.tecnico_id === u.id ? 'OM que atendo' : 'OM que pedi', link: `om?id=${r.id}`, atrasado: iso(r.data_prevista) < hoje });
   }
 
   // ---- Minhas tarefas avulsas e pessoais em aberto (15/12/2026), no prazo: as que recebi e as que passei.
@@ -124,36 +183,8 @@ rotasCalendario.get('/calendario/geral', async (req, res) => {
     });
   }
 
-  // ---- Minhas férias, folgas e atestados aprovados.
-  for (const r of (await db.query(
-    `select p.usuario_id,pu.nome,p.tipo, greatest(p.inicio, $2::date)::text as dia,p.inicio::text as inicio,p.fim::text as fim,p.horas,p.periodos from rh_pedidos p join usuarios pu on pu.id=p.usuario_id
-      where (p.usuario_id=$1 or $1=any(p.calendario_usuarios)) and p.estado = 'APROVADO' and daterange(p.inicio,p.fim,'[]') && daterange($2::date,$3::date,'[]')`, [u.id, ini, fim])).rows) {
-    for(const d of ocorrenciasPedido(r,ini,fim))add('MINHAS', { data: d.dia, tipo: 'MEU_RH', titulo: `${NOME_PEDIDO[d.tipo]}${r.usuario_id===u.id?'':`: ${r.nome}`}${d.inicio !== d.fim ? ` até ${d.fim.split('-').reverse().join('/')}` : ''}`, sub: d.horas ? `${String(d.horas).replace('.', ',')} h` : 'Dia inteiro', link:r.usuario_id===u.id?'minhas?tipo=ferias':'calendario' });
-  }
-
-  // ---- Compras: previsão de entrega e data desejada dos pedidos ainda não entregues (como o calendário de Suprimentos).
-  if (camadas.includes('COMPRAS')) {
-    const todas = pode(u, 'suprimentos', 'consulta');
-    for (const r of (await db.query(`
-      select 'ENTREGA' as tipo, co.previsao_entrega as data, i.nome, p.codigo, p.id as pedido_id, coalesce(f.nome, co.fornecedor_nome) as fornecedor
-        from compras co join pedido_itens i on i.id = co.item_id join pedidos p on p.id = i.pedido_id
-        left join fornecedores f on f.id = co.fornecedor_id
-       where co.situacao <> 'CANCELADO' and co.previsao_entrega between $1 and $2 and ($3 or i.centro_id = any($4::int[]))
-      union all
-      select 'DESEJADA', p.data_desejada, i.nome, p.codigo, p.id, ''
-        from pedido_itens i join pedidos p on p.id = i.pedido_id
-       where i.estado not in ('RECUSADO', 'CANCELADO') and p.data_desejada between $1 and $2
-         and not exists (select 1 from compras co where co.item_id = i.id and co.situacao = 'ENTREGUE')
-         and ($3 or i.centro_id = any($4::int[]))`, [ini, fim, todas, u.cuida || []])).rows) {
-      add('COMPRAS', {
-        data: r.data, tipo: r.tipo, titulo: r.nome, link: `pedido?id=${r.pedido_id}`,
-        sub: r.tipo === 'ENTREGA' ? `Previsão de entrega · ${r.codigo}${r.fornecedor ? ` · ${r.fornecedor}` : ''}` : `Data desejada · ${r.codigo}`,
-      });
-    }
-  }
-
   // ---- Financeiro: vencimento das compras ainda não pagas (parte da empresa).
-  if (camadas.includes('FINANCEIRO')) {
+  if (acesso.financeiro) {
     for (const r of (await db.query(
       `select co.id, co.vencimento, i.nome, coalesce(f.nome, co.fornecedor_nome) as fornecedor, ${valorEmpresaSql('co')} as valor
          from compras co join pedido_itens i on i.id = co.item_id left join fornecedores f on f.id = co.fornecedor_id
@@ -163,30 +194,6 @@ rotasCalendario.get('/calendario/geral', async (req, res) => {
     }
   }
 
-  // ---- LAVA: todas as devoluções previstas dos empréstimos em aberto.
-  if (camadas.includes('LAVA')) {
-    for (const r of (await db.query(
-      `select el.codigo, ${DIA_SP('el.prazo_em')} as dia, u.nome from emprestimos_lava el join usuarios u on u.id = el.usuario_id
-        where el.devolvido_em is null and ${DIA_SP('el.prazo_em')} between $1 and $2`, [ini, fim])).rows) {
-      add('LAVA', { data: r.dia, tipo: 'DEVOLUCAO', titulo: `Devolução ${r.codigo}`, sub: r.nome, link: 'emprestimos-lava', atrasado: iso(r.dia) < hoje });
-    }
-  }
-
-  // ---- Manutenção (gestor, Diretor e ADM): preventivas e OMs, como no calendário de manutenção.
-  if (camadas.includes('MANUTENCAO')) {
-    const nomes = { PREVENTIVA: 'Preventiva', CORRETIVA: 'Corretiva', OM: 'OM', FINALIZADA: 'Finalizada' };
-    // O período pode cruzar dois meses (visão de semana): junta os meses e corta no período.
-    const meses = [];
-    for (let m = ini.slice(0, 7); m <= fim.slice(0, 7); m = new Date(Date.UTC(+m.slice(0, 4), +m.slice(5, 7), 1)).toISOString().slice(0, 7)) meses.push(m);
-    const doPeriodo = (await Promise.all(meses.map((m) => eventosManutencao(db, m)))).flat().filter((ev) => iso(ev.data) >= ini && iso(ev.data) <= fim);
-    for (const ev of doPeriodo) {
-      add('MANUTENCAO', {
-        data: ev.data, tipo: ev.tipo, titulo: ev.titulo, link: ev.om_id ? `om?id=${ev.om_id}` : `equipamento?id=${ev.estoque_id}`,
-        sub: ev.tipo === 'PREVENTIVA' && ev.status === 'PROJETADA' ? 'Preventiva (próxima repetição)' : nomes[ev.tipo],
-        atrasado: ev.status === 'ATRASADA', finalizado: ev.tipo === 'FINALIZADA',
-      });
-    }
-  }
 
   // ---- Engenharia: tarefas dos cronogramas do início ao fim (15/12/2026; antes, só o dia do fim) e marcos.
   //      Não arrastam: a data é do Gerente, no Cronograma. data = fim (como antes); inicio = início da faixa.
