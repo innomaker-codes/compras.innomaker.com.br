@@ -35,6 +35,18 @@ test('Resumo não confunde jornada em aberto com zero e total considera só dias
   assert.match(html,/<td>−2h 00m<\/td>/);assert.match(html,/2 dia\(s\) exibido\(s\)/);
 });
 
+test('Diferença do dia mostra histórico e zero; dias pendentes informam o motivo sem parecer valor perdido',()=>{
+  const historico={...dia,conta:false,saldo:null,diferenca_dia:-120};
+  const zero={...dia,data:'2026-12-15',saldo:0,diferenca_dia:0};
+  const aberto={...dia,data:'2026-12-18',saldo:null,diferenca_dia:null};
+  const pendente={...dia,data:'2026-12-17',saldo:null,diferenca_dia:null,apuracao_pendente:true};
+  const html=tabelaDiasBanco([historico,zero,aberto,pendente],{hoje:'2026-12-18'}).toString();
+  assert.match(html,/<td class="neg">−2h 00m<\/td>/);assert.match(html,/<td class="">0h 00m<\/td>/);
+  assert.match(html,/fora da soma do saldo atual/);assert.doesNotMatch(observacaoBanco(historico,'2026-12-18'),/Antes do início/);
+  assert.match(html,/Em andamento/);assert.match(html,/Pendente de horário/);
+  assert.match(html,/<td>−2h 00m<\/td>/,'total da tabela soma a diferença exibida');
+});
+
 test('Previsto de hoje aparece antes da última saída; futuro e dias anteriores à primeira batida ficam fora do resumo',()=>{
   const dias=[{...dia,data:'2026-12-13'},{...dia,saldo:null},{...dia,data:'2026-12-15',saldo:null}];
   assert.deepEqual(resumoDiasBanco(dias,'2026-12-14','2026-12-14'),{previsto:240,trabalhado:120,abono:0});

@@ -196,7 +196,7 @@ export function datasDoPedido(p,de=p.inicio,ate=p.fim) {
 // Banco de horas de uma pessoa. Devolve os dias do período (de..ate) e o saldo do banco até "ate"
 // (ou até hoje, se "ate" ainda não chegou). Dias futuros aparecem só com o previsto.
 export function bancoDeHoras({
-  de, ate, hoje, inicioBanco, jornadas = [], ponto = new Map(), feriados = new Set(), pedidos = [], creditos = [], vinculo = 'CLT', eventos = [],
+  de, ate, hoje, inicioBanco, inicioHistorico = inicioBanco, jornadas = [], ponto = new Map(), feriados = new Set(), pedidos = [], creditos = [], vinculo = 'CLT', eventos = [],
 }) {
   const estagiario = vinculo === 'ESTAGIO';
   const abonos = abonosDosPedidos(pedidos);
@@ -214,7 +214,9 @@ export function bancoDeHoras({
   for (let d = de; d <= ate; d = somarDias(d, 1)) {
     const x = dia(d);
     const vale = conta(d) && !x.apuracao_pendente && (!inicioBanco || d >= inicioBanco) && Boolean(inicioBanco);
-    dias.push({ ...x, conta: vale, saldo: vale ? x.saldo : null });
+    // O fechamento impede somar de novo o histórico, mas não apaga sua diferença diária.
+    const historicoCalculavel = conta(d) && !x.apuracao_pendente && Boolean(jornadaNaData(jornadas, d)) && Boolean(inicioHistorico) && d >= inicioHistorico;
+    dias.push({ ...x, conta: vale, diferenca_dia: vale || historicoCalculavel ? x.saldo : null, saldo: vale ? x.saldo : null });
     if (vale) for (const k of Object.keys(periodo)) periodo[k] += x[k];
   }
   // Saldo do banco: do início do banco até o último dia que conta.

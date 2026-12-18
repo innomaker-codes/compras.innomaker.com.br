@@ -136,7 +136,8 @@ test('Financeiro oficial reúne todas as telas em abas internas e mantém o aces
   // Clientes continua acessível pelo endereço, mas saiu do menu ADM.
   assert.ok(!ajustes.includes('Clientes e fornecedores'));
   assert.doesNotMatch(app, /rota: 'clientes', rotulo: 'Clientes'/);
-  assert.match(app, /rota: 'rh-calendario', rotulo: 'Calendário'/);
+  assert.match(app, /rota: 'calendario', rotulo: 'Calendário'/);
+  assert.doesNotMatch(app, /rota: 'rh-calendario'/);
   // Endereços antigos do Financeiro teste levam às telas oficiais.
   assert.equal(PAGINAS['clientes-fornecedores-teste'].redireciona, 'clientes');
   assert.equal(PAGINAS['financeiro-teste'].redireciona, 'financeiro');
@@ -222,6 +223,22 @@ test('aprovações financeiras ficam na central, com um único cabeçalho e sem 
   const antigo = new Saida();
   await PAGINAS['fin-aprovacoes'].montar(antigo, new URLSearchParams());
   assert.match(antigo.texto(), /data-aprovacoes-pagamentos/);
+});
+
+test('todas as categorias da central oferecem Para aprovar e Já decidi, inclusive sem pendências', async () => {
+  for (const tipo of ['compras','reembolsos','horas','rh','folha','calendario','pagamentos']) {
+    for (const modo of ['pendentes','decididos']) {
+      const el = new Saida();
+      await PAGINAS.aprovacoes.montar(el, new URLSearchParams({tipo,modo}));
+      const barra = el.querySelector('[data-modo]');
+      assert.equal(barra.hidden,false,`${tipo}: barra visível`);
+      assert.match(barra.innerHTML,/Para aprovar/);assert.match(barra.innerHTML,/Já decidi/);
+      assert.ok(barra.innerHTML.includes(`data-id="${modo}" aria-pressed="true"`),`${tipo}: modo selecionado`);
+      assert.match(el.querySelector('[data-abas]').innerHTML,/data-id="folha"/);
+      assert.match(el.querySelector('[data-abas]').innerHTML,/data-id="calendario"/);
+      if(modo==='decididos')assert.doesNotMatch(el.querySelector('[data-corpo]').innerHTML,/Carregando decisões/);
+    }
+  }
 });
 
 test('contas avulsas e arquivos abrem dentro das páginas canônicas', async () => {
@@ -343,29 +360,27 @@ test('perfis de solicitante não liberam financeiro, etiquetas ou administraçã
   email = 'solicitante.teste@innomaker.test'; limparCache();
   const me = await (await fetch('/api/me')).json();
   estado.usuario = me.usuario;
-  for (const rota of ['pagamentos', 'centros-gastos', 'etiquetas', 'planilha-horarios', 'rh-calendario']) assert.equal(Boolean(PAGINAS[rota].ver()), false, rota);
+  for (const rota of ['pagamentos', 'centros-gastos', 'etiquetas', 'planilha-horarios']) assert.equal(Boolean(PAGINAS[rota].ver()), false, rota);
   assert.equal(PAGINAS.estoque.ver, undefined);
   for (const rota of ['acessos', 'configuracoes', 'auditoria', 'indicadores', 'emails']) assert.equal(PAGINAS[rota].adm, true, rota);
 });
 
 test('telas juntadas: os endereços antigos levam à tela única e as únicas abrem para todos', async () => {
-  // Calendário e Inspeções ficam dentro de Tarefas (09/12/2026): o Calendário é uma aba e as inspeções são cartões do quadro.
-  const leva = { calendario: 'tarefas', 'minhas-inspecoes': 'tarefas', 'inspecoes-geral': 'inspecoes', 'calendario-geral': 'tarefas', 'manutencao-calendario': 'tarefas', vouchers: 'centros-gastos', 'financeiro-teste': 'financeiro' };
+  // Calendário está somente em Minhas; seus endereços antigos apontam para a tela única.
+  const leva = { 'rh-calendario':'calendario', 'minhas-inspecoes': 'tarefas', 'inspecoes-geral': 'inspecoes', 'calendario-geral': 'calendario', 'manutencao-calendario': 'calendario', feriados:'calendario', vouchers: 'centros-gastos', 'financeiro-teste': 'financeiro' };
   for (const [antigo, novo] of Object.entries(leva)) {
     assert.equal(PAGINAS[antigo].redireciona, novo, antigo);
     assert.equal(typeof PAGINAS[novo].montar, 'function', novo);
   }
-  assert.equal(PAGINAS.calendario.parametros, 'aba=calendario');
-  assert.equal(PAGINAS['calendario-geral'].parametros, 'aba=calendario');
   // As telas únicas não são mais só do ADM; a de Inspeções fica sob o menu Tarefas.
-  for (const rota of ['inspecoes', 'tarefas']) assert.ok(!PAGINAS[rota].adm && !PAGINAS[rota].ver, rota);
+  for (const rota of ['inspecoes', 'tarefas','calendario']) assert.ok(!PAGINAS[rota].adm && !PAGINAS[rota].ver, rota);
   assert.equal(PAGINAS.inspecoes.menu, 'tarefas');
   // O cadastro de centros de custo é do ADM (ADM › Centros de custo); o Financeiro fica com gastos, vouchers e tetos.
   assert.equal(PAGINAS.centros.menu, undefined);
   // O menu tem um item só por assunto.
   const app = await readFile(new URL('../public/js/app.js', import.meta.url), 'utf8');
-  for (const rota of ['tarefas', 'centros', 'centros-gastos', 'disponibilidade']) assert.equal([...app.matchAll(new RegExp(`rota: '${rota}'`, 'g'))].length, 1, rota);
-  for (const antigo of ['calendario', 'inspecoes', 'minhas-inspecoes', 'calendario-geral', 'inspecoes-geral', 'manutencao-calendario', 'vouchers']) assert.doesNotMatch(app, new RegExp(`rota: '${antigo}'`), antigo);
+  for (const rota of ['tarefas', 'calendario','centros', 'centros-gastos', 'disponibilidade']) assert.equal([...app.matchAll(new RegExp(`rota: '${rota}'`, 'g'))].length, 1, rota);
+  for (const antigo of ['rh-calendario','inspecoes', 'minhas-inspecoes', 'calendario-geral', 'inspecoes-geral', 'manutencao-calendario', 'vouchers']) assert.doesNotMatch(app, new RegExp(`rota: '${antigo}'`), antigo);
   // O manual não mostra "Abrir a tela" para o que a pessoa não abre.
   const { abre } = await import('../public/js/ui.js');
   estado.podeAbrir = (rota) => rota !== 'acompanhamento';
@@ -373,7 +388,7 @@ test('telas juntadas: os endereços antigos levam à tela única e as únicas ab
     assert.equal(abre('acompanhamento?x=1'), false);
     const el = new Saida();
     await PAGINAS.manual.montar(el, new URLSearchParams());
-    assert.ok(!el.texto().includes('href="#/acompanhamento"') && el.texto().includes('href="#/tarefas?aba=calendario"'));
+    assert.ok(!el.texto().includes('href="#/acompanhamento"') && el.texto().includes('href="#/calendario"'));
   } finally { delete estado.podeAbrir; }
 });
 

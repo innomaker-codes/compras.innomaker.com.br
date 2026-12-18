@@ -693,6 +693,7 @@ select[size] option:checked { background: var(--verde-claro); color: var(--tinta
 .ag-mes-titulo { color: var(--ag-verde); font-weight: 800; font-size: 24px; text-transform: uppercase; letter-spacing: 1px; margin: 0 0 14px; }
 .ag-linha { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; padding: 10px 14px; background: var(--superficie); border: 1px solid var(--linha); border-radius: 12px; box-shadow: 0 4px 12px rgb(0 0 0 / 4%); font-size: 15px; line-height: 1.35; }
 .ag-linha > div { flex: 1; min-width: 0; }
+.ag [data-ag-abrir], .ag [role="button"][data-ag-item] { cursor:pointer; }
 .ag-sem { color: var(--tinta-2); }
 .ag-desc { color: var(--tinta-2); font-style: italic; }
 .ag-chip { display: inline-block; margin-left: 4px; padding: 2px 8px; border-radius: 999px; font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .4px; color: var(--ag-verde-forte); background: color-mix(in srgb, var(--ag-verde) 12%, transparent); vertical-align: 1px; }

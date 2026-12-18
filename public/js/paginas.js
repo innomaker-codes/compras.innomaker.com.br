@@ -8,7 +8,6 @@ import { inicio, indicadores, emails } from './telas/painel.js';
 import { manual } from './telas/manual.js';
 import {painelRh} from './telas/rh-painel.js';
 import {pedidosGestaoRh} from './telas/rh-pedidos.js';
-import { calendarioRh } from './telas/rh-calendario.js';
 import {creditosRh} from './telas/rh-creditos.js';
 import {manualBancoRh} from './telas/rh-manual.js';
 import {conexaoGoogleRh} from './telas/rh-google.js';
@@ -53,12 +52,12 @@ import { faq } from './telas/faq.js';
 import * as eng from './telas/engenharia.js';
 import * as rh from './telas/rh.js';
 import { planilhaHoras } from './telas/planilha-horas.js';
-import { tarefas } from './telas/tarefas.js';
+import { tarefas, calendario } from './telas/tarefas.js';
 import { disponibilidade } from './telas/disponibilidade.js';
 import { projetoEquipe, projetoDisponibilidade } from './telas/projeto-equipe.js';
 
 export const PAGINAS = {
-  'rh-calendario': calendarioRh,
+  'rh-calendario': leva('calendario'),
   'rh-painel':painelRh,'rh-pedidos':pedidosGestaoRh,'rh-creditos':creditosRh,'rh-manual':manualBancoRh,'rh-google':conexaoGoogleRh,
   financeiro: financeiroOficial(finRel.finPainel, 'fin-painel'),
   'clientes-fornecedores': cadastroFinanceiro(finCfg.finPessoas),
@@ -66,10 +65,9 @@ export const PAGINAS = {
   inicio, projetos, projeto, dashboard, solicitar, aprovacoes, minhas, pedido, cotacoes, comprar,
   acompanhamento, consulta,
   // Uma tela por assunto, para todos (cada pessoa vê o que é seu ou de que cuida). Os endereços antigos levam a elas.
-  // Calendário e Inspeções saíram do menu (09/12/2026): o Calendário é uma aba de Tarefas e as inspeções
-  // pendentes são cartões do quadro de Tarefas; a tela completa de Inspeções continua (aberta pelo quadro).
-  calendario: leva('tarefas', 'aba=calendario'), inspecoes: { ...inspecoes, menu: 'tarefas' },
-  'calendario-geral': leva('tarefas', 'aba=calendario'), 'manutencao-calendario': leva('tarefas', 'aba=calendario'),
+  // Calendário único no menu Minhas; as inspeções continuam ligadas ao quadro de Tarefas.
+  calendario, inspecoes: { ...inspecoes, menu: 'tarefas' },
+  'calendario-geral': leva('calendario'), 'manutencao-calendario': leva('calendario'),
   'inspecoes-geral': leva('inspecoes'), 'minhas-inspecoes': leva('tarefas'),
   // Engenharia › Disponibilidade (da Central de RH antiga): Gerentes e Diretores dos centros, RH e ADM.
   disponibilidade,
@@ -125,7 +123,7 @@ export const PAGINAS = {
   'manutencao-faq': faq, 'manutencao-manual': manual,
   // Engenharia: cronogramas (Gantt, quadro, lista) e HH dos projetos (Financeiro). Feriados (17/12/2026): no Calendário.
   // Cronogramas saiu do menu: a lista é Engenharia › Projetos (cada projeto tem a aba Cronograma).
-  cronogramas: leva('projetos'), cronograma: eng.cronograma, feriados: leva('tarefas', 'aba=calendario'),
+  cronogramas: leva('projetos'), cronograma: eng.cronograma, feriados: leva('calendario'),
   // Tarefas: as do cronograma e as avulsas de cada pessoa. "Minhas tarefas" (antigo) leva para cá.
   tarefas, 'minhas-tarefas': leva('tarefas'),
   'fin-hh': { ...eng.finHH, menu: 'fin-hh', ver: veFinanceiro },

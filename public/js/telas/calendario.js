@@ -1,7 +1,7 @@
-// Calendário único (Tarefas › Calendário desde 09/12/2026), para todos: tudo o que é da pessoa ou de que ela
+// Calendário único em Minhas › Calendário, para todos: tudo o que é da pessoa ou de que ela
 // cuida, em camadas (Minhas datas, Compras, Financeiro, Empréstimos LAVA, Manutenção, Engenharia, RH, Eventos
 // da empresa, Férias e folgas, Feriados). Cada camada liga e desliga; a escolha fica guardada no navegador.
-// Os calendários antigos (Suprimentos, Manutenção e o próprio #/calendario) levam a Tarefas › Calendário.
+// Os calendários antigos do RH, Tarefas, Suprimentos e Manutenção levam a #/calendario.
 //
 // Desde 15/12/2026 desenhado com o EventCalendar (MIT, public/js/vendor/event-calendar.esm.js), carregado só
 // no navegador: Mês, Semana e Lista. As tarefas de Engenharia aparecem do início ao fim. Clicar numa tarefa
@@ -40,7 +40,7 @@ function paraCalendario(ev, i) {
     title: ev.titulo,
     startEditable: Boolean(ev.arrasta),
     durationEditable: false,
-    classNames: [`cam-${ev.camada.toLowerCase()}`, ev.atrasado && 'atrasado', ev.finalizado && 'finalizado', ev.arrasta && 'arrasta'].filter(Boolean),
+    classNames: [`cam-${(ev.camada_origem || ev.camada).toLowerCase()}`, ev.atrasado && 'atrasado', ev.finalizado && 'finalizado', ev.arrasta && 'arrasta'].filter(Boolean),
     extendedProps: { ev },
   };
   if (!hora) e.end = diaMais(ev.data, 1);
@@ -53,11 +53,16 @@ export const calendarioGeral = {
   async montar(el, _params, { abrirTarefa, novaTarefa, camadas: camadasVisiveis, chave = 'calendario' } = {}) {
     const chaveCamadas = chave === 'calendario' ? CHAVE : `${chave}-camadas-ocultas`;
     const chaveVisao = chave === 'calendario' ? CHAVE_VISAO : `${chave}-visao`;
-    const ocultas = new Set(lerLocal(chaveCamadas, []).filter((id) => !['ANIVERSARIOS', 'FERIADOS'].includes(id)));
+    const chaveVersao = `${chaveCamadas}-versao`;
+    const migrarEventos = lerLocal(chaveVersao, 0) < 1;
+    const ocultas = new Set(lerLocal(chaveCamadas, []).filter((id) => !['ANIVERSARIOS', 'FERIADOS'].includes(id) && !(migrarEventos && id === 'EVENTOS')));
+    // A preferência do antigo filtro Eventos da empresa não deve ocultar também aniversários e feriados.
+    gravarLocal(chaveCamadas, [...ocultas]);
+    gravarLocal(chaveVersao, 1);
     let dados = { camadas: [], eventos: [] };
     let periodo = null;
     let pedido = 0;
-    el.innerHTML = h`<div class="cal-edicao" data-edicao hidden></div><div class="camadas cal-camadas" role="group" aria-label="Camadas" data-camadas></div><div class="cal-ec" data-ec></div><div class="cal-agenda" data-agenda hidden></div>`.toString();
+    el.innerHTML = h`<div class="cal-edicao" data-edicao hidden></div><div class="camadas cal-camadas" role="group" aria-label="Camadas" data-camadas></div><div class="nota" data-cal-ocultos hidden>Há registros neste período, mas os filtros estão ocultando todos. <button type="button" class="btn btn-pequeno" data-cal-mostrar>Mostrar tudo</button></div><div class="cal-ec" data-ec></div><div class="cal-agenda" data-agenda hidden></div>`.toString();
     const caixaEdicao = el.querySelector('[data-edicao]');
     const caixaCamadas = el.querySelector('[data-camadas]');
     const alvo = el.querySelector('[data-ec]');
@@ -74,7 +79,9 @@ export const calendarioGeral = {
     };
     const aplicar = () => {
       desenharCamadas();
-      ec?.setOption('events', dados.eventos.filter((ev) => !ocultas.has(camadaDoFiltro(ev))).map(paraCalendario));
+      const visiveis = dados.eventos.filter((ev) => !ocultas.has(camadaDoFiltro(ev)));
+      el.querySelector('[data-cal-ocultos]').hidden = emAgenda || !dados.eventos.length || Boolean(visiveis.length);
+      ec?.setOption('events', visiveis.map(paraCalendario));
     };
     // Apenas ADM e RH: uma entrada única para todos os tipos de evento.
     const desenharEdicao = async () => {
@@ -94,6 +101,9 @@ export const calendarioGeral = {
       await desenharEdicao();
     };
     const recarregarTudo = async () => { await carregar(); if (agenda && emAgenda) await agenda.recarregar(); };
+    el.querySelector('[data-cal-mostrar]').addEventListener('click', () => {
+      ocultas.clear();gravarLocal(chaveCamadas, []);aplicar();
+    });
     caixaEdicao.addEventListener('click', async (ev) => {
       const b = ev.target.closest('[data-cal]');
       if (!b) return;
@@ -175,9 +185,9 @@ export const calendarioGeral = {
           } catch (e) { avisar(e.message, 'erro'); }
           return;
         }
-        if (ev.feriado || ev.evento) abrirItem(ev, async () => { await desenharEdicao(); });
-        else if (ev.tarefa && abrirTarefa) abrirTarefa(ev.tarefa);
-        else if (ev.link) location.hash = `#/${ev.link}`;
+        if (ev.tarefa && abrirTarefa) {
+          try { await abrirTarefa(ev.tarefa); } catch (e) { avisar(e.message, 'erro'); }
+        } else abrirItem(ev, async () => { await desenharEdicao(); });
       },
       dateClick: novaTarefa ? (info) => novaTarefa(isoLocal(info.date)) : undefined,
       eventDrop: async (info) => {
@@ -201,6 +211,7 @@ export const calendarioGeral = {
       gravarLocal(chaveVisao, 'agenda');
       alvo.classList.add('em-agenda');
       caixaCamadas.hidden = true;
+      el.querySelector('[data-cal-ocultos]').hidden = true;
       caixaAgenda.hidden = false;
       ec.setOption('customButtons', botaoAgenda(true));
       if (agenda) await agenda.recarregar();
@@ -212,6 +223,7 @@ export const calendarioGeral = {
       alvo.classList.remove('em-agenda');
       caixaCamadas.hidden = false;
       caixaAgenda.hidden = true;
+      aplicar();
       ec.setOption('customButtons', botaoAgenda(false));
     }
     alvo.addEventListener('click', (ev) => {

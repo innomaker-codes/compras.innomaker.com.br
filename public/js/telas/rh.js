@@ -10,7 +10,7 @@ import {
 } from '../ui.js';
 import { pedir, clicar, telaHoras } from './engenharia.js';
 import { visualRh, cabecalhoRh } from '../rh-visual.js';
-import {duracaoBanco,resumoDiasBanco,tabelaDiasBanco,observacaoBanco} from './rh-banco-tabela.js';
+import {duracaoBanco,diferencaDiaBanco,resumoDiasBanco,tabelaDiasBanco,observacaoBanco} from './rh-banco-tabela.js';
 import {novaSolicitacaoRh} from './solicitacao-rh-dialogo.js';
 import {ajustarPonto,avisosPontoHtml,previaPontoHtml} from './ponto-ajuste-dialogo.js';
 import {faixasFolga} from './solicitacao-rh-modelo.js';
@@ -98,7 +98,7 @@ async function telaBanco(el, { usuarioId = null, pessoas = null, cabecalhoPropri
     relatorioBanco: () => relatorioMensal(),
     sincronizarBanco: async () => { const r=await api('/api/rh/ponto/sincronizar',{metodo:'POST',dados:{}});if(!r.ligado)throw Error('Configure a integração com o PontoFácil antes de atualizar as batidas.');avisar(`PontoFácil atualizado: ${r.batidas} batidas.`);await carregar(); },
     periodoBanco: async (v) => { if (['semanal', 'mensal', 'todos'].includes(v)) { modo = v; await carregar(); } },
-    csvBanco: () => baixarCsv(`banco-${d.funcionario.usuario_id}-${mes}.csv`, [['Data', 'Previsto (min)', 'Trabalhado (min)', 'Abono (min)', 'Saldo (min)', 'Marcações'], ...d.dias.map((x) => [dataBR(x.data), x.previsto, x.trabalhado, x.abono, x.saldo, x.marcacoes.map((m) => `${m.tipo} ${m.hora}`).join(' / ')])]),
+    csvBanco: () => baixarCsv(`banco-${d.funcionario.usuario_id}-${mes}.csv`, [['Data', 'Previsto (min)', 'Trabalhado (min)', 'Abono (min)', 'Diferença do dia (min)', 'Saldo apurado (min)', 'Marcações'], ...d.dias.map((x) => [dataBR(x.data), x.previsto, x.trabalhado, x.abono, diferencaDiaBanco(x), x.saldo, x.marcacoes.map((m) => `${m.tipo} ${m.hora}`).join(' / ')])]),
     // Batida que faltou, errada ou a mais: a pessoa pede, o RH aprova e o sistema grava no PontoFácil.
     pedirAjuste: async (alvo) => {
       try {

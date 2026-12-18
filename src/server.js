@@ -31,6 +31,7 @@ import { rotasManutencao } from './routes/manutencao.js';
 import { rotasFaq } from './routes/faq.js';
 import { rotasCalendario } from './routes/calendario.js';
 import { rotasCalendarioMudancas } from './routes/calendario-mudancas.js';
+import { rotasHistoricoAprovacoes } from './routes/aprovacoes-historico.js';
 import { rotasFin } from './routes/fin.js';
 import { rotasFinConfig } from './routes/fin-config.js';
 import { rotasFinAcertos } from './routes/fin-acertos.js';
@@ -160,6 +161,7 @@ export async function criarServidor() {
   api.use(rotasEquipe);
   api.use(rotasCotacoesLista);
   api.use(rotasPedidos);
+  api.use(rotasHistoricoAprovacoes);
   api.use(rotasCompras);
   api.use(rotasFinanceiro);
   api.use(rotasEstoque);

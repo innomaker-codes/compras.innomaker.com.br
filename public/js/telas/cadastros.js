@@ -714,7 +714,7 @@ export const configuracoes = {
   adm: true,
   entidades: ['configuracao', 'rh_estrutura'],
   async montar(el, params) {
-    if (params?.get('aba') === 'eventos') { location.hash = '#/tarefas?aba=calendario'; return {}; }
+    if (params?.get('aba') === 'eventos') { location.hash = '#/calendario'; return {}; }
     let aba = ['regras', 'estrutura'].includes(params?.get('aba')) ? params.get('aba') : 'regras';
     let filho = null;
     const desenhar = async () => {

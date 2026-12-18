@@ -829,7 +829,7 @@ export const aprovacoes = {
     let tipo = pedido === 'pagamentos' ? (vePagamentos ? 'pagamentos' : 'compras') : ['reembolsos', 'horas', 'rh', 'folha', 'calendario'].includes(pedido) ? pedido : 'compras';
     let visaoPagamentos = null;
     let geracao = 0;
-    let modo = 'pendentes';
+    let modo = params?.get('modo') === 'decididos' ? 'decididos' : 'pendentes';
     let dados = { itens: [], fechamentos: [], mudancas: [], decididos: [], reembolsos: [], reembolsos_decididos: [] };
     const [fCompras, fReembolsos] = await Promise.all([
       criarFiltros({ busca: 'Pedido, item, solicitante ou centro de custo', extras: [
@@ -879,18 +879,30 @@ export const aprovacoes = {
         ['reembolsos', 'Reembolsos', dados.reembolsos.length],
         ['horas', 'Horas', estado.pendencias?.horas_aprovar || 0],
         ['rh', 'Folgas e férias', estado.pendencias?.rh_aprovar || 0],
-        ...(estado.pendencias?.folha_aprovar ? [['folha', 'Folha do mês', estado.pendencias.folha_aprovar]] : tipo === 'folha' ? [['folha', 'Folha do mês']] : []),
+        ['folha', 'Folha do mês', estado.pendencias?.folha_aprovar || 0],
         // Calendário (17/12/2026): feriados e eventos pedidos pelo ADM ou pelo RH, para o Diretor da Diretoria.
-        ...(estado.pendencias?.calendario_aprovar ? [['calendario', 'Calendário', estado.pendencias.calendario_aprovar]] : tipo === 'calendario' ? [['calendario', 'Calendário']] : []),
+        ['calendario', 'Calendário', estado.pendencias?.calendario_aprovar || 0],
         ...(vePagamentos ? [['pagamentos', 'Pagamentos']] : []),
       ];
       el.querySelector('[data-abas]').innerHTML = h`<label class="aprovacoes-seletor">Tipo de aprovação<select data-tipo-aprovacao>${listaAbas.map(([valor, rotulo, n]) => h`<option value="${valor}" ${valor === tipo ? 'selected' : ''}>${rotulo}${n ? ` (${n})` : ''}</option>`)}</select></label>${abas(listaAbas, tipo)}`.toString();
       const embutida = EMBUTIDAS.includes(tipo);
-      el.querySelector('[data-modo]').hidden = embutida;
+      el.querySelector('[data-modo]').hidden = false;
       el.querySelector('[data-painel-filtros]').hidden = embutida;
       el.querySelector('[data-filtros-ativos]').textContent = filtros().ativo() ? '(ativos)' : '';
+      const nPend = { compras:nCompras(),reembolsos:dados.reembolsos.length,horas:estado.pendencias?.horas_aprovar,rh:estado.pendencias?.rh_aprovar,folha:estado.pendencias?.folha_aprovar,calendario:estado.pendencias?.calendario_aprovar }[tipo] || 0;
+      el.querySelector('[data-modo]').innerHTML = h`<div role="group" aria-label="Situação">
+        <button type="button" class="segmento" data-acao="modo" data-id="pendentes" aria-pressed="${String(modo === 'pendentes')}">Para aprovar${nPend ? h` <span class="cont">${nPend}</span>` : ''}</button>
+        <button type="button" class="segmento" data-acao="modo" data-id="decididos" aria-pressed="${String(modo === 'decididos')}">Já decidi</button></div>`.toString();
       if (embutida) {
         const corpo = el.querySelector('[data-corpo]');
+        if (modo === 'decididos') {
+          visaoPagamentos = null;
+          corpo.innerHTML = '<p class="carregando">Carregando decisões…</p>';
+          const { historicoAprovacoes } = await import('./aprovacoes-historico.js');
+          const html = await historicoAprovacoes(tipo);
+          if (rodada === geracao) { corpo.innerHTML = html.toString();visaoPagamentos = { recarregar: desenhar }; }
+          return;
+        }
         corpo.innerHTML = tipo === 'pagamentos' ? '<div data-aprovacoes-embutida data-aprovacoes-pagamentos></div>' : '<div data-aprovacoes-embutida></div>';
         const alvo = corpo.querySelector('[data-aprovacoes-embutida]');
         // Os botões e abas da tela embutida pertencem apenas a ela.
@@ -916,10 +928,6 @@ export const aprovacoes = {
         return;
       }
       visaoPagamentos = null;
-      const nPend = tipo === 'compras' ? nCompras() : dados.reembolsos.length;
-      el.querySelector('[data-modo]').innerHTML = h`<div role="group" aria-label="Situação">
-        <button type="button" class="segmento" data-acao="modo" data-id="pendentes" aria-pressed="${String(modo === 'pendentes')}">Para aprovar${nPend ? h` <span class="cont">${nPend}</span>` : ''}</button>
-        <button type="button" class="segmento" data-acao="modo" data-id="decididos" aria-pressed="${String(modo === 'decididos')}">Já decidi</button></div>`.toString();
       const corpo = el.querySelector('[data-corpo]');
       const f = filtros();
       if (tipo === 'reembolsos') {

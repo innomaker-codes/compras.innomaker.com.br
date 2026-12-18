@@ -74,7 +74,7 @@ rotasCalendarioMudancas.post('/calendario/mudancas/:id/decidir', mutacao(async (
   await auditar('calendario_mudanca', m.id, aprovar ? 'Aprovado' : 'Recusado', { estado: 'AGUARDANDO' }, { estado: aprovar ? 'APROVADA' : 'RECUSADA' }, motivo);
   await notificar([m.solicitado_por], {
     titulo: aprovar ? 'Calendário: mudança aprovada' : 'Calendário: mudança recusada',
-    texto: `${m.resumo}${motivo ? `\n${aprovar ? 'Observação' : 'Motivo'}: ${motivo}` : ''}`, link: 'tarefas?aba=calendario',
+    texto: `${m.resumo}${motivo ? `\n${aprovar ? 'Observação' : 'Motivo'}: ${motivo}` : ''}`, link: 'calendario',
   });
   if (alvo) avisar(alvo.entidade, alvo.id);
   avisar('calendario_mudanca', m.id);
@@ -112,7 +112,7 @@ rotasCalendarioMudancas.get('/calendario/agenda', async (req, res) => {
   const todos = u.adm || pode(u, 'rh');
   const eventos = (await db.query(
     `select e.id, e.titulo, e.data::text as data, e.data_fim::text as data_fim, to_char(e.hora_inicio, 'HH24:MI') as hora_inicio,
-            to_char(e.hora_fim, 'HH24:MI') as hora_fim, e.descricao, e.usuario_id, p.nome as pessoa_nome, e.versao,
+            to_char(e.hora_fim, 'HH24:MI') as hora_fim, e.descricao,e.local,e.retorno::text as retorno, e.usuario_id, p.nome as pessoa_nome, e.versao,
             t.id as tipo_id, t.nome as tipo_nome, t.modo, t.abona, t.dobra, t.cor, t.icone
        from rh_eventos e join rh_tipos_evento t on t.id = e.tipo_id left join usuarios p on p.id = e.usuario_id
       where e.ativo and e.data <= $2 and e.data_fim >= $1 and ($3 or e.usuario_id is null or e.usuario_id = $4)

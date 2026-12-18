@@ -37,8 +37,8 @@ function montarItens(d) {
   for (const e of d.eventos) {
     itens.push({
       kind: 'evento', cat: e.tipo_nome, titulo: e.titulo, data: e.data, fim: e.data_fim, hora_inicio: e.hora_inicio, hora_fim: e.hora_fim,
-      desc: [e.descricao, e.pessoa_nome ? `só ${e.pessoa_nome}` : ''].filter(Boolean).join(' · '), abona: e.abona,
-      evento: { id: e.id, titulo: e.titulo, tipo_id: e.tipo_id, usuario_id: e.usuario_id, data: e.data, data_fim: e.data_fim, hora_inicio: e.hora_inicio, hora_fim: e.hora_fim, descricao: e.descricao, versao: e.versao },
+      desc: [e.descricao, e.pessoa_nome ? `só ${e.pessoa_nome}` : ''].filter(Boolean).join(' · '), abona: e.abona,local:e.local,retorno:e.retorno,
+      evento: { id: e.id, titulo: e.titulo, tipo_id: e.tipo_id, usuario_id: e.usuario_id, data: e.data, data_fim: e.data_fim, hora_inicio: e.hora_inicio, hora_fim: e.hora_fim, descricao: e.descricao,local:e.local,retorno:e.retorno, versao: e.versao },
     });
   }
   // Aniversários: um por ano dentro do período (29/02 cai em 28/02 nos anos sem o dia).
@@ -52,7 +52,7 @@ function montarItens(d) {
   // Retorno das férias coletivas: o próximo dia útil (sem sábado, domingo e feriado).
   const folgas = new Set(d.feriados.map((f) => f.data));
   for (const x of itens) {
-    if (!ehFerias(x)) continue;
+    if (!ehFerias(x) || x.retorno) continue;
     let r = somar(x.fim, 1);
     while ([0, 6].includes(diaSemana(r)) || folgas.has(r)) r = somar(r, 1);
     x.retorno = r;
@@ -89,7 +89,7 @@ function linha(x, editar) {
   const alterar = editar && x.kind !== 'aniversario' ? h`<button type="button" class="btn btn-pequeno ag-alterar" data-ag-item="${x.idx}">Alterar</button>` : '';
   if (x.kind === 'aniversario') {
     const foto = x.foto ? h`<img class="ag-foto" src="/api/calendario/aniversarios/${x.usuario_id}/foto" alt="" loading="lazy">` : h`<span class="ag-foto ag-bolo" aria-hidden="true">🎂</span>`;
-    return h`<div class="ag-linha">${botaoGoogle(x)}${foto}<div><strong>${Number(dia(x.data))} de ${mesNome(x.data)}, ${SEMANA[diaSemana(x.data)]}</strong> - Aniversário de <strong>${x.titulo}</strong></div></div>`;
+    return h`<div class="ag-linha" data-ag-abrir="${x.idx}">${botaoGoogle(x)}${foto}<div role="button" tabindex="0" data-ag-item="${x.idx}"><strong>${Number(dia(x.data))} de ${mesNome(x.data)}, ${SEMANA[diaSemana(x.data)]}</strong> - Aniversário de <strong>${x.titulo}</strong></div></div>`;
   }
   const chip = h`<span class="ag-chip">${x.cat}</span>`;
   if (x.fim !== x.data) {
@@ -98,15 +98,15 @@ function linha(x, editar) {
     const texto = normal(x.cat).includes('trabalho')
       ? h`<strong>${per}</strong> - <strong>${x.titulo}</strong>${desc}`
       : h`<strong>${x.titulo}</strong>: <strong>${per}</strong>${x.abona ? h` <strong>(dia de folga)</strong>` : ''}${desc}`;
-    return h`<div class="ag-linha">${botaoGoogle(x)}<div>${texto} ${chip}</div>${alterar}</div>`;
+    return h`<div class="ag-linha" data-ag-abrir="${x.idx}">${botaoGoogle(x)}<div role="button" tabindex="0" data-ag-item="${x.idx}">${texto} ${chip}</div>${alterar}</div>`;
   }
   const hora = x.hora_inicio ? ` (${x.hora_inicio}${x.hora_fim ? ` – ${x.hora_fim}` : ''})` : '';
-  return h`<div class="ag-linha">${botaoGoogle(x)}<div><strong>${Number(dia(x.data))} de ${mesNome(x.data)}, ${SEMANA[diaSemana(x.data)]}</strong> - <strong>${x.titulo}</strong>${hora}${desc} ${chip}</div>${alterar}</div>`;
+  return h`<div class="ag-linha" data-ag-abrir="${x.idx}">${botaoGoogle(x)}<div role="button" tabindex="0" data-ag-item="${x.idx}"><strong>${Number(dia(x.data))} de ${mesNome(x.data)}, ${SEMANA[diaSemana(x.data)]}</strong> - <strong>${x.titulo}</strong>${hora}${desc} ${chip}</div>${alterar}</div>`;
 }
 
-const faixaLetivo = (x) => h`<div class="ag-letivo"><h4>${x.titulo}</h4><p>${x.desc || 'Período letivo'}: ${br(x.data)} a ${br(x.fim)}</p></div>`;
+const faixaLetivo = (x) => h`<div class="ag-letivo" data-ag-abrir="${x.idx}"><h4 role="button" tabindex="0" data-ag-item="${x.idx}">${x.titulo}</h4><p>${x.desc || 'Período letivo'}: ${br(x.data)} a ${br(x.fim)}</p></div>`;
 
-const cartaoFerias = (x, editar) => h`<div class="ag-ferias"><div class="ag-ferias-topo"><h3>☀️ ${x.titulo} ☀️</h3></div><div class="ag-ferias-corpo">
+const cartaoFerias = (x, editar) => h`<div class="ag-ferias" data-ag-abrir="${x.idx}"><div class="ag-ferias-topo"><h3 role="button" tabindex="0" data-ag-item="${x.idx}">☀️ ${x.titulo} ☀️</h3></div><div class="ag-ferias-corpo">
   <div class="ag-ferias-item"><strong>Início:</strong> ${longa(x.data)}</div>
   <div class="ag-ferias-item"><strong>Término:</strong> ${longa(x.fim)}</div>
   <div class="ag-ferias-item"><strong>Retorno:</strong> ${longa(x.retorno)}</div>
@@ -173,12 +173,15 @@ export async function montarAgenda(el, { aoMudar } = {}) {
     const cat = ev.target.closest('[data-ag-cat]');
     if (cat) { f.cat = f.cat === cat.dataset.agCat ? '' : cat.dataset.agCat; desenhar(); return; }
     if (ev.target.closest('[data-ag-limpar]')) { f.busca = ''; f.cat = ''; el.querySelector('[data-ag-busca]').value = ''; desenhar(); return; }
-    const item = ev.target.closest('[data-ag-item]');
+    if (ev.target.closest('a')) return;
+    const item = ev.target.closest('[data-ag-item],[data-ag-abrir]');
     if (item) {
-      const x = itens[Number(item.dataset.agItem)];
-      if (x) abrirItem({ feriado: x.feriado || null, evento: x.evento || null, sub: x.cat }, aoMudar);
+      const x = itens[Number(item.dataset.agItem ?? item.dataset.agAbrir)];
+      if (x) abrirItem({ titulo:x.titulo,data:x.data,inicio:x.data,fim:x.fim,descricao:x.desc,local:x.local,retorno:x.retorno,hora_inicio:x.hora_inicio,hora_fim:x.hora_fim,
+        feriado: dados.pode_propor ? x.feriado || null : null, evento: dados.pode_propor ? x.evento || null : null, sub: x.cat }, aoMudar);
     }
   });
+  el.addEventListener('keydown',ev=>{if(['Enter',' '].includes(ev.key)&&ev.target.matches('[role="button"][data-ag-item]')){ev.preventDefault();ev.target.click();}});
   await carregar();
   return { recarregar: carregar };
 }

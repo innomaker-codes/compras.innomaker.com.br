@@ -46,22 +46,25 @@ export async function excluirItem(entidade, alvo) {
   return r;
 }
 
-// Clique num feriado ou evento (ADM e RH): os dados e os botões Editar e Excluir.
+// Todo item abre em pop-up; ações de edição dependem dos dados autorizados pelo servidor.
 export function abrirItem(ev, aoMudar) {
   const feriado = ev.feriado;
   const evento = ev.evento;
-  const alvo = feriado || evento;
+  const alvo = feriado || evento || {data:ev.inicio||ev.data,data_fim:ev.fim||ev.data,descricao:ev.descricao,local:ev.local,retorno:ev.retorno,hora_inicio:ev.hora_inicio,hora_fim:ev.hora_fim};
+  const edita = Boolean(feriado || evento);
   const dlg = painel({
-    titulo: feriado ? feriado.nome : evento.titulo,
+    titulo: feriado ? feriado.nome : evento?.titulo || ev.titulo,
     largo: false,
     corpo: h`<p><strong>${periodo(alvo)}</strong>${ev.sub ? h`<span class="sub">${ev.sub}</span>` : ''}</p>
-      ${(feriado?.observacao || evento?.descricao) ? h`<p>${feriado?.observacao || evento?.descricao}</p>` : ''}
-      ${evento?.local?h`<p>Local: ${evento.local}</p>`:''}${evento?.retorno?h`<p>Retorno: ${dataBR(evento.retorno)}</p>`:''}
-      <div class="acoes"><button type="button" class="btn btn-perigo" data-cal-item="excluir">Excluir</button><button type="button" class="btn btn-principal" data-cal-item="editar">Editar</button></div>`,
+      ${alvo.hora_inicio?h`<p>Horário: ${alvo.hora_inicio}${alvo.hora_fim?` a ${alvo.hora_fim}`:''}</p>`:''}
+      ${(feriado?.observacao || alvo.descricao) ? h`<p>${feriado?.observacao || alvo.descricao}</p>` : ''}
+      ${alvo.local?h`<p>Local: ${alvo.local}</p>`:''}${alvo.retorno?h`<p>Retorno: ${dataBR(alvo.retorno)}</p>`:''}
+      ${edita?h`<div class="acoes"><button type="button" class="btn btn-perigo" data-cal-item="excluir">Excluir</button><button type="button" class="btn btn-principal" data-cal-item="editar">Editar</button></div>`:''}
+      ${ev.link?h`<div class="acoes"><a class="btn" href="#/${ev.link}">Abrir detalhes</a></div>`:''}`,
   });
   dlg.addEventListener('click', async (e) => {
     const b = e.target.closest('[data-cal-item]');
-    if (!b) return;
+    if (!b || !edita) return;
     dlg.close();
     try {
       const entidade = feriado ? 'FERIADO' : 'EVENTO';

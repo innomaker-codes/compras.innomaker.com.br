@@ -6,6 +6,15 @@ import { instalarRetomada, temEdicaoPendente } from '../public/js/retomada.js';
 const jornada = { inicio: '2026-01-01', dias_semana: [1,2,3,4,5,6], entrada: '08:00', intervalo_inicio: '12:00', intervalo_fim: '13:00', saida: '17:00' };
 const batidas = (...horas) => horas.map((hora, i) => ({ hora, tipo: i % 2 ? 'SAIDA' : 'ENTRADA' }));
 
+test('diferença diária do histórico continua visível sem somar novamente ao fechamento', () => {
+  const banco=bancoDeHoras({de:'2026-12-14',ate:'2026-12-20',hoje:'2026-12-18',inicioBanco:'2026-12-16',inicioHistorico:'2026-12-14',jornadas:[jornada],
+    ponto:new Map([['2026-12-14',batidas('08:00','16:00')],['2026-12-16',batidas('08:00','17:00')],['2026-12-18',[{hora:'08:00',tipo:'ENTRADA'}]]]),
+    creditos:[{data:'2026-12-15',horas:10}]});
+  assert.deepEqual(banco.dias.map(d=>d.diferenca_dia),[-60,-480,0,-480,null,null,null]);
+  assert.deepEqual(banco.dias.map(d=>d.saldo),[null,null,0,-480,null,null,null]);
+  assert.equal(banco.periodo.saldo,-480);assert.equal(banco.saldo,120,'o fechamento de 10h recebe só a variação posterior');
+});
+
 test('almoço: só desconta minutos sobrepostos, sem descontar novamente a pausa registrada', () => {
   const dia = (marcacoes, j = jornada) => calcularDia({ data: '2026-12-14', jornada: j, marcacoes });
   assert.equal(dia(batidas('08:00','17:00')).trabalhado, 480);
@@ -37,7 +46,7 @@ test('planilha vencida não volta à jornada antiga nem à planilha anterior; vi
   const p3 = {inicio:'2027-01-01',planilha:true};
   assert.equal(jornadaNaData([antiga,p1,p2,p3],'2027-01-01'),p3);
   const banco=bancoDeHoras({de:'2026-12-16',ate:'2026-12-16',hoje:'2026-12-17',inicioBanco:'2026-12-16',jornadas:[antiga,p1,p2],ponto:new Map([['2026-12-16',batidas('08:00','17:00')]]),creditos:[{data:'2026-12-15',horas:10}]});
-  assert.equal(banco.dias[0].apuracao_pendente,true);assert.equal(banco.dias[0].saldo,null);assert.equal(banco.saldo,600,'sem inventar crédito ou dívida com a grade vencida');
+  assert.equal(banco.dias[0].apuracao_pendente,true);assert.equal(banco.dias[0].saldo,null);assert.equal(banco.dias[0].diferenca_dia,null);assert.equal(banco.saldo,600,'sem inventar crédito ou dívida com a grade vencida');
 });
 
 test('atualização preserva textos, seleções, caixas marcadas e anexos ainda não enviados', () => {

@@ -50,10 +50,9 @@ const MENU = [
   { rota: 'minhas', rotulo: 'Solicitações', icone: 'solicitacoes', n: ['correcoes', 'rascunhos', 'meus_reembolsos', 'om_atendo'] },
   // Aprovações tem duas abas: Compras e Reembolsos (o Gerente do centro aprova os reembolsos).
   { rota: 'aprovacoes', rotulo: 'Aprovações', icone: 'aprovacoes', n: ['aprovacoes'] },
-  // Tarefas (decisões de 09/12/2026): quadro com as tarefas (cronograma e avulsas) e as inspeções, o Calendário
-  // único e a Planilha de Horas, em abas. Os endereços antigos (Calendário, Inspeções, Suprimentos › Calendário,
-  // Calendário de manutenção, Minhas inspeções...) levam para cá.
+  // Tarefas reúne o quadro e a planilha. O calendário tem uma única entrada em Minhas.
   { rota: 'tarefas', rotulo: 'Tarefas', icone: 'lista', n: ['tarefas_novas', 'tarefas_devolvidas', 'tarefas_conferir', 'inspecoes_geral'] },
+  { rota: 'calendario', rotulo: 'Calendário', icone: 'calendario' },
   { rota: 'banco-horas', rotulo: 'Banco de Horas', icone: 'pessoas' },
   // Serviços: todos os projetos, para qualquer pessoa (os números só para quem pode ver).
   // Inventário: todos consultam (sem valores e sem alterar); Estoque e Suprimentos gerenciam.
@@ -68,7 +67,6 @@ const MENU = [
   // Gerentes e Diretores dos centros, o RH e o ADM.
   { rota: 'disponibilidade', rotulo: 'Disponibilidade', icone: 'grade', ver: () => estado.usuario.adm || pode('rh') || Boolean(estado.papeis?.disponibilidade) },
   { grupo: 'RH', ver: () => pode('rh') },
-  { rota: 'rh-calendario', rotulo: 'Calendário', icone: 'calendario', ver: () => pode('rh') },
   {rota:'rh-painel',rotulo:'Painel do RH',icone:'grade',ver:()=>pode('rh')},
   {rota:'rh-pedidos',rotulo:'Folgas e férias',icone:'calendario',ver:()=>pode('rh')},
   {rota:'rh-creditos',rotulo:'Créditos de horas',icone:'lista',ver:()=>pode('rh')},

@@ -65,7 +65,7 @@ const SECOES = [
   ['aprovacoes', 'Minhas', 'Aprovações', 'aprovacoes', 'Gerentes, Gestores e Diretores', [
     'Em Minhas › Aprovações, a aba Compras mostra os itens e as listas previstas que esperam você; a aba Reembolsos, os reembolsos; Horas, as horas lançadas nos seus projetos; Folgas e férias, os pedidos de RH de quem você é Gestor ou Diretor; Folha do mês, a folha que o RH mandou para você aprovar; e Calendário, os feriados e eventos que o ADM ou o RH pediram (para o Diretor da Diretoria).',
     'Marque vários itens e decida de uma vez: aprovar ou recusar. Recusar pede para onde o item volta (solicitante, Suprimentos ou encerrar) e a observação.',
-    '"Já decidi" mostra o que você já aprovou ou recusou.',
+    'Todas as categorias têm Para aprovar e Já decidi. Para aprovar lista as pendências; Já decidi mostra somente o que você aprovou ou recusou, com data, etapa e situação atual. Sua aprovação de uma etapa continua no histórico enquanto o pedido espera outra pessoa. Folha do mês e Calendário permanecem disponíveis mesmo sem pendências; Pagamentos exige acesso ao Financeiro.',
     'Se você não decidir, o sistema manda lembretes depois de alguns dias úteis e, no fim, avisa quem pediu e o ADM.',
     'Os lembretes automáticos são enviados em lote por pessoa e por execução: as aprovações elegíveis vêm em um único e-mail, com os links de cada pendência. O sino continua mostrando cada aviso.',
     'As rotinas diárias começam às 9h, no horário de Brasília. O ADM altera o horário comum em Configurações › Regras gerais › Lembretes e rotinas. O resumo de segunda-feira usa o mesmo horário.',
@@ -82,19 +82,20 @@ const SECOES = [
     'Os itens aprovados entram no inventário com classificação, local e destino; equipamentos têm uma linha por unidade, com a série.',
   ]],
 
-  ['calendario', 'Minhas', 'Calendário', 'tarefas?aba=calendario', 'Todos', [
-    'RH e ADM também acessam RH › Calendário, com eventos, feriados e aniversariantes. Na visão Lista, use Editar ou Excluir; a mudança só é publicada depois da aprovação.',
-    'O Calendário é uma aba de Tarefas. É um calendário só, em camadas: Minhas datas (para todos), Compras (Suprimentos e Consulta veem todas; Gerente, Diretor e substituto, as dos centros de que cuidam), Financeiro (vencimentos), Empréstimos LAVA (Estoque e Suprimentos) e Manutenção (gestão).',
+  ['calendario', 'Minhas', 'Calendário', 'calendario', 'Todos', [
+    'O Calendário fica apenas em Minhas › Calendário, para todos, incluindo RH e ADM. Na visão Lista, RH e ADM usam Editar ou Excluir; a mudança só é publicada depois da aprovação.',
+    'É um calendário só, em camadas: Minhas datas (para todos), Compras (Suprimentos e Consulta veem todas; Gerente, Diretor e substituto, as dos centros de que cuidam), Financeiro (vencimentos), Empréstimos LAVA (Estoque e Suprimentos) e Manutenção (gestão). Eventos cadastrados, aniversários e feriados ficam no filtro Eventos.',
     'Para todos: Eventos da empresa (com a cor e o ícone do tipo), Férias e folgas da equipe (aprovadas; atestados e provas ficam só com o RH) e Feriados. O RH vê todas as ausências na camada RH.',
     'Camada Engenharia: férias, folgas e atestados aprovados de quem tem tarefa nos projetos de que você cuida. Clique para abrir as ausências no cronograma do projeto.',
     'Ligue e desligue as camadas; a escolha fica guardada no navegador.',
+    'Clique em qualquer item para abrir um pop-up com os detalhes, inclusive na visão Agenda. Eventos e feriados mostram Editar e Excluir somente para quem pode gerenciá-los. Quando disponível, Abrir detalhes permite escolher ir à tela de origem; o clique no item não muda a página.',
     'Veja por Mês, Semana ou Lista. As suas tarefas (as que recebeu, as que passou e as pessoais) entram em Minhas datas no dia do prazo; as do cronograma aparecem do início ao fim. Clique numa tarefa para abri-la; clique num dia para criar uma tarefa com esse prazo.',
     'Arraste a tarefa para outro dia para mudar o prazo: quem passou a tarefa (e o ADM) muda a avulsa, e a pessoa é avisada; a dona muda a pessoal. As do cronograma não se arrastam (a data é do Gerente, no Cronograma).',
     'Agenda (ao lado de Lista): feriados, eventos da empresa e aniversários, mês a mês, do mês atual em diante. Tem o período letivo, as férias coletivas com o dia de retorno, pesquisa, categorias e o botão para levar cada data ao Google Agenda.',
     'Somente o ADM e o RH veem Novo evento. O pop-up usa o cadastro Tipos de eventos para definir data única, período, horários, local e retorno. Feriado é um tipo dentro desse mesmo formulário. Tudo vira pedido e só muda depois que o Diretor da Diretoria aprovar (o pedido do próprio Diretor vai para o ADM). Enquanto espera, o pedido aparece no alto do Calendário, com Cancelar.',
   ]],
   ['tarefas', 'Minhas', 'Tarefas', 'tarefas', 'Todos (passam tarefa: Gerentes, Gestores, Diretores e ADM)', [
-    'Tarefas fica no alto do menu, junto do Banco de Horas, com três abas: Quadro, Calendário e Planilha de Horas. O Quadro reúne as tarefas dos cronogramas dos projetos, as tarefas avulsas (fora de projeto) e as inspeções que esperam você.',
+    'Tarefas tem duas abas: Quadro e Planilha de Horas. O Calendário fica separado, em Minhas › Calendário. O Quadro reúne as tarefas dos cronogramas dos projetos, as tarefas avulsas (fora de projeto) e as inspeções que esperam você.',
     'O Quadro tem as colunas A fazer, Fazendo, Esperando conferência e Concluídas. Arraste o cartão para começar, concluir, conferir ou devolver (é o mesmo que os botões da tarefa). Inspeção abre com um clique e não se arrasta. Prefere a tabela? Use Ver como › Lista.',
     'Os filtros: Comigo (o que você recebeu e ainda não acabou), Para conferir (o que concluíram e espera você), Que passei (o que você passou para outras pessoas) e Concluídas. O número no menu soma as novas, as devolvidas, as que esperam a sua conferência e as inspeções.',
     'Nova tarefa: o que fazer, o prazo, a área ou projeto (opcional) e os detalhes. Quem é Gerente, Gestor ou Diretor de alguma área ou projeto (e o ADM) escolhe para quem: a pessoa recebe um aviso. Sem "Para quem", a tarefa é pessoal.',
@@ -182,7 +183,7 @@ const SECOES = [
     'A aba Painel traz as pessoas consideradas, a maior disponibilidade, os blocos com alguém e os 8 melhores horários. Baixar CSV e Imprimir / PDF levam o que está na tela.',
     'O Gerente e o Diretor veem as equipes dos seus projetos e departamentos com voucher; o RH e o ADM, todos. Cada projeto também tem a aba Disponibilidade, só com a equipe dele.',
   ]],
-  ['feriados', 'Minhas', 'Feriados e eventos', 'tarefas?aba=calendario', 'ADM e RH pedem; o Diretor da Diretoria aprova', [
+  ['feriados', 'Minhas', 'Feriados e eventos', 'calendario', 'ADM e RH pedem; o Diretor da Diretoria aprova', [
     'Feriados (nacionais, do RJ, de Niterói e da empresa) e eventos da empresa ficam no Calendário e valem para os cronogramas e o banco de horas. Os feriados padrão de cada ano entram sozinhos.',
     'O ADM e o RH pedem a mudança no próprio Calendário; o Diretor do centro Diretoria aprova em Aprovações › Calendário. Quem pediu não aprova: o pedido do Diretor (ou sem Diretor na Diretoria) vai para o ADM. Recusar pede motivo.',
     'Feriado padrão não muda de data; excluído, deixa de contar.',

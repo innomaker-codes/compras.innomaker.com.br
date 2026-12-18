@@ -53,6 +53,25 @@ const decidir = (email, id, aprovar, motivo) => chamar(email, 'POST', `/api/cale
 const ano = Number(hojeISO().slice(0, 4)) + 1;
 const feriadosDoAno = async () => ok(await chamar(FUNC, 'GET', `/api/feriados?ano=${ano}`)).feriados;
 
+test('Calendário agrupa 14 eventos, 2 aniversariantes e 2 feriados em Eventos 18', async () => {
+  const db = await obterBanco();
+  const tipo = (await db.query('select id from rh_tipos_evento where ativo order by id limit 1')).rows[0].id;
+  const data = '2092-02-10';
+  for (let i = 1; i <= 14; i++) await db.query('insert into rh_eventos(titulo,tipo_id,data,data_fim) values($1,$2,$3,$3)', [`Contagem evento ${i}`, tipo, data]);
+  for (const sufixo of ['A', 'B']) {
+    const uid = (await db.query('insert into usuarios(nome,email) values($1,$2) returning id', [`Contagem aniversário ${sufixo}`, `contagem-${sufixo.toLowerCase()}@innomaker.test`])).rows[0].id;
+    await db.query('insert into rh_funcionarios(usuario_id,matricula) values($1,$2)', [uid, `contagem-${sufixo}`]);
+    await db.query('insert into rh_fichas(usuario_id,dados) values($1,$2)', [uid, JSON.stringify({nascimento:'1990-02-10'})]);
+    await db.query("insert into feriados(data,nome,abrangencia) values($1,$2,'EMPRESA')", [data, `Contagem feriado ${sufixo}`]);
+  }
+  const cal = ok(await chamar(FUNC, 'GET', `/api/calendario/geral?de=${data}&ate=${data}`));
+  const registros = cal.eventos.filter((e) => e.titulo.includes('Contagem'));
+  assert.equal(registros.length, 18);
+  assert.ok(registros.every((e) => e.camada === 'EVENTOS'));
+  assert.deepEqual(['EVENTOS', 'ANIVERSARIOS', 'FERIADOS'].map((id) => registros.filter((e) => e.camada_origem === id).length), [14, 2, 2]);
+  assert.deepEqual(cal.camadas.filter((c) => ['EVENTOS','ANIVERSARIOS','FERIADOS'].includes(c.id)), [{id:'EVENTOS',rotulo:'Eventos'}]);
+});
+
 test('Evento único: somente RH/ADM, Feriado pelo tipo, período/local/retorno e publicação após aprovação',async()=>{
  const tipos=ok(await chamar(ADM,'GET','/api/rh/tipos-evento'));
  const feriado=tipos.find(t=>t.feriado),reuniao=tipos.find(t=>t.nome==='Reunião'),coletivas=tipos.find(t=>t.nome==='Férias coletivas'),evento=tipos.find(t=>t.nome==='Evento');
@@ -69,6 +88,8 @@ test('Evento único: somente RH/ADM, Feriado pelo tipo, período/local/retorno e
  const pr=ok(await pedir(RH,{entidade:'EVENTO',acao:'CRIAR',dados:reuniaoDados}),201);ok(await decidir(ADM,pr.id,true));
  const cal=ok(await chamar(ADM,'GET',`/api/calendario/geral?de=${dia}&ate=${dia}`));
  assert.equal(cal.eventos.find(x=>x.evento?.titulo===reuniaoDados.titulo).evento.local,'Sala 2');
+ const publico=ok(await chamar(FUNC,'GET',`/api/calendario/geral?de=${dia}&ate=${dia}`)).eventos.find(x=>x.tipo==='EVENTO'&&x.titulo.includes(reuniaoDados.titulo));
+ assert.equal(publico.evento,null);assert.equal(publico.local,'Sala 2');assert.equal(publico.inicio,dia);assert.equal(publico.fim,dia);
  const dados={tipo_id:coletivas.id,titulo:'Coletivas com retorno',inicio_periodo:`${ano}-10-21`,termino_periodo:`${ano}-10-25`,retorno:`${ano}-10-26`};
  assert.equal((await pedir(RH,{entidade:'EVENTO',acao:'CRIAR',dados:{...dados,data:dia}})).status,400);
  assert.equal((await pedir(RH,{entidade:'EVENTO',acao:'CRIAR',dados:{...dados,retorno:`${ano}-10-24`}})).status,400);
@@ -98,8 +119,8 @@ test('Calendário: aniversários anuais da ficha, virada do ano e 29/02, sem exp
   await criar('Aniv Desligado', '1990-12-31', { desligamento: '2026-01-01' });
   const cal = async (query) => ok(await chamar(FUNC, 'GET', `/api/calendario/geral?${query}`));
   const virada = await cal('de=2031-12-25&ate=2032-01-07');
-  assert.ok(virada.camadas.some((c) => c.id === 'ANIVERSARIOS' && c.rotulo === 'Aniversariantes'));
-  const aniversarios = virada.eventos.filter((e) => e.camada === 'ANIVERSARIOS' && e.titulo.includes('Aniv '));
+  assert.deepEqual(virada.camadas.filter((c) => ['EVENTOS', 'ANIVERSARIOS', 'FERIADOS'].includes(c.id)), [{ id: 'EVENTOS', rotulo: 'Eventos' }]);
+  const aniversarios = virada.eventos.filter((e) => e.camada === 'EVENTOS' && e.tipo === 'ANIVERSARIO' && e.titulo.includes('Aniv '));
   assert.deepEqual(aniversarios.map((e) => [e.data, e.titulo]), [
     ['2031-12-31', '🎂 Aniv Dezembro'], ['2032-01-01', '🎂 Aniv Janeiro'],
   ]);
@@ -150,7 +171,7 @@ test('Com Diretoria: o Diretor aprova (o ADM não); o pedido do próprio Diretor
   // Calendário de todos: o feriado aparece; só o ADM e o RH recebem os dados para editar.
   const cal = async (email) => ok(await chamar(email, 'GET', `/api/calendario/geral?mes=${ano}-11`));
   const doFunc = await cal(FUNC);
-  const noFunc = doFunc.eventos.find((e) => e.camada === 'FERIADOS' && e.titulo === 'Aniversário de Niterói');
+  const noFunc = doFunc.eventos.find((e) => e.camada === 'EVENTOS' && e.tipo === 'FERIADO' && e.titulo === 'Aniversário de Niterói');
   assert.equal(noFunc.sub, 'Feriado municipal (Niterói)');
   assert.equal(noFunc.feriado, null);
   assert.equal(doFunc.edita, false);

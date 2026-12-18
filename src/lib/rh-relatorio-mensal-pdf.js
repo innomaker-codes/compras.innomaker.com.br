@@ -7,7 +7,8 @@ const verde='#2F7D38',tinta='#17251D',linha='#DCE6DE',claro='#EFF6EF';
 const hm=(n,sinal=false)=>n==null?'—':`${n<0?'-':sinal&&n>0?'+':''}${Math.floor(Math.abs(n)/60)}h${String(Math.abs(n)%60).padStart(2,'0')}`;
 const br=s=>s.split('-').reverse().join('/');
 const curtos={ENTRADA_SEM_SAIDA:'Entrada sem saída',SAIDA_SEM_ENTRADA:'Saída sem entrada',ENTRADAS_SEGUIDAS:'Entradas seguidas',SAIDAS_SEGUIDAS:'Saídas seguidas',DUPLICADA:'Batida duplicada',SOBREPOSICAO:'Sobreposição',FUTURA:'Batida futura',ORDEM_INVALIDA:'Sequência inválida',SEM_BATIDAS:'Sem ponto e sem justificativa integral',FORA_JORNADA:'Trabalho fora da jornada',DURACAO_LONGA:'Jornada acima de 12 horas'};
-const diaTipo=d=>d.data>new Date(Date.now()-3*3600000).toISOString().slice(0,10)?'Futuro':d.feriado?'Feriado':d.pedidos?.includes('FERIAS')?'Férias':d.pedidos?.length?'Ausência':d.saldo==null?'Não apurado':!d.previsto?'Sem escala':!d.marcacoes?.length&&d.abono<d.previsto?'Falta':'Trabalhado';
+const diferencaDia=d=>d.diferenca_dia===undefined?d.saldo:d.diferenca_dia;
+const diaTipo=d=>d.data>new Date(Date.now()-3*3600000).toISOString().slice(0,10)?'Futuro':d.feriado?'Feriado':d.pedidos?.includes('FERIAS')?'Férias':d.pedidos?.length?'Ausência':diferencaDia(d)==null?'Não apurado':!d.previsto?'Sem escala':!d.marcacoes?.length&&d.abono<d.previsto?'Falta':'Trabalhado';
 
 export function pdfRelatorioMensalRh(r){
   return new Promise((resolve,reject)=>{
@@ -35,8 +36,8 @@ export function pdfRelatorioMensalRh(r){
       const cards=[['Previsto apurado',p.previsto],['Trabalhado',p.trabalhado],['Abonos',p.abono],['Saldo do mês',p.saldo_mensal],['Lançamentos',p.lancamentos_min],['Saldo atual',p.saldo_atual]];
       cards.forEach(([label,v],i)=>{const x=L+i*(W/6);doc.rect(x,202,W/6-3,38).lineWidth(0.5).strokeColor(linha).stroke();text(label,x+5,208,W/6-10,6.5,false,'#526457');text(hm(v,['Saldo do mês','Lançamentos','Saldo atual'].includes(label)),x+5,222,W/6-10,9,true,v<0?'#A8332E':tinta);});
       text('Detalhamento diário',L,252,W,9,true);text('Previsto da grade vigente + abonos; trabalhado conforme Chronos. Batidas individuais não são exibidas.',L,267,W,6.9,false,'#526457');
-      const rows=p.dias.map(d=>[br(d.data),['Dom','Seg','Ter','Qua','Qui','Sex','Sáb'][new Date(d.data+'T00:00:00Z').getUTCDay()],diaTipo(d),hm(d.previsto),hm(d.trabalhado),hm(d.abono),hm(d.saldo,true),[...new Set((d.avisos||[]).map(a=>curtos[a.codigo]||'Conferir ponto')),...(d.eventos||[]),...(d.pedidos||[])].join('; ')]);
-      const y=tabela(['Data','Dia','Tipo','Previsto','Trabalhado','Abono','Resultado','Observação'],[48,27,48,45,49,40,49,225],rows,286,{altura:14,font:6.6,corLinha:(i,c)=>c===6&&p.dias[i].saldo<0?'#A8332E':null});
+      const rows=p.dias.map(d=>[br(d.data),['Dom','Seg','Ter','Qua','Qui','Sex','Sáb'][new Date(d.data+'T00:00:00Z').getUTCDay()],diaTipo(d),hm(d.previsto),hm(d.trabalhado),hm(d.abono),hm(diferencaDia(d),true),[...new Set((d.avisos||[]).map(a=>curtos[a.codigo]||'Conferir ponto')),...(d.eventos||[]),...(d.pedidos||[])].join('; ')]);
+      const y=tabela(['Data','Dia','Tipo','Previsto','Trabalhado','Abono','Dif. do dia','Observação'],[48,27,48,45,49,40,49,225],rows,286,{altura:14,font:6.6,corLinha:(i,c)=>c===6&&diferencaDia(p.dias[i])<0?'#A8332E':null});
       text(`Somente dias apurados desde ${p.inicio_banco?br(p.inicio_banco):'a primeira batida'} entram nos totais. Horas contabilizadas: ${hm(p.creditado)}, com as regras de dobra aplicáveis. Lançamentos e folgas debitadas: ${hm(p.lancamentos_min,true)}.`,L,y+10,W,7,false,'#526457',25);
       text(`Saldo acumulado até a apuração: ${hm(p.saldo_atual,true)} | Alertas para conferência: ${p.avisos.length}`,L,y+36,W,8,true);
     }

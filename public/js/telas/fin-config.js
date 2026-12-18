@@ -32,6 +32,7 @@ export const finAprovacoes = {
       centro: (a) => a.projetos || [], data: (a) => new Date(a.criado_em).toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' }) };
     el.innerHTML = h`${embutido ? '' : cabecalho('Aprovações', 'Pagamentos, compras e reembolsos acima da alçada.')}
       <div data-abas></div><details class="filtros-aprovacoes"><summary>Filtros</summary><div data-filtros></div></details><div data-corpo></div>`.toString();
+    el.querySelector('[data-abas]').hidden = embutido;
     const pintar = () => {
       el.querySelector('[data-abas]').innerHTML = h`${abas([['PENDENTE', 'Aguardando'], ['APROVADO', 'Aprovadas'], ['RECUSADO', 'Recusadas'], ['', 'Todas']], filtro)}`.toString();
       el.querySelector('[data-corpo]').innerHTML = h`

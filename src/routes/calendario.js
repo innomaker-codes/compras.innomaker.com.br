@@ -27,7 +27,7 @@ export const CAMADAS = {
   MANUTENCAO: 'Manutenção',
   ENGENHARIA: 'Engenharia',
   RH: 'RH',
-  EVENTOS: 'Eventos da empresa',
+  EVENTOS: 'Eventos',
   EQUIPE: 'Férias e folgas',
   ANIVERSARIOS: 'Aniversariantes',
   FERIADOS: 'Feriados',
@@ -128,7 +128,7 @@ rotasCalendario.get('/calendario/geral', async (req, res) => {
   for (const r of (await db.query(
     `select p.usuario_id,pu.nome,p.tipo, greatest(p.inicio, $2::date)::text as dia,p.inicio::text as inicio,p.fim::text as fim,p.horas,p.periodos from rh_pedidos p join usuarios pu on pu.id=p.usuario_id
       where (p.usuario_id=$1 or $1=any(p.calendario_usuarios)) and p.estado = 'APROVADO' and daterange(p.inicio,p.fim,'[]') && daterange($2::date,$3::date,'[]')`, [u.id, ini, fim])).rows) {
-    for(const d of ocorrenciasPedido(r,ini,fim))add('MINHAS', { data: d.dia, tipo: 'MEU_RH', titulo: `${NOME_PEDIDO[d.tipo]}${r.usuario_id===u.id?'':`: ${r.nome}`}${d.inicio !== d.fim ? ` até ${d.fim.split('-').reverse().join('/')}` : ''}`, sub: d.horas ? `${String(d.horas).replace('.', ',')} h` : 'Dia inteiro', link:r.usuario_id===u.id?'minhas?tipo=ferias':'tarefas?aba=calendario' });
+    for(const d of ocorrenciasPedido(r,ini,fim))add('MINHAS', { data: d.dia, tipo: 'MEU_RH', titulo: `${NOME_PEDIDO[d.tipo]}${r.usuario_id===u.id?'':`: ${r.nome}`}${d.inicio !== d.fim ? ` até ${d.fim.split('-').reverse().join('/')}` : ''}`, sub: d.horas ? `${String(d.horas).replace('.', ',')} h` : 'Dia inteiro', link:r.usuario_id===u.id?'minhas?tipo=ferias':'calendario' });
   }
 
   // ---- Compras: previsão de entrega e data desejada dos pedidos ainda não entregues (como o calendário de Suprimentos).
@@ -252,6 +252,7 @@ rotasCalendario.get('/calendario/geral', async (req, res) => {
       for (let d = r.data < ini ? ini : r.data; d <= r.data_fim && d <= fim; d = new Date(Date.parse(`${d}T00:00:00Z`) + 86400000).toISOString().slice(0, 10)) {
         add('EVENTOS', {
           data: d, tipo: 'EVENTO', titulo: `${r.icone} ${r.titulo}`, cor: r.cor,
+          inicio:r.data,fim:r.data_fim,descricao:r.descricao,local:r.local,retorno:r.retorno,
           evento: edita ? { id: r.id, titulo: r.titulo, tipo_id: r.tipo_id, usuario_id: r.usuario_id, data: r.data, data_fim: r.data_fim, hora_inicio: r.hora_inicio, hora_fim: r.hora_fim, descricao: r.descricao,local:r.local,retorno:r.retorno, versao: r.versao } : null,
           hora_inicio: r.hora_inicio || null, hora_fim: r.hora_fim || null,
           sub: [r.tipo, r.hora_inicio ? `${r.hora_inicio}–${r.hora_fim}` : '', r.pessoa ? `só ${r.pessoa}` : '', r.abona ? 'abona horas' : '', r.dobra ? 'horas em dobro' : ''].filter(Boolean).join(' · '),
@@ -266,7 +267,7 @@ rotasCalendario.get('/calendario/geral', async (req, res) => {
       `select p.tipo, greatest(p.inicio, $1::date)::text as dia, p.fim::text as fim, p.horas,p.periodos, u.nome from rh_pedidos p join usuarios u on u.id = p.usuario_id
         where p.estado = 'APROVADO' and p.tipo in ('FERIAS', 'FOLGA') and p.usuario_id <> $3 and not($3=any(p.calendario_usuarios))
           and daterange(p.inicio, p.fim, '[]') && daterange($1::date, $2::date, '[]')`, [ini, fim, u.id])).rows) {
-      for(const d of ocorrenciasPedido(r,ini,fim))add('EQUIPE', { data: d.dia, tipo: d.tipo, titulo: `${NOME_PEDIDO[d.tipo]} · ${d.nome}`, sub: d.horas ? `${String(d.horas).replace('.', ',')} h` : `até ${d.fim.split('-').reverse().join('/')}`, link: 'tarefas?aba=calendario' });
+      for(const d of ocorrenciasPedido(r,ini,fim))add('EQUIPE', { data: d.dia, tipo: d.tipo, titulo: `${NOME_PEDIDO[d.tipo]} · ${d.nome}`, sub: d.horas ? `${String(d.horas).replace('.', ',')} h` : `até ${d.fim.split('-').reverse().join('/')}`, link: 'calendario' });
     }
   }
 
@@ -274,9 +275,15 @@ rotasCalendario.get('/calendario/geral', async (req, res) => {
   for (const r of (await db.query(
     `select id, data::text as data, nome, abrangencia, internacional, conferir, conta, observacao, (chave is not null) as padrao, versao
        from feriados where conta and data between $1 and $2`, [ini, fim])).rows) {
-    add('FERIADOS', { data: r.data, tipo: 'FERIADO', titulo: r.nome, sub: NOME_ABRANGENCIA[r.abrangencia], feriado: edita ? r : null });
+    add('FERIADOS', { data: r.data, tipo: 'FERIADO', titulo: r.nome, sub: NOME_ABRANGENCIA[r.abrangencia], descricao:r.observacao, feriado: edita ? r : null });
   }
 
   eventos.sort((x, y) => x.data.localeCompare(y.data) || camadas.indexOf(x.camada) - camadas.indexOf(y.camada));
-  res.json({ mes, camadas: camadas.map((id) => ({ id, rotulo: CAMADAS[id] })), eventos, edita });
+  // Um único filtro para eventos cadastrados, aniversários e feriados, inclusive para clientes antigos.
+  const categoriasDeEvento = ['EVENTOS', 'ANIVERSARIOS', 'FERIADOS'];
+  res.json({ mes,
+    camadas: camadas.filter((id) => !['ANIVERSARIOS', 'FERIADOS'].includes(id)).map((id) => ({ id, rotulo: CAMADAS[id] })),
+    eventos: eventos.map((ev) => categoriasDeEvento.includes(ev.camada) ? { ...ev, camada_origem: ev.camada, camada: 'EVENTOS' } : ev),
+    edita,
+  });
 });

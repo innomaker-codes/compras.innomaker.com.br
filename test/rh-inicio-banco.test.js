@@ -66,6 +66,20 @@ test('Sem batidas não acumula dívida de jornada e mantém créditos e ajustes 
   await batidas(p,dia(1));banco=await chamar(p.email,'/api/rh/banco?todos=1');assert.equal(banco.inicio_banco,dia(1));assert.equal(banco.saldo,150);
 });
 
+test('API mostra diferenças antes do fechamento e preserva o saldo oficial sem duplicação',async()=>{
+  const p=await pessoa();await batidas(p,dia(4),'10:30');
+  await db.query(`insert into rh_saldos_oficiais(data,virada,matricula,nome,usuario_id,saldo_min,origem) values($1,$2,$3,'Fechamento de teste',$4,600,'Teste de diferença diária')`,[dia(2),dia(1),String(p.pontoId),p.uid]);
+  const banco=await chamar(p.email,`/api/rh/banco?de=${dia(5)}&ate=${hojeISO()}`);
+  const anterior=banco.dias.find(d=>d.data===dia(4));
+  assert.equal(anterior.saldo,null);assert.equal(anterior.conta,false);
+  assert.equal(anterior.trabalhado,90);assert.equal(anterior.diferenca_dia,anterior.creditado+anterior.abono-anterior.previsto);
+  const semBatidas=banco.dias.find(d=>d.data===dia(3));
+  assert.equal(semBatidas.diferenca_dia,semBatidas.abono-semBatidas.previsto,'dia sem batidas após o início do histórico também é exibido');
+  assert.equal(banco.dias.find(d=>d.data===dia(5)).diferenca_dia,null,'não cria diferença anterior à primeira batida');
+  assert.equal(banco.dias.find(d=>d.data===hojeISO()).diferenca_dia,null,'jornada em aberto continua sem fechamento');
+  assert.equal(banco.saldo_atual,600+banco.dias.find(d=>d.data===dia(1)).saldo,'saldo oficial recebe apenas a variação posterior ao fechamento');
+});
+
 test('Saldo atual independe de semana, mês, total ou intervalo passado',async()=>{
   const p=await pessoa();
   await db.query('update rh_funcionarios set credito_inicial_min=120 where usuario_id=$1',[p.uid]);

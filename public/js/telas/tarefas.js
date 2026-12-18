@@ -381,7 +381,6 @@ async function quadro(el, params) {
   let dados = { itens: [], contagens: {}, hoje: hojeISO() };
   let inspecoes = [];
   let concluidas = [];
-  let datasSemana = null; // Minhas datas, eventos e feriados até o fim da próxima semana (visão Semana)
   const eu = estado.usuario.id;
 
   const todos = () => [...dados.itens, ...concluidas].map((x) => ({ ...x, chave: `${x.tipo}-${x.id}` }));
@@ -486,29 +485,18 @@ async function quadro(el, params) {
     })}` : ''}`.toString();
   };
 
-  // Semana: o que está em aberto, por prazo. Em "Comigo" entram também as inspeções (hoje) e as minhas
-  // datas, os eventos da empresa e os feriados do calendário até o fim da próxima semana.
+  // Semana: tarefas em aberto por prazo e inspeções. As demais datas ficam na aba Calendário.
   const desenharSemana = (alvo, itens, insp, v) => {
     const hoje = dados.hoje;
     const grupos = Object.fromEntries(GRUPOS.map(([g]) => [g, []]));
     itens.filter((x) => aberta(x) || (escopo === 'conferir' && x.conferencia === 'PENDENTE'))
       .forEach((x) => grupos[grupoDe(aberta(x) ? x.prazo : null, hoje)].push({ tipo: 'tarefa', data: x.prazo, x }));
     insp.forEach((x) => grupos.hoje.push({ tipo: 'insp', x }));
-    if (escopo === 'comigo' && datasSemana) {
-      datasSemana.filter((ev) => !ev.tarefa && (!filtros.busca || normal(ev.titulo).includes(normal(filtros.busca))))
-        .forEach((ev) => grupos[grupoDe(ev.data, hoje)].push({ tipo: 'data', data: ev.data, ev }));
-    }
     Object.values(grupos).forEach((g) => g.sort((a, b) => String(a.data || '').localeCompare(String(b.data || ''))));
     const linha = (it) => {
       if (it.tipo === 'insp') {
         return h`<li class="semana-item insp" data-acao="inspecionar" data-id="${it.x.id}" tabindex="0"><span class="semana-marca"></span>
           <span class="semana-texto"><strong>Inspeção: ${it.x.nome}</strong><span class="sub">${it.x.pedido_codigo} · chegou ${dataBR(it.x.data_chegada)}</span></span></li>`;
-      }
-      if (it.tipo === 'data') {
-        const ev = it.ev;
-        return h`<li class="semana-item data cam-${ev.camada.toLowerCase()}"><span class="semana-marca"></span>
-          <span class="semana-texto">${ev.link ? h`<a href="#/${ev.link}"><strong>${ev.titulo}</strong></a>` : h`<strong>${ev.titulo}</strong>`}${ev.sub ? h`<span class="sub">${ev.sub}</span>` : ''}</span>
-          <span class="semana-data">${prazoLegivel(ev.data, hoje)}</span></li>`;
       }
       const x = it.x;
       const nova = temNova(x, v);
@@ -524,15 +512,6 @@ async function quadro(el, params) {
         <ul>${grupos[g].map(linha)}</ul></section>`)}</div>` : h`<p class="vazio">${filtrando() ? 'Nenhuma tarefa com esses filtros.' : 'Nada em aberto.'}</p>`}`.toString();
   };
 
-  const carregarDatas = async () => {
-    if (ver !== 'semana' || escopo !== 'comigo' || datasSemana) return;
-    const hoje = dados.hoje;
-    try {
-      const r = await api(`/api/calendario/geral?de=${hoje}&ate=${diaMais(fimDaSemana(hoje), 7)}`);
-      datasSemana = r.eventos.filter((ev) => ['MINHAS', 'EVENTOS', 'FERIADOS'].includes(ev.camada));
-    } catch { datasSemana = []; }
-  };
-
   const carregar = async () => {
     const lista = escopo === 'inspecoes' ? 'comigo' : escopo;
     const [d, fim, insp] = await Promise.all([
@@ -545,8 +524,6 @@ async function quadro(el, params) {
     // Concluídas no quadro: as 20 mais recentes do lado da pessoa (as que fez, ou as que passou).
     concluidas = fim.itens.filter((x) => (escopo === 'comigo' ? x.responsavel_id === eu : x.criado_por === eu && x.responsavel_id !== eu)).slice(0, 20);
     inspecoes = insp;
-    datasSemana = null;
-    await carregarDatas();
     const busca = el.querySelector('[data-filtro-tarefa="busca"]');
     const comFoco = busca && document.activeElement === busca;
     desenhar();
@@ -563,7 +540,7 @@ async function quadro(el, params) {
   const gravarFiltros = () => gravarLocal('tarefas-filtros', { area: filtros.area, prazo: filtros.prazo, pessoa: filtros.pessoa });
   clicar(el, {
     escopo: async (e) => { escopo = e; await carregar(); },
-    ver: async (v) => { ver = v; gravarLocal('tarefas-ver', v); await carregarDatas(); desenhar(); },
+    ver: (v) => { ver = v; gravarLocal('tarefas-ver', v); desenhar(); },
     compacto: () => { compacto = !compacto; gravarLocal('tarefas-compacto', compacto); desenhar(); },
     'limpar-filtros': () => { Object.assign(filtros, { busca: '', area: '', prazo: '', pessoa: '' }); gravarFiltros(); desenhar(); },
     abrir: (chave) => abrirTarefa(chave, carregar).then(() => desenharConteudo()),
@@ -613,14 +590,34 @@ async function quadro(el, params) {
   return { recarregar: carregar };
 }
 
-// Abas (decisões de 09/12/2026): Quadro (tarefas e inspeções), Calendário (o calendário único, que saiu do
-// menu) e Planilha de Horas (a jornada de cada pessoa, da Central de RH antiga).
-const ABAS = [['quadro', 'Quadro'], ['calendario', 'Calendário'], ['planilha', 'Planilha de Horas']];
+// O calendário está em Minhas. Tarefas mantém apenas o quadro e a planilha de horários.
+const ABAS = [['quadro', 'Quadro'], ['planilha', 'Planilha de Horas']];
+
+export const calendario = {
+  ...calendarioGeral,
+  async montar(el, params) {
+    el.innerHTML = h`${cabecalho('Calendário', 'Eventos, feriados, aniversariantes e suas datas e tarefas.')}<div data-calendario></div>`.toString();
+    let filho;
+    const recarregar = () => filho?.recarregar?.();
+    filho = await calendarioGeral.montar(el.querySelector('[data-calendario]'), params, {
+      abrirTarefa: (chave) => abrirTarefa(chave, recarregar),
+      novaTarefa: async (prazo) => { try { if (await novaTarefa({ prazo })) await recarregar(); } catch (e) { avisar(e.message, 'erro'); } },
+    });
+    const ver = params?.get('ver');
+    if (/^(eng|avulsa)-\d+$/.test(ver || '')) await abrirTarefa(ver, recarregar);
+    return filho;
+  },
+};
 
 export const tarefas = {
   titulo: 'Tarefas',
   entidades: ['tarefa', 'cronograma', 'inspecao', 'compra', 'rh', 'rh_evento', 'rh_pedido', 'usuario', 'feriado', 'calendario_mudanca'],
   async montar(el, params) {
+    if (params?.get('aba') === 'calendario') {
+      const destino = new URLSearchParams(params);destino.delete('aba');
+      location.replace(`#/calendario${destino.toString() ? `?${destino}` : ''}`);
+      return {};
+    }
     let aba = ABAS.some(([a]) => a === params?.get('aba')) ? params.get('aba') : 'quadro';
     let filho = null;
     const recarregar = () => filho?.recarregar?.();
@@ -628,19 +625,13 @@ export const tarefas = {
       filho?.sair?.();
       el.innerHTML = h`${cabecalho('Tarefas', {
         quadro: 'As tarefas que você recebeu (dos cronogramas e avulsas), as suas tarefas pessoais, as inspeções que esperam por você, as que esperam a sua conferência e as que você passou.',
-        calendario: 'Calendário único: suas datas e tarefas, compras, manutenção, cronogramas, eventos da empresa, férias e folgas, feriados.',
         planilha: 'A jornada de cada pessoa em blocos de meia hora. O previsto do banco de horas segue a versão vigente.',
       }[aba])}${abas(ABAS, aba)}<div data-aba></div>`.toString();
       const alvo = el.querySelector('[data-aba]');
       if (aba === 'quadro') filho = await quadro(alvo, params);
-      else if (aba === 'calendario') {
-        filho = await calendarioGeral.montar(alvo, params, {
-          abrirTarefa: (chave) => abrirTarefa(chave, recarregar),
-          novaTarefa: async (prazo) => { try { if (await novaTarefa({ prazo })) await recarregar(); } catch (e) { avisar(e.message, 'erro'); } },
-        });
-      } else filho = await planilhaHoras(alvo, params);
+      else filho = await planilhaHoras(alvo, params);
     };
-    clicar(el, { aba: async (a) => { if (a !== aba) { aba = a; await desenhar(); } } });
+    clicar(el, { aba: async (a) => { if (ABAS.some(([id]) => id === a) && a !== aba) { aba = a; await desenhar(); } } });
     await desenhar();
     // Aviso ou link direto: abre a tarefa (ver=eng-12 ou ver=avulsa-3).
     const ver = params?.get('ver');
