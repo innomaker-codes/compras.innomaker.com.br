@@ -43,10 +43,26 @@ function paraCalendario(ev, i) {
     classNames: [`cam-${(ev.camada_origem || ev.camada).toLowerCase()}`, ev.atrasado && 'atrasado', ev.finalizado && 'finalizado', ev.arrasta && 'arrasta'].filter(Boolean),
     extendedProps: { ev },
   };
-  if (!hora) e.end = diaMais(ev.data, 1);
+  if (!hora) e.end = diaMais(eventoDeVariosDias(ev) ? ev.fim : ev.data, 1);
   else if (ev.hora_fim && ev.hora_fim > ev.hora_inicio) e.end = `${ev.data} ${ev.hora_fim}`;
   return e;
 }
+
+// Os eventos da empresa de vários dias chegam um por dia do período, com inicio e fim do evento inteiro (para o
+// painel do evento). Aqui viram uma faixa só, do início ao fim: sem isso, cada cópia desenhava uma barra do início
+// até o seu dia, e o evento aparecia em escada, repetido uma vez por dia (18/12/2026). Os de hora marcada seguem
+// um por dia, cada um no seu horário.
+const eventoDeVariosDias = (ev) => ev.tipo === 'EVENTO' && !ev.hora_inicio && ev.inicio && ev.fim && ev.fim > ev.inicio;
+const juntarDias = (eventos) => {
+  const vistos = new Set();
+  return eventos.filter((ev) => {
+    if (!eventoDeVariosDias(ev)) return true;
+    const chave = [ev.evento?.id, ev.titulo, ev.sub, ev.inicio, ev.fim].join('|');
+    if (vistos.has(chave)) return false;
+    vistos.add(chave);
+    return true;
+  });
+};
 
 export const calendarioGeral = {
   titulo: 'Calendário', entidades: ['compra', 'pedido', 'manutencao', 'manutencao_plano', 'emprestimo', 'pagamento', 'rh_evento', 'rh_pedido', 'rh', 'usuario', 'tarefa', 'cronograma', 'feriado', 'calendario_mudanca'],
@@ -81,7 +97,7 @@ export const calendarioGeral = {
       desenharCamadas();
       const visiveis = dados.eventos.filter((ev) => !ocultas.has(camadaDoFiltro(ev)));
       el.querySelector('[data-cal-ocultos]').hidden = emAgenda || !dados.eventos.length || Boolean(visiveis.length);
-      ec?.setOption('events', visiveis.map(paraCalendario));
+      ec?.setOption('events', juntarDias(visiveis).map(paraCalendario));
     };
     // Apenas ADM e RH: uma entrada única para todos os tipos de evento.
     const desenharEdicao = async () => {
