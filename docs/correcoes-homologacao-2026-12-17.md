@@ -36,7 +36,7 @@ Os códigos de origem dos pedidos foram retirados da tabela, observação e hist
 
 O fechamento solicitado tem data de corte em 15/12/2026 e nova apuração em 16/12/2026. As horas decimais foram convertidas para minutos por arredondamento ao minuto mais próximo. Os pedidos pendentes de folga posteriores ao corte não reduzem esse saldo fechado. As férias já existentes são preservadas, sem retroceder etapas nem criar outro pedido.
 
-`scripts/importar-fechamento-rh.mjs` confere um JSON privado e só grava com `--aplicar`, com cópia anterior e transação conjunta para fechamento e pedidos. `scripts/montar-carga-fechamento-rh.mjs` gera uma carga privada portátil para executar por stdin no container. Identidades divergentes e saldos oficiais conflitantes são bloqueados. Nomes abreviados só são aceitos quando explicitamente informados como alternativas conferidas; matrícula e e-mail informado continuam verificados. Cadastros ausentes ficam sinalizados, sem criar uma conta automaticamente.
+Carga feita. Em 18/12/2026 saíram do projeto `importar-fechamento-rh.mjs` e `montar-carga-fechamento-rh.mjs`; voltam pelo histórico do git. `scripts/importar-fechamento-rh.mjs` conferia um JSON privado e só grava com `--aplicar`, com cópia anterior e transação conjunta para fechamento e pedidos. `scripts/montar-carga-fechamento-rh.mjs` gera uma carga privada portátil para executar por stdin no container. Identidades divergentes e saldos oficiais conflitantes são bloqueados. Nomes abreviados só são aceitos quando explicitamente informados como alternativas conferidas; matrícula e e-mail informado continuam verificados. Cadastros ausentes ficam sinalizados, sem criar uma conta automaticamente.
 
 ## Verificação final
 

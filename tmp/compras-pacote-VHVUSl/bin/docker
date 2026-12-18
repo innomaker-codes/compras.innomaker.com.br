@@ -1,4 +1,0 @@
-#!/bin/sh
-printf '%s\n' "$*" >> "$MOCK_DOCKER_LOG"
-case "$*" in *'ps --status running --services'*) echo app ;; *'exec -T db pg_dump'*) echo backup-ficticio ;; esac
-exit 0

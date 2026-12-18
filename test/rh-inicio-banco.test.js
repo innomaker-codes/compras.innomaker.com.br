@@ -79,6 +79,16 @@ test('Saldo atual independe de semana, mês, total ou intervalo passado',async()
   assert.notEqual(saldos[3],saldos[0],'o intervalo antigo realmente possui um acumulado diferente; o cartão atual continua fixo');
 });
 
+test('dia mantém marca de alteração aplicada mesmo sem a batida excluída e fora da data principal do pedido',async()=>{
+ const p=await pessoa();await batidas(p,dia(3));
+ await db.query(`insert into rh_ajustes_ponto(usuario_id,acao,data,estado,motivo,itens) values($1,'EXCLUIR',$2,'APLICADO','Correção já aplicada',$3)`,[p.uid,dia(30),JSON.stringify([{acao:'EXCLUIR',batida_id:123,data:dia(2),antes:{data:dia(2),hora:'09:00',tipo:'ENTRADA'}}])]);
+ for(let n=0;n<2;n++){
+   const banco=await chamar(p.email,`/api/rh/banco?de=${dia(4)}&ate=${hojeISO()}`);
+   assert.equal(banco.dias.find(d=>d.data===dia(2)).alterado,true);
+   assert.equal(banco.dias.find(d=>d.data===dia(3)).alterado,false);
+ }
+});
+
 test('Readmissão inicia na primeira batida do novo vínculo e não recupera saldo anterior',async()=>{
   const p=await pessoa();await batidas(p,dia(20));
   await db.query('update rh_funcionarios set readmitido_em=$2,banco_inicio=$2,admissao=$2 where usuario_id=$1',[p.uid,dia(5)]);

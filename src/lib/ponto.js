@@ -83,13 +83,13 @@ export async function marcacoesDoPonto(q, pontoId) {
   const mapa = new Map();
   if (!pontoId) return mapa;
   const lista = (await q.query(
-    'select id, data::text as data, hora, tipo, momento, nota, editado_por from rh_batidas where pessoa_id = $1 order by momento, id', [pontoId],
+    'select id, data::text as data, hora, tipo, momento, nota, editado_por,editado_em from rh_batidas where pessoa_id = $1 order by momento, id', [pontoId],
   )).rows;
   let anterior = null;
   for (const b of lista) {
     let dia = b.data;
     if (b.tipo === 'SAIDA' && b.hora < '06:00' && anterior?.tipo === 'ENTRADA' && anterior.data < b.data) dia = anterior.dia;
-    const m = { hora: b.hora, tipo: b.tipo, id: b.id, data:b.data,momento:b.momento, nota: b.nota, manual: !/qr/i.test(b.nota || '') || Boolean(b.editado_por) };
+    const m = { hora: b.hora, tipo: b.tipo, id: b.id, data:b.data,momento:b.momento, nota: b.nota, manual: !/qr/i.test(b.nota || '') || Boolean(b.editado_por),alterada:Boolean(b.editado_por||b.editado_em) };
     if (!mapa.has(dia)) mapa.set(dia, []);
     mapa.get(dia).push(m);
     anterior = { ...b, dia };

@@ -505,7 +505,7 @@ test('Cronograma: aviso das ausências, dias riscados no Gantt e selo da confer�
   }
 });
 
-test('Banco de Horas mantém funcionário e modos sem histórico antigo, tabela diária ou batidas', async () => {
+test('Banco de Horas mantém saldo atual, tabela expansível e navegação, sem histórico antigo', async () => {
   limparCache();
   estado.usuario=(await (await fetch('/api/me')).json()).usuario;
   const el=new Saida();
@@ -513,7 +513,8 @@ test('Banco de Horas mantém funcionário e modos sem histórico antigo, tabela 
   assert.match(el.innerHTML,/data-pessoa-banco/);
   assert.match(el.innerHTML,/data-id="semanal" aria-pressed="true"/);
   assert.equal((el.innerHTML.match(/<h1>/g)||[]).length,1);
-  assert.doesNotMatch(el.innerHTML,/bank-day-detail|bank-days|bank-period-nav|data-creditos-legados|Crédito inicial:|Apuração desde|Saldo calculado automaticamente|Nenhuma batida neste dia/);
+  assert.match(el.innerHTML,/bank-days/);assert.match(el.innerHTML,/bank-period-nav/);assert.match(el.innerHTML,/data-busca-banco/);
+  assert.doesNotMatch(el.innerHTML,/data-creditos-legados|Crédito inicial:|Apuração desde|Saldo calculado automaticamente/);
   const topo=el.innerHTML.slice(0,el.innerHTML.indexOf('<section class="panel bank-panel"'));
   for(const acao of ['csvBanco','ajuste','sincronizarBanco']) assert.match(topo,new RegExp(`data-acao="${acao}"`));
   for(const acao of ['csvBanco','ajuste','sincronizarBanco']) assert.equal((el.innerHTML.match(new RegExp(`data-acao="${acao}"`,'g'))||[]).length,1);

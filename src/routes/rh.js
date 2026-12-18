@@ -29,6 +29,7 @@ import {
 import { marcacoesDoPonto, sincronizarPonto, statusPonto } from '../lib/ponto.js';
 import {rotasRHPonto,AJUSTE_SQL} from './rh-ponto.js';
 import {conferirDiaPonto} from '../lib/rh-ponto-conferencia.js';
+import {marcarAlteracoesBanco} from '../lib/rh-banco-alteracoes.js';
 import {emBrasilia} from '../lib/pontofacil.js';
 import {proximaMatricula,pastaFuncionario,enfileirarCadastroRh} from '../lib/rh-cadastro.js';
 import { emitir } from '../lib/realtime.js';
@@ -643,6 +644,8 @@ rotasRH.get('/rh/banco', async (req, res) => {
   for(const dia of banco.dias)dia.avisos=conferirDiaPonto({data:dia.data,marcacoes:dia.marcacoes,hoje:hojeISO(),agora:agoraPonto.hora,
     jornada:jornadaNaData(banco.jornadas,dia.data),previsto:dia.previsto,abono:dia.abono,inicioBanco:banco.inicio_banco}).map(a=>({...a,funcionario:f.nome}));
   const ajustes = (await db.query(`${AJUSTE_SQL} where a.usuario_id = $1 and a.data between $2 and $3 order by a.id desc`, [f.usuario_id, p.de, p.ate])).rows;
+  const aplicados=(await db.query("select estado,data::text as data,batida_id,antes,itens from rh_ajustes_ponto where usuario_id=$1 and estado='APLICADO'",[f.usuario_id])).rows;
+  marcarAlteracoesBanco(banco.dias,aplicados);
   const st = await statusPonto(db);
   res.json({
     mes: p.mes,

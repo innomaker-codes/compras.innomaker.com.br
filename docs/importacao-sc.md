@@ -1,5 +1,9 @@
 # Importação da planilha de compras e reembolsos
 
+> Carga concluída. Em 18/12/2026 saíram do projeto os scripts de preparação e conferência citados aqui:
+> `inspecionar-registros-sc`, `preparar-importacao-sc`, `gerar-pacote-sc`, `verificar-carga-sc` e `analisar-sc`.
+> Se for preciso repetir a carga, eles voltam pelo histórico do git.
+
 Diagnóstico e carga preparada em 12/11/2026. Destino solicitado: banco de produção no servidor
 `nabo@192.168.0.201`. Nenhuma alteração foi realizada nesse banco: o SSH respondeu,
 mas recusou a autenticação disponível no ambiente (`publickey,password`).

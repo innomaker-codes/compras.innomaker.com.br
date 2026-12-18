@@ -101,6 +101,9 @@
   .bank-days th, .bank-days td { padding:12px 14px;text-align:left;font-size:12px; }
   .bank-days th { font-size:11.5px; }
   .bank-day-row td { white-space:nowrap; }
+  .bank-row-alterada>td { background:#fff4c2!important;color:#3f351a; }
+  .bank-change-key { padding:0 18px;font-size:12px; }
+  .bank-change-key>span { color:#e7c861; }
   .bank-day-row .bank-observation { min-width:190px;white-space:normal; }
   .bank-day-toggle { display:inline-flex;align-items:center;gap:5px;color:var(--leaf);background:transparent;border:0;padding:4px 2px;font:650 12px var(--font);cursor:pointer; }
   .bank-day-toggle:focus-visible { outline:2px solid var(--leaf);outline-offset:3px; }

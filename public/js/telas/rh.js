@@ -10,7 +10,7 @@ import {
 } from '../ui.js';
 import { pedir, clicar, telaHoras } from './engenharia.js';
 import { visualRh, cabecalhoRh } from '../rh-visual.js';
-import {duracaoBanco,resumoDiasBanco} from './rh-banco-tabela.js';
+import {duracaoBanco,resumoDiasBanco,tabelaDiasBanco,observacaoBanco} from './rh-banco-tabela.js';
 import {novaSolicitacaoRh} from './solicitacao-rh-dialogo.js';
 import {ajustarPonto,avisosPontoHtml,previaPontoHtml} from './ponto-ajuste-dialogo.js';
 import {faixasFolga} from './solicitacao-rh-modelo.js';
@@ -49,9 +49,11 @@ function avisoPonto(d) {
 
 async function telaBanco(el, { usuarioId = null, pessoas = null, cabecalhoProprio = false } = {}) {
   visualRh(el);
-  const mes = mesISO();
+  let mes = mesISO();
   let modo = 'semanal';
-  const referencia = hojeISO();
+  let referencia = hojeISO();
+  let busca='';
+  const abertos=new Set();
   const somar = (iso, n) => new Date(Date.parse(`${iso}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
   let d;
   const carregar = async () => {
@@ -63,6 +65,7 @@ async function telaBanco(el, { usuarioId = null, pessoas = null, cabecalhoPropri
     const pede = d.papeis.registra_ponto ?? d.papeis.pede_ajuste;
     const resumo=resumoDiasBanco(d.dias,hojeISO(),d.inicio_banco);
     const movimentos = d.creditos_lista.filter(c => c.tipo !== 'INICIAL' && !c.planilha);
+    const linhas=d.dias.filter(x=>x.data<=hojeISO()).filter(x=>!busca||normal(`${dataBR(x.data)} ${observacaoBanco(x,hojeISO())} ${x.marcacoes.map(m=>`${m.hora} ${m.nota||''}`).join(' ')}`).includes(normal(busca))).reverse();
     const pessoasDisponiveis = pessoas || [{usuario_id:d.funcionario.usuario_id,nome:d.funcionario.nome}];
     const acoesTopo = h`<button type="button" class="btn" data-acao="csvBanco">Exportar registros (CSV)</button>
       ${altera ? h`<button type="button" class="btn" data-acao="ajuste">Ajuste no banco</button><button type="button" class="btn" data-acao="sincronizarBanco">Atualizar batidas</button>` : ''}
@@ -72,16 +75,26 @@ async function telaBanco(el, { usuarioId = null, pessoas = null, cabecalhoPropri
       <section class="panel bank-panel"><div class="filtros bank-filters">
         <label class="bank-person">Funcionário<select data-pessoa-banco>${pessoasDisponiveis.map(p=>h`<option value="${p.usuario_id}" ${String(p.usuario_id) === String(d.funcionario.usuario_id) ? 'selected' : ''}>${p.nome}</option>`)}</select></label>
         <div class="field">Período<div class="segmentos"><div role="group" aria-label="Período">${[['semanal', 'Semanal'], ['mensal', 'Mensal'], ['todos', 'Todos']].map(([v, r]) => h`<button type="button" class="segmento" data-acao="periodoBanco" data-id="${v}" aria-pressed="${String(modo === v)}">${r}</button>`)}</div></div></div>
+        <label class="bank-search">Pesquisar<input type="search" data-busca-banco value="${busca}" placeholder="Data, abono ou observação"></label>
       </div><div class="bank-overview">
       <div class="bank-summary"><div class="big"><small>Saldo atual — ${d.funcionario.nome}</small><strong class="${d.saldo_atual < 0 ? 'neg' : 'pos'}">${duracaoBanco(d.saldo_atual)}</strong></div>
         ${[['Variação no período', duracaoBanco(d.periodo.saldo)], ['Previsto', duracaoBanco(resumo.previsto)], ['Trabalhado', duracaoBanco(resumo.trabalhado)], ['Abono automático', duracaoBanco(resumo.abono)]].map(([r, v]) => h`<div><small>${r}</small><strong>${v}</strong></div>`)}</div>
       ${avisoPonto(d)}
       ${movimentos.length ? h`<p class="sub">Créditos e débitos no período: ${movimentos.map((c) => `${dataBR(c.data)} ${duracaoBanco(Math.round(Number(c.horas)*60),true)} (${c.motivo || c.tipo})`).join(' · ')}</p>` : ''}
-      </div></section>
+      </div><div class="bank-period-nav">
+        ${modo!=='todos'?h`<button type="button" class="btn btn-pequeno" data-acao="navegarBanco" data-id="-1" aria-label="Período anterior">‹</button>`:''}
+        ${modo==='mensal'?h`<label><span class="sr-only">Mês</span><input type="month" data-mes value="${mes}"></label>`:modo==='semanal'?h`<strong>${dataBR(seg)} a ${dataBR(somar(seg,6))}</strong>`:h`<strong>Todo o histórico</strong>`}
+        ${modo!=='todos'?h`<button type="button" class="btn btn-pequeno" data-acao="navegarBanco" data-id="1" aria-label="Próximo período">›</button>`:''}
+      </div><p class="sub bank-change-key"><span aria-hidden="true">▰</span> Amarelo-claro: dia ou batida com alteração registrada.</p>
+      ${tabelaDiasBanco(linhas,{hoje:hojeISO(),abertos,pede,direto:d.papeis.registra_direto,modo})}</section>
 `.toString();
-    el.querySelector('[data-pessoa-banco]').addEventListener('change', async ev=>{ usuarioId=ev.target.value;await carregar(); });
+    el.querySelector('[data-pessoa-banco]').addEventListener('change', async ev=>{ usuarioId=ev.target.value;abertos.clear();await carregar(); });
+    el.querySelector('[data-busca-banco]').addEventListener('change',async ev=>{busca=ev.target.value;await carregar();});
+    el.querySelector('[data-mes]')?.addEventListener('change',async ev=>{if(ev.target.value){mes=ev.target.value;referencia=`${mes}-01`;await carregar();}});
   };
   clicar(el, {
+    expandirDia:(data,botao)=>{const abrir=!abertos.has(data);if(abrir)abertos.add(data);else abertos.delete(data);botao.setAttribute('aria-expanded',String(abrir));el.querySelector(`#batidas-${data}`).hidden=!abrir;},
+    navegarBanco:async passo=>{if(modo==='semanal'){referencia=somar(referencia,Number(passo)*7);mes=referencia.slice(0,7);}else{const[a,m]=mes.split('-').map(Number);mes=new Date(Date.UTC(a,m-1+Number(passo),1)).toISOString().slice(0,7);referencia=`${mes}-01`;}await carregar();},
     relatorioBanco: () => relatorioMensal(),
     sincronizarBanco: async () => { const r=await api('/api/rh/ponto/sincronizar',{metodo:'POST',dados:{}});if(!r.ligado)throw Error('Configure a integração com o PontoFácil antes de atualizar as batidas.');avisar(`PontoFácil atualizado: ${r.batidas} batidas.`);await carregar(); },
     periodoBanco: async (v) => { if (['semanal', 'mensal', 'todos'].includes(v)) { modo = v; await carregar(); } },

@@ -1,8 +1,19 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
+import {marcarAlteracoesBanco} from '../src/lib/rh-banco-alteracoes.js';
 globalThis.document={addEventListener(){}};
 const {tabelaDiasBanco,observacaoBanco,duracaoBanco,resumoDiasBanco}=await import('../public/js/telas/rh-banco-tabela.js');
 const dia={data:'2026-12-14',previsto:240,trabalhado:120,abono:0,saldo:-120,eventos:[],pedidos:[],marcacoes:[{id:42,hora:'08:00',tipo:'ENTRADA',nota:'Totem <script>alert(1)</script>',manual:false}]};
+
+test('amarelo persiste no histórico aplicado, cobre exclusão e datas de origem/destino, e ignora pendências',()=>{
+  const dias=['2026-12-14','2026-12-15','2026-12-16','2026-12-17'].map(data=>({...dia,data,marcacoes:[]}));
+  dias[0].marcacoes=[{...dia.marcacoes[0]}];
+  marcarAlteracoesBanco(dias,[{estado:'APLICADO',itens:[{acao:'ALTERAR',batida_id:42,data:'2026-12-15',antes:{data:'2026-12-14'}}]},{estado:'APLICADO',acao:'EXCLUIR',batida_id:77,data:'2026-12-16'},{estado:'PENDENTE',data:'2026-12-17'}]);
+  assert.deepEqual(dias.map(d=>d.alterado),[true,true,true,false]);assert.equal(dias[0].marcacoes[0].alterada,true);
+  const html=tabelaDiasBanco(dias,{hoje:'2026-12-18'}).toString();
+  assert.match(html,/bank-day-row bank-row-alterada/);assert.match(html,/Alteração de ponto registrada/);
+  assert.match(html,/data-dia-banco="2026-12-17"><tr class="bank-day-row">/);
+});
 test('Cada data controla suas próprias batidas; ações dependem do perfil e notas são escapadas',()=>{
   const html=tabelaDiasBanco([dia,{...dia,data:'2026-12-15',marcacoes:[]}],{hoje:'2026-12-15',abertos:new Set(['2026-12-14']),pede:true}).toString();
   assert.match(html,/aria-expanded="true" aria-controls="batidas-2026-12-14"/);

@@ -64,7 +64,9 @@ O HTML do site antigo (`HTML.RH`, fora do repositório) foi trazido inteiro, men
 | Folga e Férias | Minhas › Solicitações › Férias e folgas | Nova solicitação reúne folga e férias em abas. Todos solicitam somente para si, inclusive RH e Admin; o servidor também bloqueia solicitar e enviar comprovante por outra pessoa. Folga tem datas individuais e blocos de 30 minutos; férias têm início e término de 15 dias. Motivo e observação são separados. Comprovante por arquivo (PDF/JPG/PNG/DOCX, até 10 MB) ou link; atestado e prova exigem um deles. Documento de férias: aguardando o modelo da Rebeca. |
 | Calendário | Tarefas › Calendário | Camadas novas para todos: Eventos da empresa e Férias e folgas da equipe (aprovadas; atestados e provas só com o RH). |
 | Eventos e feriados | Tarefas › Calendário | Desde 17/12/2026: o ADM e o RH pedem (novo, editar, excluir) no próprio Calendário e só vale depois da aprovação do Diretor da Diretoria (Aprovações › Calendário; o pedido do Diretor vai para o ADM). Um evento vale para todos ou para uma pessoa. A visão Agenda mostra feriados, eventos e aniversários dos ativos (dia e mês, com a foto). |
-| Estrutura organizacional | ADM › Configurações › Estrutura organizacional | Cargos, Setores, Departamentos (listas da ficha; nome repetido sem diferença de acento é recusado; renomear atualiza os funcionários; em uso não se exclui) e Tipos de eventos (modo de datas, abono, dobra, cor, ícone; com eventos, desativa). |
+| Estrutura organizacional | ADM › Configurações › Estrutura organizacional | Cargos, Setores, Departamentos (listas da ficha; nome repetido sem diferença de acento é recusado; renomear atualiza os funcionários; em uso não se exclui) e Tipos de eventos (modo de datas, permissão de local/retorno, feriado, abono, dobra, cor e ícone; com eventos, desativa). |
+
+No Calendário há apenas **Novo evento**, visível e permitido somente para RH e ADM. O pop-up identifica o solicitante pelo login, informa quem aprova e carrega as regras de Tipos de eventos. Modos: dia inteiro, dia com horários, período ou data única/período com horários opcionais. Local e retorno dependem do tipo; o retorno deve ser posterior ao término. Não se aceita data única junto com período. A publicação continua dependendo da aprovação. Feriado é um tipo do mesmo formulário e é gravado como feriado após a aprovação, preservando sua integração com o banco de horas e os cronogramas. A migração 083 adiciona essas regras e os campos de local/retorno. O formulário é nativo do ERP, sem depender do Google Apps Script.
 | Aprovações | Aprovações (já existia) | Folgas e férias, ajustes de ponto e a folha do mês. |
 | Disponibilidade | Engenharia › Disponibilidade | Gerentes e Diretores dos centros, RH e ADM. Mapa de calor da semana (quem está na jornada em cada meia hora), filtros por departamento, projeto ou pessoas, painel com os melhores horários, CSV e impressão. Jornada prevista não é agenda livre. |
 
@@ -149,8 +151,11 @@ cadastrado. A antiga configuração "quem aprova a folha" saiu.
   consulta o próprio banco; gestores consultam o de todos; RH e ADM consultam e editam o de todos.
   A tela abre na semana atual, com seletor de funcionário e modos Semanal/Mensal/Todos.
   O cartão Saldo atual usa o acumulado até hoje (`saldo_atual`), independentemente do intervalo.
-  Só os totais e a variação do período mudam. A tabela diária, as batidas expandidas, a navegação
-  inferior e os blocos de crédito inicial/histórico antigo foram retirados da exibição.
+  Só os totais e a variação do período mudam. A tabela diária, busca, navegação entre períodos
+  e batidas expansíveis seguem o modelo enviado pelo RH. Os dias aparecem do mais recente para o mais antigo.
+  Linhas de dias e batidas alteradas ficam em amarelo-claro. O histórico de ajustes aplicados mantém
+  o destaque mesmo após excluir uma batida ou movê-la de data; pendentes e recusados não geram destaque.
+  Os blocos de crédito inicial/histórico antigo permanecem ocultos.
   Os dados continuam disponíveis nas exportações e relatórios. Exportar registros (CSV), Ajuste no banco e Atualizar
   batidas ficam no início da tela, conforme o perfil. Há um único botão principal de inclusão.
   RH/ADM gravam diretamente para outras pessoas. O próprio ponto sempre exige aprovação de outro
@@ -171,6 +176,9 @@ cadastrado. A antiga configuração "quem aprova a folha" saiu.
   aprovados os consomem; cancelados e recusados liberam a reserva. A efetivação não é inferida da matrícula.
 - A preparação do CSV oficial considera somente os ativos. Os originais e a carga preparada ficam em
   `data/importacao-rh/`, fora do Git; a preparação não grava no banco e preserva todas as colunas de origem.
+- As cargas abaixo já foram feitas. Em 18/12/2026 saíram do projeto `importar-rh.mjs`,
+  `importar-rh-historico.mjs`, `importar-rh-horarios.mjs` e `importar-rh-grades.mjs`; voltam pelo
+  histórico do git se for preciso repetir.
 - A importação usa `scripts/importar-rh.mjs`: sem `--aplicar`, mostra a conciliação; com a opção, grava
   em uma transação. Concilia por e-mail, CPF ou matrícula, com nome exato normalizado como alternativa
   quando não há identificador correspondente. Ambiguidades e divergências de CPF interrompem a carga.

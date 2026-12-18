@@ -4,6 +4,9 @@ data/
 deploy/.env.producao
 deploy/google-rh/
 *.log
+# Rascunhos e relatórios gerados pelas ferramentas: ficam só no computador.
+tmp/
+output/
 
 # Dados exportados das planilhas (pessoais e financeiros): nunca no Git.
 deploy/*.txt
